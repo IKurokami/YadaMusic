@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Native adaptation of ytm-rs ytm.rs. See licenses/ytm-rs.md.
+#include "innertube/innertube.h"
+#include "library.h"
+#include <ranges>
+
+namespace pm::yt {
+namespace {
+void requireTrack(const Entry& entry){
+    if(!entry.track()||!entry.valid())throw std::invalid_argument("Choose a song or video");
+}
+bool isPrivate(Page p){
+    switch(p){
+    case Page::MyPlaylists:case Page::Library:case Page::Likes:case Page::Subscriptions:
+    case Page::Albums:case Page::History:return true;
+    default:return false;
+    }
+}
+}
+Result SearchService::find(const Query& q,Stop stop){
+    auto text=trim(q.text);
+    if(q.token.empty()&&(text.empty()||text.size()>512))throw std::invalid_argument("Enter a search of up to 512 characters");
+    auto results=detail::catalog(api.call({Endpoint::Search,text,Compatibility::filter(q.filter),q.token,false,q.refresh},stop),q);
+    // ytm-rs separates YouTube Music's editorial playlists from community
+    // results. A general playlist search opens the first available section.
+    if(q.filter==Filter::Playlists&&q.token.empty()){
+        if(results.rows.empty()&&results.more.empty()){
+            auto community=q;community.filter=Filter::Community;
+            return find(community,stop);
+        }
+        results.appliedFilter=Filter::Featured;
+    }else results.appliedFilter=q.filter;
+    return results;
+}
+Suggestions SearchService::suggest(View text,Stop stop){
+    if(text.empty()||text.size()>512)return {};
+    return detail::suggest(api.call({Endpoint::Suggestions,text},stop));
+}
+Result BrowseService::get(const Query& q,Stop stop){
+    Str id;
+    if(q.page==Page::Details){
+        auto& source=q.source;
+        if(!source.valid()||source.track()||source.kind==Kind::Import||source.params.size()>4096)
+            throw std::invalid_argument("Invalid destination");
+        id=source.id;
+        if(source.kind==Kind::Playlist)id=L"VL"+id;
+        if(source.kind==Kind::Channel&&id.starts_with(L"MPLA"))id.erase(0,4);
+    }else id=Compatibility::page(q.page);
+    bool disk=q.token.empty()&&q.source.params.empty()&&!isPrivate(q.page)&&
+        (q.page!=Page::Details||q.source.kind==Kind::Album||q.source.kind==Kind::Channel);
+    auto result=detail::catalog(api.call({Endpoint::Browse,id,q.source.params,q.token,disk,q.refresh},stop),q);
+    if(q.page==Page::Details&&q.source.kind==Kind::Playlist&&q.source.editable)result.editable=true;
+    return result;
+}
+Result RecommendationService::song(const Query& q,Stop stop){
+    requireTrack(q.source);
+    auto result=detail::catalog(api.call({Endpoint::Song,q.source.id,{},q.token,false,q.refresh},stop),q);
+    // A watch panel can also contain recommendations. Never replace a missing
+    // video with the first suggestion when a listener opens a link.
+    auto it=std::ranges::find_if(result.rows,[&](const Entry& e){return e.track()&&e.id==q.source.id;});
+    if(it==result.rows.end())throw std::runtime_error("YouTube Music could not find the linked track");
+    Result selected;
+    selected.title=it->title;selected.subtitle=it->artist;selected.image=it->image;
+    selected.rows.push_back(std::move(*it));
+    return selected;
+}
+namespace {
+Request radioRequest(const Query& q){
+    bool mix=q.source.kind==Kind::Radio&&q.source.valid();
+    if(!mix)requireTrack(q.source);
+    Request req{mix?Endpoint::Mix:Endpoint::Radio,q.source.id,{},q.token,false,q.refresh};
+    if(q.tuning&&q.token.empty()){
+        auto& cmd=*q.tuning;
+        if(!cmd.valid())throw std::invalid_argument("Invalid radio filter");
+        Json body={{"isAudioOnly",true},{"enablePersistentPlaylistPanel",true}};
+        if(!cmd.video.empty())put(body,"videoId",cmd.video);
+        if(!cmd.playlist.empty())put(body,"playlistId",cmd.playlist);
+        if(!cmd.params.empty())put(body,"params",cmd.params);
+        req.body=body.dump();
+    }
+    return req;
+}
+}
+std::string detail::radioBody(const Query& q){return radioRequest(q).body;}
+Result RecommendationService::next(const Query& q,Stop stop){
+    auto response=api.call(radioRequest(q),stop);
+    auto result=detail::catalog(response,q);
+    if(q.tuning||!q.token.empty()||!q.source.track()||!result.chips.empty())return result;
+    // A video can have a separate, linked audio recording with its own
+    // station. Only use an explicit association supplied by YouTube Music.
+    try{
+        auto id=detail::songCounterpart(response,q.source.id);
+        if(id.empty())id=detail::songCounterpart(api.call({Endpoint::Song,q.source.id},stop),q.source.id);
+        if(!id.empty()){
+            auto song=q;song.source.id=id;
+            auto alt=detail::catalog(api.call(radioRequest(song),stop),song);
+            if(!alt.chips.empty())result.chips=std::move(alt.chips);
+        }
+    }catch(...){if(stop.stop_requested())throw;}
+    return result;
+}
+Result RecommendationService::related(const Query& q,Stop stop){
+    requireTrack(q.source);
+    Str id;
+    if(q.token.empty()){
+        auto tabs=detail::watchTabs(api.call({Endpoint::Next,q.source.id,{},{},false,q.refresh},stop));
+        if(tabs.related.empty())return {};
+        id=std::move(tabs.related);
+    }
+    return detail::catalog(api.call({Endpoint::Browse,id,{},q.token,false,q.refresh},stop),q);
+}
+Str RecommendationService::lyrics(View id,Stop stop){
+    requireTrack({Kind::Song,Str(id)});
+    auto tabs=detail::watchTabs(api.call({Endpoint::Next,id},stop));
+    if(tabs.lyrics.empty())return {};
+    return detail::lyricsText(api.call({Endpoint::Browse,tabs.lyrics},stop));
+}
+YouTubeMusic::YouTubeMusic(const fs::path& root):api(std::make_shared<InnerTubeClient>(root)){}
+Status YouTubeMusic::status()const {return api->session.status();}
+Result YouTubeMusic::get(const Query& q,Stop stop){
+    if(stop.stop_requested())throw std::runtime_error("Request cancelled");
+    if(isPrivate(q.page)||(q.page==Page::Details&&q.source.kind==Kind::Playlist&&q.source.editable))return LibraryService{*api}.get(q,stop);
+    if(q.page==Page::Search)return SearchService{*api}.find(q,stop);
+    if(q.page==Page::Details&&q.source.track())return RecommendationService{*api}.song(q,stop);
+    if(q.page==Page::Radio||(q.page==Page::Details&&q.source.kind==Kind::Radio))return RecommendationService{*api}.next(q,stop);
+    if(q.page==Page::Related)return RecommendationService{*api}.related(q,stop);
+    auto epoch=api->session.epoch();
+    auto result=BrowseService{*api}.get(q,stop);
+    if(q.page!=Page::Discover||!q.token.empty()||!api->session.status().signedIn()||api->session.hasWebSession())return result;
+    // Only merge after the public response has passed through the metadata cache.
+    // Never persist private shelves, nor let a late result follow an account switch.
+    Result personal;
+    for(auto [page,title]:{std::pair{Page::Library,L"From your likes"},std::pair{Page::MyPlaylists,L"Your playlists"}}){
+        try{
+            auto rows=LibraryService{*api}.get({page},stop).rows;
+            if(rows.empty())continue;
+            if(rows.size()>12)rows.resize(12);
+            personal.shelves.push_back({title,personal.rows.size(),rows.size()});
+            personal.rows.append_range(std::views::as_rvalue(rows));
+        }catch(const std::exception& error){
+            result.notice=wide(error.what());break;
+        }
+    }
+    if(stop.stop_requested()||api->session.epoch()!=epoch)throw std::runtime_error("Account request cancelled");
+    if(!personal.rows.empty()){
+        for(auto& shelf:result.shelves)shelf.first+=personal.rows.size();
+        personal.shelves.append_range(std::views::as_rvalue(result.shelves));
+        personal.rows.append_range(std::views::as_rvalue(result.rows));
+        result.rows.swap(personal.rows);result.shelves.swap(personal.shelves);
+    }
+    return result;
+}
+Str YouTubeMusic::apply(const Command& cmd,Stop stop){return LibraryService{*api}.apply(cmd,stop);}
+Suggestions YouTubeMusic::suggestions(View q,Stop stop){return SearchService{*api}.suggest(q,stop);}
+Str YouTubeMusic::lyrics(View id,Stop stop){return RecommendationService{*api}.lyrics(id,stop);}
+ResolveStream YouTubeMusic::resolver(View id,Quality quality){
+    requireTrack({Kind::Song,Str(id)});
+    auto stream=std::make_shared<StreamResolver>(api,Str(id),quality);
+    return [stream](Stop stop){return stream->get(stop);};
+}
+std::string YouTubeMusic::artwork(View url,Stop stop){return api->covers.get(url,stop);}
+Statistics YouTubeMusic::stats()const {return api->counters.snapshot();}
+void YouTubeMusic::cacheLimit(size_t mb){api->cache.limit(mb);}
+void YouTubeMusic::clearCache(){api->cache.clear();}
+std::unique_ptr<YouTubeMusic> connect(const fs::path& profile){return std::make_unique<YouTubeMusic>(profile);}
+}

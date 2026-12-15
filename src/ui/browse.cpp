@@ -1,0 +1,188 @@
+#include "ui/app.h"
+#include <ctime>
+namespace pm {
+void App::body(){
+    switch(dest.page){
+    case Page::Home:musicView();break;
+    case Page::Equalizer:equalizer();break;
+    case Page::Settings:preferences();break;
+    case Page::Lyrics:lyricView();break;
+    case Page::Stats:stats();break;
+    case Page::Bookmarks:bookmarks();break;
+    case Page::Tuner:tuner();break;
+    case Page::Music:musicView();break;
+    case Page::Search:if(dest.music&&!dest.music->local)musicView();else library();break;
+    case Page::Accounts:accounts();break;
+    default:library();break;
+    }
+}
+void App::empty(wchar_t icon,View label,View sub,Action act,View command){
+    auto b=mainRect.inset(23);
+    bool compact=b.h<395;
+    float d=compact?65.f:112.f;
+    if(dest.page==Page::Library||dest.page==Page::Search||dest.page==Page::Lyrics){
+        b.y+=compact?104:115;b.h-=compact?104:115;
+    }else{b.y+=48;b.h-=48;}
+    float enter=reduce?1:std::min({opening.unit(),nav.unit(),tabArrival.unit()});
+    enter=std::min(enter,entryProgress(3));
+    auto r=b.center(d,d).move(0,(compact?-59.f:-68.f)+28*(1-enter));
+    canvas.form(r.inset(-4).move(-d*.44f,7),theme.alt.alpha(.57f),shape::Form::SoftSquare,.12f,-35-48*(1-enter));
+    canvas.form(r.inset(-3).move(d*.42f,-4),theme.high,shape::Form::Clover,enter,18+77*enter);
+    canvas.form(r,theme.tint,shape::Form::Cookie,enter,-28+enter*48);
+    canvas.rotatingIcon(icon,r,d*.44f,theme.onTint,-32*(1-enter),true);
+    canvas.text(label,b.center(b.w,38).move(0,compact?-2.f:16.f),compact?21.f:25.f,theme.ink,710,Mid);
+    canvas.text(sub,b.center(b.w,43).move(0,compact?30.f:58.f),14.5f,theme.sub,470,Mid,0,true);
+    if(act)pill(act,b.center(168,42).move(0,compact?79.f:115.f),ic::add,command,theme.accent,theme.onAccent);
+}
+void App::heading(View name,wchar_t icon){
+    float x=mainRect.x+27,y=mainRect.y+22;
+    if(icon){button(A::Back,{x,y+2,40,40},icon,L"Back",theme.low,theme.ink,22);x+=52;}
+    auto t=entryProgress(0);
+    canvas.text(name,{x,y+17*(1-t),mainRect.r()-x-154,44},mainRect.w>570?33.f:27.f,theme.ink.alpha(.38f+.62f*t),730);
+}
+void App::row(Rect r,Id id,size_t index,bool inQueue,bool history){
+    auto ptr=song(id);if(!ptr)return;auto& t=*ptr;
+    bool selected=inQueue?index==playback.cursor:id==current;
+    bool queueRow=inQueue&&dest.page==Page::Queue;
+    bool lifted=sortable()&&(int(index)==reorder.from||int(index)==reorder.settling);
+    auto& n=node({inQueue?A::Jump:A::Select,id,int(index)},r,t.description,selected);
+    auto fill=mix(theme.low.alpha(.73f),theme.tint,n.color.unit());
+    if(lifted){
+        auto amount=reorder.lift.unit();
+        canvas.box(r.move(0,5*amount).inset(-3*amount),20,Color::rgb(0x080816).alpha(.18f*amount));
+        fill=mix(fill,selected?theme.tint:theme.high,amount);
+    }
+    float radius=std::lerp(16.f,24.f,n.select.unit())+4*n.hover.unit()-5*n.press.unit();
+    canvas.box(r,radius,fill);state(n,r,radius,theme.ink);
+    float x=r.x+9;
+    Rect thumb{x,r.cy()-22,44,44};
+    n.artwork=screen(thumb);
+    auto thumbRadius=11+8*n.select.unit()+3*n.hover.unit();
+    cover(id,thumb,thumbRadius);
+    if(selected&&playing){
+        canvas.box(thumb,thumbRadius,Color::rgb(0).alpha(.48f));
+        if(recordFrame&&meterBounds.w==0){
+            meterBounds=screen(thumb);meterClip=scroller;
+        }else for(int i=0;i<4;++i){
+            float d=reduce?10+i*2:float(13+6*std::sin(clock*10+i*2.2));
+            canvas.box({thumb.cx()-9+i*5,thumb.cy()-d*.5f,3,d},2,Color::rgb(0xffffff));
+        }
+    }else if(n.hover.unit()>.02f){
+        float a=n.hover.unit();
+        canvas.box(thumb,thumbRadius,Color::rgb(0x0a0811).alpha(.39f*a));
+        canvas.rotatingIcon(ic::play_arrow,thumb,21+4*a,Color::rgb(0xffffff).alpha(a),-22*(1-a),true);
+    }
+    x+=57;
+    float right=r.r()-9;
+    if(sortable()){
+        right-=41;
+        auto& handle=button({A::Reorder,id,int(index)},{right+2,r.cy()-21,41,42},ic::drag_indicator,
+            L"Drag to reorder",lifted?theme.tint:Color{},lifted?theme.onTint:theme.sub,23);
+        handle.disabled=items.size()<2;
+        if(lifted&&keyboard&&reorder.id==id)focus=handle.key;
+    }
+    if(queueRow){
+        right-=42;
+        button({A::RemoveQueue,id,int(index)},{right+4,r.cy()-19,38,38},ic::close,L"Remove from queue",{},theme.sub,20);
+        right-=88;
+        connected({right,r.cy()-19,84,38},{
+            {{A::Up,id,int(index)},ic::keyboard_arrow_up,L"Move up",false,Tone::Row,false,1,index==0},
+            {{A::Down,id,int(index)},ic::keyboard_arrow_down,L"Move down",false,Tone::Row,false,1,index+1==playback.queue.size()}
+        });
+    }else{
+        right-=85;
+        connected({right,r.cy()-20,85,40},{
+            {{A::Like,id,int(index)},ic::favorite,t.liked?L"Unlike":L"Like",t.liked,Tone::Row},
+            {{A::More,id,int(index)},ic::more_vert,L"Song options",false,Tone::Row}
+        });
+    }
+    if(r.w>(sortable()?466:340)){
+        right-=62;
+        auto info=history?std::format(L"{}×",t.plays):t.duration>0?timeText(t.duration):Str{};
+        canvas.text(info,{right,r.y,52,r.h},13,theme.sub,550,Right);
+    }
+    if(r.w>610&&!inQueue){
+        float albumWidth=(right-x)*.37f;right-=albumWidth;
+        canvas.text(t.album,{right,r.y,albumWidth-12,r.h},14,theme.sub);
+    }
+    x+=2*n.hover.unit()-n.press.unit();
+    titleLine(n,t.title,{x,r.cy()-23,right-x-9,24},15.5f,selected?theme.onTint:theme.ink,660);
+    canvas.text(t.artist,{x,r.cy()+1,right-x-9,21},13.5f,theme.sub,480);
+}
+void App::list(float y,const Ids& data,bool isQueue,bool history){
+    beginScroll(y);scope=4;
+    constexpr float stride=68;
+    int top=std::max(0,int(scroll.get()/stride)-1);
+    int end=std::min(int(data.size()),top+int(scroller.h/stride)+4);
+    bool sorting=sortable()&&reorder.from>=0&&reorder.from<int(data.size());
+    if(sorting)canvas.box({mainRect.x+24,y+reorder.to*stride,mainRect.w-48,63},18,theme.tint.alpha(.42f));
+    for(int i=top;i<end;i++){
+        if(sorting&&i==reorder.from)continue;
+        Rect r{mainRect.x+24,y+i*stride,mainRect.w-48,63};
+        if(!sorting&&pageEntry<1){
+            float lag=1-entryProgress(float(i-top)+2);
+            r=r.move(0,23*lag).inset(3*lag);
+        }
+        if(dest.page==Page::Library&&tabArrival.active()){
+            float delay=.045f*std::min(i-top,6);
+            r.x+=tabDirection*(1-std::clamp((tabArrival.unit()-delay)/(1-delay),0.f,1.f))*45;
+        }
+        if(sortable()){
+            float goal=sorting?(int(movedIndex(i,reorder.from,reorder.to))-i)*stride:0;
+            if(goal||reorder.neighbors.contains(i)){
+                auto& shift=reorder.neighbors[i];shift.to(goal);
+                tick(shift,{490,.81},.05);r.y+=shift.get();
+            }
+        }
+        if(dest.page==Page::Search&&i<int(arrivals.size())){
+            float u=arrivals[i].unit();
+            r.y+=23*(1-u);r=r.inset(4*(1-u));
+        }
+        if(screen(r).b()>=y&&screen(r).y<=scroller.b())row(r,data[i],i,isQueue,history);
+    }
+    if(sorting){
+        float cy=std::clamp(reorder.y-reorder.grab,scroller.y+31.5f,scroller.b()-31.5f);
+        float pad=24-4*reorder.lift.unit();
+        row({mainRect.x+pad,cy+scroll.get()-31.5f,mainRect.w-2*pad,63},data[reorder.from],reorder.from,isQueue,history);
+    }
+    endScroll(y+data.size()*stride);
+}
+void App::collections(float y){
+    beginScroll(y);scope=4;
+    int col=std::max(2,int((mainRect.w-30)/170));
+    float gap=14,d=(mainRect.w-48-(col-1)*gap)/col,stride=d+67;
+    int top=std::max(0,int(scroll.get()/stride)-1)*col;
+    int end=std::min(int(groups.size()),top+(int(scroller.h/stride)+4)*col);
+    for(int i=top;i<end;i++){
+        auto& g=groups[i];Rect r{mainRect.x+24+(i%col)*(d+gap),y+(i/col)*stride,d,d+52};
+        float lag=std::min(i-top,9)*.042f;
+        float enter=std::min(entryProgress(float(i-top)+1),std::clamp((tabArrival.unit()-lag)/(1-lag),0.f,1.f));
+        r.x+=tabDirection*(1-enter)*53;r.y+=(1-enter)*18;
+        auto& n=node({A::Collection,Id(i)},r,g.title);
+        float rad=dest.tab==Tab::Artists?d/2:23+n.hover.unit()*11;
+        Rect art{r.x,r.y,d,d};
+        art=art.inset(3*n.press.unit());
+        if(dest.page==Page::Playlists&&g.ids.size()>=4){
+            followPointer(n,art);
+            canvas.mask(art,rad);
+            float half=(art.w-3)*.5f;
+            for(int j=0;j<4;++j){
+                Rect cell{art.x+(j%2)*(half+3),art.y+(j/2)*(half+3),half,half};
+                canvas.clip(cell);
+                float k=j%2?-1.f:1.f;
+                cover(g.ids[j],cell.inset(-5).move(n.tiltX.get()*4*k,n.tiltY.get()*4*k),0);
+                canvas.unclip();
+            }
+            canvas.unmask();
+        }else if(!g.ids.empty())albumCard(n,g.ids.front(),{},art,rad,
+            std::clamp((screen(art).cy()-scroller.cy())/scroller.h,-.75f,.75f));else{
+            canvas.box(art,rad,theme.tint);canvas.icon(ic::queue_music,art,54,theme.onTint);
+        }
+        state(n,art,rad,theme.ink);
+        auto label=dest.tab==Tab::Folders?fs::path(g.title).filename().wstring():g.title;
+        titleLine(n,label,{r.x+2,r.y+d+6,d-4,22},16,theme.ink,670);
+        canvas.text(std::format(L"{} {}",g.ids.size(),g.ids.size()==1?L"song":L"songs"),{r.x+2,r.y+d+29,d-4,20},13,theme.sub);
+    }
+    endScroll(y+((groups.size()+col-1)/col)*stride);
+}
+}

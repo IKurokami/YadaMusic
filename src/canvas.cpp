@@ -1,0 +1,372 @@
+#include "canvas.h"
+#include <numbers>
+#include <bit>
+namespace pm {
+using namespace D2D1;
+namespace {
+D2D1_COLOR_F rgba(Color c){return ColorF(c.r,c.g,c.b,c.a);}
+size_t keyOf(std::initializer_list<size_t> fields){
+    size_t n=14695981039346656037ull;
+    for(auto f:fields)n=(n^f)*1099511628211ull;
+    return n;
+}
+size_t quant(float f){return size_t(std::lround(f*8));}
+size_t colorKey(Color c){
+    // An almost-opaque animated stop must not be reused for the final,
+    // opaque backdrop. Keep its colour and coverage exact.
+    return keyOf({std::bit_cast<uint32_t>(c.r),std::bit_cast<uint32_t>(c.g),
+                  std::bit_cast<uint32_t>(c.b),std::bit_cast<uint32_t>(c.a)});
+}
+}
+ID2D1SolidColorBrush* Canvas::pen(Color c){brush->SetColor(rgba(c));return brush.Get();}
+void Canvas::clip(Rect r){dc->PushAxisAlignedClip(r.raw(),D2D1_ANTIALIAS_MODE_ALIASED);}
+void Canvas::unclip(){dc->PopAxisAlignedClip();}
+ID2D1Geometry* Canvas::rounded(float w,float h,float radius){
+    size_t id=keyOf({7,quant(w),quant(h),quant(radius)});
+    if(auto p=paths.find(id))return p->Get();
+    ComPtr<ID2D1RoundedRectangleGeometry> m;
+    check(d2->CreateRoundedRectangleGeometry(RoundedRect(RectF(0,0,w,h),radius,radius),&m));
+    return paths.add(id,m).Get();
+}
+void Canvas::mask(Rect r,float radius,float alpha){
+    dc->PushLayer(LayerParameters1(InfiniteRect(),radius>0?rounded(r.w,r.h,radius):nullptr,
+        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,Matrix3x2F::Translation(r.x,r.y),alpha),nullptr);
+}
+void Canvas::unmask(){dc->PopLayer();}
+void Canvas::box(Rect r,float rad,Color c,float stroke){
+    if(r.w<=0||r.h<=0||c.a<=0)return;
+    rad=std::clamp(rad,0.f,.5f*std::min(r.w,r.h));
+    auto rr=RoundedRect(r.raw(),rad,rad);
+    if(stroke>0)dc->DrawRoundedRectangle(rr,pen(c),stroke);
+    else dc->FillRoundedRectangle(rr,pen(c));
+}
+void Canvas::circle(float x,float y,float radius,Color c){
+    if(radius>0&&c.a>0)dc->FillEllipse(Ellipse({x,y},radius,radius),pen(c));
+}
+void Canvas::gradient(Rect r,float radius,Color a,Color b,bool vertical){
+    auto key=keyOf({colorKey(a),colorKey(b)});
+    auto p=gradients.find(key);
+    if(!p){
+        D2D1_GRADIENT_STOP stops[]={{0,rgba(a)},{1,rgba(b)}};
+        ComPtr<ID2D1GradientStopCollection> s;
+        check(dc->CreateGradientStopCollection(stops,2,&s));
+        ComPtr<ID2D1LinearGradientBrush> g;
+        check(dc->CreateLinearGradientBrush(LinearGradientBrushProperties({0,0},{1,1}),s.Get(),&g));
+        p=std::addressof(gradients.add(key,std::move(g)));
+    }
+    (*p)->SetStartPoint({r.x,r.y});(*p)->SetEndPoint(vertical?Point2F(r.x,r.b()):Point2F(r.r(),r.b()));
+    dc->FillRoundedRectangle(RoundedRect(r.raw(),radius,radius),p->Get());
+}
+void Canvas::glow(Rect r,Color color){
+    if(r.w<=0||r.h<=0||color.a<=0)return;
+    // Cache only the pigment. Animation changes the ellipse and opacity.
+    float opacity=color.a;color.a=1;
+    auto key=colorKey(color);
+    auto p=glows.find(key);
+    if(!p){
+        D2D1_GRADIENT_STOP stops[]={{0,rgba(color.alpha(1))},{.45f,rgba(color.alpha(.57f))},
+            {.82f,rgba(color.alpha(.10f))},{1,rgba(color.alpha(0))}};
+        ComPtr<ID2D1GradientStopCollection> s;
+        check(dc->CreateGradientStopCollection(stops,4,&s));
+        ComPtr<ID2D1RadialGradientBrush> g;
+        check(dc->CreateRadialGradientBrush(RadialGradientBrushProperties({0,0},{0,0},1,1),s.Get(),&g));
+        p=std::addressof(glows.add(key,std::move(g)));
+    }
+    (*p)->SetCenter({r.cx(),r.cy()});
+    (*p)->SetRadiusX(r.w*.5f);(*p)->SetRadiusY(r.h*.5f);
+    (*p)->SetOpacity(opacity);
+    dc->FillRectangle(r.raw(),p->Get());
+}
+void Canvas::line(float x1,float y1,float x2,float y2,float thickness,Color c){
+    dc->DrawLine({x1,y1},{x2,y2},pen(c),thickness,round.Get());
+}
+IDWriteTextLayout* Canvas::typeset(View str,float widthDip,float heightDip,float size,int weight,Align align,int symbol,bool wrap,float spacing){
+    Rect r{0,0,widthDip,heightDip};
+    size=std::round(size*4)*.25f;
+    auto fk=keyOf({quant(size),size_t(weight),size_t(symbol),size_t(wrap)});
+    size_t key=keyOf({fk,std::hash<View>{}(str),quant(r.w),quant(r.h),size_t(align),quant(spacing)});
+    auto p=layouts.find(key);
+    if(!p){
+        auto format=formats.find(fk);
+        if(!format){
+            ComPtr<IDWriteTextFormat> f;
+            auto name=symbol==1?L"PixelSymbols0":symbol==2?L"PixelSymbols1":family.c_str();
+            check(dw->CreateTextFormat(name,fonts.Get(),DWRITE_FONT_WEIGHT(weight),DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"en-US",&f));
+            f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            f->SetWordWrapping(wrap?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP);
+            if(!wrap&&!symbol){
+                if(!ellipsis)dw->CreateEllipsisTrimmingSign(f.Get(),&ellipsis);
+                DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
+                f->SetTrimming(&trim,ellipsis.Get());
+            }
+            format=std::addressof(formats.add(fk,std::move(f)));
+        }
+        ComPtr<IDWriteTextLayout> layout;
+        check(dw->CreateTextLayout(str.data(),UINT32(str.size()),format->Get(),r.w,r.h,&layout));
+        layout->SetTextAlignment(align==Left?DWRITE_TEXT_ALIGNMENT_LEADING:align==Mid?DWRITE_TEXT_ALIGNMENT_CENTER:DWRITE_TEXT_ALIGNMENT_TRAILING);
+        ComPtr<IDWriteTextLayout4> varied;
+        if(!symbol&&SUCCEEDED(layout.As(&varied))){
+            DWRITE_FONT_AXIS_VALUE axes[]={{DWRITE_FONT_AXIS_TAG_WEIGHT,float(weight)},
+                {DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE,size},
+                {DWRITE_FONT_AXIS_TAG(DWRITE_MAKE_FONT_AXIS_TAG('R','O','N','D')),size>=20?65.f:32.f}};
+            varied->SetFontAxisValues(axes,3,{0,UINT32(str.size())});
+            if(spacing!=0)varied->SetCharacterSpacing(0,spacing,0,{0,UINT32(str.size())});
+        }
+        p=std::addressof(layouts.add(key,std::move(layout)));
+    }
+    return p->Get();
+}
+float Canvas::text(View str,Rect r,float size,Color c,int weight,Align align,int symbol,bool wrap,float spacing){
+    if(str.empty()||r.w<=0||r.h<=0||size<=0)return 0;
+    auto p=typeset(str,r.w,r.h,size,weight,align,symbol,wrap,spacing);
+    if(c.a>0)dc->DrawTextLayout({r.x,r.y},p,pen(c),D2D1_DRAW_TEXT_OPTIONS_NO_SNAP|D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    DWRITE_TEXT_METRICS m{};p->GetMetrics(&m);return m.widthIncludingTrailingWhitespace;
+}
+void Canvas::sungText(View str,Rect r,float size,int weight,Color base,Color sung,double progress,bool wrap){
+    if(str.empty()||r.w<=0||r.h<=0)return;
+    if(progress>=str.size()){text(str,r,size,sung,weight,Left,0,wrap);return;}
+    text(str,r,size,base,weight,Left,0,wrap);
+    if(progress<=0)return;
+    // A proportional font cannot be swept accurately by multiplying the
+    // string width by elapsed time. Ask DirectWrite for the current cluster.
+    auto layout=typeset(str,r.w,r.h,size,weight,Left,0,wrap);
+    DWRITE_HIT_TEST_METRICS hit{};
+    float x{},y{};
+    if(FAILED(layout->HitTestTextPosition(UINT32(progress),false,&x,&y,&hit)))return;
+    auto f=std::clamp(float((progress-hit.textPosition)/std::max(1u,hit.length)),0.f,1.f);
+    float leading=hit.left+hit.width*((hit.bidiLevel&1)?1-f:f);
+    auto paint=[&](Rect bounds){
+        auto part=bounds.intersect(r);
+        if(part.w<=0||part.h<=0)return;
+        clip(part);text(str,r,size,sung,weight,Left,0,wrap);unclip();
+    };
+    if(wrap&&hit.top>0)paint({r.x,r.y,r.w,hit.top});
+    paint({r.x+((hit.bidiLevel&1)?leading:0),r.y+hit.top,(hit.bidiLevel&1)?r.w-leading:leading,hit.height});
+}
+size_t Canvas::hitText(View str,Rect r,float x,float offset){
+    if(str.empty())return 0;
+    auto p=typeset(str,90000,r.h,15,500,Left);
+    DWRITE_HIT_TEST_METRICS hit{};BOOL trailing{},inside{};
+    p->HitTestPoint(x-r.x+offset,r.h*.5f,&trailing,&inside,&hit);
+    return std::min(str.size(),size_t(hit.textPosition+(trailing?hit.length:0)));
+}
+float Canvas::edit(View str,Rect r,Color ink,Color selection,Color accent,size_t lo,size_t hi,size_t caret,bool composition,bool blink,float& offset){
+    auto p=typeset(str.empty()?L" ":str,90000,r.h,15,500,Left);
+    float cx=0,cy=0;DWRITE_HIT_TEST_METRICS h{};
+    p->HitTestTextPosition(UINT32(std::min(caret,str.size())),FALSE,&cx,&cy,&h);
+    DWRITE_TEXT_METRICS dm{};p->GetMetrics(&dm);
+    offset=std::clamp(offset,0.f,std::max(0.f,dm.widthIncludingTrailingWhitespace-r.w+6));
+    if(cx-offset>r.w-5)offset=std::max(0.f,cx-r.w+5);
+    if(cx-offset<1)offset=std::max(0.f,cx-1);
+    clip(r);
+    float start=r.x-offset;
+    if(hi>lo){
+        std::array<DWRITE_HIT_TEST_METRICS,32> places{};UINT32 count=0;
+        p->HitTestTextRange(UINT32(lo),UINT32(hi-lo),start,r.y,places.data(),UINT32(places.size()),&count);
+        for(UINT32 i=0;i<std::min<UINT32>(count,UINT32(places.size()));i++){
+            auto& q=places[i];box({q.left,q.top,q.width,q.height},2,selection);
+        }
+    }
+    if(!str.empty())dc->DrawTextLayout({start,r.y},p,pen(ink),D2D1_DRAW_TEXT_OPTIONS_NO_SNAP|D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    if(composition)box({std::max(r.x,start+cx-std::max(6.f,h.width)),r.cy()+10,std::max(6.f,h.width),1.6f},.8f,accent);
+    if(blink&&lo==hi)box({start+cx,r.cy()-10.5f,1.65f,21},.85f,accent);
+    unclip();return cx-offset;
+}
+void Canvas::icon(wchar_t code,Rect r,float size,Color c,bool filled){
+    if(code)text(View(&code,1),r.center(size+8,size+8),size,c,400,Mid,filled?2:1);
+}
+void Canvas::rotatingIcon(wchar_t code,Rect r,float size,Color c,float angle,bool filled){
+    if(std::abs(angle)<.01f){icon(code,r,size,c,filled);return;}
+    D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+    dc->SetTransform(Matrix3x2F::Rotation(angle,{r.cx(),r.cy()})*old);
+    icon(code,r,size,c,filled);dc->SetTransform(old);
+}
+ID2D1Geometry* Canvas::outline(shape::Form form,float amount){
+    const size_t step=size_t(std::round(std::clamp(amount,0.f,1.f)*96));
+    auto key=keyOf({8,size_t(form),step});
+    if(auto p=paths.find(key))return p->Get();
+    shape::Path curves;
+    shape::fromPill(form).sample(step/96.f,curves);
+    return path(key,curves);
+}
+static auto formTransform(Rect r,float angle){
+    return Matrix3x2F::Scale(r.w,r.h)*Matrix3x2F::Translation(r.x,r.y)*
+        Matrix3x2F::Rotation(angle,{r.cx(),r.cy()});
+}
+void Canvas::form(Rect r,Color c,shape::Form form,float amount,float angle){
+    if(c.a<=0||r.w<=0||r.h<=0)return;
+    auto geometry=outline(form,amount);
+    D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+    dc->SetTransform(formTransform(r,angle)*old);
+    dc->FillGeometry(geometry,pen(c));dc->SetTransform(old);
+}
+void Canvas::maskForm(Rect r,shape::Form form,float amount,float angle){
+    dc->PushLayer(LayerParameters1(InfiniteRect(),outline(form,amount),
+        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,formTransform(r,angle)),nullptr);
+}
+void Canvas::maskEdge(Rect r,bool bottom){
+    // Two tangent quarters at each end turn the outside edge into a
+    // straight wall. Clip the complete control against this one silhouette.
+    static const shape::Path curves={
+        {{1,0},{1,.047f},{.776f,.085f},{.5f,.085f}},
+        {{.5f,.085f},{.224f,.085f},{0,.123f},{0,.17f}},
+        {{0,.17f},{0,.39f},{0,.61f},{0,.83f}},
+        {{0,.83f},{0,.877f},{.224f,.915f},{.5f,.915f}},
+        {{.5f,.915f},{.776f,.915f},{1,.953f},{1,1}}
+    };
+    auto geometry=path(keyOf({15,1}),curves);
+    auto m=bottom?Matrix3x2F(0,r.h,r.w,0,r.x,r.y):Matrix3x2F(r.w,0,0,r.h,r.x,r.y);
+    dc->PushLayer(LayerParameters1(InfiniteRect(),geometry,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,m),nullptr);
+}
+void Canvas::arc(float cx,float cy,float radius,float start,float sweep,float stroke,Color ink,float wave,float phase){
+    if(radius<=0||std::abs(sweep)<.001f||stroke<=0||ink.a<=0)return;
+    // Radians, clockwise. Taper the wave at either end so the thumb always
+    // lands on the control's real value, including at minimum and maximum.
+    auto point=[&](float t){
+        float a=start+sweep*t;
+        float amp=wave*std::min({t*12,(1-t)*12,1.f});
+        float r=radius+amp*std::sin((a-start)*10+phase);
+        return Point2F(cx+r*std::cos(a),cy+r*std::sin(a));
+    };
+    ComPtr<ID2D1PathGeometry> g;check(d2->CreatePathGeometry(&g));
+    ComPtr<ID2D1GeometrySink> s;check(g->Open(&s));
+    s->BeginFigure(point(0),D2D1_FIGURE_BEGIN_HOLLOW);
+    int steps=std::max(2,int(std::ceil(std::abs(sweep)*(wave?32:12))));
+    for(int i=1;i<=steps;++i)s->AddLine(point(float(i)/steps));
+    s->EndFigure(D2D1_FIGURE_END_OPEN);check(s->Close());
+    dc->DrawGeometry(g.Get(),pen(ink),stroke,round.Get());
+}
+void Canvas::curve(std::span<const shape::P> points,float stroke,Color ink){
+    if(points.size()<2||ink.a<=0)return;
+    ComPtr<ID2D1PathGeometry> g;check(d2->CreatePathGeometry(&g));
+    ComPtr<ID2D1GeometrySink> s;check(g->Open(&s));
+    s->BeginFigure({points[0].x,points[0].y},D2D1_FIGURE_BEGIN_HOLLOW);
+    for(size_t i=1;i<points.size();++i){
+        auto a=points[i-1],b=points[i];float x=(a.x+b.x)*.5f;
+        s->AddBezier({{x,a.y},{x,b.y},{b.x,b.y}});
+    }
+    s->EndFigure(D2D1_FIGURE_END_OPEN);check(s->Close());
+    dc->DrawGeometry(g.Get(),pen(ink),stroke,round.Get());
+}
+ID2D1Geometry* Canvas::path(size_t key,const shape::Path& path,const shape::Path* extra){
+    if(auto p=paths.find(key))return p->Get();
+    ComPtr<ID2D1PathGeometry> g;check(d2->CreatePathGeometry(&g));ComPtr<ID2D1GeometrySink> s;
+    check(g->Open(&s));s->SetFillMode(D2D1_FILL_MODE_WINDING);
+    auto draw=[&](const shape::Path& curves){
+        auto start=curves.front().p;s->BeginFigure({start.x,start.y},D2D1_FIGURE_BEGIN_FILLED);
+        for(auto& v:curves)s->AddBezier({{v.a.x,v.a.y},{v.b.x,v.b.y},{v.q.x,v.q.y}});
+        s->EndFigure(D2D1_FIGURE_END_CLOSED);
+    };
+    draw(path);if(extra)draw(*extra);
+    check(s->Close());return paths.add(key,g).Get();
+}
+void Canvas::play(Rect r,float t,Color c){
+    size_t i=size_t(std::round(std::clamp(t,0.f,1.f)*96));size_t id=keyOf({2,i});
+    auto p=paths.find(id);
+    if(!p){
+        shape::Path a,b;shape::playLeft().sample(i/96.f,a);shape::playRight().sample(i/96.f,b);
+        path(id,a,&b);p=paths.find(id);
+    }
+    D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+    dc->SetTransform(Matrix3x2F::Scale(r.w,r.h)*Matrix3x2F::Translation(r.x,r.y)*old);
+    dc->FillGeometry(p->Get(),pen(c));dc->SetTransform(old);
+}
+void Canvas::organic(Rect r,Color c,float t,float angle){
+    static const shape::Morph cookie(shape::star(9,.8f,.5f),shape::star(8,.8f,.15f));
+    size_t i=size_t(std::round(std::clamp(t,0.f,1.f)*64)),id=keyOf({3,i});
+    auto p=paths.find(id);
+    if(!p){
+        shape::Path a;cookie.sample(i/64.f,a);path(id,a);p=paths.find(id);
+    }
+    D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+    dc->SetTransform(Matrix3x2F::Scale(r.w,r.h)*Matrix3x2F::Translation(r.x,r.y)*Matrix3x2F::Rotation(angle,{r.cx(),r.cy()})*old);
+    dc->FillGeometry(p->Get(),pen(c));dc->SetTransform(old);
+}
+void Canvas::wave(Rect r,float f,float amp,float phase,Color c,Color rest){
+    if(r.w<20)return;
+    auto x=std::lerp(r.x+4,r.r()-4,std::clamp(f,0.f,1.f)),y=r.cy();
+    if(x+10<r.r()-3)line(x+10,y,r.r()-3,y,5,rest);
+    circle(r.r()-3,y,2,c);
+    if(x>r.x+12){
+        if(amp<.05f)line(r.x+2,y,x-9,y,4,c);
+        else{
+            // One reusable strip of cubic sine approximations, translated under a clip.
+            size_t id=keyOf({4,size_t(std::ceil(r.w/256))});
+            auto p=paths.find(id);
+            if(!p){
+                ComPtr<ID2D1PathGeometry> g;check(d2->CreatePathGeometry(&g));
+                ComPtr<ID2D1GeometrySink> s;check(g->Open(&s));s->BeginFigure({0,0},D2D1_FIGURE_BEGIN_HOLLOW);
+                for(float u=0;u<r.w+256+32;u+=32){
+                    s->AddBezier({{u+5.333f,1.333f},{u+10.667f,1.333f},{u+16,0}});
+                    s->AddBezier({{u+21.333f,-1.333f},{u+26.667f,-1.333f},{u+32,0}});
+                }
+                s->EndFigure(D2D1_FIGURE_END_OPEN);check(s->Close());p=std::addressof(paths.add(id,g));
+            }
+            if(!fixed)check(d2->CreateStrokeStyle(StrokeStyleProperties1(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,
+                D2D1_LINE_JOIN_ROUND,10,D2D1_DASH_STYLE_SOLID,0,D2D1_STROKE_TRANSFORM_TYPE_FIXED),nullptr,0,&fixed));
+            clip({r.x,r.y,x-r.x-8,r.h});
+            D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+            dc->SetTransform(Matrix3x2F::Scale(1,amp)*Matrix3x2F::Translation(r.x-std::fmod(phase,32.f),y)*old);
+            dc->DrawGeometry(p->Get(),pen(c),4,fixed.Get());dc->SetTransform(old);unclip();
+        }
+    }
+    box({x-2.5f,y-12,5,24},3,c);
+}
+void Canvas::upload(size_t key,const Pixels& img,int requested){
+    if(!img.width||!img.height||img.data.size()!=size_t(img.width)*img.height)return;
+    // A failed upgrade can fall back to a thumbnail smaller than the one
+    // already visible. Keep the sharper bitmap and remember the attempt.
+    if(auto cached=images.find(key);cached&&requested>0){
+        auto size=cached->bitmap->GetPixelSize();
+        if(requested<cached->requested||std::min(size.width,size.height)>std::min(img.width,img.height)){
+            cached->requested=std::max(requested,cached->requested);return;
+        }
+    }
+    auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+    ComPtr<ID2D1Bitmap1> b;
+    check(dc->CreateBitmap({img.width,img.height},img.data.data(),img.width*4,&prop,&b));
+    if(!key)brand={std::move(b),requested};
+    else images.add(key,{std::move(b),requested},img.data.size()*sizeof(uint32_t));
+}
+bool Canvas::logo(Rect r,float phase,float opacity){
+    if(!image(0,r,0,opacity))return false;
+    if(phase<=0||phase>=1||opacity<=0)return true;
+    // A moving soft reflection, confined to the actual silhouette. The brush
+    // is device-local and only the two end points change during a gesture.
+    auto key=keyOf({0x6c6f676f});
+    auto shine=gradients.find(key);
+    if(!shine){
+        D2D1_GRADIENT_STOP stops[]={
+            {0,ColorF(0xb3e5ff,0.f)},{.36f,ColorF(0xc4faff,.09f)},
+            {.57f,ColorF(0xedffff,.33f)},{.68f,ColorF(0xc3efff,.15f)},
+            {1,ColorF(0x8cdbff,0.f)}
+        };
+        ComPtr<ID2D1GradientStopCollection> colors;
+        check(dc->CreateGradientStopCollection(stops,UINT(std::size(stops)),&colors));
+        ComPtr<ID2D1LinearGradientBrush> band;
+        check(dc->CreateLinearGradientBrush(LinearGradientBrushProperties({0,0},{1,1}),colors.Get(),&band));
+        shine=std::addressof(gradients.add(key,std::move(band)));
+    }
+    float x=r.x+r.w*std::lerp(-.47f,1.47f,phase);
+    (*shine)->SetStartPoint({x-.26f*r.w,r.cy()+.11f*r.h});
+    (*shine)->SetEndPoint({x+.26f*r.w,r.cy()-.11f*r.h});
+    (*shine)->SetOpacity(opacity);
+    auto rect=r.raw();
+    auto aa=dc->GetAntialiasMode();
+    dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+    dc->FillOpacityMask(brand.bitmap.Get(),shine->Get(),&rect,nullptr);
+    dc->SetAntialiasMode(aa);
+    return true;
+}
+bool Canvas::image(size_t key,Rect r,float radius,float alpha){
+    auto p=key?images.find(key):&brand;
+    if(!p||!p->bitmap||r.w<=0||r.h<=0)return false;
+    auto s=p->bitmap->GetSize();float scale=std::min(s.width/r.w,s.height/r.h);
+    auto src=Rect{0,0,s.width,s.height}.center(r.w*scale,r.h*scale).raw();
+    if(radius>0)mask(r,radius);
+    auto filter=scale*96.f/dpi>2.f?D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR:
+        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC;
+    dc->DrawBitmap(p->bitmap.Get(),r.raw(),alpha,filter,src);
+    if(radius>0)unmask();return true;
+}
+}

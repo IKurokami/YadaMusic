@@ -1,0 +1,278 @@
+// Opt-in live probes. --account restores the app's grant for read-only checks.
+// Exit 2 means the requested direct playback was unavailable, never a pass.
+#include "innertube/youtube.h"
+#include "innertube/innertube.h"
+#include "audio/decoder.h"
+#include "library.h"
+#include "online.h"
+#include <cstdio>
+#include <shlobj.h>
+#include <set>
+#include <psapi.h>
+using namespace pm;
+using namespace pm::yt;
+namespace {
+void require(bool ok,const char* why){
+    if(!ok)throw std::runtime_error(why);
+}
+void report(const Result& r,double start){
+    std::set<Kind> types;
+    for(auto& row:r.rows){require(row.valid()&&!row.title.empty(),"Invalid catalog entry");types.insert(row.kind);}
+    printf("%zu entries, %zu types, next=%d in %.1f ms",r.rows.size(),types.size(),int(!r.more.empty()),(now()-start)*1000.);
+    if(!r.rows.empty())printf(" | %s / %s",utf8(r.rows.front().title).c_str(),utf8(r.rows.front().artist).c_str());
+    printf("\n");
+    for(auto& shelf:r.shelves){
+        require(shelf.first+shelf.count<=r.rows.size(),"Bad shelf range");
+        printf("    %s (%zu)\n",utf8(shelf.title).c_str(),shelf.count);
+    }
+}
+struct Temp {
+    fs::path dir=fs::temp_directory_path()/std::format(L"PixelMusic-Live-{}-{}",GetCurrentProcessId(),GetTickCount64());
+    Temp(){if(!fs::create_directory(dir))throw std::runtime_error("Unable to create test directory");}
+    ~Temp(){std::error_code ec;fs::remove_all(dir,ec);}
+};
+void sample(const char* mode){
+    auto cpu=[](){
+        FILETIME c{},e{},k{},u{};
+        require(GetProcessTimes(GetCurrentProcess(),&c,&e,&k,&u)!=0,"No process times");
+        auto ticks=[](FILETIME t){return (uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
+        return (ticks(k)+ticks(u))*1.e-7;
+    };
+    auto start=now(),before=cpu();
+    Sleep(8000);
+    double used=cpu()-before,duration=now()-start;
+    PROCESS_MEMORY_COUNTERS_EX pm{};pm.cb=sizeof(pm);
+    require(GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm),sizeof(pm))!=0,"No memory counters");
+    printf("%s %.2fs, CPU %.2f%% of one core, working set %.2f MiB, private %.2f MiB\n",
+           mode,duration,100.*used/duration,pm.WorkingSetSize/1048576.,pm.PrivateUsage/1048576.);
+}
+int playback(YouTubeMusic& provider,const Entry& a,const Entry& b,bool personal=false,bool through=false){
+    auto first=provider.resolver(a.id,Quality::Automatic);
+    auto second=provider.resolver(b.id,Quality::Automatic);
+    sample("Idle");
+    printf("Requesting InnerTube audio for %s\n",personal?"liked track":utf8(a.title).c_str());
+    Audio engine(nullptr);engine.volume=0;
+    Source one{101,{},0,first},two{102,{},0,second};
+    auto wait=[&](auto good,double timeout=24.){
+        auto end=now()+timeout;
+        while(!good()&&now()<end&&SUCCEEDED(engine.error))Sleep(10);
+        printf("WASAPI frames=%lld position=%.2f underruns=%u status=%08X\n",engine.frames.load(),
+            engine.position.load(),engine.underruns.load(),unsigned(engine.error.load()));
+        require(good()&&SUCCEEDED(engine.error),"Playback did not reach the requested state");
+    };
+    engine.load(one,two);
+    wait([&]{return engine.frames.load()>20000&&engine.rms>.0001f&&engine.duration>5;});
+    printf("First WASAPI frames %.1f ms; RMS %.5f\n",engine.firstAudioMs.load(),engine.rms.load());
+    sample("Playback");
+    require(engine.position>3&&SUCCEEDED(engine.error),"Playback interrupted");
+    double d=engine.duration;
+    if(!through){
+        engine.load(one,two,d*.5);wait([&]{return engine.position>d*.5+.3;});
+        engine.load(one,two,d-3);
+    }
+    wait([&]{return engine.current==two.id&&engine.position>.2;},through?d+24.:24.);
+    require(engine.transitions==1&&engine.transitionGapMs>=0&&engine.rms>.00001f,"Missing second audio");
+    printf("Handoff gap %.2f ms\n",engine.transitionGapMs.load());
+    engine.close();return 0;
+}
+int run(int argc,wchar_t** argv){
+    require(argc>=2,"Use --search, --catalog, --play, --lyrics or --resolve with an optional search term");
+    View command=argv[1];
+    if(command==L"--account"){
+        PWSTR dir=nullptr;
+        check(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&dir));
+        auto folder=fs::path(dir)/L"PixelMusic";CoTaskMemFree(dir);
+        auto begin=now();auto profile=connect(folder);
+        profile->apply({Action::Restore},{});
+        require(profile->status().signedIn(),"No active Google account");
+        printf("Google account restored in %.2f ms\n",(now()-begin)*1000.);
+        bool ok=true;
+        auto probe=[&](const char* what,Query q){
+            try{
+                auto start=now();auto result=profile->get(q,{});printf("%.1f ms ",1000*(now()-start));
+                printf("%s: %zu rows, %zu shelves, %d continuation\n",what,result.rows.size(),result.shelves.size(),!result.more.empty());
+                return result;
+            }catch(const std::exception& e){printf("%s: %s\n",what,e.what());ok=false;return Result{};}
+        };
+        auto home=probe("Home",{Page::Discover});
+        require(home.notice.empty(),"Account shelf request failed");
+        if(argc>2&&View(argv[2])==L"--station"){
+            auto page=home;
+            for(int depth=0;depth<5;++depth){
+                for(auto& shelf:page.shelves){
+                    std::map<Kind,size_t> counts;
+                    for(size_t i=0;i<shelf.count;++i)++counts[page.rows.at(shelf.first+i).kind];
+                    printf("  shelf %zu (%s) more=%d:",shelf.count,utf8(shelf.title).c_str(),shelf.more.valid());
+                    for(auto [kind,count]:counts)printf(" %d=%zu",int(kind),count);
+                    puts("");
+                }
+                if(page.more.empty()||depth==4)break;
+                page=probe("More home",{Page::Discover,{},{},page.more});
+            }
+            auto it=std::ranges::find(home.rows,Kind::Song,&Entry::kind);
+            if(it==home.rows.end())it=std::ranges::find_if(home.rows,[](auto& e){return e.track();});
+            require(it!=home.rows.end(),"No tracks on Home");
+            Query q{Page::Radio,{},*it};
+            auto station=probe("Radio",q);
+            for(auto& chip:station.chips)
+                printf("  %s selected=%d video=%d playlist=%d params=%zu\n",utf8(chip.label).c_str(),
+                    chip.selected,!chip.command.video.empty(),!chip.command.playlist.empty(),chip.command.params.size());
+            auto filter=std::ranges::find(station.chips,false,&RadioChip::selected);
+            require(filter!=station.chips.end(),"No alternative station filters");
+            q.tuning=filter->command;
+            auto tuned=probe("Filtered",q);
+            require(!tuned.rows.empty(),"Empty tuned station");
+            for(auto& chip:tuned.chips)if(chip.selected)printf("  selected %s\n",utf8(chip.label).c_str());
+            if(!tuned.more.empty()){
+                q.token=tuned.more;
+                require(!probe("Filtered continuation",q).rows.empty(),"No continuation tracks");
+            }
+            auto lyrics=parseLyrics(profile->lyrics(it->id,{}));
+            printf("Home track lyrics: %zu lines, timed=%d\n",lyrics.lines.size(),lyrics.timed);
+            return ok?0:1;
+        }
+        {
+            auto lists=probe("Playlists",{Page::MyPlaylists});
+            if(!lists.rows.empty()){
+                Query list{Page::Details,{},lists.rows.front()};
+                auto contents=probe("Playlist contents",list);
+                if(!contents.more.empty()){
+                    list.token=contents.more;
+                    probe("Playlist continuation",list);
+                }
+            }
+            auto liked=probe("Liked music",{Page::Library});
+            if(argc>2&&View(argv[2])==L"--liked-play"){
+                require(liked.rows.size()>=2,"Need at least two liked tracks");
+                playback(*profile,liked.rows[0],liked.rows[1],true);
+            }
+            probe("Subscriptions",{Page::Subscriptions});
+            probe("Likes",{Page::Likes});
+        }
+        Query test{Page::Search,L"Cartoon On and On NCS"};test.filter=Filter::Songs;
+        auto results=probe("Search",test);
+        require(results.rows.size()>=2,"Missing matches");
+        if(argc>2&&View(argv[2])==L"--play")playback(*profile,results.rows[0],results.rows[1]);
+        return ok&&!home.rows.empty()?0:1;
+    }
+    require(command==L"--search"||command==L"--catalog"||command==L"--play"||command==L"--lyrics"||command==L"--resolve","Unknown test");
+    Str term=argc>2?argv[2]:L"Daft Punk";
+    Temp profile;
+    auto begin=now();auto client=connect(profile.dir);
+    printf("Cold backend init %.2f ms\n",(now()-begin)*1000.);
+    require(!client->status().signedIn(),"Expected an anonymous session");
+    auto get=[&](const char* msg,Query q){
+        printf("%s: ",msg);fflush(stdout);
+        auto started=now();auto result=client->get(q,{});
+        report(result,started);return result;
+    };
+    Query search{Page::Search,term};search.filter=Filter::Songs;
+    auto songs=get("Songs",search);
+    require(songs.rows.size()>=2&&songs.rows.front().track(),"Expected at least two songs");
+    if(command==L"--lyrics"){
+        auto& item=songs.rows.front();
+        Track t;
+        t.artist=item.artist;t.title=item.title;t.album=item.album;t.duration=item.seconds;t.path=L"ytm:"+item.id;
+        auto lines=parseLyrics(client->lyrics(item.id,{}));
+        printf("YouTube Music: %zu lines, timed=%d\n",lines.lines.size(),lines.timed);
+        if(!lines.timed){
+            try{
+                auto rich=unisonLyrics(t,{});
+                printf("Unison: %zu lines, timed=%d\n",rich.lines.size(),rich.timed);
+                if(rich.timed)lines=std::move(rich);
+            }catch(...){puts("Unison unavailable");}
+        }
+        if(!lines.timed){
+            auto synced=parseLyrics(findLyrics(t));
+            printf("LRCLIB: %zu lines, timed=%d\n",synced.lines.size(),synced.timed);
+            if(synced.timed)lines=std::move(synced);
+        }
+        return !lines.timed||lines.lines.empty()?2:0;
+    }
+    if(command==L"--play"||command==L"--resolve"){
+        auto reportPlayer=[&]{
+            auto s=client->stats();
+            printf("Player replies=%llu ad timelines=%llu audio formats=%llu direct URLs=%llu ciphered formats=%llu\n",
+                s.playerReplies,s.adTimelines,s.audioFormats,s.directFormats,s.cipheredFormats);
+        };
+        try{
+            if(command==L"--play"){
+                auto code=playback(*client,songs.rows[0],songs.rows[1],false,argc>3&&View(argv[3])==L"--through");reportPlayer();return code;
+            }
+            auto resolve=client->resolver(songs.rows[0].id,Quality::Automatic);
+            auto lease=resolve({});
+            auto count=client->stats().requests;
+            auto warm=resolve({});
+            require(client->stats().requests==count&&lease.format==warm.format&&lease.expires>now(),"Warm lease invalid");
+            reportPlayer();
+            printf("Direct format offered: %u bps, %llu bytes\n",lease.bitrate,lease.bytes);return 0;
+        }catch(...){reportPlayer();throw;}
+    }
+    auto totals=client->stats();auto warm=get("Cached search",search);
+    require(client->stats().requests==totals.requests&&warm.rows[0].same(songs.rows[0]),"Memory cache miss");
+    if(!songs.more.empty()){
+        search.token=songs.more;auto more=get("Song continuation",search);
+        require(!more.rows.empty()&&!more.rows[0].same(songs.rows[0]),"No new songs on continuation");
+        search.token.clear();
+    }
+    auto choices=client->suggestions(term,{});
+    printf("Suggestions: %zu terms, %zu matches\n",choices.terms.size(),choices.matches.size());
+    require(!choices.terms.empty(),"No suggestions");
+    auto all=get("Combined search",{Page::Search,term});require(!all.rows.empty(),"Empty search");
+    for(auto [name,filter,kind]:{std::tuple{"Artists",Filter::Artists,Kind::Channel},{"Albums",Filter::Albums,Kind::Album},
+                                   {"Videos",Filter::Videos,Kind::Video},{"Playlists",Filter::Playlists,Kind::Playlist},
+                                   {"Community",Filter::Community,Kind::Playlist}}){
+        search.filter=filter;
+        auto page=get(name,search);
+        auto item=std::ranges::find(page.rows,kind,&Entry::kind);
+        require(item!=page.rows.end(),"Missing requested entry type");
+        if(command!=L"--search"&&kind!=Kind::Video){
+            auto details=get("Details",{Page::Details,{},*item});
+            require(!details.rows.empty(),"Empty details");
+        }
+    }
+    if(command==L"--search"){
+        auto info=client->stats();
+        printf("Search network: requests=%llu HTTP body=%llu decoded=%llu reused=%llu memory hits=%llu retries=%llu\n",
+            info.requests,info.transferred,info.bytes,info.reused,info.memoryHits,info.retries);
+        require(info.transferred>0,"libcurl did not report response bytes");
+        return 0;
+    }
+    auto home=get("Home",{Page::Discover});require(!home.rows.empty(),"Empty home");
+    if(!home.more.empty())get("Home continuation",{Page::Discover,{},{},home.more});
+    for(auto [name,p]:{std::pair{"Explore",Page::Explore},{"Charts",Page::Trending},{"Releases",Page::Releases},{"Moods",Page::Moods}}){
+        auto r=get(name,{p});require(!r.rows.empty(),"Empty browse");
+        if(p==Page::Moods)require(!get("Mood collection",{Page::Details,{},r.rows.front()}).rows.empty(),"Empty collection");
+    }
+    auto seed=songs.rows.front();
+    auto link=yt::parseLink(seed.link());
+    require(link.has_value(),"Invalid song URL");
+    auto linked=get("Linked track",{Page::Details,{},*link});
+    require(linked.rows.size()==1&&linked.rows.front().id==seed.id,"Link changed the selected track");
+    auto panel=get("Radio",{Page::Radio,{},seed});
+    require(!panel.rows.empty(),"Missing radio queue");
+    if(!panel.more.empty())get("Radio continuation",{Page::Radio,{},seed,panel.more});
+    require(!get("Related",{Page::Related,{},seed}).rows.empty(),"No related songs");
+    {
+        auto text=client->lyrics(seed.id,{});
+        printf("Lyrics: %zu UTF-16 units\n",text.size());
+    }
+    require(!seed.image.empty(),"No artwork in results");
+    auto image=client->artwork(seed.image,{});require(!image.empty(),"Empty artwork");
+    printf("Cover: %zu bytes\n",image.size());
+    auto count=client->stats();
+    printf("Requests=%llu response bytes=%llu memory hits=%llu retries=%llu\n",count.requests,count.bytes,count.memoryHits,count.retries);
+    client.reset();auto restart=connect(profile.dir);
+    require(!restart->get({Page::Discover},{}).rows.empty()&&restart->stats().diskHits==1,"Cold disk cache miss");
+    return 0;
+}
+}
+int wmain(int argc,wchar_t** argv){
+    setvbuf(stdout,nullptr,_IONBF,0);
+    CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    int rc=1;
+    try{rc=run(argc,argv);}
+    catch(const MediaError& e){printf("Playback unavailable: %08X %s\n",unsigned(e.code),utf8(e.reason).c_str());rc=2;}
+    catch(const std::exception& e){printf("FAIL: %s\n",e.what());}
+    CoUninitialize();return rc;
+}

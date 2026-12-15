@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Adapted from ytm-rs src/webmusic.rs & src/ytmapi.rs for synchronous host Http callbacks.
+use crate::{
+    Http, Request,
+    innertube::{Refused, Stream, Want, audio_format, loudness},
+    jsc, policy,
+};
+use anyhow::{Result, ensure};
+use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+use url::Url;
+
+pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+const VERSION: &str = "1.20260707.12.00";
+const WEB_VERSION: &str = "2.20260708.00.00";
+
+pub struct SessionInfo {
+    pub cookie: String,
+    pub session_index: u32,
+    pub page_id: String,
+    pub visitor_data: String,
+}
+
+pub fn cookie_get<'a>(cookie: &'a str, name: &str) -> Option<&'a str> {
+    cookie
+        .split(';')
+        .find_map(|kv| kv.trim().strip_prefix(name)?.strip_prefix('='))
+}
+
+pub fn has_auth_cookie(cookie: &str) -> bool {
+    ["SAPISID", "__Secure-1PAPISID"]
+        .iter()
+        .any(|name| cookie_get(cookie, name).is_some_and(|v| !v.trim().is_empty()))
+}
+
+pub fn authorization(cookie: &str, origin: &str) -> Result<String> {
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let parts: Vec<String> = [
+        ("SAPISIDHASH", "SAPISID"),
+        ("SAPISID1PHASH", "__Secure-1PAPISID"),
+        ("SAPISID3PHASH", "__Secure-3PAPISID"),
+    ]
+    .iter()
+    .filter_map(|(scheme, name)| {
+        let sid = cookie_get(cookie, name)?.trim();
+        if sid.is_empty() {
+            return None;
+        }
+        let hash = Sha1::digest(format!("{ts} {sid} {origin}"));
+        Some(format!("{scheme} {ts}_{hash:x}"))
+    })
+    .collect();
+    ensure!(!parts.is_empty(), "signed-in session has no SAPISID cookie");
+    Ok(parts.join(" "))
+}
+
+pub fn sign<'a>(
+    req: Request<'a>,
+    cookie: &str,
+    session_index: u32,
+    page_id: &str,
+    origin: &str,
+) -> Result<Request<'a>> {
+    let auth = authorization(cookie, origin)?;
+    let mut req = req
+        .header("Cookie", cookie)
+        .header("Authorization", &auth)
+        .header("X-Goog-AuthUser", &session_index.to_string());
+    if !page_id.is_empty() {
+        req = req.header("X-Goog-PageId", page_id);
+    }
+    Ok(req)
+}
+
+pub fn updated_cookies<'a>(
+    cookie: &str,
+    set_cookies: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let year = 1970 + now_secs / 31_556_952;
+    let mut jar: Vec<(String, String)> = cookie
+        .split(';')
+        .filter_map(|kv| {
+            kv.trim()
+                .split_once('=')
+                .map(|(k, v)| (k.trim().to_owned(), v.to_owned()))
+        })
+        .collect();
+    let mut changed = false;
+    for line in set_cookies {
+        let mut parts = line.split(';');
+        let Some((name, value)) = parts.next().and_then(|kv| kv.trim().split_once('=')) else {
+            continue;
+        };
+        let attr = |key: &str| {
+            parts.clone().find_map(|a| {
+                a.trim()
+                    .split_once('=')
+                    .filter(|(k, _)| k.eq_ignore_ascii_case(key))
+                    .map(|(_, v)| v.trim())
+            })
+        };
+        let wide = attr("domain").is_some_and(|d| {
+            let d = d.trim_start_matches('.');
+            d.eq_ignore_ascii_case("youtube.com") || d.eq_ignore_ascii_case("music.youtube.com")
+        });
+        let gone = value.is_empty()
+            || attr("max-age").is_some_and(|a| a.parse::<i64>().is_ok_and(|a| a <= 0))
+            || attr("expires")
+                .and_then(|e| {
+                    e.split(|c: char| !c.is_ascii_digit())
+                        .find(|t| t.len() == 4)?
+                        .parse::<u64>()
+                        .ok()
+                })
+                .is_some_and(|y| y < year);
+        if !wide || gone {
+            continue;
+        }
+        match jar.iter_mut().find(|(k, _)| k == name) {
+            Some((_, v)) if v == value => {}
+            Some((_, v)) => {
+                *v = value.to_owned();
+                changed = true;
+            }
+            None => {
+                jar.push((name.to_owned(), value.to_owned()));
+                changed = true;
+            }
+        }
+    }
+    changed.then(|| {
+        jar.iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
+}
+
+pub fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
+    let i = s.find(start)? + start.len();
+    let j = s[i..].find(end)?;
+    Some(&s[i..i + j])
+}
+
+pub fn parse_session_from_html(
+    cookie: &str,
+    html: &str,
+    set_cookies: &str,
+) -> Result<SessionInfo> {
+    ensure!(
+        html.contains("\"USER_SESSION_ID\":\""),
+        "YouTube didn't recognise a signed-in session in those cookies"
+    );
+    let page_id = between(html, "\"datasyncId\":\"", "\"")
+        .and_then(|d| {
+            let (page, user) = d.split_once("||")?;
+            (!user.is_empty()).then(|| page.to_owned())
+        })
+        .unwrap_or_default();
+    let session_index = between(html, "\"SESSION_INDEX\":\"", "\"")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let merged = updated_cookies(cookie, set_cookies.lines()).unwrap_or_else(|| cookie.to_owned());
+    ensure!(
+        has_auth_cookie(&merged),
+        "Signed-in session has no SAPISID cookie"
+    );
+    let visitor_data = between(html, "\"VISITOR_DATA\":\"", "\"")
+        .unwrap_or_default()
+        .to_owned();
+    Ok(SessionInfo {
+        cookie: merged,
+        session_index,
+        page_id,
+        visitor_data,
+    })
+}
+
+pub fn is_premium(http: &Http, cookie: &str, session_index: u32, page_id: &str) -> Result<bool> {
+    const YOUTUBE: &str = "https://www.youtube.com";
+    let body = json!({
+        "context": {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": WEB_VERSION,
+                "hl": "en",
+                "gl": "US"
+            }
+        },
+        "browseId": "FEwhat_to_watch"
+    });
+    let req = http
+        .post("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false")
+        .header("User-Agent", UA)
+        .header("X-YouTube-Client-Name", "1")
+        .header("X-YouTube-Client-Version", WEB_VERSION)
+        .header("Origin", YOUTUBE)
+        .header("X-Origin", YOUTUBE);
+    let raw = sign(req, cookie, session_index, page_id, YOUTUBE)?
+        .json(&body)
+        .send()?;
+    let resp: Value = serde_json::from_slice(raw)?;
+    let logo = &resp["topbar"]["desktopTopbarRenderer"]["logo"]["topbarLogoRenderer"];
+    Ok(logo["iconImage"]["iconType"] == "YOUTUBE_PREMIUM_LOGO"
+        || logo["tooltipText"]
+            .to_string()
+            .to_lowercase()
+            .contains("premium"))
+}
+
+pub fn audio_stream(
+    http: &Http,
+    profile_dir: &Path,
+    cookie: &str,
+    session_index: u32,
+    page_id: &str,
+    visitor_data: &str,
+    video_id: &str,
+    want: Want,
+) -> Result<Stream> {
+    let player = jsc::prepare(http, profile_dir)?;
+    let mut body = json!({
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": VERSION,
+                "hl": "en",
+                "gl": "US"
+            }
+        },
+        "videoId": video_id,
+        "playbackContext": {
+            "contentPlaybackContext": {
+                "html5Preference": "HTML5_PREF_WANTS",
+                "signatureTimestamp": player.sts
+            }
+        },
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+    });
+    if !visitor_data.is_empty() {
+        body["context"]["client"]["visitorData"] = json!(visitor_data);
+    }
+
+    const ORIGIN: &str = "https://music.youtube.com";
+    let mut req = http
+        .post("https://music.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .header("User-Agent", UA)
+        .header("X-YouTube-Client-Name", "67")
+        .header("X-YouTube-Client-Version", VERSION)
+        .header("Origin", ORIGIN)
+        .header("X-Origin", ORIGIN)
+        .header("Referer", ORIGIN);
+    if !visitor_data.is_empty() {
+        req = req.header("X-Goog-Visitor-Id", visitor_data);
+    }
+    let raw = sign(req, cookie, session_index, page_id, ORIGIN)?
+        .json(&body)
+        .send()?;
+    let resp: Value = serde_json::from_slice(raw)?;
+    http.measure(&resp);
+
+    let status = &resp["playabilityStatus"];
+    if status["status"] != "OK" {
+        return Err(Refused {
+            status: status["status"].as_str().unwrap_or("UNPLAYABLE").to_owned(),
+            reason: status["reason"]
+                .as_str()
+                .unwrap_or("no reason given")
+                .to_owned(),
+        }
+        .into());
+    }
+    ensure!(
+        resp["videoDetails"]["videoId"] == video_id
+            && !policy::timeline(&resp)
+            && resp["videoDetails"]["isLive"] != true
+            && resp["videoDetails"]["isUpcoming"] != true,
+        "This track requires the official YouTube Music player"
+    );
+
+    let formats = resp["streamingData"]["adaptiveFormats"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let f = pick_format(formats, want)
+        .ok_or_else(|| anyhow::anyhow!("no audio stream in web player response"))?;
+    let itag = policy::number(&f["itag"]).unwrap_or(0);
+    let size = policy::number(&f["contentLength"])
+        .ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
+    let duration_ms = policy::number(&f["approxDurationMs"]).unwrap_or(0);
+    let loudness_db = loudness(&resp, f);
+    let opus = f["mimeType"]
+        .as_str()
+        .is_some_and(|m| m.starts_with("audio/webm") && m.contains("opus"));
+
+    let (raw_url, cipher) = match f["url"].as_str() {
+        Some(u) => (u.to_owned(), None),
+        None => {
+            let c = f["signatureCipher"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("format has no URL"))?;
+            let q: Vec<(String, String)> = Url::parse(&format!("http://x/?{c}"))?
+                .query_pairs()
+                .into_owned()
+                .collect();
+            let get = |k: &str| q.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+            let url = get("url").ok_or_else(|| anyhow::anyhow!("cipher has no url"))?;
+            let s = get("s").ok_or_else(|| anyhow::anyhow!("cipher has no signature"))?;
+            (url, Some((s, get("sp").unwrap_or_else(|| "signature".into()))))
+        }
+    };
+
+    let mut parsed = Url::parse(&raw_url)?;
+    let mut pairs: Vec<(String, String)> = parsed.query_pairs().into_owned().collect();
+    let n = pairs.iter().find(|(k, _)| k == "n").map(|(_, v)| v.clone());
+    let (n_out, sig_out) = jsc::solve(
+        profile_dir,
+        &player,
+        n.as_deref(),
+        cipher.as_ref().map(|(s, _)| s.as_str()),
+    )?;
+    if let Some(n) = n_out {
+        pairs
+            .iter_mut()
+            .filter(|(k, _)| k == "n")
+            .for_each(|(_, v)| *v = n.clone());
+    }
+    if let (Some(sig), Some((_, sp))) = (sig_out, cipher) {
+        pairs.push((sp, sig));
+    }
+    parsed.query_pairs_mut().clear().extend_pairs(pairs);
+    let final_url: String = parsed.into();
+    ensure!(
+        policy::origin(&final_url),
+        "Unexpected media origin in web music response"
+    );
+
+    let ttl = resp["streamingData"]
+        .get("expiresInSeconds")
+        .and_then(policy::number)
+        .unwrap_or(300)
+        .min(21600);
+    ensure!(ttl >= 15, "Stream expired");
+
+    Ok(Stream {
+        url: final_url,
+        size,
+        duration_ms,
+        loudness_db,
+        opus,
+        itag,
+        bitrate: policy::bitrate(f),
+        ttl,
+        user_agent: UA,
+    })
+}
+
+fn pick_format(formats: &[Value], want: Want) -> Option<&Value> {
+    let itags: &[u64] = match want {
+        Want::Aac => &[141, 140, 139],
+        Want::Economy => &[139, 140, 251],
+        Want::Play | Want::High => &[774, 141, 251, 140, 139],
+    };
+    itags.iter().find_map(|itag| {
+        let f = audio_format(formats, *itag)?;
+        if f["audioQuality"].as_str().unwrap_or("").contains("PREMIUM")
+            && !matches!(*itag, 774 | 141)
+        {
+            return None;
+        }
+        Some(f)
+    })
+}

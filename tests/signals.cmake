@@ -1,0 +1,13 @@
+file(MAKE_DIRECTORY "${OUT}")
+foreach(track Sweep Pulse)
+    if(track STREQUAL "Sweep")
+        set(expr "0.14*sin(2*PI*(220*t+3*t*t))+0.035*sin(2*PI*931*t)")
+    else()
+        set(expr "0.09*sin(2*PI*440*t)*sin(PI*t)")
+    endif()
+    execute_process(COMMAND "${FFMPEG}" -loglevel error -nostdin -y -f lavfi
+        -i "aevalsrc=${expr}:s=44100:d=83" -ac 2 -c:a aac -b:a 192k -movflags +faststart
+        -metadata "artist=Test" -metadata "album=Diagnostics" -metadata "title=${track}" "${OUT}/${track}.m4a"
+        COMMAND_ERROR_IS_FATAL ANY)
+    file(WRITE "${OUT}/${track}.lrc" "[00:00.00]Start\n[00:22.00]Second marker\n[01:10.00]End\n")
+endforeach()

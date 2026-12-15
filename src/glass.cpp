@@ -1,0 +1,101 @@
+#include "canvas.h"
+#include "glass_vs.h"
+#include "glass_ps.h"
+namespace pm {
+namespace {
+struct alignas(16) Surface {
+    using Row=std::array<float,4>;
+    Row bounds,other,sampleBox,optics,interaction;
+    Color tint;
+    Row animation;
+};
+static_assert(sizeof(Surface)==112);
+}
+void GlassPipeline::init(ID3D11Device* d){
+    d->GetImmediateContext(&gpu);
+    check(d->CreateVertexShader(glass_vs,sizeof(glass_vs),nullptr,&vs));
+    check(d->CreatePixelShader(glass_ps,sizeof(glass_ps),nullptr,&ps));
+    D3D11_BUFFER_DESC b{};b.ByteWidth=sizeof(Surface);b.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    b.Usage=D3D11_USAGE_DYNAMIC;b.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    check(d->CreateBuffer(&b,nullptr,&constants));
+    D3D11_SAMPLER_DESC sampler{};
+    sampler.Filter=D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampler.ComparisonFunc=D3D11_COMPARISON_NEVER;
+    sampler.MaxAnisotropy=1;
+    sampler.MinLOD=sampler.MaxLOD=0;
+    check(d->CreateSamplerState(&sampler,&linear));
+}
+void GlassPipeline::releaseTargets(){
+    if(gpu)gpu->OMSetRenderTargets(0,nullptr,nullptr);
+    windowView.Reset();back.Reset();cacheView.Reset();cache.Reset();
+}
+void GlassPipeline::reserve(ID3D11Device* d,UINT x,UINT y){
+    if(input&&x<=capacityX&&y<=capacityY)return;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=std::max(capacityX,(x+255u)&~255u);
+    desc.Height=std::max(capacityY,(y+127u)&~127u);
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+    desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> replacement;ComPtr<ID3D11ShaderResourceView> view;
+    check(d->CreateTexture2D(&desc,nullptr,&replacement));
+    check(d->CreateShaderResourceView(replacement.Get(),nullptr,&view));
+    capacityX=desc.Width;capacityY=desc.Height;
+    copy=std::move(replacement);input=std::move(view);
+}
+// Finish the D2D batch before interop. Call outside of a clip/layer. No Map of a
+// rendered image, pipeline query, CPU blur or runtime shader compilation.
+void Canvas::glass(Rect r,Color tint,const Lens& l){
+    if(r.w<1||r.h<1)return;
+    auto& g=optics;
+    if(!g.ps||solidMaterials){
+        if(l.material==Lens::Material::Cover){
+            box(l.joined,l.joined.w*.5f,Color::rgb(0x11131a).alpha(.68f));
+            return;
+        }
+        tint.a=1;box(r,l.radius,tint);
+        if(l.joined.w>0)box(l.joined,l.joined.h*.5f,tint);
+        return;
+    }
+    const float s=dpi/96.f;
+    auto b=r;
+    bool joined=l.joined.w>0&&l.joined.h>0&&l.softness>0;
+    if(joined){
+        auto x=std::min(b.x,l.joined.x),y=std::min(b.y,l.joined.y);
+        b={x,y,std::max(b.r(),l.joined.r())-x,std::max(b.b(),l.joined.b())-y};
+    }
+    // The read apron is independent of the raster footprint. A smooth union
+    // extends by at most k/4; a single pill needs only its AA fringe.
+    auto area=b.inset(-(1.f/s+(joined?l.softness*.25f:0.f))).intersect({0,0,w(),h()});
+    if(area.w<=0||area.h<=0)return;
+    auto region=area.inset(-22).intersect({0,0,w(),h()});
+    D3D11_BOX source{UINT(region.x*s),UINT(region.y*s),0,
+        std::min(width,UINT(std::ceil(region.r()*s))),std::min(height,UINT(std::ceil(region.b()*s))),1};
+    g.reserve(d3.Get(),source.right-source.left,source.bottom-source.top);
+    auto shape=[s](Rect v){return Surface::Row{v.cx()*s,v.cy()*s,v.w*s*.5f,v.h*s*.5f};};
+    Surface values{shape(r),shape(l.joined),
+        {float(source.left),float(source.top),1.f/g.capacityX,1.f/g.capacityY},
+        {std::min({l.radius,r.w*.5f,r.h*.5f})*s,joined?l.softness*s:0,s,float(l.material)},
+        {l.pointerX*s,l.pointerY*s,l.energy,l.audio},tint,{l.phase,float(source.right-source.left),float(source.bottom-source.top),0}};
+    auto c=g.gpu.Get();
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    check(c->Map(g.constants.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));
+    std::memcpy(mapped.pData,&values,sizeof(values));c->Unmap(g.constants.Get(),0);
+    check(dc->EndDraw());
+    auto dst=recording?g.cacheView.Get():g.windowView.Get();
+    c->OMSetRenderTargets(0,nullptr,nullptr);
+    c->CopySubresourceRegion(g.copy.Get(),0,0,0,0,recording?g.cache.Get():g.back.Get(),0,&source);
+    D3D11_VIEWPORT vp{std::floor(area.x*s),std::floor(area.y*s),std::ceil(area.w*s)+1,std::ceil(area.h*s)+1,0,1};
+    c->RSSetViewports(1,&vp);c->RSSetState(nullptr);
+    c->OMSetRenderTargets(1,&dst,nullptr);c->OMSetDepthStencilState(nullptr,0);c->OMSetBlendState(nullptr,nullptr,~0u);
+    c->IASetInputLayout(nullptr);c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    c->GSSetShader(nullptr,nullptr,0);c->VSSetShader(g.vs.Get(),nullptr,0);
+    c->PSSetShader(g.ps.Get(),nullptr,0);c->PSSetConstantBuffers(0,1,g.constants.GetAddressOf());
+    c->PSSetShaderResources(0,1,g.input.GetAddressOf());
+    c->PSSetSamplers(0,1,g.linear.GetAddressOf());
+    c->Draw(3,0);
+    ID3D11ShaderResourceView* none=nullptr;
+    c->PSSetShaderResources(0,1,&none);c->OMSetRenderTargets(0,nullptr,nullptr);
+    dc->BeginDraw();
+}
+}

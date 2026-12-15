@@ -1,0 +1,28 @@
+#pragma once
+#include "audio/audio.h"
+#include "models/catalog.h"
+namespace pm::yt {
+using Stop=std::stop_token;
+class InnerTubeClient;
+class YouTubeMusic final {
+    std::shared_ptr<InnerTubeClient> api;
+public:
+    explicit YouTubeMusic(const fs::path& profile);
+    Status status()const;
+    Result get(const Query&,Stop);
+    Str apply(const Command&,Stop);
+    Suggestions suggestions(View,Stop);
+    Str lyrics(View videoId,Stop);
+    ResolveStream resolver(View videoId,Quality);
+    std::string artwork(View url,Stop);
+    Statistics stats()const;
+    void cacheLimit(size_t megabytes);
+    void clearCache();
+};
+std::unique_ptr<YouTubeMusic> connect(const fs::path& profile);
+namespace detail {
+Result parseFeed(std::string_view xml);
+std::vector<Str> readCsv(std::string_view csv);
+int duration(View iso8601);
+}
+}

@@ -1,0 +1,293 @@
+#include "ui/app.h"
+namespace pm {
+void App::transport(Rect r){
+    connected(r,{
+        {A::Previous,ic::skip_previous,L"Previous song",false,Tone::Transport,false,1,false,true},
+        {A::Play,ic::play_arrow,playing?L"Pause":L"Play",playing,Tone::Play,false,1.09f},
+        {A::Next,ic::skip_next,L"Next song",false,Tone::Transport,false,1,false,true}
+    });
+}
+void App::seekBar(Rect r){
+    auto pos=scrub>=0?scrub:position;
+    auto& n=node(A::Seek,r,L"Seek");n.range=true;n.value=pos;n.lo=0;n.hi=std::max(1.,length);
+    float amp=reduce?0.f:3.5f*amplitude.unit();
+    // A cached wave is replayed above the scene. When the sheet is up the
+    // seek bar belongs to the underlying player and must stay behind it.
+    if(recordFrame&&upNext.lift.unit()<=.001f)waveBounds=r;
+    else canvas.wave(r,length>0?float(pos/length):0.f,amp,float(std::fmod(clock*38,32.)),theme.accent,theme.onTint.alpha(.22f));
+    if(n.key==focus&&keyboard)canvas.box(r,10,theme.accent,2);
+    if((hot==n.key||n.key==pressed)&&length>0&&upNext.lift.unit()<=.001f){
+        auto x=std::clamp(mx,r.x+4,r.r()-4);
+        Rect tip{x-28,r.y-26,56,27};
+        canvas.box(tip,13,theme.ink);
+        canvas.text(timeText(length*(x-r.x-4)/(r.w-8)),tip,12,theme.surface,650,Mid);
+    }
+}
+namespace {
+struct PlayerPlacement {
+    Rect album,title,byline,seek,buttons,actions;
+    float font=24;
+    bool landscape=false;
+};
+PlayerPlacement bigPlacement(Rect r,bool full){
+    PlayerPlacement p;
+    p.landscape=full&&(r.w>810||(r.w>=570&&r.w>r.h*1.03f));
+    r.h-=65;
+    bool tight=r.h<650;
+    auto inner=r.inset(std::clamp(r.w*.066f,18.f,32.f));
+    if(p.landscape){
+        inner.x=r.x+r.w*.514f;inner.w=r.r()-inner.x-(r.w>890?44.f:21.f);
+        if(inner.w>510)inner=inner.center(510,inner.h);
+    }
+    float controls=tight?233.f:281.f;
+    float maxArt=std::max(65.f,r.h-71-controls-16);
+    // Reserve the entire volume capsule up front. Hovering the fader must
+    // never resize the cover, move the title or change the playback targets.
+    float s=std::min({inner.w,maxArt,r.w-76});
+    if(p.landscape)s=std::min(r.w*.5f-70,r.h-78);
+    float start=p.landscape?r.cy()-s*.5f+12:r.y+65+std::max(0.f,(maxArt-s)*.35f);
+    p.album={(p.landscape?r.x+r.w*.255f:r.cx())-s*.5f-14,start+(p.landscape?30:0),s,s};
+    float y=p.landscape?r.cy()-controls*.5f+24:std::max(p.album.b()+10,r.b()-controls-9);
+    float x=inner.x,w=inner.w;
+    p.title={x,y,w,36};p.byline={x,y+34,w,26};
+    p.font=full&&w>360?29.f:24.f;
+    y+=tight?63:72;
+    p.seek={x,y,w,32};y+=32+(tight?30:39);
+    p.buttons={x,y,w,tight?48.f:62.f};y=p.buttons.b()+(tight?10:15);
+    p.actions={x,y,w,tight?40.f:48.f};
+    return p;
+}
+PlayerPlacement smallPlacement(Rect r){
+    PlayerPlacement p;
+    float d=std::min(r.h-26.f,68.f);
+    p.album={r.x+15,r.cy()-d*.5f,d,d};
+    bool medium=r.w>=740;
+    float tx=medium?r.cx()-100:r.r()-std::min(300.f,r.w*.54f);
+    float tw=medium?200.f:std::min(182.f,r.w*.32f);
+    p.buttons={tx,r.cy()-23,tw,46};
+    float x=p.album.r()+33;
+    p.title={x,r.cy()-26,tx-x-14,26};
+    p.byline={x,r.cy()+1,tx-x-14,23};
+    p.seek={p.buttons.r()+18,r.cy()-18,medium?r.r()-124-p.buttons.r():0,36};
+    p.font=17;
+    return p;
+}
+float enter(float value,float start,float end){
+    auto t=std::clamp((value-start)/(end-start),0.f,1.f);
+    return t*t*(3-2*t);
+}
+}
+void App::player(Rect bottom,Rect side,Rect full){
+    auto r=playerRect;auto t=active();if(!t)return;
+    auto tint=theme.player;
+    auto ink=theme.onTint;
+    auto sub=mix(theme.sub,ink,.42f);
+    float split=panel.unit(),grown=expand.unit();
+    float open=std::lerp(split,1.f,grown);
+    float opaque=enter(open,.19f,.96f);
+    canvas.glass(r,theme.surface.alpha(.51f),{34,.12f,0,0});
+    if(opaque>0)canvas.gradient(r,34,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
+    canvas.mask(r,34);hitClip=r;
+    // Derive all three resting geometries before interpolation. Changing
+    // orientation while the player expands must not change its target midway.
+    const auto docked=smallPlacement(bottom);
+    const auto normal=bigPlacement(side,false);
+    const auto big=bigPlacement(full,true);
+    auto path=[&](Rect a,Rect b,Rect c){return mix(mix(a,b,split),c,grown);};
+    auto layer=[&](float opacity,auto paint){
+        if(opacity<.001f)return;
+        auto begin=visible.size();
+        if(opacity<.999f)canvas.mask(r,0,opacity);
+        paint();
+        if(opacity<.999f)canvas.unmask();
+        if(opacity<.52f)visible.resize(begin);
+    };
+    bool large=expanded;
+    layer(enter(open,.4f,.92f),[&]{
+        float top=r.y+16-11*(1-open);
+        button({A::Expand,1},{r.x+17,top,38,38},large?ic::close_fullscreen:ic::keyboard_arrow_down,
+            large?L"Collapse player":L"Minimize player",theme.surface.alpha(.68f),ink,22);
+        canvas.text(L"Now playing",{r.x+66,top,r.w-171,38},16,ink,680);
+        connected({r.r()-105,top,88,40},{
+            {A::Timer,stopAt?ic::bedtime:ic::timer,L"Sleep timer",stopAt>0,Tone::Track},
+            {{A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue",dest.page==Page::Queue,Tone::Track}
+        });
+    });
+    auto firstControl=visible.size();
+    artRect=path(docked.album,normal.album,big.album);
+    auto arc=4*open*(1-open);
+    artRect.y=std::max(r.y+9,artRect.y-65*arc);
+    auto fullTray=upNext.lift.unit()>=.99999f&&open>.999f;
+    if(fullTray&&!(big.landscape&&grown>.999f)){
+        auto area=r;area.y+=62;area.h-=62;
+        queueSheet(area,firstControl);
+        canvas.unmask();
+        return;
+    }
+    auto& artworkButton=node(A::Expand,artRect,open<.52f?L"Open player":large?L"Exit full player":L"Expand artwork");
+    artworkButton.artwork=artRect;
+    followPointer(artworkButton,artRect);
+    float hover=artworkButton.hover.unit(),down=artworkButton.press.unit();
+    auto crop=artRect.inset(down*std::min(5.f,artRect.w*.035f));
+    float radius=std::min(28.f,crop.w*.165f)+hover*4-4*down;
+    if(!flying||flying!=current){
+        canvas.mask(crop,radius);
+        auto slice=[&](Id id,float fraction,bool full){
+            if(!id||std::abs(fraction)>=1)return;
+            auto bounds=crop.move(fraction*crop.w,0);
+            float depth=std::max(hover,std::abs(fraction));
+            float margin=reduce?0:crop.w*.048f*depth;
+            auto photo=bounds.inset(-margin).move(
+                margin*std::clamp(-fraction-.78f*artworkButton.tiltX.get(),-1.f,1.f),
+                -margin*.83f*artworkButton.tiltY.get());
+            canvas.clip(bounds);
+            cover(id,photo,0,full);
+            canvas.box(bounds,0,theme.bg.alpha(.25f*std::abs(fraction)));
+            canvas.unclip();
+        };
+        if(std::abs(artSwipe.x)>.0005f&&playback.queue.size()>1){
+            auto direction=artSwipe.x>0?-1:1;
+            auto index=(playback.cursor+playback.queue.size()+direction)%playback.queue.size();
+            slice(current,artSwipe.get(),true);slice(playback.queue[index],artSwipe.get()+direction,false);
+        }else if(previousCover&&previousCover!=current&&available(previousCover)&&nowArt.unit()<1){
+            slice(previousCover,-trackDirection*nowArt.unit(),true);
+            slice(current,trackDirection*(1-nowArt.unit()),true);
+        }else slice(current,0,true);
+        canvas.unmask();
+    }
+    // Direct3D samples the just-rendered artwork outside all D2D layers.
+    canvas.unmask();
+    coverGlass(crop,radius,open);
+    canvas.mask(r,34);
+    state(artworkButton,crop,radius,theme.ink);
+    if(artworkButton.hover.get()>.01f){
+        Rect g{artRect.r()-45,artRect.b()-45+8*(1-hover),36,36};
+        canvas.box(g,18,theme.surface.alpha(.86f*artworkButton.hover.unit()));
+        canvas.icon(large?ic::close_fullscreen:ic::open_in_full,g,20,ink.alpha(artworkButton.hover.unit()));
+    }
+    // Only the secondary actions fade out when the layout rotates. The shared
+    // title, transport, art and progress track move to their new positions.
+    auto detail=enter(open,.64f,.97f);
+    auto titleRect=path(docked.title,normal.title,big.title);
+    auto artistRect=path(docked.byline,normal.byline,big.byline);
+    auto buttons=path(docked.buttons,normal.buttons,big.buttons);
+    auto sliderRect=path(docked.seek,normal.seek,big.seek);
+    auto extra=mix(normal.actions,big.actions,grown);
+    bool cross=big.landscape&&grown>0&&grown<1;
+    auto roomBesideArt=[&](Rect& box){
+        if(!cross||box.y>artRect.b()+6||box.x>=artRect.r()+12)return;
+        float left=std::lerp(box.x,artRect.r()+15,enter(artRect.b()+6-box.y,0,54));
+        box.w=std::max(0.f,box.r()-left);box.x=left;
+    };
+    roomBesideArt(buttons);
+    roomBesideArt(sliderRect);
+    roomBesideArt(extra);
+    roomBesideArt(titleRect);
+    artistRect.x=titleRect.x;artistRect.w=titleRect.w;
+    auto w=titleRect.w;
+    float reserve=detail*(w>258?91:45);
+    float captionWidth=w-reserve;
+    float font=std::lerp(std::lerp(docked.font,normal.font,split),big.font,grown);
+    float shift=trackDirection*19*(1-nowArt.unit())+15*artSwipe.get();
+    float readability=enter(captionWidth,40,124)*(1-enter(open,.13f,.36f)+enter(open,.55f,.84f));
+    layer(readability,[&]{
+        auto opacity=nowArt.unit();
+        auto titleBox=titleRect;auto byBox=artistRect;
+        titleBox.w=byBox.w=captionWidth;
+        if(previousCover&&previousCover!=current&&opacity<.95f){
+            if(auto last=song(previousCover)){
+                auto prevShift=-trackDirection*15*opacity;
+                canvas.text(last->title,titleBox.move(prevShift,0),font,ink.alpha(1-opacity),760);
+                canvas.text(last->artist,byBox.move(prevShift*.62f,0),14+1.5f*open,sub.alpha(1-opacity),520);
+            }
+        }
+        auto& songTitle=node({A::OpenAlbum,current},titleBox,t->title);
+        titleLine(songTitle,t->title,titleBox.move(shift,0),font,mix(ink,theme.accent,songTitle.hover.unit()*.72f).alpha(opacity),700+int(60*open));
+        if(keyboard&&focus==songTitle.key)canvas.box(titleBox,9,theme.accent,2);
+        auto& by=node({A::OpenArtist,current},byBox,t->artist);
+        titleLine(by,t->artist,byBox.move(shift*.55f,0),14+1.5f*open,mix(sub,theme.accent,by.hover.unit()).alpha(opacity),520);
+        if(keyboard&&focus==by.key)canvas.box(byBox,9,theme.accent,2);
+    });
+    layer(detail*enter(w,97,220),[&]{
+        auto y=titleRect.y+7;
+        if(w>258)connected({titleRect.r()-86,y,86,42},{
+            {{A::Like,current},ic::favorite,t->liked?L"Unlike":L"Like",t->liked,Tone::Track},
+            {{A::More,current},ic::more_vert,L"Song options",false,Tone::Track}
+        });else button({A::More,current},{titleRect.r()-41,y,41,42},ic::more_vert,L"Song options",theme.surface,ink);
+    });
+    float dockVisible=1-enter(open,.08f,.36f);
+    layer(dockVisible,[&]{
+        button(A::Lyrics,{r.r()-92,r.cy()-20,40,40},ic::lyrics,L"Lyrics",{},ink);
+        button({A::Expand,0,2},{r.r()-50,r.cy()-20,40,40},ic::keyboard_arrow_up,L"Expand player",theme.surface.alpha(.6f),ink);
+    });
+    if(!fullTray)layer((dockVisible+detail)*enter(sliderRect.w,46,112),[&]{seekBar(sliderRect);});
+    layer(detail*enter(sliderRect.w,147,205),[&]{
+        float x=sliderRect.x,y=sliderRect.b();
+        canvas.text(timeText(scrub>=0?scrub:position),{x,y,62,21},12.5f,sub,620);
+        Str formatLabel=t->format;
+        if(t->hz&&sliderRect.w>237)formatLabel+=std::format(L"  ·  {:g} kHz",t->hz/1000.);
+        float tag=std::min(sliderRect.w-116.f,canvas.text(formatLabel,{0,0,200,25},11,{},650)+20);
+        Rect badge{sliderRect.cx()-tag/2,y,tag,21};
+        canvas.box(badge,11,ink.alpha(.07f));canvas.text(formatLabel,badge,11,sub,650,Mid);
+        canvas.text(timeText(length),{sliderRect.r()-62,y,62,21},12.5f,sub,620,Right);
+    });
+    layer(enter(buttons.w,100,165),[&]{transport(buttons);});
+    layer(detail*enter(extra.w,163,228),[&]{
+        auto group=extra.move(0,23*(1-detail));
+        canvas.box(group,25,theme.surface.alpha(.58f));
+        connected(group.inset(4),{
+            {A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled,Tone::Track},
+            {A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,playback.repeat==0?L"Repeat off":playback.repeat==1?L"Repeat all":L"Repeat one",playback.repeat!=0,Tone::Track},
+            {A::Lyrics,ic::lyrics,L"Lyrics",dest.page==Page::Lyrics,Tone::Track},
+            {{A::Nav,Id(Page::Equalizer)},ic::graphic_eq,L"Equalizer",dest.page==Page::Equalizer,Tone::Track}
+        });
+    });
+    if(open>.86f){
+        auto area=r;
+        if(big.landscape){
+            area.x=std::lerp(r.x,big.title.x-15,grown);
+            area.w=std::lerp(r.w,big.title.w+30,grown);
+        }
+        area.y+=62;
+        area.h-=62;
+        area=area.move(0,(1-enter(open,.86f,1))*65);
+        queueSheet(area,firstControl);
+    }
+    canvas.unmask();
+}
+void App::coverGlass(Rect crop,float radius,float open){
+    auto fit=enter(crop.w,65,195)*open;
+    auto pad=std::lerp(3.f,6.f,fit);
+    auto centre=crop.r()+std::lerp(12.f,19.f,fit);
+    auto height=std::min(crop.h*.73f,209.f);
+    auto hitWidth=std::lerp(22.f,36.f,fit);
+    auto hit=Rect{centre-hitWidth*.5f,crop.cy()-height*.5f-5,hitWidth,height+10};
+    auto& sliderControl=node(A::Volume,hit,L"Volume");
+    sliderControl.range=sliderControl.vertical=sliderControl.hideTooltip=true;
+    sliderControl.value=muted?0:volume;
+    sliderControl.lo=0;sliderControl.hi=1;
+    sliderControl.track={hit.x,hit.y+1,hit.w,height+8};
+    bool held=pressed==sliderControl.key;
+    bool over=hot==sliderControl.key||(keyboard&&focus==sliderControl.key);
+    volumeWidth.to(held||over);
+    tick(volumeWidth,{485,.84});
+    if(held)volumeFill.jump(sliderControl.value);
+    else{volumeFill.to(sliderControl.value);tick(volumeFill,fastEffect);}
+    auto u=volumeWidth.unit();
+    auto width=std::lerp(3.5f+fit*1.5f,11.f+fit*10.f,u);
+    auto bowl=std::lerp(18.f+fit*10.f,22.f+fit*14.f,u);
+    Rect chamber{centre-bowl*.5f,crop.cy()-height*.5f-6,bowl,height+12};
+    // The glass follows the outer contour and blends into the fader.
+    // It is sampled before the fill so that the level always reads true.
+    if(!flying||flying!=current){
+        Lens surface{radius+pad,0,0,0,-500,-500,chamber,15+11*fit,Lens::Material::Cover};
+        canvas.glass(crop.inset(-pad),theme.player,surface);
+    }
+    Rect track{centre-width*.5f,crop.cy()-height*.5f,width,height};
+    canvas.mask(track,width*.5f);
+    canvas.box(track,0,Color::rgb(0x05060a).alpha(.5f+.07f*u));
+    auto amount=height*volumeFill.unit();
+    canvas.box({track.x,track.b()-amount,width,amount},0,Color::rgb(0xffffff).alpha(.94f));
+    canvas.unmask();
+}
+}

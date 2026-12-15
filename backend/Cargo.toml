@@ -1,0 +1,22 @@
+[package]
+name = "pixel_ytm"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+anyhow = "1.0"
+base64 = "0.22.1"
+log = "0.4"
+rquickjs = "0.14.0"
+serde_json = "1"
+sha1 = "0.10.7"
+url = "2.5.8"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1

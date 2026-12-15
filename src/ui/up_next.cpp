@@ -1,0 +1,164 @@
+#include "ui/app.h"
+
+namespace pm {
+void App::toggleUpNext(bool show){
+    upNext.open=show;
+    upNext.lift.to(show?1:0);
+    if(show){
+        upNext.recenter=true;
+        flying=0;
+    }
+    request();
+}
+
+float App::queueFilters(float x,float y,float w){
+    if(radioChips.empty())return y;
+    auto& strip=upNext.filters;
+    float total=0;
+    std::vector<float> widths;
+    for(auto& chip:radioChips){
+        auto width=std::clamp(canvas.text(chip.label,{0,0,500,34},13.5f,{},650)+26,55.f,w-88);
+        widths.push_back(width);total+=width+5;
+    }
+    bool overflow=total-5>w;
+    Rect band{x,y,w-(overflow?73:0),38};
+    strip.bounds(total-5-band.w,band.w,reduce);
+    auto saved=hitClip;
+    hitClip=upNext.chips=screen(band).intersect(saved);
+    canvas.clip(band);
+    float left=x-strip.get();
+    for(size_t i=0;i<radioChips.size();++i){
+        auto& chip=radioChips[i];
+        Rect r{left,y+1,widths[i],36};
+        left+=widths[i]+5;
+        if(r.r()<=x||r.x>=band.r())continue;
+        auto& n=node({A::QueueFilter,i},r,chip.label,chip.selected);
+        float on=n.color.unit();
+        auto ink=mix(theme.ink,theme.onAccent,on);
+        auto b=r.inset(n.press.unit()*1.5f);
+        float radius=12+6*n.select.unit()-4*n.press.unit();
+        canvas.box(b,radius,mix(theme.high,theme.accent,on));
+        state(n,b,radius,ink);
+        canvas.text(chip.label,b.inset(4),13.5f,ink,650,Mid);
+        if(tuning==int(i)){
+            auto dx=reduce?0.f:float(std::sin(clock*7))*b.w*.24f;
+            canvas.box({b.cx()+dx-b.w*.16f,b.b()-5,b.w*.32f,3},2,ink);
+            moving|=!reduce;
+        }
+    }
+    canvas.unclip();hitClip=saved;
+    if(overflow)connected({band.r()+5,y,68,38},{
+        {{A::QueueScroll,0,-1},ic::chevron_left,L"Previous filters",false,Tone::Soft,false,1,strip.goal()<.1},
+        {{A::QueueScroll,0,1},ic::chevron_right,L"More filters",false,Tone::Soft,false,1,strip.goal()>=strip.maximum()-.1}
+    });
+    return y+48;
+}
+
+void App::queueSheet(Rect area,size_t firstControl){
+    auto& tray=upNext;
+    float u=tray.lift.unit();
+    float dx=9*(1-u);
+    tray.travel=std::max(1.f,area.h-61);
+    Rect body{area.x+dx,area.y+tray.travel*(1-u),area.w-2*dx,area.h};
+    auto saved=hitClip;
+    hitClip=body.intersect(area).intersect(saved);
+    scope=29;
+    if(u>.01f){
+        // Nothing covered by the tray should take focus or pointer events.
+        for(size_t i=firstControl;i<visible.size();++i){
+            auto& b=visible[i]->bounds;
+            if(b.intersect(hitClip).w>0)b.h=std::clamp(body.y-b.y,0.f,b.h);
+        }
+    }
+    auto handle=tray.handle=Rect{body.x,body.y,body.w,56}.intersect(hitClip);
+    auto& grip=node(A::QueueSheet,handle,tray.open?L"Collapse Up next":L"Expand Up next",tray.open);
+    // One continuous, opaque surface. A rectangular hover/ripple would
+    // separate the lip from the panel, including at fractional DPI.
+    grip.hideTooltip=true;
+    auto bg=mix(theme.surface,theme.high,.33f*(1-u));
+    canvas.box({body.x,body.y,body.w,56+u*(body.h-56)},26,bg);
+    Rect lip{body.cx()-40,body.y-6,80,8};
+    canvas.maskEdge(lip,true);canvas.box(lip,0,bg);canvas.unmask();
+    canvas.box({body.cx()-16,body.y+1,32,3},2,keyboard&&focus==grip.key?theme.accent:theme.sub.alpha(.64f));
+    Rect caption{body.x+13,body.y+12,body.w-26,39};
+    canvas.icon(ic::queue_music,{caption.x,caption.y,32,39},21,theme.accent,true);
+    canvas.text(L"Up next",{caption.x+35,caption.y,90,39},15.5f,theme.ink,710);
+    auto next=playback.next();
+    auto upcoming=next?song(playback.queue[*next]):nullptr;
+    auto subtitle=tray.open?std::format(L"{} / {}",playback.cursor+1,playback.queue.size()):
+        upcoming?upcoming->title:extendingRadio?Str(L"Finding songs…"):Str(L"End of queue");
+    canvas.text(subtitle,{caption.x+113,caption.y,caption.w-148,39},13,theme.sub,540,tray.open?Right:Left);
+    canvas.rotatingIcon(ic::keyboard_arrow_up,{caption.r()-31,caption.y,31,39},22,theme.accent,180*u);
+    if(u>.001f){
+        float x=body.x+13,y=body.y+57,w=body.w-26;
+        auto t=active();
+        Rect nowRow{x,y,w,65};
+        canvas.box(nowRow,21,theme.tint);
+        cover(current,{x+9,y+9,47,47},14);
+        bool wide=w>=358;
+        auto controls=wide?129.f:82.f;
+        auto captionWidth=w-81-controls;
+        canvas.text(t->title,{x+66,y+9,captionWidth,25},15,theme.onTint,690);
+        canvas.text(t->artist,{x+66,y+33,captionWidth,22},13,theme.onTint.alpha(.78f),520);
+        Rect buttons{nowRow.r()-controls-9,y+11,controls,43};
+        Part playToggle{A::Play,ic::play_arrow,playing?L"Pause":L"Play",playing,Tone::Play};
+        Part nextTrack{A::Next,ic::skip_next,L"Next song",false,Tone::Track};
+        if(wide)connected(buttons,{{A::Previous,ic::skip_previous,L"Previous song",false,Tone::Track},playToggle,nextTrack});
+        else connected(buttons,{playToggle,nextTrack});
+        y+=75;
+        y=queueFilters(x,y,w);
+        constexpr float step=62;
+        auto& list=tray.list;
+        auto view=Rect{x,y,w,std::max(1.f,body.b()-y-10)};
+        // The pinned card already represents this occurrence. Leave other
+        // copies of the same track in their original positions.
+        int count=std::max(0,int(playback.queue.size())-1);
+        int cursor=int(playback.cursor);
+        int capacity=std::max(1,int(view.h/step));
+        list.bounds(std::max(0,count-capacity)*step,view.h,reduce);
+        if(tray.recenter&&!list.held()){
+            auto target=cursor*step;
+            if(u<.85f||std::abs(target-list.get())>2*view.h)list.jump(target);
+            else list.to(target);
+            tray.recenter=false;
+        }
+        tray.rows=view.intersect(hitClip);
+        if(tray.rows.h>0){
+            canvas.clip(view);hitClip=tray.rows;
+            int first=std::max(0,int(list.get()/step));
+            int end=std::min(count,first+int(view.h/step)+2);
+            if(!count){
+                Rect emptyRow{x,y,w,52};
+                canvas.text(extendingRadio?L"Finding songs…":L"End of queue",emptyRow,14,theme.sub,570,Mid);
+            }
+            for(int rowIndex=first;rowIndex<end;++rowIndex){
+                auto i=rowIndex+(rowIndex>=cursor);
+                auto id=playback.queue[i];
+                auto track=song(id);if(!track)continue;
+                Rect row{x,y+rowIndex*step-list.get(),w,step-3};
+                bool earlier=i<cursor;
+                auto& n=node({A::Jump,id,i},row,L"Queue, "+track->title+L" · "+track->artist);
+                auto ink=earlier?theme.sub:theme.ink;
+                canvas.box(row,15+5*n.hover.unit(),earlier?mix(theme.surface,theme.low,.55f):theme.low);
+                state(n,row,16,ink);
+                Rect art{x+7,row.y+7,45,45};
+                cover(id,art,12);n.artwork=art.intersect(hitClip);
+                if(earlier){
+                    canvas.box(art,12,Color::rgb(0x000000).alpha(.46f));
+                    canvas.icon(ic::history,art,21,Color::rgb(0xffffff));
+                }
+                titleLine(n,track->title,{x+63,row.y+7,w-124,24},14.5f,ink,650);
+                canvas.text(track->artist,{x+63,row.y+30,w-124,21},13,theme.sub,510);
+                if(track->duration>0)canvas.text(timeText(track->duration),{row.r()-59,row.y,47,row.h},12.5f,theme.sub,530,Right);
+            }
+            if(list.maximum()>0){
+                float h=std::max(23.f,view.h*view.h/(view.h+float(list.maximum())));
+                float top=view.y+(view.h-h)*std::clamp(float(list.get()/list.maximum()),0.f,1.f);
+                canvas.box({view.r()-3,top,3,h},2,theme.sub.alpha(.43f));
+            }
+            canvas.unclip();
+        }
+    }
+    hitClip=saved;
+}
+}

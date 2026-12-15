@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Progressive input and seek preroll adapted from ytm-rs stream.rs and opus.rs.
+#include "audio/ffmpeg_reader.h"
+#include "audio/stream.h"
+#include <cmath>
+#include <exception>
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/avutil.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/mem.h>
+#include <libswresample/swresample.h>
+}
+
+namespace pm {
+namespace {
+constexpr AVRational outputTime{1,Audio::rate};
+
+template<auto Free>
+struct Release {
+    template<class T> void operator()(T* object) const noexcept { Free(&object); }
+};
+struct ReleaseIO {
+    void operator()(AVIOContext* io) const noexcept {
+        av_freep(&io->buffer);
+        avio_context_free(&io);
+    }
+};
+
+// Custom AVIO only. FFmpeg sees bytes, never a media URL or an additional protocol.
+class Input {
+    StreamWindow window;
+    std::stop_token stop;
+    int64_t size,position{};
+    std::exception_ptr failure;
+    static int read(void* opaque,uint8_t* data,int count) noexcept {
+        auto& input=*static_cast<Input*>(opaque);
+        if(input.stop.stop_requested())return AVERROR_EXIT;
+        if(input.failure)return AVERROR(EIO);
+        if(count<=0)return AVERROR(EINVAL);
+        if(input.position>=input.size)return AVERROR_EOF;
+        try{
+            auto n=input.window.read(input.position,{reinterpret_cast<char*>(data),size_t(count)});
+            input.position+=int64_t(n);
+            return n?int(n):AVERROR_EOF;
+        }catch(...){
+            input.failure=std::current_exception();
+            return AVERROR(EIO);
+        }
+    }
+    static int64_t seek(void* opaque,int64_t offset,int whence) noexcept {
+        auto& input=*static_cast<Input*>(opaque);
+        if(input.stop.stop_requested())return AVERROR_EXIT;
+        whence&=~AVSEEK_FORCE;
+        if(whence==AVSEEK_SIZE)return input.size;
+        int64_t base=0;
+        switch(whence){
+        case SEEK_SET:break;
+        case SEEK_CUR:base=input.position;break;
+        case SEEK_END:base=input.size;break;
+        default:return AVERROR(EINVAL);
+        }
+        if(offset < -base||offset>input.size-base)return AVERROR(EINVAL);
+        return input.position=base+offset;
+    }
+public:
+    std::unique_ptr<AVIOContext,ReleaseIO> io;
+    Input(StreamLease lease,ResolveStream resolve,std::stop_token cancel)
+        :window(std::move(lease),std::move(resolve),cancel),stop(cancel),size(int64_t(window.size())){
+        constexpr int bufferSize=32768;
+        auto buffer=static_cast<uint8_t*>(av_malloc(bufferSize));
+        if(!buffer)throw std::bad_alloc();
+        io.reset(avio_alloc_context(buffer,bufferSize,0,this,read,nullptr,seek));
+        if(!io){av_free(buffer);throw std::bad_alloc();}
+    }
+    static int interrupted(void* opaque) noexcept {
+        return static_cast<Input*>(opaque)->stop.stop_requested();
+    }
+    void check(int result=0) const {
+        if(stop.stop_requested()||result==AVERROR_EXIT)throw MediaError{E_ABORT};
+        if(failure)std::rethrow_exception(failure);
+        if(result==AVERROR(ENOMEM))throw std::bad_alloc();
+        if(result<0)throw MediaError{MF_E_INVALID_FILE_FORMAT,L"This stream could not be decoded"};
+    }
+};
+
+class AVReader final:public StreamDecoder {
+    Input input;
+    std::unique_ptr<AVFormatContext,Release<avformat_close_input>> format;
+    std::unique_ptr<AVCodecContext,Release<avcodec_free_context>> codec;
+    std::unique_ptr<AVFrame,Release<av_frame_free>> frame{av_frame_alloc()};
+    std::unique_ptr<AVPacket,Release<av_packet_free>> packet{av_packet_alloc()};
+    std::unique_ptr<SwrContext,Release<swr_free>> resampler;
+    AVStream* audio{};
+    int64_t origin{},skipTo=-1,nextSample=AV_NOPTS_VALUE;
+    bool draining{},eof{};
+    int sampleRate{},channels{},sampleFormat=AV_SAMPLE_FMT_NONE;
+
+    void openContainer(){
+        static std::once_flag log;
+        std::call_once(log,[]{av_log_set_level(AV_LOG_ERROR);});
+        auto ctx=avformat_alloc_context();
+        if(!ctx)throw std::bad_alloc();
+        ctx->pb=input.io.get();
+        ctx->flags|=AVFMT_FLAG_CUSTOM_IO;
+        ctx->interrupt_callback={Input::interrupted,&input};
+        ctx->probesize=64*1024;
+        ctx->max_analyze_duration=500000;
+        ctx->max_probe_packets=48;
+        ctx->max_streams=16;
+        ctx->max_index_size=1024*1024;
+        ctx->skip_estimate_duration_from_pts=1;
+        ctx->io_open=[](AVFormatContext*,AVIOContext**,const char*,int,AVDictionary**){return AVERROR(EPERM);};
+        auto result=avformat_open_input(&ctx,nullptr,nullptr,nullptr);
+        format.reset(ctx);
+        input.check(result);
+        input.check(avformat_find_stream_info(ctx,nullptr));
+        const AVCodec* decoder=nullptr;
+        int id=av_find_best_stream(ctx,AVMEDIA_TYPE_AUDIO,-1,-1,&decoder,0);
+        if(id<0||!decoder)throw MediaError{MF_E_UNSUPPORTED_BYTESTREAM_TYPE,L"Unsupported audio format"};
+        audio=ctx->streams[id];
+        for(unsigned i=0;i<ctx->nb_streams;++i)if(ctx->streams[i]!=audio)ctx->streams[i]->discard=AVDISCARD_ALL;
+        origin=audio->start_time==AV_NOPTS_VALUE?0:std::max<int64_t>(0,audio->start_time);
+        codec.reset(avcodec_alloc_context3(decoder));
+        if(!codec)throw std::bad_alloc();
+        input.check(avcodec_parameters_to_context(codec.get(),audio->codecpar));
+        codec->pkt_timebase=audio->time_base;
+        codec->thread_count=1;
+        input.check(avcodec_open2(codec.get(),decoder,nullptr));
+    }
+    void seek(int64_t sample){
+        int64_t from=std::max<int64_t>(0,sample-Audio::rate/4);
+        int64_t ts=origin+av_rescale_q(from,outputTime,audio->time_base);
+        if(from>0){
+            auto result=av_seek_frame(format.get(),audio->index,ts,AVSEEK_FLAG_BACKWARD);
+            input.check();
+            if(result<0)throw MediaError{MF_E_INVALIDREQUEST,L"Seeking is unavailable for this stream"};
+            avcodec_flush_buffers(codec.get());
+        }
+        skipTo=sample;
+    }
+    bool decode(){
+        av_frame_unref(frame.get());
+        for(;;){
+            input.check();
+            int r=avcodec_receive_frame(codec.get(),frame.get());
+            if(!r)return true;
+            if(r==AVERROR_EOF)return false;
+            if(r!=AVERROR(EAGAIN)||draining)input.check(r);
+            do{
+                av_packet_unref(packet.get());
+                r=av_read_frame(format.get(),packet.get());
+                if(r==AVERROR_EOF)break;
+                input.check(r);
+            }while(packet->stream_index!=audio->index);
+            draining=r==AVERROR_EOF;
+            input.check();
+            input.check(avcodec_send_packet(codec.get(),draining?nullptr:packet.get()));
+            av_packet_unref(packet.get());
+        }
+    }
+    void configure(){
+        if(frame->sample_rate<8000||frame->sample_rate>384000||frame->nb_samples<=0||
+           frame->nb_samples>384000||frame->ch_layout.nb_channels<1||frame->ch_layout.nb_channels>8)
+            throw MediaError{MF_E_INVALID_FILE_FORMAT};
+        if(resampler&&sampleRate==frame->sample_rate&&channels==frame->ch_layout.nb_channels&&sampleFormat==frame->format)
+            return;
+        sampleRate=frame->sample_rate;channels=frame->ch_layout.nb_channels;sampleFormat=frame->format;
+        const AVChannelLayout stereo=AV_CHANNEL_LAYOUT_STEREO;
+        SwrContext* converter=nullptr;
+        auto result=swr_alloc_set_opts2(&converter,&stereo,AV_SAMPLE_FMT_FLT,Audio::rate,
+            &frame->ch_layout,AVSampleFormat(sampleFormat),sampleRate,0,nullptr);
+        resampler.reset(converter);
+        input.check(result);
+        input.check(swr_init(converter));
+    }
+public:
+    AVReader(StreamLease lease,ResolveStream resolve,std::stop_token stop,AudioInfo& info,
+             int64_t& cursor,double from):input(std::move(lease),std::move(resolve),stop){
+        if(!frame||!packet)throw std::bad_alloc();
+        openContainer();
+        info.hz=unsigned(codec->sample_rate);
+        info.channels=unsigned(codec->ch_layout.nb_channels);
+        info.bits=unsigned(std::max(0,codec->bits_per_raw_sample));
+        if(audio->duration>0)info.duration=audio->duration*av_q2d(audio->time_base);
+        else if(format->duration>0)info.duration=double(format->duration)/AV_TIME_BASE;
+        if(!std::isfinite(info.duration)||info.duration<0||info.duration>86400*30)
+            throw MediaError{MF_E_INVALID_FILE_FORMAT};
+        if(from>0&&std::isfinite(from)){
+            from=std::min(from,info.duration>0?std::max(0.,info.duration-.01):86400.*30);
+            cursor=int64_t(from*Audio::rate);
+            seek(cursor);
+        }
+    }
+    bool read(std::vector<float>& stereo,size_t& offset) override {
+        for(;;){
+            if(!eof)eof=!decode();
+            if(!eof)configure();
+            if(!resampler)return false;
+            auto inputFrames=eof?0:frame->nb_samples;
+            int capacity=swr_get_out_samples(resampler.get(),inputFrames);
+            input.check(capacity);
+            if(!capacity)return false;
+            if(capacity>Audio::rate*4)throw MediaError{MF_E_INVALID_FILE_FORMAT};
+            stereo.resize(size_t(capacity)*2);
+            auto buffer=reinterpret_cast<uint8_t*>(stereo.data());
+            int count=swr_convert(resampler.get(),&buffer,capacity,eof?nullptr:frame->extended_data,inputFrames);
+            input.check(count);
+            if(!count){if(eof)return false;continue;}
+            stereo.resize(size_t(count)*2);
+            offset=0;
+            if(skipTo>=0){
+                if(nextSample==AV_NOPTS_VALUE){
+                    auto ts=frame->best_effort_timestamp;
+                    if(ts==AV_NOPTS_VALUE)throw MediaError{MF_E_INVALIDREQUEST,L"This audio has no seek timestamps"};
+                    nextSample=av_rescale_q(ts-origin,audio->time_base,outputTime);
+                    if(codec->codec_id==AV_CODEC_ID_OPUS&&audio->time_base.num==1&&audio->time_base.den==1000&&
+                       codec->initial_padding>0&&nextSample>0&&nextSample<86400ll*30*Audio::rate){
+                        constexpr int quantum=Audio::rate/400;
+                        int64_t end=nextSample+frame->nb_samples+codec->initial_padding;
+                        nextSample+=(end+quantum/2)/quantum*quantum-end;
+                    }
+                }
+                auto skip=std::clamp<int64_t>(skipTo-nextSample,0,count);
+                nextSample+=count;
+                if(skip==count)continue;
+                offset=size_t(skip)*2;
+                skipTo=-1;
+            }
+            return true;
+        }
+    }
+};
+
+struct ReleaseParser {
+    void operator()(AVCodecParserContext* p)const noexcept{av_parser_close(p);}
+};
+
+// Decodes ADTS AAC HLS segments (visionOS itag 234) using FFmpeg AAC parser + codec.
+class HlsReader final:public StreamDecoder {
+    HlsWindow window;
+    std::stop_token stop;
+    std::unique_ptr<AVCodecContext,Release<avcodec_free_context>> codec;
+    std::unique_ptr<AVCodecParserContext,ReleaseParser> parser;
+    std::unique_ptr<AVFrame,Release<av_frame_free>> frame{av_frame_alloc()};
+    std::unique_ptr<AVPacket,Release<av_packet_free>> packet{av_packet_alloc()};
+    std::unique_ptr<SwrContext,Release<swr_free>> resampler;
+    std::vector<uint8_t> segmentBytes;
+    size_t segIndex=0,segOffset=0;
+    int64_t skipSamples=0;
+    bool draining=false,eof=false;
+    int sampleRate=0,channels=0,sampleFormat=AV_SAMPLE_FMT_NONE;
+
+    void configure(){
+        if(frame->sample_rate<8000||frame->sample_rate>384000||frame->nb_samples<=0||
+           frame->nb_samples>384000||frame->ch_layout.nb_channels<1||frame->ch_layout.nb_channels>8)
+            throw MediaError{MF_E_INVALID_FILE_FORMAT};
+        if(resampler&&sampleRate==frame->sample_rate&&channels==frame->ch_layout.nb_channels&&sampleFormat==frame->format)
+            return;
+        sampleRate=frame->sample_rate;channels=frame->ch_layout.nb_channels;sampleFormat=frame->format;
+        const AVChannelLayout stereo=AV_CHANNEL_LAYOUT_STEREO;
+        SwrContext* converter=nullptr;
+        if(swr_alloc_set_opts2(&converter,&stereo,AV_SAMPLE_FMT_FLT,Audio::rate,
+            &frame->ch_layout,AVSampleFormat(sampleFormat),sampleRate,0,nullptr)<0){
+            swr_free(&converter);throw MediaError{E_FAIL};
+        }
+        resampler.reset(converter);
+        if(swr_init(converter)<0)throw MediaError{E_FAIL};
+    }
+    bool decode(){
+        av_frame_unref(frame.get());
+        for(;;){
+            if(stop.stop_requested())throw MediaError{E_ABORT};
+            int r=avcodec_receive_frame(codec.get(),frame.get());
+            if(!r)return true;
+            if(r==AVERROR_EOF)return false;
+            if(r!=AVERROR(EAGAIN)||draining)throw MediaError{MF_E_INVALID_FILE_FORMAT};
+
+            for(;;){
+                if(segOffset>=segmentBytes.size()){
+                    if(segIndex<window.segmentCount()){
+                        segmentBytes=window.readSegment(segIndex++);
+                        segOffset=0;
+                    }else{
+                        uint8_t* outData=nullptr;int outSize=0;
+                        av_parser_parse2(parser.get(),codec.get(),&outData,&outSize,nullptr,0,AV_NOPTS_VALUE,AV_NOPTS_VALUE,0);
+                        if(outSize>0){
+                            av_packet_unref(packet.get());
+                            if(av_new_packet(packet.get(),outSize)<0)throw std::bad_alloc();
+                            std::memcpy(packet->data,outData,size_t(outSize));
+                            if(avcodec_send_packet(codec.get(),packet.get())<0)throw MediaError{MF_E_INVALID_FILE_FORMAT};
+                            av_packet_unref(packet.get());
+                            break;
+                        }
+                        draining=true;
+                        avcodec_send_packet(codec.get(),nullptr);
+                        break;
+                    }
+                }
+                uint8_t* outData=nullptr;int outSize=0;
+                int consumed=av_parser_parse2(parser.get(),codec.get(),&outData,&outSize,
+                    segmentBytes.data()+segOffset,int(segmentBytes.size()-segOffset),
+                    AV_NOPTS_VALUE,AV_NOPTS_VALUE,0);
+                if(consumed<0)throw MediaError{MF_E_INVALID_FILE_FORMAT};
+                segOffset+=size_t(consumed);
+                if(outSize>0){
+                    av_packet_unref(packet.get());
+                    if(av_new_packet(packet.get(),outSize)<0)throw std::bad_alloc();
+                    std::memcpy(packet->data,outData,size_t(outSize));
+                    if(avcodec_send_packet(codec.get(),packet.get())<0)throw MediaError{MF_E_INVALID_FILE_FORMAT};
+                    av_packet_unref(packet.get());
+                    break;
+                }
+            }
+        }
+    }
+public:
+    HlsReader(StreamLease lease,ResolveStream resolve,std::stop_token st,AudioInfo& info,int64_t& cursor,double from)
+        :window(std::move(lease),std::move(resolve),st),stop(st){
+        if(!frame||!packet)throw std::bad_alloc();
+        const AVCodec* dec=avcodec_find_decoder(AV_CODEC_ID_AAC);
+        if(!dec)throw MediaError{MF_E_UNSUPPORTED_BYTESTREAM_TYPE};
+        codec.reset(avcodec_alloc_context3(dec));
+        parser.reset(av_parser_init(AV_CODEC_ID_AAC));
+        if(!codec||!parser)throw std::bad_alloc();
+        codec->thread_count=1;
+        if(avcodec_open2(codec.get(),dec,nullptr)<0)throw MediaError{MF_E_UNSUPPORTED_BYTESTREAM_TYPE};
+        info.duration=window.duration();
+        if(from>0&&std::isfinite(from)){
+            from=std::min(from,info.duration>0?std::max(0.,info.duration-.01):86400.*30);
+            cursor=int64_t(from*Audio::rate);
+            size_t k=0;
+            for(size_t i=0;i<window.segmentCount();++i){
+                if(window.segmentStart(i)<=from)k=i;else break;
+            }
+            segIndex=k;
+            skipSamples=int64_t(std::max(0.0,from-window.segmentStart(k))*Audio::rate);
+        }
+        // Prime first frame to populate AudioInfo sample rate / channels.
+        if(!decode())throw MediaError{MF_E_INVALID_FILE_FORMAT};
+        configure();
+        info.hz=unsigned(sampleRate);
+        info.channels=unsigned(channels);
+        info.bits=0;
+    }
+    bool read(std::vector<float>& stereo,size_t& offset) override {
+        for(;;){
+            if(!frame->nb_samples&&!eof)eof=!decode();
+            if(!eof)configure();
+            if(!resampler)return false;
+            auto inputFrames=eof?0:frame->nb_samples;
+            int capacity=swr_get_out_samples(resampler.get(),inputFrames);
+            if(capacity<0)throw MediaError{MF_E_INVALID_FILE_FORMAT};
+            if(!capacity)return false;
+            stereo.resize(size_t(capacity)*2);
+            auto buffer=reinterpret_cast<uint8_t*>(stereo.data());
+            int count=swr_convert(resampler.get(),&buffer,capacity,eof?nullptr:frame->extended_data,inputFrames);
+            av_frame_unref(frame.get());
+            if(count<0)throw MediaError{MF_E_INVALID_FILE_FORMAT};
+            if(!count){if(eof)return false;continue;}
+            stereo.resize(size_t(count)*2);
+            offset=0;
+            if(skipSamples>0){
+                auto skip=std::min<int64_t>(skipSamples,count);
+                skipSamples-=skip;
+                if(skip==count)continue;
+                offset=size_t(skip)*2;
+            }
+            return true;
+        }
+    }
+};
+}
+
+std::unique_ptr<StreamDecoder> StreamDecoder::open(Source& source,AudioInfo& info,int64_t& cursor,
+                                                   double from,std::stop_token stop){
+    if(stop.stop_requested())throw MediaError{E_ABORT};
+    auto lease=source.resolve?source.resolve(stop):StreamLease{source.path};
+    if(stop.stop_requested())throw MediaError{E_ABORT};
+    if(lease.gainDb)source.gainDb=*lease.gainDb;
+    info.duration=lease.seconds;
+    if(lease.isHls())return std::make_unique<HlsReader>(std::move(lease),source.resolve,stop,info,cursor,from);
+    return std::make_unique<AVReader>(std::move(lease),source.resolve,stop,info,cursor,from);
+}
+}

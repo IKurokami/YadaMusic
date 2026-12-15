@@ -1,0 +1,128 @@
+#pragma once
+// SPDX-License-Identifier: GPL-3.0-only
+// Queue order and radio extension adapted from ytm-rs src/ui/queue.rs.
+#include "models/shuffle.h"
+#include <unordered_set>
+#include <optional>
+#include <random>
+
+namespace pm {
+inline bool moveEntry(Ids& list,size_t from,size_t to){
+    if(from>=list.size()||to>=list.size()||from==to)return false;
+    if(from<to)std::rotate(list.begin()+from,list.begin()+from+1,list.begin()+to+1);
+    else std::rotate(list.begin()+to,list.begin()+from,list.begin()+from+1);
+    return true;
+}
+inline size_t movedIndex(size_t i,size_t from,size_t to){
+    if(i==from)return to;
+    if(from<i&&i<=to)return i-1;
+    if(to<=i&&i<from)return i+1;
+    return i;
+}
+// A queue position identifies an occurrence. Two adjacent entries may have the
+// same song ID, including after shuffle, a radio append, or a repeat.
+struct PlaybackQueue {
+    TrackLookup lookup;
+    Ids queue,original;
+    size_t cursor{};
+    bool shuffled{};
+    int repeat{}; // off, all, one
+
+    std::optional<size_t> next()const{
+        if(queue.empty()||cursor>=queue.size())return {};
+        if(repeat==2)return cursor;
+        if(cursor+1<queue.size())return cursor+1;
+        if(repeat==1)return 0;
+        return {};
+    }
+    bool advance(Id expected){
+        auto target=next();
+        if(!target||queue[*target]!=expected)return false;
+        cursor=*target;return true;
+    }
+    void reset(Ids entries,size_t selected,bool random,std::mt19937& rng){
+        auto previous=cursor<queue.size()?queue[cursor]:0;
+        queue=std::move(entries);
+        cursor=queue.empty()?0:std::min(selected,queue.size()-1);
+        edited();
+        if(random&&!queue.empty()){
+            original=queue;shuffled=true;
+            shuffleSongs(queue,0,rng,lookup,previous);cursor=0;
+        }
+    }
+    size_t originalAt(size_t index)const{
+        if(index>=queue.size())return original.size();
+        auto id=queue[index];
+        auto ordinal=std::count(queue.begin(),queue.begin()+index,id);
+        for(size_t i=0;i<original.size();++i)
+            if(original[i]==id&&ordinal--==0)return i;
+        return original.size();
+    }
+    void toggle(std::mt19937& rng){
+        if(queue.empty()||cursor>=queue.size())return;
+        if(!shuffled){
+            original=queue;shuffled=true;
+            shuffleSongs(queue,cursor+1,rng,lookup);return;
+        }
+        auto index=originalAt(cursor);
+        if(index<original.size()){queue.swap(original);cursor=index;}
+        edited();
+    }
+    void edited(){original.clear();shuffled=false;}
+    // Commit a station change only if at least one new track can play.
+    // Freeze the actual playback history, including under shuffle.
+    size_t tuneRadio(const Ids& incoming,std::mt19937& rng,Id seed){
+        if(cursor>=queue.size())return 0;
+        PlaybackQueue next{lookup};
+        next.queue.assign(queue.begin(),queue.begin()+cursor+1);
+        next.shuffled=shuffled;
+        if(shuffled)next.original=next.queue;
+        auto count=next.appendRadio(incoming,rng,2500,seed);
+        if(count){
+            queue.swap(next.queue);
+            original.swap(next.original);
+        }
+        return count;
+    }
+    size_t appendRadio(const Ids& incoming,std::mt19937& rng,size_t limit=2500,Id seed=0){
+        const auto start=queue.size();
+        std::unordered_set<Id> seen(queue.begin(),queue.end());
+        if(seed)seen.insert(seed);
+        for(auto id:incoming){
+            if(queue.size()>=limit)break;
+            if(!id||!seen.insert(id).second)continue;
+            queue.push_back(id);
+            if(shuffled)original.push_back(id);
+        }
+        if(shuffled)shuffleSongs(queue,start,rng,lookup);
+        return queue.size()-start;
+    }
+    void insert(Id id,bool immediately){
+        if(!id)return;
+        if(shuffled){
+            auto index=immediately?originalAt(cursor):original.size();
+            original.insert(original.begin()+std::min(index+1,original.size()),id);
+        }
+        if(immediately&&!queue.empty())queue.insert(queue.begin()+cursor+1,id);
+        else queue.push_back(id);
+    }
+    bool erase(size_t index){
+        if(index>=queue.size())return false;
+        auto removedCurrent=index==cursor;
+        if(shuffled){
+            auto pos=originalAt(index);
+            if(pos<original.size())original.erase(original.begin()+pos);
+        }
+        queue.erase(queue.begin()+index);
+        if(cursor>index)--cursor;
+        if(cursor==queue.size()&&cursor)--cursor;
+        if(queue.empty())edited();
+        return removedCurrent;
+    }
+    bool move(size_t from,size_t to){
+        if(!moveEntry(queue,from,to))return false;
+        cursor=movedIndex(cursor,from,to);
+        return true;
+    }
+};
+}

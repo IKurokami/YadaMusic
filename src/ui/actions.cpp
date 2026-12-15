@@ -1,0 +1,335 @@
+#include "ui/app.h"
+#include <shlobj.h>
+#include <shellapi.h>
+#include <cstdlib>
+
+namespace pm {
+void App::show(Dialog d){
+    auto source=keyboard?byKey(focus):at(mx,my);
+    dialogSource=source?source->bounds:Rect{};
+    if(shade.active)toggleControls(false);
+    if(pages.menu)toggleDrawer(false);
+    if(pages.recent)toggleOverview(false);
+    cancelGesture();
+    dismissSearch();lostFocus();
+    dialog=d;menuOffset=0;menuScroll.reset();modal=true;typing=false;focus=pressed=0;keyboard=false;
+    input.clear();caret=0;selectText=false;editIndex=0;
+    dismissing=Dialog::None;sheet.jump(0);sheet.to(1);request();
+    if(d==Dialog::NewList||d==Dialog::OnlineList)typing=true;
+    if(d==Dialog::Edit&&song(chosen)){
+        auto& t=*song(chosen);title=t.title;artist=t.artist;album=t.album;
+        typing=true;caret=title.size();
+    }
+}
+void App::hide(){
+    if(dialog!=Dialog::None){
+        dismissing=reduce?Dialog::None:dialog;
+        sheet.to(0);
+    }
+    lostFocus();dialog=Dialog::None;modal=false;focus=pressed=0;request();
+}
+void App::lostFocus(){
+    editor.release();KillTimer(hwnd,10);searchFocus=false;typing=false;selectText=false;
+    textDragging=false;textOffset=0;
+}
+void App::context(Action a){
+    if(dialog!=Dialog::None||shade.active||pages.active()||drag.active)return;
+    switch(a.type){
+    case A::MusicRow:musicAction({A::MusicMore,a.arg,a.slot});break;
+    case A::Quick:case A::Select:case A::Jump:case A::More:case A::Like:chosen=a.arg;show(Dialog::More);break;
+    case A::Expand:if(current){chosen=current;show(Dialog::More);}break;
+    default:break;
+    }
+}
+void App::action(Action a){
+    if(pages.menu&&a.type!=A::Drawer)toggleDrawer(false);
+    if(pages.recent&&a.type==A::Nav)toggleOverview(false);
+    if(a.type>=A::Catalog||a.type==A::SearchSource){
+        musicAction(a);request();return;
+    }
+    auto id=a.arg;
+    auto t=song(id);
+    auto selected=song(chosen);
+    switch(a.type){
+    case A::Minimize:ShowWindow(hwnd,SW_MINIMIZE);break;
+    case A::Controls:toggleControls(!shade.active);break;
+    case A::CloseControls:toggleControls(false);break;
+    case A::PanelSettings:openPanelSettings();break;
+    case A::Drawer:toggleDrawer(!pages.menu);break;
+    case A::QueueSheet:toggleUpNext(!upNext.open);break;
+    case A::QueueFilter:extendRadio(int(id));break;
+    case A::QueueScroll:upNext.filters.to(upNext.filters.goal()+a.slot*upNext.filters.page()*.75);break;
+    case A::Overview:toggleOverview(!pages.recent);break;
+    case A::ChooseRecent:chooseRecent(int(id));break;
+    case A::ForgetRecent:forgetRecent(int(id));break;
+    case A::RecentStep:stepRecent(a.slot);break;
+    case A::GoHome:
+        if(pages.recent)toggleOverview(false);
+        expanded=false;go(Page::Home);arriveHome();break;
+    case A::TunerArtist:
+        if(id<groups.size()){
+            auto& name=groups[id].title;
+            if(!std::erase(tunerArtists,name)){
+                if(tunerArtists.size()<30)tunerArtists.push_back(name);
+                else showToast(L"Choose up to 30 artists");
+            }
+        }
+        break;
+    case A::TunerMode:variety=std::clamp(int(id),0,2);break;
+    case A::BuildStation:buildStation();break;
+    case A::Maximize:ShowWindow(hwnd,IsZoomed(hwnd)?SW_RESTORE:SW_MAXIMIZE);break;
+    case A::Close:PostMessageW(hwnd,WM_CLOSE,0,0);break;
+    case A::Back:back();break;
+    case A::Nav:
+        if(upNext.open)toggleUpNext(false);
+        hide();expanded=false;
+        if(Page(id)==dest.page&&(dest.page==Page::Queue||dest.page==Page::Equalizer))back();
+        else go(Page(id));
+        if(Page(id)==Page::Queue){scroll.bounds(double(playback.queue.size())*68,mainRect.h,reduce);scroll.jump(std::max(0.,double(playback.cursor)*68-70));}
+        break;
+    case A::Import:show(Dialog::Add);break;
+    case A::Files:case A::Directory:case A::ImportLyrics:hide();importDialog(a.type==A::Directory,a.type==A::ImportLyrics);break;
+    case A::Search:
+        if(!searchFocus){
+            if(modal)hide();searchFocus=true;typing=false;island.dirty=true;
+            island.hover=false;island.holdOff=0;island.energyUntil=now()+2.5;
+        }
+        focusField();break;
+    case A::Suggestion:chooseSuggestion(size_t(a.slot));break;
+    case A::SubmitSearch:submitSearch(query);break;
+    case A::DismissSearch:if(id)toastUntil=0;else dismissSearch();break;
+    case A::ForgetSearch:island.history.clear();island.dirty=true;showToast(L"Recent searches cleared");break;
+    case A::IslandLyrics:
+        if(island.activeLyric.w>0&&dest.page!=Page::Lyrics)island.lyric.launch(island.activeLyric,14,570);
+        action(A::Lyrics);break;
+    case A::ShowUpcoming:action({A::Nav,Id(Page::Queue)});break;
+    case A::IslandPlay:play();break;
+    case A::IslandNext:skip(1);break;
+    case A::IslandPrevious:skip(-1);break;
+    case A::ClearSearch:if(!searchFocus)action(A::Search);editor.replace(L"");break;
+    case A::Tab:
+        if(dest.tab!=Tab(id)){
+            tabDirection=int(id)>int(dest.tab)?1:-1;
+            tabArrival.jump(0);tabArrival.to(1);
+            dest.tab=Tab(id);libraryDirty=true;
+        }
+        scroll.jump(0);break;
+    case A::Play:play();break;
+    case A::Previous:skip(-1);break;
+    case A::Next:skip(1);break;
+    case A::Mute:
+        muted=!muted;if(!muted&&volume<.01f)volume=.55f;audio->volume=cfg.hidden||muted?0:volume;break;
+    case A::Like:
+        if(t){
+            t->liked=!t->liked;
+            if(t->music()&&t->liked&&std::ranges::find(all,id)==all.end())all.push_back(id);
+            if(t->music()&&!t->liked&&!t->plays)std::erase(all,id);
+            saveTrack(id);libraryDirty=true;
+        }
+        break;
+    case A::SpeedDial:case A::Quick:case A::Select:case A::Jump:{
+        if(!t)break;
+        if(a.type!=A::Jump&&!filter.empty()&&dest.page==Page::Library){
+            auto& list=lists[filter];if(std::find(list.begin(),list.end(),id)==list.end())list.push_back(id);
+            else std::erase(list,id);
+            saveList(filter);showToast(std::format(L"{}  ·  {} songs",filter,list.size()),1.4);break;
+        }
+        if(auto source=byKey(focus);source&&id!=current&&source->bounds.w>0&&source->bounds.h>=40){
+            auto b=source->bounds;
+            flyFrom=source->artwork.w>0?source->artwork:Rect{b.x+9,b.cy()-22,44,44};
+            setFlight(id,flyFrom);
+        }
+        if(a.type==A::Jump){
+            if(size_t(a.slot)>=playback.queue.size()||playback.queue[a.slot]!=id)break;
+            if(size_t(a.slot)==playback.cursor)play();else moveTo(a.slot);
+        }
+        else if(id==current&&readyToPlay)play();
+        else if(t->music()&&autoplayRadio&&
+                (a.type==A::SpeedDial||a.type==A::Quick||dest.page==Page::Search||dest.page==Page::History)){
+            start({id});extendRadio(-1,true);
+        }else start(a.type==A::SpeedDial?speedDial:a.type==A::Quick?quick:items,size_t(a.slot));
+        break;
+    }
+    case A::Rotate:{
+        picks.step(id?1:-1);break;
+    }
+    case A::Daily:open({Page::Daily,Tab::Songs,L"Daily mix",daily});break;
+    case A::AllPicks:open({Page::Collection,Tab::Songs,L"Quick picks",quick});break;
+    case A::Mix:case A::ShuffleAll:start(items,0,true);break;
+    case A::PlayAll:start(items);break;
+    case A::Shuffle:{
+        if(playback.queue.empty())break;
+        playback.toggle(rng);
+        saveQueue(true);libraryDirty=true;showToast(playback.shuffled?L"Shuffle on":L"Shuffle off",1.4);
+        break;
+    }
+    case A::Repeat:
+        playback.repeat=(playback.repeat+1)%3;
+        if(!playback.repeat&&playing)extendRadio();
+        syncNext();
+        showToast(playback.repeat==2?L"Repeat one":playback.repeat?L"Repeat all":L"Repeat off",1.5);break;
+    case A::Expand:
+        if(upNext.open)toggleUpNext(false);
+        if(expanded)expanded=false;
+        else if(id==1&&panel.goal>0)mini=true;
+        else if(canvas.w()>=1030&&mini)mini=false;
+        else expanded=true;
+        break;
+    case A::Lyrics:
+        if(upNext.open)toggleUpNext(false);
+        expanded=false;if(dest.page==Page::Lyrics)back();else go(Page::Lyrics);break;
+    case A::FindLyrics:onlineLyrics();break;
+    case A::SyncSources:
+        syncSources=!syncSources;
+        if(active()&&active()->music())readLines();
+        persist();break;
+    case A::Continue:freeScrollUntil=0;break;
+    case A::SeekLyric:if(id<lyrics.lines.size()&&active())seek(lyrics.lines[id].time-(active()->offset+lyrics.offset)*.001);break;
+    case A::Offset:if(active())adjust(A::Offset,std::clamp(active()->offset+(id?50:-50),-60000,60000),true);break;
+    case A::Collection:if(id<groups.size()){
+        auto& g=groups[id];
+        open({Page::Collection,Tab::Songs,g.title,g.ids,dest.page==Page::Playlists});
+    }break;
+    case A::OpenAlbum:case A::OpenArtist:{
+        if(!t)t=selected;if(!t)break;
+        bool by=a.type==A::OpenArtist;auto name=by?t->artist:t->album;
+        if(t->music()){
+            yt::Entry link{by?yt::Kind::Channel:yt::Kind::Album,by?t->artistId:t->albumId,name};
+            if(link.valid())openMusic({yt::Page::Details,{},link});
+            else if(!name.empty()){hide();submitSearch(name);}
+            else messageError(L"That information is missing from YouTube Music");
+            break;
+        }
+        Ids members;
+        for(auto key:all)if(available(key)&&(by?tracks[key].artist:tracks[key].album)==name)members.push_back(key);
+        hide();open({Page::Collection,Tab::Songs,name,std::move(members),false});break;
+    }
+    case A::Sort:show(Dialog::Sort);break;
+    case A::Order:if(int(id)==sort)descending=!descending;else{sort=int(id);descending=false;}
+        hide();libraryDirty=true;scroll.jump(0);break;
+    case A::More:chosen=id;show(Dialog::More);break;
+    case A::Cancel:hide();break;
+    case A::Details:show(Dialog::Details);break;
+    case A::Reveal:
+        hide();if(selected&&!selected->online()){
+            files.enqueue([path=selected->path]{
+                auto item=ILCreateFromPathW(path.c_str());if(item){SHOpenFolderAndSelectItems(item,0,nullptr,0);ILFree(item);}
+            });
+        }break;
+    case A::AddNext:case A::Append:
+        hide();if(selected){
+            bool empty=playback.queue.empty();playback.insert(chosen,a.type==A::AddNext);
+            if(empty)moveTo(0,0,false);
+            libraryDirty=true;saveQueue();showToast(a.type==A::Append?L"Added to queue":L"Playing next");
+        }break;
+    case A::Up:case A::Down:orderRows(a.slot,a.slot+(a.type==A::Up?-1:1));break;
+    case A::RemoveQueue:{
+        size_t i=size_t(a.slot);
+        if(i>=playback.queue.size())break;
+        auto currentRemoved=playback.erase(i);
+        if(playback.queue.empty()){audio->stop();current=0;playing=false;readyToPlay=false;mediaUpdate();}
+        else if(currentRemoved)moveTo(playback.cursor,0,playing);
+        libraryDirty=true;saveQueue();break;
+    }
+    case A::ClearQueue:if(current){playback.queue={current};playback.cursor=0;playback.edited();libraryDirty=true;saveQueue();}break;
+    case A::SaveQueue:pendingList=true;chosen=0;show(Dialog::NewList);break;
+    case A::CreateList:pendingList=false;chosen=0;show(Dialog::NewList);break;
+    case A::NewList:pendingList=false;show(Dialog::NewList);break;
+    case A::Commit:{
+        auto name=trim(input);
+        if(name.empty()||lists.contains(name)){showToast(name.empty()?L"Enter a playlist name":L"Choose a different name");break;}
+        auto& list=lists[name];if(pendingList)list=playback.queue;else if(chosen)list.push_back(chosen);
+        saveList(name);hide();libraryDirty=true;
+        if(!chosen)open({Page::Collection,Tab::Songs,name,list,true});else showToast(L"Added to "+name);
+        break;
+    }
+    case A::AddTo:show(Dialog::AddTo);break;
+    case A::SaveList:if(id<lists.size()){
+        auto it=std::next(lists.begin(),id);auto& v=it->second;
+        if(std::find(v.begin(),v.end(),chosen)==v.end())v.push_back(chosen);
+        saveList(it->first);libraryDirty=true;hide();showToast(L"Added to "+it->first);
+    }break;
+    case A::AddList:filter=dest.title;go(Page::Library);showToast(L"Select songs to add or remove");break;
+    case A::ClearFilter:filter.clear();back();break;
+    case A::RemoveFromList:if(dest.playlist){std::erase(lists[dest.title],chosen);saveList(dest.title);libraryDirty=true;}hide();break;
+    case A::DeleteList:
+        if(dialog==Dialog::DeleteList){
+            auto name=dest.title;lists.erase(name);files.enqueue([this,name]{store.playlist(name,{},true);});
+            pruneMusic();
+            hide();back();
+        }else show(Dialog::DeleteList);
+        break;
+    case A::Export:exportDialog();break;
+    case A::Remove:show(Dialog::Remove);break;
+    case A::ConfirmRemove:if(selected){
+        std::erase(all,chosen);std::erase(playback.original,chosen);std::erase(playback.queue,chosen);
+        for(auto& [name,v]:lists)std::erase(v,chosen);
+        if(current==chosen){
+            if(playback.queue.empty()){playing=readyToPlay=false;current=playback.cursor=0;audio->stop();mediaUpdate();}
+            else moveTo(std::min(playback.cursor,playback.queue.size()-1),0,playing);
+        }else if(current)playback.cursor=std::find(playback.queue.begin(),playback.queue.end(),current)-playback.queue.begin();
+        tracks.erase(chosen);files.enqueue([this,id=chosen]{store.remove(id);});
+        musicRecords.erase(chosen);dirtyMusic.erase(chosen);locations.erase(chosen);cancelRadio();
+        libraryDirty=true;hide();syncNext();showToast(L"Removed from library");
+    }break;
+    case A::Edit:show(Dialog::Edit);break;
+    case A::Field:typing=true;editIndex=int(id);focusField();break;
+    case A::SaveEdit:if(selected&&!trim(title).empty()){
+        selected->title=trim(title);selected->artist=trim(artist);selected->album=trim(album);selected->prepare();
+        saveTrack(chosen);hide();libraryDirty=true;mediaUpdate();
+    }break;
+    case A::Bookmark:addBookmark();break;
+    case A::DeleteBookmark:if(a.slot>=0&&size_t(a.slot)<marks[id].size()){
+        marks[id].erase(marks[id].begin()+a.slot);persist();
+    }break;
+    case A::Bookmarks:
+        if(a.slot>=0&&size_t(a.slot)<marks[id].size()){
+            start({id});seek(marks[id][a.slot]);
+        }break;
+    case A::Timer:
+        if(!id)show(Dialog::Timer);
+        else{stopAt=now()+id*60;SetTimer(hwnd,4,UINT(id*60000),nullptr);hide();showToast(std::format(L"Sleep timer set for {} minutes",id));}
+        break;
+    case A::ResetTimer:stopAt=0;KillTimer(hwnd,4);hide();break;
+    case A::CycleTheme:themeMode=id?int(id-1):(dark?1:2);updateTheme();break;
+    case A::Dynamic:dynamic=!dynamic;updateTheme();break;
+    case A::Reduced:userReduced=!userReduced;reduce=systemReduced||userReduced;break;
+    case A::ClearCache:files.enqueue([this]{trimCache(cfg.root/L"cache",0);provider->clearCache();
+        post([this]{noArt.clear();showToast(L"Online cache cleared");});});break;
+    case A::ClearHistory:
+        if(dialog!=Dialog::ConfirmClear)show(Dialog::ConfirmClear);
+        else{
+            std::vector<Track> changed;
+            for(auto& [key,v]:tracks)if(v.plays){v.plays=0;v.last=0;changed.push_back(v);}
+            std::erase_if(all,[&](Id key){auto t=song(key);return t&&t->music()&&!t->liked;});
+            files.enqueue([this,changed=std::move(changed)]{store.put(changed);});hide();libraryDirty=true;
+        }break;
+    case A::Service:show(Dialog::Source);typing=true;break;
+    case A::StreamPlay:streamLink();break;
+    case A::About:show(Dialog::About);break;
+    case A::ToggleEQ:fx.enabled=!fx.enabled;applyFx();break;
+    case A::GraphEQ:eq.curve=!eq.curve;break;
+    case A::ToggleBass:
+        if(fx.bass>0){eq.lastBass=int(fx.bass);fx.bass=0;}else fx.bass=float(eq.lastBass);
+        applyFx();break;
+    case A::ToggleFade:
+        if(fx.fade){eq.lastFade=fx.fade;fx.fade=0;}else fx.fade=eq.lastFade;
+        applyFx();break;
+    case A::Normalize:fx.normalize=!fx.normalize;applyFx();break;
+    case A::ResetEQ:fx={};preset=0;applyFx();break;
+    case A::Preset:{
+        static constexpr std::array<float,10> curves[]={{},{5,4,3,1,-1,-1,1,3,4,5},
+            {-1,2,4,5,5,4,2,1,2,2},{6,8,4,1,-1,-1,1,1,3,4},{3,2,1,2,-1,-1,0,2,3,4},
+            {4,3,2,1,-1,-1,0,2,4,4},{5,6,2,0,-1,1,0,2,6,7},{7,9,6,3,0,0,0,0,0,0}};
+        if(id<std::size(curves)){preset=int(id);fx.enabled=true;fx.bands=curves[id];applyFx();}
+    }break;
+    default:break;
+    }
+    request();
+}
+void App::addBookmark(){
+    hide();if(!current)return;
+    auto& m=marks[current];m.push_back(position);std::sort(m.begin(),m.end());
+    persist();showToast(L"Bookmark saved at "+timeText(position));
+}
+}

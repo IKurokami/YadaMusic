@@ -1,0 +1,440 @@
+#include "ui/windows.h.inl"
+#include <numbers>
+namespace pm {
+void App::render(){
+    if(!initialized||IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd)))return;
+    bool wasMoving=moving,invalidated=dirty||libraryDirty;
+    paintStart();
+    if(libraryDirty)rebuild();
+    if(upNext.open||dest.page==Page::Queue)offerRadio();
+    if(playing){
+        if(audio->current==current){
+            position=audio->position.load();
+            if(audio->duration>0)length=audio->duration;
+        }
+
+    }
+    tick(palette,slowEffect);theme=previous.blend(desired,palette.unit());
+    morph.to(playing);amplitude.to(playing&&!reduce&&scrub<0);
+    tick(morph,fast);tick(amplitude,slowEffect);
+    // A cold decoder or first shader compilation must not consume the entire
+    // reveal. Begin with the mark while the library preferences are loaded.
+    opening.to(loaded||!loadError.empty()?1:0);
+    moving|=opening.step(std::min(dt,1./30.),{172,.88},reduce,.0015);
+    tick(nav,{280,.94},.0006);
+    if(reduce||dest.page==Page::Home)pageEntry=1;
+    else if(loaded&&opening.unit()>.34f&&pageEntry<1){
+        pageEntry=std::min(1.f,pageEntry+float(std::min(.04,dt)/.55));
+        moving=true;
+    }
+    navigationMotion();
+    if(drag.type!=Drag::Type::QueueSheet||!drag.active)tick(upNext.lift,{345,.89});
+    moving|=upNext.list.advanceTo(clock);
+    moving|=upNext.filters.advanceTo(clock);
+    if(backPreview&&drag.type!=Drag::Type::Back&&!tick(backDrag,{340,.91},.0005))backPreview=false;
+    if(canScroll)moving|=scroll.advanceTo(clock);
+    if(dest.page==Page::Home)moving|=picks.advance(clock);
+    if(dest.music)for(auto& row:dest.music->shelves)moving|=row.advance(clock);
+    controlMotion();reorderMotion();
+    if(dialog==Dialog::AddTo)moving|=menuScroll.advanceTo(clock);
+    islandMotion();tick(nowArt,{305,.89});tick(artSwipe,spatial);tick(sheet,spatial);
+    if(!sheet.active()||shade.active||searchFocus)dismissing=Dialog::None;
+    tick(tabArrival,{355,.88});
+    if(!nowArt.active())previousCover=0;
+    // Reuse the composed scene between events, redrawing just the wave and meter.
+    // Animation, a new lyric, or a change to the visible controls invalidates it.
+    bool launching=!reduce&&opening.unit()<.9995f;
+    bool stable=playing&&!reduce&&!moving&&!launching&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
+        &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
+    if(auto n=byKey(hot);n&&n->action.type==A::Seek)stable=false;
+    if(dest.page==Page::Lyrics&&lyrics.timed&&!expanded)stable=false;
+    bool reuse=stable&&!invalidated&&cachedFrame&&canvas.stored()&&cachedSecond==int(position);
+    if(reuse){
+        canvas.replay(true);
+        animatedLayer();
+    }else{
+    recordFrame=stable;
+    meterBounds=waveBounds=island.indicator=island.activeLyric={};
+    canvas.begin(theme.bg,recordFrame||launching);
+    layout();
+    if(!pages.covered()){
+        drawIsland();
+        if(!recordFrame)islandOverlay();
+    }
+    if(island.title.flying&&dest.page==Page::Search){
+        auto& t=island.title;
+        canvas.text(island.submitted,t.rect.get(),t.size.get(),mix(theme.sub,theme.ink,t.ink.unit()),
+            int(t.weight.get()),Left,0,false,t.tracking.get());
+    }
+    if(island.lyric.flying&&dest.page==Page::Lyrics&&lyricIndex>=0&&lyricIndex<int(lyrics.lines.size())){
+        auto& t=island.lyric;
+        canvas.text(lyrics.lines[lyricIndex].text,t.rect.get(),t.size.get(),theme.ink,int(t.weight.get()),Left,0,true,t.tracking.get());
+    }
+    if(pages.visible())navigationLayers();
+    if(shade.visible())controlCenter();
+    if(shade.entering||shade.returning)settingsLayer();
+    if(dialog!=Dialog::None||dismissing!=Dialog::None)overlay();
+    if(!loaded||(launching&&opening.unit()<.75f))blockBelow();
+    if(!loaded&&!loadError.empty()){
+        Rect full{0,0,canvas.w(),canvas.h()};
+        canvas.box(full,0,theme.bg);
+        Rect card=full.center(480,230);
+        canvas.box(card,32,theme.surface);
+        canvas.text(L"Couldn’t load your library",{card.x+27,card.y+23,426,38},24,theme.ink,710);
+        canvas.text(loadError,{card.x+27,card.y+67,426,72},15,theme.sub,520,Left,0,true);
+        pill(A::Close,{card.r()-134,card.b()-68,112,44},ic::close,L"Close",theme.accent,theme.onAccent);
+    }
+    paintEnd();
+    if(automation)automation->sync(*this,scale);
+    cachedFrame=recordFrame&&!moving;
+    cachedSecond=int(position);
+    if(launching)launchLayer();
+    else if(recordFrame){
+        canvas.replay(false);animatedLayer();
+    }else if(!playing&&canvas.stored())canvas.clearScene();
+    }
+    if(playing&&!reduce)moving=true;
+    if(!island.presenting()&&island.delayedNotice>0&&!modal){dismissSearch();}
+    bool onlinePending=(dest.music&&dest.music->busy)||extendingRadio||fetchingChips||(dest.page==Page::Lyrics&&textWaiting);
+    if(cfg.preview&&cfg.previewScroll>0&&canScroll&&!onlinePending&&loading.progress>=1){
+        auto target=std::min(cfg.previewScroll,maxScroll);
+        if(std::abs(scroll.get()-target)>1){scroll.jump(target);request();moving=true;}
+        if(target>=cfg.previewScroll||!dest.music||dest.music->result.more.empty())cfg.previewScroll=0;
+    }
+    if(!cfg.snapshot.empty()&&loaded&&!launching&&metrics.meaningful){
+        // First-run shader compilation and library IO can take longer than
+        // the capture timeout. Count from the first usable library frame.
+        double wait=clock-metrics.start-metrics.meaningful;
+        bool settled=!onlinePending&&pending.empty()&&wait>.65&&(!moving||playing);
+        if(settled||wait>(dest.music?12.:2.8)){
+            canvas.capture(cfg.snapshot);cfg.snapshot.clear();PostMessageW(hwnd,WM_CLOSE,0,0);
+        }
+    }
+    auto draw=now()-clock;
+    auto hr=canvas.end();
+    if(FAILED(hr)){
+        for(auto& d:backstack)d.preview.Reset();
+        canvas.recover();loadBrand();noArt.clear();request();return;
+    }
+    auto stamp=now();
+    if(!metrics.first)metrics.first=stamp-metrics.start;
+    if(loaded&&!metrics.meaningful)metrics.meaningful=stamp-metrics.start;
+    ++metrics.presents;
+    if(!cfg.report.empty()){
+        metrics.draws.push_back(draw*1000);
+        if(wasMoving&&metrics.presents>2)metrics.intervals.push_back(dt*1000);
+        if(inputStamp){metrics.inputs.push_back((stamp-inputStamp)*1000);inputStamp=0;}
+    }
+}
+void App::animatedLayer(){
+    islandOverlay();
+    if(waveBounds.w>0)canvas.wave(waveBounds,length>0?float(position/length):0.f,3.5f*amplitude.unit(),
+        float(std::fmod(clock*38,32.)),theme.accent,theme.onTint.alpha(.22f));
+    if(meterBounds.w>0){
+        canvas.clip(meterClip);
+        for(int i=0;i<4;i++){
+            auto level=float(11+6*std::sin(clock*10+i*2.2));
+            canvas.box({meterBounds.cx()-9+i*5,meterBounds.cy()-level*.5f,3,level},2,Color::rgb(0xffffff));
+        }
+        canvas.unclip();
+    }
+}
+void App::layout(){
+    upNext.rows=upNext.handle=upNext.chips={};
+    float w=canvas.w(),h=canvas.h();
+    bool wide=w>=1030;
+    panel.to(current&&wide&&!mini);expand.to(current&&expanded);
+    if(!panel.goal&&!expand.goal&&upNext.open)toggleUpNext(false);
+    tick(panel,spatial);tick(expand,spatial);
+    float rail=w<740?76.f:98.f;
+    float gap=w<740?10.f:16.f;
+    float pw=std::clamp(w*.298f,328.f,440.f);
+    float split=panel.unit(),grown=expand.unit();
+    float top=76;
+    float dock=h<660?80.f:96.f;
+    Rect side{w-gap-pw,top,pw,h-top-gap};
+    Rect bottom{rail,h-dock-gap,w-rail-gap,dock};
+    Rect full{gap,top,w-gap*2,h-top-gap};
+    mainRect={rail,top,w-rail-gap-(pw+gap)*split,h-top-gap-(current?(dock+gap)*(1-split):0.f)};
+    // The glass shader samples the actual page. Keep it at native scale
+    // behind overlays so text and thin rules stay on the same pixel grid.
+    playerRect=mix(mix(bottom,side,split),full,grown);
+    // The opaque Recents backdrop covers the window chrome, player and
+    // search lens. The card samples the page texture directly while panning.
+    bool covered=pages.covered();
+    if(!covered)chrome();
+    auto topControls=visible.size();
+    if(grown<.999f){
+        if(!covered){
+            auto dim=overview::smooth(std::min(1.f,pages.drawer.unit()*1.5f));
+            if(dim<1){
+                if(dim>0)canvas.mask({0,71,rail,h-71},0,1-dim);
+                navigation();
+                if(dim>0)canvas.unmask();
+            }
+        }
+        bool pan=drag.type==Drag::Type::PanCards||pages.offset.active()||pages.trail.active()||pages.removing>=0;
+        if(covered&&pages.recent&&pan&&canvas.hasPage(mainRect)&&!loading.waiting&&
+           loading.progress>=1&&pending.empty()&&!flying&&pageEntry>=1&&!arrival.active())return;
+        canvas.beginPage(mainRect,theme.surface);
+        canvas.clip({mainRect.x,mainRect.y+5,mainRect.w,mainRect.h-10});
+        hitClip=mainRect.inset(4);scope=2;canScroll=false;
+        picks.bounds={};
+        if(dest.music)for(auto& row:dest.music->shelves)row.bounds={};
+        auto firstControl=visible.size();
+        body();
+        canvas.unclip();
+        hitClip={0,0,w,h};
+        if(canScroll)guideScroll();
+        canvas.endPage();pageLayer();
+        if(pages.drawer.unit()>.001f){
+            auto presented=presentedPage();
+            auto scalePage=presented.w/mainRect.w;
+            for(size_t j=firstControl;j<visible.size();++j){
+                auto& b=visible[j]->bounds;
+                b={presented.x+(b.x-mainRect.x)*scalePage,
+                   presented.y+(b.y-mainRect.y)*scalePage,b.w*scalePage,b.h*scalePage};
+            }
+        }
+        if(pages.swapping||pages.quick.unit()<1)visible.resize(firstControl);
+        if(!reduce&&nav.unit()<1&&canvas.hasPrevious()&&!shade.entering&&!shade.returning){
+            // During the push, controls travel with their pane. Never let a
+            // click on an outgoing row activate a hidden destination.
+            float dx=(returningPage?-.26f:1.f)*mainRect.w*(1-nav.unit());
+            Rect exposed=mainRect;
+            if(returningPage)exposed.w*=nav.unit();
+            for(size_t j=firstControl;j<visible.size();++j)
+                visible[j]->bounds=visible[j]->bounds.move(dx,0).intersect(exposed);
+        }
+    }
+    if(covered)return;
+    if(grown>.01f){
+        if(grown>.5f)visible.resize(topControls);
+        canvas.box({0,69,w,h-69},0,theme.ink.alpha(.13f*grown));
+    }
+    scope=5;if(current)player(bottom,side,full);
+    hitClip={0,0,w,h};
+    advanceFlight();
+    if(!expanded&&grown<.01f&&loaded)homeIndicator();
+    if(importing||(!loaded&&loadError.empty())){
+        auto r=Rect{mainRect.x+32,mainRect.b()-21,mainRect.w-64,16};
+        canvas.wave(r,.9f,reduce?0.f:2.6f,float(std::fmod(clock*60,32.)),theme.accent,theme.high);
+        moving|=!reduce;
+    }
+}
+Rect App::brandRect()const{
+    auto width=TitleBar{canvas.w()}.wordmark()?std::clamp(island.shell.x-27,49.f,200.f):49.f;
+    return {16,13,width,49};
+}
+void App::drawBrand(){
+    scope=0;
+    Rect brand=brandRect();
+    auto& home=node(A::Drawer,brand,pages.menu?L"Close navigation drawer":L"Open navigation drawer",pages.menu);
+    auto over=home.hover.unit(),down=home.press.unit(),drawer=pages.drawer.unit();
+    auto pulse=reduce?0.f:4*drawer*(1-drawer);
+    auto plate=brand.inset(1.6f*down);
+    auto bg=mix(theme.high,theme.tint,.36f+over*.19f+drawer*.37f);
+    canvas.box(plate,24-7*down-5*drawer,bg.alpha(1-.57f*drawer));
+    state(home,plate,24,theme.ink);
+    Rect logo{18,15,45,45};
+    logo=logo.inset(1.6f*down-over+2*pulse).move(drawer*2,3*pulse);
+    if(!canvas.logo(logo,reduce?0:drawer>0?drawer:over))canvas.icon(ic::music_note,logo,27,theme.onTint,true);
+    if(brand.w>50){
+        canvas.mask(brand,24,std::clamp((brand.w-87)/110,0.f,1.f));
+        canvas.text(L"Pixel Music",{67+drawer*4,13+2*pulse,119,49},20.5f,theme.ink,765,Left,0,false,-.26f);
+        // Keep the two strokes attached to the logo as they hinge into an X.
+        auto cross=overview::smooth(drawer);
+        for(int sign:{-1,1}){
+            float angle=sign*45*cross+over*6;
+            auto cx=195.f+2*pulse,cy=37.5f+sign*2*(1-cross);
+            float dx=std::cos(angle*.017453293f)*(6+2*cross),dy=std::sin(angle*.017453293f)*(6+2*cross);
+            canvas.line(cx-dx,cy-dy,cx+dx,cy+dy,2.3f,theme.ink);
+        }
+        canvas.unmask();
+    }
+}
+void App::chrome(){
+    float w=canvas.w();
+    scope=0;
+    const TitleBar toolbar{w};
+    const auto search=island.shell;
+    if(pages.drawer.unit()<=.001f)drawBrand();
+    const float space=toolbar.right()-search.r();
+    const float extra=std::clamp((space-110)/24,0.f,1.f);
+    const float controlsWidth=44+20*extra;
+    shade.trigger={toolbar.right()-controlsWidth,16,controlsWidth,44};
+    float addEnd=shade.trigger.x-9;
+    float addWidth=std::min(toolbar.addLabel()?133.f:44.f,addEnd-search.r()-7);
+    if(addWidth>=40){
+        Rect add{addEnd-addWidth,16,addWidth,44};
+        auto& n=node(A::Import,add,L"Add music");
+        auto r=add.inset(n.press.unit()*1.5f);
+        auto unfold=std::clamp((r.w-44)/89,0.f,1.f);
+        canvas.box(r,22-6*n.press.unit(),theme.tint);
+        canvas.icon(ic::add,{r.x+3+unfold*3,r.y,38,r.h},22,theme.onTint);
+        if(unfold>.64f)canvas.text(L"Add music",{r.x+42,r.y,r.w-52,r.h},14,theme.onTint.alpha((unfold-.64f)/.36f),640,Mid);
+        state(n,r,22,theme.onTint);
+    }
+    if(space>=48){
+        auto& controls=node(A::Controls,shade.trigger,L"Control center",shade.active);
+        auto b=shade.trigger.inset(1.7f*controls.press.unit());
+        float angle=controls.hover.get()*8-controls.press.get()*16+shade.open.unit()*90;
+        canvas.box(b,22-10*controls.press.unit(),theme.tint);state(controls,b,22,theme.onTint);
+        canvas.rotatingIcon(ic::tune,b.move(-7*extra,0),22,theme.onTint,angle,true);
+        if(extra>0)canvas.icon(shade.active?ic::expand_less:ic::expand_more,b.move(14,0),17,theme.onTint.alpha(extra));
+    }
+    button(A::Minimize,{w-139,13,42,44},ic::remove,L"Minimize",{},theme.ink,19);
+    button(A::Maximize,{w-95,13,42,44},IsZoomed(hwnd)?ic::filter_none:ic::crop_square,IsZoomed(hwnd)?L"Restore":L"Maximize",{},theme.ink,17);
+    button(A::Close,{w-51,13,42,44},ic::close,L"Close",{},theme.ink,19);
+}
+void App::navigation(){
+    // The rail belongs to the window. Page reveals and unlock affect the
+    // content surface only, including when coming back through Recents.
+    scope=1;float w=canvas.w()<740?76.f:98.f;
+    struct NavItem {Page page;wchar_t glyph;View label;};
+    static constexpr NavItem navs[]={{Page::Home,ic::home,L"Home"},{Page::Music,ic::explore,L"Explore"},{Page::Library,ic::library_music,L"Library"},
+        {Page::Liked,ic::favorite,L"Liked"},{Page::Playlists,ic::queue_music,L"Playlists"},{Page::History,ic::history,L"History"},
+        {Page::Equalizer,ic::equalizer,L"Equalizer"}};
+    float dy=std::clamp((canvas.h()-173)/7.f,54.f,82.f);
+    float top=88;
+    int selected=dest.page==Page::Tuner?1:-1;
+    for(int i=0;i<7;i++)if(dest.page==navs[i].page)selected=i;
+    if(selected==0){
+        marker.jump(0);markerAngle.jump(0);markerMorph.jump(0);
+    }else if(selected>=0&&marker.goal!=selected){
+        markerAngle.jump(markerAngle.get()+(marker.goal<selected?-35:35));markerAngle.to(0);
+        markerMorph.jump(.98);markerMorph.to(0);marker.to(selected);
+    }
+    tick(marker,spatial);
+    tick(markerMorph,{205,.72});tick(markerAngle,{220,.64},.05);
+    if(selected>=0){
+        float d=60-15*markerMorph.unit();
+        Rect mark{w*.5f-d/2,top+marker.get()*dy+18-d/2,d,d};
+        canvas.form(mark,theme.tint,shape::Form::Cookie,markerMorph.unit(),markerAngle.get());
+    }
+    for(int i=0;i<7;i++){
+        auto [page,icon,label]=navs[i];bool highlighted=selected==i;
+        Rect r{6,top+dy*i,w-12,dy-4};
+        auto& n=node({A::Nav,Id(page)},r,label,highlighted);
+        Rect stateRect{w*.5f-30,r.y,60,36};
+        state(n,stateRect,20,theme.ink);
+        float selection=dest.page==Page::Home?float(highlighted):n.select.get();
+        canvas.icon(icon,stateRect,24+selection*2-n.press.get()*1.4f,highlighted?theme.onTint:theme.sub,highlighted);
+        canvas.text(label,{0,r.y+36,w,20},12,highlighted?theme.ink:theme.sub,highlighted?730:550,Mid);
+    }
+    if(canvas.h()>585){
+        Rect r{w*.5f-23,canvas.h()-69,46,46};
+        button(A::CycleTheme,r,dark?ic::light_mode:ic::dark_mode,dark?L"Light theme":L"Dark theme",theme.high,theme.ink,22);
+    }
+}
+void App::uploadArt(size_t key,const Pixels& pixels,int requested){
+    bool upgrade=canvas.imageSize(key)>0;
+    canvas.upload(key,pixels,requested);
+    if(reduce||upgrade)return;
+    if(artArrival.size()>96)std::erase_if(artArrival,[&](auto& v){return clock-v.second>.28;});
+    artArrival[key]=now();
+}
+bool App::drawArt(size_t key,Rect r,float radius){
+    auto it=artArrival.find(key);
+    if(it==artArrival.end())return canvas.image(key,r,radius);
+    float t=std::clamp(float((clock-it->second)/.23),0.f,1.f);
+    if(t>=1||reduce){
+        artArrival.erase(it);
+        return canvas.image(key,r,radius);
+    }
+    moving=true;
+    // Keep the crop fixed while the new pixels settle over the old sleeve.
+    if(radius>0)canvas.mask(r,radius);else canvas.clip(r);
+    bool hasThumbnail=(key>>63)&&canvas.image(key&0x7fffffffffffffffull,r,0);
+    float q=(1-t)*(1-t);
+    if(!hasThumbnail)loadingArt(r,0,key,q);
+    bool ok=canvas.image(key,r.inset(-r.w*.035f*q),0,1-q);
+    if(radius>0)canvas.unmask();else canvas.unclip();
+    return ok;
+}
+void App::substituteArt(Id id,Rect r,float radius){
+    // Keep a distinct visual identity for songs with no embedded cover,
+    // unavailable thumbnails and radio seeds that have only an artist name.
+    auto identity=id^(id>>32);
+    constexpr shape::Form styles[]={shape::Form::Sunny,shape::Form::Clover,shape::Form::Cookie,
+                                    shape::Form::Fan,shape::Form::SoftSquare,shape::Form::Diamond};
+    auto d=std::min(r.w,r.h);
+    auto fill=mix(theme.tint,theme.alt,float((identity*7)%17)/16);
+    auto ink=mix(theme.onTint,theme.onAlt,float((identity*7)%17)/16);
+    if(radius>0)canvas.mask(r,radius);else canvas.clip(r);
+    canvas.box(r,0,fill);
+    auto tilt=17.f*float(identity%19);
+    auto stamp=r.center(d*.83f,d*.83f);
+    canvas.form(stamp.move(-.32f*d,.39f*d),ink.alpha(.11f),styles[(identity+1)%6],.52f,tilt+54);
+    canvas.form(stamp.move(.37f*d,-.32f*d),ink.alpha(.085f),styles[(identity+3)%6],1,-tilt);
+    canvas.form(stamp,fill,styles[identity%6],.92f,tilt);
+    canvas.form(stamp,ink.alpha(.18f),styles[identity%6],.92f,tilt);
+    if(auto track=song(id);track&&!track->artist.empty()&&d>=36&&track->artist[0]<0xd800){
+        canvas.text(View(track->artist).substr(0,1),r.center(d*.7f,d*.58f),d*.34f,ink,790,Mid);
+    }else canvas.icon(ic::music_note,r,d*.32f,ink,true);
+    if(radius>0)canvas.unmask();else canvas.unclip();
+}
+void App::cover(Id id,Rect r,float radius,bool full){
+    if(r.w<1||r.h<1||!id)return;
+    if(auto t=song(id);t&&t->music()){musicCover(id,t->image,r,radius,full);return;}
+    size_t key=full?(id|0x8000000000000000ull):id;
+    int size=artworkSize(std::max(r.w,r.h)*scale,full);
+    if(canvas.imageSize(key)>=size&&drawArt(key,r,radius))return;
+    if(!full&&drawArt(id|0x8000000000000000ull,r,radius))return;
+    if(!pending.contains(key)&&!noArt.contains(key)&&pending.size()<32){
+        if(auto t=song(id)){
+            pending.insert(key);
+            pictures.enqueue([this,key,size,t=*t]{
+                auto result=artwork(t,size);
+                post([this,key,id=t.id,size,p=std::move(result)]{
+                    pending.erase(key);
+                    if(!p.width)noArt.insert(key);
+                    else{
+                        uploadArt(key,p,size);
+                        if(!seeds.contains(id)||key!=id){
+                            seeds[id]=p.seed;
+                            if(id==current&&dynamic&&seed!=p.seed)updateTheme();
+                        }
+                    }
+                });
+            },full);
+        }
+    }
+    if(drawArt(key,r,radius)||(full&&drawArt(id,r,radius)))return;
+    if(pending.contains(key))loadingArt(r,radius,key);
+    else substituteArt(id,r,radius);
+}
+void App::beginScroll(float y){
+    scroller={mainRect.x+10,y,mainRect.w-20,mainRect.b()-y-14};
+    canvas.clip(scroller);hitClip=scroller;canScroll=true;
+    translate(0,-scroll.get()+12*(1-entryProgress(1)));
+}
+void App::endScroll(float bottom){
+    translate();canvas.unclip();hitClip=mainRect.inset(4);contentBottom=bottom;
+    maxScroll=std::max(0.f,contentBottom-scroller.b()+8);
+    float before=scroll.get();
+    scroll.bounds(maxScroll,scroller.h,reduce);
+    moving|=scroll.active()||before!=scroll.get();
+}
+void App::guideScroll(){
+    if(maxScroll<=1||scroller.h<50){thumbRect=scrollTrack={};return;}
+    float h=scroller.h-30;
+    float pos=std::clamp(scroll.get(),0.f,maxScroll);
+    float over=std::abs(scroll.get()-pos);
+    float thumb=std::min(h,std::max(36.f,h*scroller.h/(scroller.h+maxScroll)));
+    thumb=std::max(24.f,thumb/(1+over*.011f));
+    scrollTrack={mainRect.r()-21,scroller.y+15,20,h};
+    auto& n=node(A::Scroll,scrollTrack,L"Scroll");n.range=true;n.vertical=true;n.lo=0;n.hi=maxScroll;n.value=pos;
+    auto y=scrollTrack.y+(h-thumb)*pos/maxScroll;
+    float width=4+3*n.hover.unit()+n.press.unit();
+    thumbRect={scrollTrack.cx()-width/2,y,width,thumb};
+    canvas.box(thumbRect,width*.5f,theme.sub.alpha(.2f+.34f*n.hover.unit()+.22f*n.press.unit()));
+    if(keyboard&&focus==n.key)canvas.box(thumbRect.inset(-2),5,theme.accent,2);
+}
+void App::setScroll(double value,bool animate){
+    if(!canScroll)return;
+    scroll.advanceTo(now());breakFollow();
+    if(!animate||reduce)scroll.jump(value);else scroll.to(value);
+    request();
+}
+}

@@ -1,0 +1,185 @@
+#include "ui/app.h"
+namespace pm {
+void App::overlay(){
+    bool exit=dialog==Dialog::None;
+    auto showing=exit?dismissing:dialog;
+    auto priorCount=visible.size();
+    if(!exit)blockBelow();
+    else scope=22;
+    float w=std::min(450.f,canvas.w()-46.f);
+    auto t=song(chosen);
+    int rows=0;Str headline;
+    float height=0;
+    switch(showing){
+    case Dialog::Add:headline=L"Add music";rows=3;break;
+    case Dialog::More:headline=t?t->title:L"Song options";rows=t&&t->music()?9:8;break;
+    case Dialog::OnlineList:headline=pendingCommand.action==yt::Action::RenamePlaylist?L"Rename YouTube playlist":L"New private YouTube playlist";height=226;break;
+    case Dialog::OnlineRemove:headline=L"Remove from YouTube playlist?";height=220;break;
+    case Dialog::NewList:headline=L"New playlist";height=226;break;
+    case Dialog::AddTo:headline=L"Add to playlist";rows=1+std::min(6,int(lists.size()));break;
+    case Dialog::Remove:headline=L"Remove song?";height=221;break;
+    case Dialog::DeleteList:headline=L"Delete playlist?";height=218;break;
+    case Dialog::ConfirmClear:headline=L"Clear history?";height=218;break;
+    case Dialog::Details:headline=L"Track details";height=330;break;
+    case Dialog::Timer:headline=L"Sleep timer";rows=stopAt?6:5;break;
+    case Dialog::Sort:headline=L"Sort songs";rows=5;break;
+    case Dialog::Edit:headline=L"Edit library details";height=406;break;
+    case Dialog::About:headline=L"Pixel Music";height=342;break;
+    case Dialog::Source:headline=L"Add from a link";height=270;break;
+    default:return;
+    }
+    if(rows)height=92+rows*49.f;
+    height=std::min(height,canvas.h()-24);
+    Rect full{0,0,canvas.w(),canvas.h()};
+    float u=sheet.unit();
+    auto origin=(dialogSource.w>0?dialogSource:full.move(0,full.h*.17f)).center(88,48);
+    auto destRect=full.center(w,height);
+    auto shell=mix(origin,destRect,1-(1-u)*(1-u));
+    auto r=shell.center(w,height).move(0,(1-sheet.get())*26);
+    if(!exit)popup=shell;
+    canvas.box(full,0,Color::rgb(0x0a1122).alpha(.37f*u));
+    auto radius=24+8*u;
+    if(u>.005f)canvas.glass(shell,theme.surface.alpha(.54f),{radius,.12f,0,0,mx,my});
+    hitClip=shell;
+    canvas.mask(shell,radius,std::clamp((u-.19f)*1.68f,0.f,1.f));
+    Rect body=r.inset(22);
+    float x=body.x,y=body.y,wide=body.w;
+    canvas.text(headline,{x+5,y,wide-49,38},23,theme.ink,710);
+    button(A::Cancel,{body.r()-38,y-1,39,39},ic::close,L"Dismiss",theme.low,theme.sub,21);
+    y+=54;
+    std::array<Part,9> choices{};
+    std::array<Str,9> captions{};
+    size_t count=0;
+    auto flush=[&]{
+        if(!count)return;
+        float extent=float(count)*47-2;
+        connected({x,y,wide,extent},std::span(choices).first(count),true,15);
+        y+=extent+8;count=0;
+    };
+    auto option=[&](Action a,wchar_t glyph,View label,bool on=false,bool red=false){
+        captions[count]=label;
+        choices[count]={a,glyph,captions[count],on,red?Tone::Danger:Tone::Surface,true};
+        ++count;
+    };
+    auto ok=[&](Action a,View text,bool destructive=false){
+        pill(A::Cancel,{body.r()-225,body.b()-44,94,44},0,L"Cancel",theme.low,theme.sub);
+        pill(a,{body.r()-121,body.b()-44,121,44},0,text,destructive?theme.red:theme.accent,destructive?theme.surface:theme.onAccent);
+    };
+    switch(showing){
+    case Dialog::Add:
+        option(A::Files,ic::file_open,L"Choose songs or a playlist");
+        option(A::Directory,ic::create_new_folder,L"Add a folder");
+        option(A::Service,ic::link,L"Open a YouTube Music link");break;
+    case Dialog::More:if(t){
+        if(t->music()){
+            option({A::MusicOfficial,chosen},ic::open_in_new,L"Open in YouTube Music");
+            option({A::MusicRadio,chosen},ic::radio,L"Song radio");
+            option({A::MusicRelated,chosen},ic::library_music,L"Related music");
+            flush();
+            option(A::AddNext,ic::queue_play_next,L"Play next");
+            option(A::Append,ic::queue_music,L"Add to queue");
+            option(A::AddTo,ic::playlist_add,L"Add to local playlist");
+            flush();
+            if(!t->album.empty())option({A::OpenAlbum,chosen},ic::album,L"View album");
+            if(!t->artist.empty())option({A::OpenArtist,chosen},ic::person,L"View artist");
+            option(A::Details,ic::info,L"Track details and library");
+            break;
+        }
+        option(A::AddNext,ic::queue_play_next,L"Play next");
+        option(A::Append,ic::queue_music,L"Add to queue");
+        option(A::AddTo,ic::playlist_add,L"Add to playlist");
+        flush();
+        option({A::OpenAlbum,chosen},ic::album,L"View album");
+        option({A::OpenArtist,chosen},ic::person,L"View artist");
+        flush();
+        option(A::Edit,ic::edit,L"Edit library details");
+        option(A::Details,ic::info,L"Track details");
+        flush();
+        if(dest.playlist)option(A::RemoveFromList,ic::playlist_remove,L"Remove from playlist",false,true);
+        else option(A::Remove,ic::delete_,L"Remove from library",false,true);
+    }break;
+    case Dialog::OnlineList:
+        editField({x,y,wide,52},input,A::Field,typing);
+        ok(A::MusicCommit,pendingCommand.action==yt::Action::RenamePlaylist?L"Rename":L"Create");break;
+    case Dialog::OnlineRemove:
+        canvas.text(pendingCommand.target.title,{x+3,y,wide,56},15,theme.sub,510,Left,0,true);
+        ok(A::MusicConfirm,L"Remove",true);break;
+    case Dialog::NewList:
+        editField({x,y,wide,52},input,A::Field,typing);
+        ok(A::Commit,L"Create");break;
+    case Dialog::Source:
+        canvas.text(L"Paste a YouTube Music song, playlist, album or artist link.",{x,y,wide,52},15,theme.sub,500,Left,0,true);
+        editField({x,y+58,wide,50},input,A::Field,typing);
+        ok(A::StreamPlay,L"Open");break;
+    case Dialog::AddTo:{
+        option(A::NewList,ic::add,L"New playlist");
+        flush();
+        int total=int(lists.size());
+        if(total==0)break;
+        Rect area{x,y,wide,std::min(6,total)*47.f};
+        menuScroll.bounds(std::max(0,total-6)*47.,area.h,reduce);
+        int start=std::max(0,int(menuScroll.get()/47)-1);
+        canvas.clip(area);hitClip=area;translate(0,-menuScroll.get());
+        y+=start*47.f;
+        auto it=std::next(lists.begin(),std::min(start,total));
+        for(int i=start;i<std::min(total,start+9);i++,it++)option({A::SaveList,Id(i)},ic::queue_music,it->first);
+        flush();translate();canvas.unclip();hitClip={0,0,canvas.w(),canvas.h()};
+        if(total>6)canvas.box({body.r()+5,area.y+std::max(0.f,menuScroll.get())*6.f/total,4,area.h*6.f/total},2,theme.muted);
+    }break;
+    case Dialog::Sort:{
+        View names[]={L"Title",L"Artist",L"Album",L"Duration",L"Most played"};
+        wchar_t icons[]={ic::sort_by_alpha,ic::artist,ic::album,ic::schedule,ic::bar_chart};
+        for(int i=0;i<5;i++)option({A::Order,Id(i)},sort==i?(descending?ic::arrow_downward:ic::arrow_upward):icons[i],names[i],sort==i);
+    }break;
+    case Dialog::Remove:case Dialog::DeleteList:case Dialog::ConfirmClear:{
+        bool list=showing==Dialog::DeleteList,history=showing==Dialog::ConfirmClear;
+        canvas.text(list?L"This deletes the playlist. Your songs will stay in the library.":history?
+            L"This resets your play counts, history and listening statistics.":L"The audio file will stay on your PC. This also removes the song from playlists.",
+            {x+4,y,wide-8,63},15,theme.sub,510,Left,0,true);
+        ok(list?A::DeleteList:history?A::ClearHistory:A::ConfirmRemove,list?L"Delete":history?L"Clear":L"Remove",true);
+    }break;
+    case Dialog::Timer:
+        for(int m:{10,15,30,45,60})option({A::Timer,Id(m)},ic::timer,std::format(L"{} minutes",m));
+        flush();
+        if(stopAt)option(A::ResetTimer,ic::timer_off,L"Cancel timer · "+timeText(stopAt-now()),false,true);break;
+    case Dialog::Edit:{
+        View names[]={L"Title",L"Artist",L"Album"};View fields[]={title,artist,album};
+        for(int i=0;i<3;i++){
+            canvas.text(names[i],{x+3,y,wide,24},14,theme.sub,620);
+            editField({x,y+27,wide,47},fields[i],{A::Field,Id(i)},typing&&editIndex==i);
+            y+=84;
+        }ok(A::SaveEdit,L"Save");
+    }break;
+    case Dialog::Details:if(t){
+        cover(t->id,{x,y,72,72},15);
+        canvas.text(t->title,{x+88,y,wide-88,31},18,theme.ink,680);
+        canvas.text(t->artist,{x+88,y+32,wide-88,28},15,theme.sub);
+        y+=87;
+        Str formatLabel=t->format+L"   ·   "+timeText(t->duration);
+        if(t->hz)formatLabel+=std::format(L"   ·   {} Hz",t->hz);
+        if(t->bits)formatLabel+=std::format(L"   ·   {} bit",t->bits);
+        canvas.text(formatLabel,{x,y,wide,25},15,theme.ink,630);
+        canvas.text(t->music()?t->album:t->online()?L"Protected HTTPS link · "+t->artist:t->path,{x,y+27,wide,50},13,theme.sub,450,Left,0,true);
+        if(t->music()){
+            if(account.canEdit()){
+                bool liked=dest.music&&dest.music->query.page==yt::Page::Likes;
+                pill({A::MusicRate,chosen,int(liked)},{x,body.b()-43,wide*.5f-5,43},ic::favorite,liked?L"Unlike online":L"Like online",theme.tint,theme.onTint);
+                pill({A::MusicAdd,chosen},{x+wide*.5f+5,body.b()-43,wide*.5f-5,43},ic::playlist_add,L"Online playlist",theme.tint,theme.onTint);
+            }else{
+                pill({A::Like,chosen},{x,body.b()-43,wide*.5f-5,43},ic::favorite,t->liked?L"Unlike locally":L"Like locally",theme.tint,theme.onTint);
+                pill(dest.playlist?A::RemoveFromList:A::Remove,{x+wide*.5f+5,body.b()-43,wide*.5f-5,43},ic::delete_,L"Remove locally",theme.low,theme.red);
+            }
+        }
+        if(!t->online())pill(A::Reveal,{x,body.b()-43,209,43},ic::folder_open,L"Show in File Explorer",theme.tint,theme.onTint);
+    }break;
+    case Dialog::About:
+        canvas.text(L"Native Windows edition   ·   GPLv3",{x,y,wide,31},16,theme.accent,650);
+        canvas.text(L"Based on Pixel Music by Anshul Yadav and PixelPlayerOSS.",{x,y+39,wide,84},15,theme.sub,490,Left,0,true);
+        canvas.text(L"Space  Play or pause       Ctrl K  Search\nCtrl O  Open music          Ctrl B  Bookmark\nCtrl J  Control center        Ctrl ,  Settings\nL  Lyrics      Q  Queue      E  Equalizer",{x,y+112,wide,115},15,theme.ink,540,Left,0,true);break;
+    default:break;
+    }
+    flush();canvas.unmask();
+    hitClip=full;
+    if(exit)visible.resize(priorCount);
+}
+}

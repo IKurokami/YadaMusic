@@ -1,0 +1,85 @@
+# Build outputs and CMake
+build*/
+out/
+dist/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+CMakeUserPresets.json
+cmake_install.cmake
+install_manifest.txt
+CTestTestfile.cmake
+Testing/
+_deps/
+
+# Compiled binaries, objects, and debug symbols
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.idb
+*.lib
+*.dll
+*.exe
+*.pch
+*.res
+*.tlog
+*.lastbuildstate
+
+# Rust / Cargo
+/backend/target/
+target/
+**/*.rs.bk
+
+# Local caches, tools, and research artifacts
+.tools/
+.research/
+
+# Non-essential docs and auxiliary dev scripts (keep only build/test essentials)
+/docs/
+/tools/*
+!/tools/build.cmd
+!/tools/compile.cmd
+!/tools/build-ffmpeg.sh
+
+# Logs, profiling, and temporary files
+*.log
+*.etl
+*.etl.zip
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+
+# Visual Studio / IDEs / Editors
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+*.filters
+*.opensdf
+*.sdf
+*.ipch
+*.cache
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Windows OS junk
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# Environment and local secrets
+.env
+.env.*

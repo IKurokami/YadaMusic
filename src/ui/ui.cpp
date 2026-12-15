@@ -1,0 +1,208 @@
+#include "ui/ui.h"
+#include "groups.h"
+namespace pm {
+void UI::paintStart(){
+    clock=now();dt=lastFrame?std::clamp(clock-lastFrame,0.,.25):0;
+    // The first frame after an idle period starts a new interaction.
+    if(!moving)dt=1./144.;
+    lastFrame=clock;
+    ++frame;moving=false;dirty=false;scope=0;visible.clear();
+    hitClip={0,0,canvas.w(),canvas.h()};
+}
+void UI::blockBelow(){visible.clear();scope=22;hitClip={0,0,canvas.w(),canvas.h()};}
+Control& UI::node(Action act,Rect r,View name,bool selected){
+    size_t key=(((size_t(act.type)*1315423911u+act.arg)*1099511628211ull+uint32_t(act.slot))*1099511628211ull+scope);
+    // A command can be repeated in a surface (artwork and chevron, for example).
+    // Expose every occurrence under its own persistent automation identity.
+    while(nodes.contains(key)&&nodes.at(key).frame==frame)key=key*1099511628211ull+0x9e3779b9u;
+    auto& n=nodes[key];
+    if(!n.key){n.key=++serial;n.select.jump(selected);n.color.jump(selected);}
+    n.action=act;n.bounds=screen(r).intersect(hitClip);n.frame=frame;
+    if(n.label!=name)n.label.assign(name);
+    n.selected=selected;n.disabled=n.connected=false;n.range=n.edit=n.dial=n.hideTooltip=false;n.artwork=n.track={};
+    if(reduce){n.pulseEnd=0;n.rippleAge=1;}
+    n.hover.to(n.key==hot);n.press.to(n.key==pressed||n.pulseEnd>clock);n.select.to(selected);n.color.to(selected);
+    tick(n.hover,fastEffect);tick(n.press,fast);tick(n.select,spatial);tick(n.color,effect);
+    if(n.pulseEnd>clock&&!reduce)moving=true;
+    if(n.rippleAge<.46f&&!reduce){n.rippleAge+=float(dt);moving=true;}
+    if(n.bounds.w>0&&n.bounds.h>0&&act)visible.push_back(&n);
+    return n;
+}
+void UI::followPointer(Control& n,Rect r){
+    r=screen(r);
+    bool inside=!reduce&&!touching&&r.has(mx,my)&&!modal;
+    n.tiltX.to(inside?std::clamp(2*(mx-r.cx())/r.w,-1.f,1.f):0);
+    n.tiltY.to(inside?std::clamp(2*(my-r.cy())/r.h,-1.f,1.f):0);
+    tick(n.tiltX,{510,.88},.002);tick(n.tiltY,{510,.88},.002);
+}
+void UI::titleLine(Control& n,View text,Rect box,float font,Color ink,int weight){
+    // Long metadata stays still while browsing. Hover to read the hidden
+    // portion without growing the card or shifting the neighbouring controls.
+    double elapsed=clock-hoverStart-.6;
+    if(!reduce&&!touching&&n.key==hot&&elapsed>0&&box.w>40){
+        float width=canvas.text(text,{0,0,32000,box.h},font,{},weight)+3;
+        if(width>box.w+3){
+            float overflow=width-box.w;
+            double duration=std::clamp(double(overflow/45),.85,18.);
+            double phase=std::fmod(elapsed,duration*2+2);
+            float pos=float(std::clamp(std::min(phase,duration*2+1-phase)/duration,0.,1.));
+            float offset=overflow*pos*pos*(3-2*pos);
+            canvas.clip(box);
+            canvas.text(text,{box.x-offset,box.y,width,box.h},font,ink,weight);
+            canvas.unclip();moving=true;return;
+        }
+    }
+    canvas.text(text,box,font,ink,weight);
+}
+void UI::toggle(Rect r,Control& n){
+    float t=n.select.unit(),p=n.press.unit();
+    auto track=mix(theme.muted,theme.accent,n.color.unit());
+    canvas.box(r,r.h*.5f,track);
+    float d=r.h-11+5*t+2*p;
+    float x=r.x+r.h*.5f+n.select.get()*(r.w-r.h);
+    Rect thumb{x-d*.5f-2*p,r.cy()-d*.5f,d+4*p,d};
+    canvas.box(thumb,d*.5f,mix(theme.sub,theme.onAccent,t));
+    if(t>.12f)canvas.rotatingIcon(ic::check,thumb,d*.68f,theme.accent.alpha(t),-75*(1-t),true);
+}
+void UI::state(Control& n,Rect r,float radius,Color c,bool overlay){
+    float alpha=n.hover.unit()*.09f+n.press.unit()*.08f;
+    if(overlay&&alpha>0)canvas.box(r,radius,c.alpha(alpha));
+    if(!reduce&&n.rippleAge<.46f){
+        float t=n.rippleAge/.46f;
+        canvas.mask(r,std::min(radius,std::min(r.w,r.h)*.5f));
+        canvas.circle(n.rippleX+r.x,n.rippleY+r.y,std::hypot(r.w,r.h)*(1-std::pow(1-t,3.f)),c.alpha(.17f*(1-t)));canvas.unmask();
+    }
+    if(n.key==focus&&keyboard)canvas.box(r.inset(-2),radius+2,theme.accent,2);
+}
+Control& UI::button(Action a,Rect r,wchar_t glyph,View name,Color bg,Color ink,float size,float radius,bool filled,bool selected){
+    auto& n=node(a,r,name,selected);
+    float p=n.press.unit(),h=n.hover.unit();
+    auto b=r.inset(1.9f*p-.55f*h);float rad=std::min(radius,b.h*.5f)*(1-.38f*p-.12f*h);
+    canvas.box(b,rad,bg);state(n,b,rad,ink);
+    float turn=0,dx=0,dy=0;
+    if(glyph==ic::settings||glyph==ic::refresh)turn=h*43+67*p;
+    if(glyph==ic::close||glyph==ic::add)turn=p*34;
+    if(glyph==ic::arrow_back||glyph==ic::chevron_left)dx=-h*2;
+    if(glyph==ic::arrow_forward||glyph==ic::chevron_right)dx=h*2;
+    if(glyph==ic::keyboard_arrow_down||glyph==ic::keyboard_arrow_up)dy=(glyph==ic::keyboard_arrow_up?-2.f:2.f)*h;
+    if(glyph==ic::light_mode||glyph==ic::dark_mode)turn=h*22+45*p;
+    canvas.rotatingIcon(glyph,b.move(dx,dy),size*(1-.095f*p+.045f*h),ink,turn,filled);
+    return n;
+}
+void UI::pill(Action a,Rect r,wchar_t icon,View name,Color bg,Color ink,bool selected,float font){
+    auto& n=node(a,r,name,selected);float press=n.press.unit();
+    Rect b=r.inset(press*1.5f-.6f*n.hover.unit());auto rad=b.h*(.5f-.23f*press-.06f*n.hover.unit());
+    canvas.box(b,rad,bg);state(n,b,rad,ink);
+    if(icon)canvas.rotatingIcon(icon,{b.x+11,b.y,22,b.h},20,ink,
+        (icon==ic::add||icon==ic::refresh)?n.hover.unit()*15+press*32:0,selected);
+    float indent=icon?37.f:6.f;
+    canvas.text(name,{b.x+indent,b.y,b.w-indent-(icon?13:6),b.h},font,ink,650,Mid);
+}
+void UI::slider(Action a,Rect r,View name,float value,float low,float high,Color c,Color rest,bool vertical){
+    auto& n=node(a,r,name);n.range=true;n.vertical=vertical;n.value=value;n.lo=low;n.hi=high;
+    float f=std::clamp((value-low)/(high-low),0.f,1.f);
+    if(vertical){
+        auto y=std::lerp(r.b()-4,r.y+4,f);
+        canvas.box({r.cx()-6,r.y,12,r.h},6,rest);
+        canvas.box({r.cx()-6,y,12,r.b()-y},6,c);
+        canvas.box({r.cx()-13,y-4,26,8},4,c);
+    }else{
+        auto x=std::lerp(r.x+4,r.r()-4,f);
+        canvas.box({r.x,r.cy()-3,r.w,6},3,rest);
+        canvas.box({r.x,r.cy()-3,x-r.x,6},3,c);
+        canvas.circle(x,r.cy(),6+n.hover.get()+n.press.get(),c);
+    }
+    if(n.key==focus&&keyboard)canvas.box(r,10,theme.accent,2);
+}
+Control* UI::byKey(int key){
+    if(key)for(auto p:accessible)if(p->key==key)return p;return nullptr;
+}
+Control* UI::at(float x,float y){
+    for(auto i=accessible.rbegin();i!=accessible.rend();++i)if((*i)->bounds.has(x,y))return *i;
+    return nullptr;
+}
+void UI::paintEnd(){
+    std::erase_if(visible,[](auto n){return n->bounds.w<=0||n->bounds.h<=0;});
+    accessible=visible;
+    auto h=at(mx,my);auto next=h?h->key:0;
+    if(next!=hot){hot=next;hoverStart=clock;moving=true;}
+    if(focus&&!byKey(focus))focus=0;
+    if(pressed&&!byKey(pressed))pressed=0;
+    if((frame%30)==0||nodes.size()>1024)std::erase_if(nodes,[&](const auto& kv){return frame-kv.second.frame>2;});
+    if(h&&!h->hideTooltip&&!h->range&&!h->edit&&pressed==0&&clock-hoverStart>.65&&h->bounds.w<=98&&h->bounds.h<100&&h->label.size()){
+        float w=std::min(300.f,canvas.text(h->label,{0,0,350,30},13,{},550)+24);
+        auto r=h->bounds;
+        Rect tip{std::clamp(r.cx()-w*.5f,6.f,canvas.w()-w-6),r.b()+7,w,32};
+        if(tip.b()>canvas.h()-8)tip.y=r.y-39;
+        canvas.box(tip,12,theme.ink);canvas.text(h->label,tip.inset(4),13,theme.surface,550,Mid);
+    }
+}
+void UI::activate(Control* n){
+    if(!n||n->disabled)return;
+    if(!reduce)n->pulseEnd=now()+.06;
+    n->rippleAge=0;n->rippleX=n->bounds.w*.5f;n->rippleY=n->bounds.h*.5f;
+    action(n->action);
+}
+void UI::pointer(int msg,float x,float y){
+    mx=x;my=y;
+    if(msg==WM_MOUSELEAVE){tracking=false;mx=my=-500;hot=0;request();return;}
+    if(!tracking&&!touching&&IsWindowVisible(hwnd)){
+        TRACKMOUSEEVENT evt{sizeof(evt),TME_LEAVE|TME_HOVER,hwnd,700};TrackMouseEvent(&evt);tracking=true;
+    }
+    auto* target=at(x,y);
+    if(hot!=(target?target->key:0)){
+        hot=target?target->key:0;hoverStart=now();
+        KillTimer(hwnd,7);if(hot)SetTimer(hwnd,7,690,nullptr);
+        request();
+    }
+    if(msg==WM_RBUTTONUP){if(target)context(target->action);request();return;}
+    if(msg==WM_LBUTTONDOWN){
+        keyboard=false;
+        auto cmd=target?target->action.type:A::None;
+        if(cmd!=A::Search&&cmd!=A::Suggestion&&cmd!=A::ClearSearch&&cmd!=A::DismissSearch&&cmd!=A::SubmitSearch&&cmd!=A::ForgetSearch&&cmd!=A::SearchSource){
+            lostFocus();if(IsWindowVisible(hwnd))SetFocus(hwnd);
+        }
+        if(target&&target->disabled)return;
+        pressed=focus=hot;startX=x;startY=y;
+        if(target){
+            if(!touching&&IsWindowVisible(hwnd))SetCapture(hwnd);
+            pressBounds=target->bounds;target->rippleAge=0;
+            target->rippleX=x-target->bounds.x;target->rippleY=y-target->bounds.y;
+        }
+        request();
+    }
+    auto* drag=byKey(pressed);
+    if(drag&&drag->action.type==A::Scroll)dragThumb(msg,y);
+    else if(drag&&drag->range){
+        auto b=drag->track.w>0?drag->track:drag->bounds;
+        double t=drag->vertical?(b.b()-4-y)/std::max(1.f,b.h-8):(x-b.x-4)/std::max(1.f,b.w-8);
+        if(drag->dial){
+            // 270 degrees, with the gap at the bottom. Ignore the centre
+            // when clicking the readout so the value cannot jump by accident.
+            if(std::hypot(x-b.cx(),y-b.cy())<b.w*.17f)t=drag->value/drag->hi;
+            else t=.5+std::atan2(double(x-b.cx()),double(b.cy()-y))/(1.5*std::acos(-1.));
+        }
+        adjust(drag->action,std::lerp(drag->lo,drag->hi,std::clamp(t,0.,1.)),msg==WM_LBUTTONUP);
+        request();
+    }
+    if(msg==WM_LBUTTONUP){
+        bool closeToOrigin=std::hypot(startX-x,startY-y)<5;
+        bool fire=drag&&!drag->disabled&&!drag->range&&(target==drag||
+            (drag->connected&&closeToOrigin&&pressBounds.has(x,y)));
+        if(fire&&!reduce&&drag->press.get()<.32f)drag->pulseEnd=now()+.038;
+        pressed=0;
+        if(GetCapture()==hwnd)ReleaseCapture();
+        if(fire)action(drag->action);
+        request();
+    }
+}
+void UI::cycleFocus(bool reverse){
+    if(accessible.empty())return;
+    int i=0;for(auto n:accessible){if(n->key==focus)break;++i;}
+    int count=int(accessible.size());if(i==count)i=reverse?0:-1;
+    for(int attempt=0;attempt<count;attempt++){
+        i=(i+(reverse?-1:1)+count)%count;
+        if(!accessible[i]->disabled){focusControl(accessible[i]->key);break;}
+    }
+}
+}

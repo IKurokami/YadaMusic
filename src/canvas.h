@@ -1,0 +1,177 @@
+#pragma once
+#include "platform.h"
+#include "color.h"
+#include "shapes.h"
+#include "motion.h"
+#include "icons.h"
+#include <d3d11.h>
+#include <dxgi1_6.h>
+#include <d2d1_3.h>
+#include <dwrite_3.h>
+#include <list>
+namespace pm {
+struct Rect {
+    float x{},y{},w{},h{};
+    float r()const{return x+w;}
+    float b()const{return y+h;}
+    float cx()const{return x+w*.5f;}
+    float cy()const{return y+h*.5f;}
+    Rect inset(float d)const{return {x+d,y+d,w-2*d,h-2*d};}
+    Rect move(float dx,float dy)const{return {x+dx,y+dy,w,h};}
+    Rect center(float width,float height)const{return {cx()-width*.5f,cy()-height*.5f,width,height};}
+    Rect intersect(Rect o)const{auto l=std::max(x,o.x),t=std::max(y,o.y);return {l,t,std::min(r(),o.r())-l,std::min(b(),o.b())-t};}
+    bool has(float a,float v)const{return a>=x&&a<r()&&v>=y&&v<b();}
+    D2D1_RECT_F raw()const{return {x,y,r(),b()};}
+};
+inline Rect mix(Rect a,Rect b,float t){
+    return {std::lerp(a.x,b.x,t),std::lerp(a.y,b.y,t),std::lerp(a.w,b.w,t),std::lerp(a.h,b.h,t)};
+}
+enum Align {Left,Mid,Right};
+struct Pixels { UINT width{},height{};std::vector<uint32_t> data;uint32_t seed{}; };
+template<class T> class Cache {
+    struct Item{size_t key;T value;size_t cost;};
+    using Queue=std::list<Item>;
+    Queue order;
+    std::unordered_map<size_t,typename Queue::iterator> index;
+    size_t limit,budget,used=0;
+public:
+    explicit Cache(size_t n,size_t maxCost=SIZE_MAX):limit(n),budget(maxCost){index.reserve(n);}
+    T* find(size_t key) {
+        auto i=index.find(key); if(i==index.end())return nullptr;
+        order.splice(order.begin(),order,i->second);return std::addressof(i->second->value);
+    }
+    T& add(size_t key,T value,size_t cost=1) {
+        if(auto v=find(key)){
+            used-=order.front().cost;*v=std::move(value);order.front().cost=cost;
+        }else{
+            order.emplace_front(key,std::move(value),cost);index.emplace(key,order.begin());
+        }
+        used+=cost;
+        while(order.size()>1&&(order.size()>limit||used>budget)){
+            used-=order.back().cost;index.erase(order.back().key);order.pop_back();
+        }
+        return order.front().value;
+    }
+    void clear(){order.clear();index.clear();used=0;}
+};
+struct Lens {
+    float radius=24, energy=0, phase=0, audio=0;
+    float pointerX=-500, pointerY=-500;
+    Rect joined{};
+    float softness=0;
+    enum class Material { Clear, Cover, Drawer } material=Material::Clear;
+};
+struct GlassPipeline {
+    ComPtr<ID3D11DeviceContext> gpu;
+    ComPtr<ID3D11PixelShader> ps;
+    ComPtr<ID3D11VertexShader> vs;
+    ComPtr<ID3D11Buffer> constants;
+    ComPtr<ID3D11SamplerState> linear;
+    ComPtr<ID3D11Texture2D> copy,back,cache;
+    ComPtr<ID3D11ShaderResourceView> input;
+    ComPtr<ID3D11RenderTargetView> windowView,cacheView;
+    UINT capacityX=0,capacityY=0;
+    void init(ID3D11Device*);
+    void releaseTargets();
+    void reserve(ID3D11Device*,UINT,UINT);
+};
+class Canvas {
+    GlassPipeline optics;
+    ComPtr<ID2D1StrokeStyle1> fixed;
+    HWND window{};
+    ComPtr<ID3D11Device> d3;
+    ComPtr<IDXGISwapChain2> swap;
+    ComPtr<IDXGIFactory2> factory;
+    ComPtr<ID2D1Factory1> d2;
+    ComPtr<ID2D1Device> device;
+    ComPtr<ID2D1DeviceContext> dc;
+    ComPtr<ID2D1Bitmap1> target,scene;
+    struct Pane {
+        ComPtr<ID2D1Bitmap1> bitmap;
+        Rect source{};
+    } page,prior;
+    float pageX=0,pageY=0;
+    bool recording=false;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    ComPtr<ID2D1StrokeStyle> round;
+    ComPtr<IDWriteFactory5> dw;
+    ComPtr<IDWriteFontCollection1> fonts;
+    ComPtr<IDWriteInlineObject> ellipsis;
+    Str family=L"Google Sans Flex";
+    Cache<ComPtr<IDWriteTextLayout>> layouts{540};
+    Cache<ComPtr<IDWriteTextFormat>> formats{90};
+    Cache<ComPtr<ID2D1Geometry>> paths{190};
+    struct Cover {ComPtr<ID2D1Bitmap1> bitmap;int requested=0;};
+    Cover brand;
+    Cache<Cover> images{168,96*1024*1024};
+    Cache<ComPtr<ID2D1LinearGradientBrush>> gradients{24};
+    Cache<ComPtr<ID2D1RadialGradientBrush>> glows{8};
+    Handle latency;
+    UINT width=0,height=0;
+    DWORD occlusionCookie{};
+    void initFonts();
+    void initDevice();
+    ID2D1SolidColorBrush* pen(Color c);
+    ID2D1Geometry* rounded(float w,float h,float radius);
+    ID2D1Geometry* outline(shape::Form,float);
+    ID2D1Geometry* path(size_t key,const shape::Path&,const shape::Path* extra=nullptr);
+public:
+    static constexpr UINT occlusionMessage=WM_APP+50;
+    float dpi=96;
+    bool software=false,occluded=false;
+    float w()const{return width*96.f/dpi;}
+    float h()const{return height*96.f/dpi;}
+    HANDLE waitable()const{return latency.h;}
+    void init(HWND);
+    ~Canvas();
+    void resize(UINT w,UINT h,float dpi);
+    void begin(Color bg,bool record=false);
+    void replay(bool start);
+    bool stored()const{return scene!=nullptr;}
+    void clearScene(){if(!recording){scene.Reset();optics.cacheView.Reset();optics.cache.Reset();}}
+    bool solidMaterials=false;
+    void glass(Rect,Color tint,const Lens&);
+    HRESULT end();
+    void recover();
+    void translate(float x,float y){dc->SetTransform(D2D1::Matrix3x2F::Translation(x-pageX,y-pageY));}
+    void beginPage(Rect r,Color background);
+    void endPage();
+    void turnPage(){std::swap(page,prior);}
+    bool hasPage(Rect r)const{return page.bitmap&&page.source.w==r.w&&page.source.h==r.h;}
+    bool hasPrevious()const{return prior.bitmap!=nullptr;}
+    void drawPage(Rect r,bool previous=false,float alpha=1);
+    ComPtr<ID2D1Bitmap1> previewPage();
+    void drawPreview(Rect r,ID2D1Bitmap1* bitmap);
+    void reveal(Rect r,float radius,Color background,float opacity);
+    void clip(Rect r);
+    void unclip();
+    void mask(Rect r,float radius,float alpha=1);
+    void unmask();
+    void box(Rect r,float radius,Color color,float stroke=0);
+    void circle(float x,float y,float radius,Color color);
+    void gradient(Rect r,float radius,Color a,Color b,bool vertical=false);
+    void glow(Rect r,Color color);
+    void line(float x1,float y1,float x2,float y2,float thickness,Color color);
+    float text(View text,Rect r,float size,Color color,int weight=500,Align align=Left,int symbol=0,bool wrap=false,float spacing=0);
+    void sungText(View,Rect,float size,int weight,Color base,Color sung,double progress,bool wrap);
+    IDWriteTextLayout* typeset(View,float width,float height,float size,int weight,Align,int symbol=0,bool wrap=false,float spacing=0);
+    float edit(View,Rect,Color ink,Color selection,Color accent,size_t lo,size_t hi,size_t caret,bool composition,bool blink,float& offset);
+    size_t hitText(View,Rect,float x,float offset);
+    void icon(wchar_t code,Rect r,float size,Color c,bool filled=false);
+    void rotatingIcon(wchar_t code,Rect r,float size,Color c,float angle,bool filled=false);
+    void form(Rect r,Color c,shape::Form shape,float amount=1,float angle=0);
+    void maskForm(Rect r,shape::Form shape,float amount=1,float angle=0);
+    void maskEdge(Rect,bool bottom=false);
+    void arc(float cx,float cy,float radius,float start,float sweep,float stroke,Color ink,float wave=0,float phase=0);
+    void curve(std::span<const shape::P>,float stroke,Color ink);
+    void play(Rect r,float progress,Color c);
+    void organic(Rect r,Color c,float progress=0,float angle=0);
+    void wave(Rect r,float fraction,float amplitude,float phase,Color c,Color rest);
+    void upload(size_t key,const Pixels& pixels,int requested=0);
+    int imageSize(size_t key){auto p=images.find(key);return p?p->requested:0;}
+    bool image(size_t key,Rect r,float radius=0,float opacity=1);
+    bool logo(Rect r,float phase,float opacity=1);
+    void clearImages(){images.clear();}
+    void capture(const fs::path& file);
+};
+}
