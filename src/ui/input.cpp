@@ -29,8 +29,8 @@ void App::importDialog(bool folders,bool lyric){
         if(!writeText(dir/std::format(L"{}.lrc",id),data))throw std::runtime_error("Could not save lyrics");
         post([this,id,value=std::move(value)]()mutable{
             if(current==id){
-                lyricRequest.request_stop();lyricRequest=std::stop_source{};textWaiting=false;
-                lyrics=std::move(value);lyricIndex=-1;freeScrollUntil=0;
+                lyricRequest.request_stop();lyricRequest=std::stop_source{};textWaiting=lookup=lyricsNeedLength=false;
+                setLyrics(std::move(value));
             }
         });
     });
@@ -123,8 +123,32 @@ void App::editField(Rect r,View value,Action a,bool selected){
 }
 void App::key(UINT vk,bool ctrl,bool shift){
     if(editor.composing())return;
+    if(peek.shown()){
+        if(vk==VK_SHIFT||vk==VK_CONTROL||vk==VK_MENU)return;
+        if(vk==VK_ESCAPE){
+            if(keyboard)focusControl(peek.key);
+            closePreview();return;
+        }
+        if(!ctrl&&vk==VK_TAB){
+            if(!peek.held)cycleFocus(shift,A::Peek);
+            return;
+        }
+        if(!ctrl&&keyboard&&(vk==VK_SPACE||vk==VK_RETURN)){
+            if(auto n=byKey(focus);n&&n->action.type==A::Peek){
+                activate(n);return;
+            }
+        }
+    }
+    closePreview();
+    if(drag.type==Drag::Type::Rail){
+        if(vk==VK_ESCAPE)cancelGesture();
+        return;
+    }
+    if(vk==VK_F11&&current&&!modal&&!typing&&!searchFocus&&!pages.active()&&!shade.active){
+        action(A::Fullscreen);return;
+    }
     if(vk==VK_ESCAPE){
-        if(!filter.empty()&&dest.page==Page::Library&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active)action(A::ClearFilter);
+        if(!immersive&&!coverLyrics&&!filter.empty()&&dest.page==Page::Library&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active)action(A::ClearFilter);
         else back();return;
     }
     if(!loaded)return;
@@ -142,7 +166,10 @@ void App::key(UINT vk,bool ctrl,bool shift){
     if(ctrl&&vk==VK_OEM_COMMA&&!modal&&!typing){if(shade.active)openPanelSettings();else go(Page::Settings);return;}
     if(searchFocus&&(vk==VK_DOWN||vk==VK_UP||vk==VK_TAB)){
         auto n=int(island.suggestions.size());
-        if(n)island.choice=(island.choice+(vk==VK_UP||shift?n-1:1)+n)%n;
+        if(n){
+            bool reverse=vk==VK_UP||shift;
+            island.choice=island.choice<0?(reverse?n-1:0):(island.choice+(reverse?n-1:1))%n;
+        }
         request();return;
     }
     if(vk==VK_TAB){lostFocus();cycleFocus(shift);if(auto n=byKey(focus);n&&n->edit)action(n->action);return;}

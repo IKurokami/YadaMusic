@@ -5,7 +5,14 @@
 #include <mfreadwrite.h>
 #include <mferror.h>
 namespace pm {
-struct MediaError {HRESULT code; Str reason;};
+struct MediaError {
+    HRESULT code;
+    Str reason;
+    // Only the provider can invalidate a short-lived stream and authorize
+    // resolving a replacement. A normal denial is terminal.
+    bool leaseInvalidated=false;
+    double retryAt{}; // steady clock deadline from the server, when supplied
+};
 inline void mfcheck(HRESULT hr){if(FAILED(hr))throw MediaError{hr};}
 class Reader {
     ComPtr<IMFSourceReader> reader;

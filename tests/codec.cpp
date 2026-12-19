@@ -44,6 +44,33 @@ int wmain(int argc,wchar_t** argv)try{
     while(reference.pull(scratch.data(),rate))VERIFY(reference.cursor<(info.duration+2)*rate);
     printf("Source end at %.4f seconds\n",double(reference.cursor)/rate);
     VERIFY(std::abs(double(reference.cursor)/rate-info.duration)<.07);
+    if(argc==1){
+        // A clock can keep advancing even if the decoder repeats a fragment
+        // after lease renewal. Compare the actual resampled stereo signal.
+        std::atomic<unsigned> changes{},requests{};
+        Source temporary{64,{},0,[&](std::stop_token){
+            ++requests;
+            StreamLease lease{server.base+(changes?L"/audio.m4a":L"/temporary.m4a"),L"mp4",server.firstSize(),now()+120};
+            lease.onRefused=[&]{++changes;};
+            return lease;
+        }};
+        Reader continuous(src),renewed(temporary);
+        std::vector<float> sample(rate*2);
+        double minimum=1;
+        for(int i=0;i<15;++i){
+            VERIFY(continuous.pull(scratch.data(),rate)==rate&&renewed.pull(sample.data(),rate)==rate);
+            if(!i)server.expired=true;
+            VERIFY(continuous.cursor==renewed.cursor);
+            double sum=0,a=0,b=0;
+            for(size_t j=0;j<sample.size();++j){
+                double x=scratch[j],y=sample[j];
+                sum+=x*y;a+=x*x;b+=y*y;
+            }
+            minimum=std::min(minimum,sum/std::sqrt(std::max(1.e-24,a*b)));
+        }
+        printf("Renewal during sweep: worst 1 s correlation %.6f, %u renewals\n",minimum,changes.load());
+        VERIFY(minimum>.99&&requests==2&&changes==1);
+    }
     return 0;
 }catch(const MediaError& e){printf("Media error %08x %ls\n",unsigned(e.code),e.reason.c_str());return 1;}
 catch(const std::exception& e){puts(e.what());return 1;}

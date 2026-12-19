@@ -48,7 +48,25 @@ Result BrowseService::get(const Query& q,Stop stop){
     }else id=Compatibility::page(q.page);
     bool disk=q.token.empty()&&q.source.params.empty()&&!isPrivate(q.page)&&
         (q.page!=Page::Details||q.source.kind==Kind::Album||q.source.kind==Kind::Channel);
-    auto result=detail::catalog(api.call({Endpoint::Browse,id,q.source.params,q.token,disk,q.refresh},stop),q);
+    Request request{Endpoint::Browse,id,q.source.params,q.token,disk,q.refresh};
+    // Guest home feeds carry continuation tokens scoped to their visitor
+    // session. Renew the first page on a cold start, without persisting a
+    // visitor identifier or mixing shelves from two different feeds.
+    if(disk&&(q.page==Page::Discover||q.page==Page::Explore))
+        request.diskUse=MetadataCache::DiskUse::OfflineFallback;
+    const auto epoch=api.session.epoch();
+    Result result;
+    try{
+        result=detail::catalog(api.call(request,stop),q);
+    }catch(const detail::UnknownCatalog&){
+        // A transient response may already be cached even when it contains
+        // no usable shelf. Retry the same read once, bypassing that entry.
+        // Preserve the current page and never retry a cancelled session.
+        if(request.refresh||q.token.empty()||stop.stop_requested()||epoch!=api.session.epoch()||
+           (q.page!=Page::Discover&&q.page!=Page::Explore))throw;
+        request.refresh=true;
+        result=detail::catalog(api.call(request,stop),q);
+    }
     if(q.page==Page::Details&&q.source.kind==Kind::Playlist&&q.source.editable)result.editable=true;
     return result;
 }

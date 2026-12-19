@@ -1,10 +1,14 @@
 #include "audio/decoder.h"
 #include "audio/dsp.h"
+#include <condition_variable>
 #include <immintrin.h>
 #include <optional>
 
 namespace pm {
 namespace {
+bool remoteSource(const Source& src){
+    return src.resolve||src.path.starts_with(L"https://")||src.path.starts_with(L"http://");
+}
 // Each upcoming track gets a child cancellation source. Its reader, transfer
 // window and cancellation hook move together when it becomes the active track.
 struct PreparedReader {
@@ -13,18 +17,37 @@ struct PreparedReader {
     std::unique_ptr<Reader> reader;
     std::atomic<bool> done{};
     std::thread thread;
-    PreparedReader(Source src,double from,std::stop_token parent,bool preload)
+    PreparedReader(Source src,double from,std::stop_token parent,HANDLE readyEvent=nullptr)
         :cancel(parent,[this]{child.request_stop();}){
-        auto open=[this,src=std::move(src),from]()mutable{
-            reader=std::make_unique<Reader>(std::move(src),from,child.get_token());
-            if(!reader->prime())throw MediaError{MF_E_INVALID_FILE_FORMAT};
+        auto open=[this,src=std::move(src),from,prefetch=readyEvent!=nullptr]()mutable{
+            auto stop=child.get_token();
+            for(unsigned attempt=0;;++attempt){
+                try{
+                    auto next=std::make_unique<Reader>(src,from,stop);
+                    if(!next->prime())throw MediaError{MF_E_INVALID_FILE_FORMAT};
+                    reader=std::move(next);return;
+                }catch(const MediaError& e){
+                    // An intermittent failure while preparing the next song
+                    // must not discard the handoff. Leave active playback to
+                    // the UI's recovery policy, including server cooldowns.
+                    if(!prefetch||attempt||!remoteSource(src)||e.retryAt>0||stop.stop_requested()||
+                       (e.code!=HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED)&&
+                        e.code!=HRESULT_FROM_WIN32(ERROR_TIMEOUT)&&e.code!=E_FAIL))throw;
+                    std::mutex mutex;
+                    std::unique_lock lock(mutex);
+                    std::condition_variable_any delay;
+                    delay.wait_for(lock,stop,std::chrono::milliseconds(350),[]{return false;});
+                    if(stop.stop_requested())throw MediaError{E_ABORT};
+                }
+            }
         };
-        if(!preload){open();done=true;return;}
-        thread=std::thread([this,open=std::move(open)]()mutable{
+        if(!readyEvent){open();done=true;return;}
+        thread=std::thread([this,readyEvent,open=std::move(open)]()mutable{
             auto initialized=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             try{open();}catch(...){reader.reset();}
             if(SUCCEEDED(initialized))CoUninitialize();
             done.store(true,std::memory_order_release);
+            SetEvent(readyEvent);
         });
     }
     ~PreparedReader(){
@@ -45,9 +68,9 @@ void Audio::load(Source first,Source next,double from,bool start){
         std::scoped_lock guard(mutex);
         transfer.request_stop();transfer=std::stop_source{};
         requested=std::move(first);queued=std::move(next);queuedAfter=requested.id;initial=from;
-        requestedAt=now();firstAudioMs=0;reason.clear();
+        requestedAt=now();firstAudioMs=0;retryAt=0;reason.clear();
         ++nextVersion;++generation;
-        current=requested.id;duration=0;position=from;playing=start;error=S_OK;
+        duration=0;position=from;current=requested.id;playing=start;error=S_OK;
     }
     if(!producer.joinable()){
         ring=std::make_unique<Block[]>(capacity);
@@ -68,11 +91,11 @@ void Audio::update(Effects value){
 }
 void Audio::pause(bool paused){playing=!paused;SetEvent(control);}
 Str Audio::failureReason(){std::scoped_lock guard(mutex);return reason;}
-void Audio::report(HRESULT hr,unsigned serial,Str message){
+void Audio::report(HRESULT hr,unsigned serial,Str message,double resumeAt){
     {
         std::scoped_lock guard(mutex);
-        if(quit||serial!=generation)return;
-        reason=std::move(message);error=hr;playing=false;
+        if(quit||serial!=generation||FAILED(error.load()))return;
+        reason=std::move(message);retryAt=resumeAt;error=hr;playing=false;
     }
     SetEvent(control);
     if(window)PostMessageW(window,failed,serial,hr);
@@ -89,7 +112,7 @@ void Audio::decode(){
         if(!first.id)continue;
         try{
             mfcheck(mf);
-            auto active=std::make_unique<PreparedReader>(std::move(first),from,cancel,false);
+            auto active=std::make_unique<PreparedReader>(std::move(first),from,cancel);
             std::unique_ptr<PreparedReader> warm;
             auto a=active->reader.get();
             {
@@ -102,7 +125,6 @@ void Audio::decode(){
             Equalizer eq;Effects fx{};unsigned version=~0u,next=~0u;Source candidate;
             bool attempted=false;
             unsigned occurrence=0;
-            bool fallbackReopened=false;
             while(serial==generation&&!quit){
                 if(version!=fxVersion){
                     std::scoped_lock lock(mutex);version=fxVersion;fx=effects;eq.configure(fx);
@@ -124,28 +146,16 @@ void Audio::decode(){
                 auto& out=ring[w%capacity];
                 const auto endFrame=int64_t(a->info.duration*rate);
                 auto left=endFrame-a->cursor;
-                bool remote=bool(candidate.resolve)||candidate.path.starts_with(L"https://")||candidate.path.starts_with(L"http://");
+                bool remote=remoteSource(candidate);
                 if(candidate.id&&!attempted&&left<=(fx.fade+(remote?12:2))*rate){
                     attempted=true;
-                    try{warm=std::make_unique<PreparedReader>(candidate,0,cancel,true);}
+                    try{warm=std::make_unique<PreparedReader>(candidate,0,cancel,HANDLE(space));}
                     catch(...){warm.reset();}
                 }
                 auto b=warm&&warm->done.load(std::memory_order_acquire)?warm->reader.get():nullptr;
                 out.serial=serial;out.occurrence=occurrence;out.id=a->source.id;out.start=double(a->cursor)/rate;
                 out.length=a->info.duration;
-                try{
-                    out.count=a->pull(out.samples.data(),blockSize);
-                }catch(const MediaError& err){
-                    if(err.code==E_ACCESSDENIED&&a->source.resolve&&!fallbackReopened&&!cancel.stop_requested()){
-                        fallbackReopened=true;
-                        double resumeAt=double(a->cursor)/rate;
-                        Source src=a->source;
-                        active=std::make_unique<PreparedReader>(std::move(src),resumeAt,cancel,false);
-                        a=active->reader.get();
-                        continue;
-                    }
-                    throw;
-                }
+                out.count=a->pull(out.samples.data(),blockSize);
                 float gain=fx.normalize?std::pow(10.f,a->source.gainDb/20):1.f;
                 if(gain!=1)for(unsigned i=0;i<2*out.count;++i)out.samples[i]*=gain;
                 if(b&&fx.fade>0&&endFrame>0&&out.count){
@@ -167,6 +177,24 @@ void Audio::decode(){
                         }
                     }
                 }
+                if(!out.count&&warm&&!b){
+                    // The decoder can hit EOF while WASAPI is still playing
+                    // the last buffers. Give the pending reader a bounded
+                    // chance to finish instead of cancelling it at EOF.
+                    // Only the producer waits. New loads, queue edits, stop
+                    // and the opener itself wake it via the same event.
+                    auto until=now()+(remote?5.:1.);
+                    while(!warm->done.load(std::memory_order_acquire)&&
+                          !quit&&serial==generation&&next==nextVersion){
+                        auto leftMs=(until-now())*1000;
+                        if(leftMs<=0)break;
+                        WaitForSingleObject(space,DWORD(std::ceil(leftMs)));
+                    }
+                    if(warm->done.load(std::memory_order_acquire))b=warm->reader.get();
+                }
+                // A queue edit may also land during the final read when
+                // the next song was already prepared, or there was none.
+                if(!out.count&&(quit||serial!=generation||next!=nextVersion))continue;
                 if(!out.count&&b){
                     active=std::move(warm);a=active->reader.get();candidate={};attempted=false;
                     ++occurrence;++prepared;
@@ -178,7 +206,7 @@ void Audio::decode(){
                 if(w-read.load()<6||eof)SetEvent(control);
                 if(eof)break;
             }
-        }catch(const MediaError& e){report(e.code,serial,e.reason);}catch(...){report(E_FAIL,serial);}
+        }catch(const MediaError& e){report(e.code,serial,e.reason,e.retryAt);}catch(...){report(E_FAIL,serial);}
     }
     if(SUCCEEDED(mf))MFShutdown();
     CoUninitialize();

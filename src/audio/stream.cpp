@@ -119,7 +119,7 @@ void StreamWindow::transfer(std::stop_token stop){
     if(resolve&&lease.expires&&now()+5>=lease.expires){
         if(renewals>=2){
             if(lease.onRefused)lease.onRefused();
-            throw MediaError{E_ACCESSDENIED};
+            throw MediaError{E_ACCESSDENIED,{},bool(lease.onRefused)};
         }
         auto fresh=resolve(stop);
         if(stop.stop_requested())return;
@@ -184,13 +184,13 @@ void StreamWindow::transfer(std::stop_token stop){
             }
         }
         if(lease.onRefused)lease.onRefused();
-        throw MediaError{E_ACCESSDENIED,L"The media server denied this stream. Open the song in YouTube Music."};
+        throw MediaError{E_ACCESSDENIED,L"The media server denied this stream. Open the song in YouTube Music.",bool(lease.onRefused)};
     }else if(r.status==404||r.status==410)throw MediaError{HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)};
     else if(r.status==429||((r.status==503||r.status==408)&&!r.retryAfter.empty())){
         std::scoped_lock lock(cache->mutex);
         auto seconds=decimal(r.retryAfter);
         cache->resumeAt=std::max(cache->resumeAt,now()+double(seconds?seconds:60));
-        throw MediaError{HRESULT_FROM_WIN32(ERROR_RETRY),L"The audio server asked to pause. Try again later."};
+        throw MediaError{HRESULT_FROM_WIN32(ERROR_RETRY),L"The audio server asked to pause. Try again later.",false,cache->resumeAt};
     }else if(r.status>=500||r.status==408)throw std::runtime_error("Temporary server error");
     else throw MediaError{MF_E_UNSUPPORTED_BYTESTREAM_TYPE};
     if(!size||size>maxSourceLength||(cache->total&&cache->total!=size)||(lease.bytes&&size!=lease.bytes)||
@@ -395,7 +395,13 @@ struct HlsWindow::Impl {
             }
             throw MediaError{E_ACCESSDENIED,L"The media server denied this HLS stream."};
         }
-        if(req->reply.status!=200)throw std::runtime_error("HLS segment error");
+        auto& reply=req->reply;
+        if(reply.status==429||((reply.status==503||reply.status==408)&&!reply.retryAfter.empty())){
+            auto seconds=decimal(reply.retryAfter);
+            throw MediaError{HRESULT_FROM_WIN32(ERROR_RETRY),L"The audio server asked to pause. Try again later.",
+                             false,now()+double(seconds?seconds:60)};
+        }
+        if(reply.status!=200)throw std::runtime_error("HLS segment error");
         std::vector<uint8_t> bytes;
         for(;;){
             auto part=req->read();

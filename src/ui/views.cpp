@@ -1,5 +1,14 @@
 #include "ui/app.h"
 namespace pm {
+float App::librarySources(float x,float y,float w){
+    if(!dest.music||!accountSection(dest.page))return y;
+    bool local=dest.music->local;
+    connected({x,y,std::min(w,354.f),41},{
+        {{A::LibrarySource,0},ic::play_circle,L"YouTube Music",!local,Tone::Surface,true,1.08f},
+        {{A::LibrarySource,1},ic::library_music,L"On this device",local,Tone::Surface,true}
+    },false,w<355?13.f:14.f);
+    return y+55;
+}
 float App::collectionIntro(float x,float y,float w){
     bool liked=dest.page==Page::Liked,history=dest.page==Page::History;
     auto glyph=liked?ic::favorite:history?ic::history:dest.page==Page::Daily?ic::wb_sunny:ic::queue_music;
@@ -48,7 +57,7 @@ void App::library(){
     auto page=dest.page;
     View caption=L"Library";
     switch(page){
-    case Page::Search:caption=L"Search";break;
+    case Page::Search:searchLibrary();return;
     case Page::Liked:caption=L"Liked songs";break;
     case Page::Playlists:caption=L"Playlists";break;
     case Page::History:caption=L"Recently played";break;
@@ -59,7 +68,7 @@ void App::library(){
     default:break;
     }
     bool detail=page==Page::Collection||page==Page::Daily||page==Page::Queue||page==Page::Duplicates;
-    if(page==Page::Search)searchHeading();else heading(caption,detail?ic::arrow_back:0);
+    heading(caption,detail?ic::arrow_back:0);
     float x=mainRect.x+24,y=mainRect.y+24,w=mainRect.w-48;
     if(!filter.empty()&&page==Page::Library){
         pill(A::ClearFilter,{x+w-115,y,115,41},ic::check,L"Done",theme.accent,theme.onAccent);
@@ -78,21 +87,19 @@ void App::library(){
         button(A::DeleteList,{x+w-43,y,42,42},ic::delete_,L"Delete playlist",theme.low,theme.red);
     }else if(page==Page::History){
         button(A::ClearHistory,{x+w-42,y,42,42},ic::delete_,L"Clear history",theme.low,theme.ink);
-    }else if(page==Page::Library||page==Page::Search||page==Page::Liked){
+    }else if(page==Page::Library||page==Page::Liked){
         button(A::Sort,{x+w-42,y,42,42},ic::sort,L"Sort",theme.low,theme.ink);
     }
-    if(account.signedIn()&&(page==Page::Library||page==Page::Playlists||page==Page::Liked)){
-        auto remote=page==Page::Playlists?yt::Page::MyPlaylists:page==Page::Liked?yt::Page::Likes:yt::Page::Library;
+    if(account.signedIn()&&page==Page::Library){
+        float right=x+w-51;
+        if(w>460)pill({A::Catalog,Id(yt::Page::Library)},{right-156,y,156,41},ic::cloud,L"From account",theme.tint,theme.onTint);
+        else button({A::Catalog,Id(yt::Page::Library)},{right-42,y,42,41},ic::cloud,L"From account",theme.tint,theme.onTint);
+    }else if(accountSection(page)&&!dest.music){
         float right=x+w-(page==Page::Playlists?114:51);
-        if(w>460)pill({A::Catalog,Id(remote)},{right-156,y,156,41},ic::cloud,L"From account",theme.tint,theme.onTint);
-        else button({A::Catalog,Id(remote)},{right-42,y,42,41},ic::cloud,L"From account",theme.tint,theme.onTint);
+        if(w>460)pill({A::Nav,Id(Page::Accounts)},{right-126,y,126,41},ic::cloud,L"Sign in",theme.tint,theme.onTint);
+        else button({A::Nav,Id(Page::Accounts)},{right-42,y,42,41},ic::cloud,L"Music accounts",theme.tint,theme.onTint);
     }
-    y+=59;
-    if(page==Page::Search){
-        connected({x,y,w,40},{{{A::SearchSource,0},ic::play_circle,L"YouTube Music",false,Tone::Surface,true},
-                              {{A::SearchSource,1},ic::library_music,L"Library",true,Tone::Surface,true}});
-        y+=53;
-    }
+    y=librarySources(x,y+59,w);
     if(page==Page::Library){
         constexpr View names[]={L"Songs",L"Albums",L"Artists",L"Folders",L"Genres"};
         constexpr wchar_t icons[]={ic::music_note,ic::album,ic::artist,ic::folder,ic::piano};
@@ -110,8 +117,7 @@ void App::library(){
         return;
     }
     if(items.empty()){
-        if(page==Page::Search)empty(ic::manage_search,L"No matches",L"Try another artist, song or album.");
-        else if(page==Page::Liked)empty(ic::favorite,L"Save your favourites",L"Select the heart on a song to keep it here.");
+        if(page==Page::Liked)empty(ic::favorite,L"Save your favourites",L"Select the heart on a song to keep it here.");
         else if(page==Page::Queue)empty(ic::queue_music,L"Your queue is empty",L"Play a song or add one from your library.",{A::Nav,Id(Page::Library)},L"Open library");
         else if(page==Page::History)empty(ic::history,L"No listening history",L"Songs you play will appear here.");
         else if(page==Page::Duplicates)empty(ic::check_circle,L"No duplicates",L"No songs share a title and artist.");
@@ -144,7 +150,7 @@ void App::lyricView(){
     float x=mainRect.x+26,w=mainRect.w-52,top=mainRect.y+23;
     connected({x+w-94,top,94,42},{
         {A::ImportLyrics,ic::upload_file,L"Import LRC, TTML or text"},
-        {A::FindLyrics,ic::search,t->music()&&lyrics.lines.empty()?L"Find on YouTube Music":L"Find on LRCLIB"}
+        {A::FindLyrics,ic::search,t->music()&&syncSources?L"Find synced lyrics":t->music()&&lyrics.lines.empty()?L"Find on YouTube Music":L"Find on LRCLIB"}
     });
     if(lyrics.lines.empty()){
         if(textWaiting||lookup){
@@ -161,18 +167,19 @@ void App::lyricView(){
     float offset=top+53;
     if(lyrics.timed){
         canvas.text(L"Sync",{x,offset,49,34},14,theme.sub,630);
-        canvas.text(std::format(L"{:+} ms",t->offset),{x+43,offset,96,34},14,theme.ink,620,Mid);
+        Rect delay{x+43,offset,96,34};
+        auto& reset=node({A::Offset,2},delay,L"Reset lyric sync");
+        state(reset,delay,12,theme.accent);
+        reset.status=std::format(L"{:+} ms",t->offset);
+        canvas.text(reset.status,delay,14,theme.ink,620,Mid);
         connected({x+144,offset-2,86,39},{
             {{A::Offset,0},ic::remove,L"Subtract 50 ms"},
             {{A::Offset,1},ic::add,L"Add 50 ms"}
         });
         if(freeScrollUntil>clock)pill(A::Continue,{x+w-125,offset,125,36},ic::lyrics,L"Follow",theme.tint,theme.onTint);
-        else{
-            auto by=lyrics.source.empty()?Str(L"Local lyrics"):lyrics.source;
-            if(std::ranges::any_of(lyrics.lines,[](auto& l){return !l.words.empty();}))by+=L" · Word sync";
-            canvas.text(by,{x+243,offset,w-243,34},13,theme.sub,590,Right);
-        }
+        else if(w>396)lyricCredit({x+243,offset,w-243,34},Right);
         offset+=48;
+        if(w<=396&&!lyrics.unisonVideo.empty()){lyricCredit({x,offset,w,26},Left);offset+=31;}
     }else if(!lyrics.source.empty()){
         canvas.text(textWaiting?L"Finding synced lyrics…":lyrics.source+L" · Plain text",{x,offset,w,28},14,theme.sub,540);
         offset+=35;
@@ -180,15 +187,20 @@ void App::lyricView(){
     beginScroll(offset);
     float step=lyrics.timed?(w>600?94.f:99.f):64.f;
     float center=std::max(0.f,(scroller.h-step)*.43f);
-    auto pos=scrub>=0?scrub:position;
-    int index=lyrics.index(pos+t->offset*.001);
-    if(index!=lyricIndex){
-        if(lyricIndex<0||std::abs(index-lyricIndex)>3)lyricFocus.jump(std::max(0,index));
-        lyricIndex=index;lyricFocus.to(std::max(0,index));
+    auto pos=lyricPosition();
+    auto cursor=lyrics.playhead(pos,t->offset);
+    int index=cursor.displayed;
+    if(cursor.anchor!=lyricIndex){
+        if(lyricIndex<0||std::abs(cursor.anchor-lyricIndex)>3)lyricFocus.jump(std::max(0,cursor.anchor));
+        lyricIndex=cursor.anchor;lyricFocus.to(std::max(0,cursor.anchor));
     }
+    if(index<0)island.lyric.flying=false;
     tick(lyricFocus,spatial);
     if(lyrics.timed&&!scroll.held()&&freeScrollUntil<=clock){
-        double goal=std::max(0,index)*step;
+        // As in ytm-rs only the scroll anticipates a new line by half a
+        // second. The colour and voice remain on the real lyric clock.
+        int target=reduce?cursor.anchor:lyrics.playhead(pos+.5,t->offset).anchor;
+        double goal=std::max(0,target)*step;
         if(scroll.goal()!=goal){
             if(std::abs(scroll.get()-goal)>scroller.h*2)scroll.jump(goal);
             else scroll.to(goal);
@@ -202,8 +214,9 @@ void App::lyricView(){
         auto& line=lyrics.lines[i];
         float amount=lyrics.timed&&index>=0?std::clamp(1-std::abs(i-lyricFocus.get()),0.f,1.f):0.f;
         auto r=Rect{x,scroller.y+padding+i*step,w,step-4};
+        auto lineMotion=motion(r);
         if(lyrics.timed){
-            auto& n=node({A::SeekLyric,Id(i)},r,line.text);
+            auto& n=node({A::SeekLyric,Id(i)},r,line.text,i==index);
             state(n,r,18,theme.accent);
         }
         auto ink=lyrics.timed?mix(theme.sub.alpha(.74f),theme.ink,amount):theme.ink;
@@ -211,11 +224,12 @@ void App::lyricView(){
         int weight=lyrics.timed?int(600+std::round(amount*14)*10):530;
         Rect box=r.inset(8).move(6*amount,0);box.w-=8;
         float font=size+amount*3;
+        int face=lyrics.japanese(line.text)?FuriganaFace:0;
         // Reserve room for the focused line at its largest weight so a
         // long phrase can never run into either of its neighbours.
         while(font>14){
             DWRITE_TEXT_METRICS bounds{};
-            canvas.typeset(line.text,box.w,box.h,font,weight,Left,0,true)->GetMetrics(&bounds);
+            canvas.typeset(line.text,box.w,box.h,font,weight,Left,face,true)->GetMetrics(&bounds);
             if(bounds.height<=box.h+2)break;
             font-=1.5f;
         }
@@ -223,12 +237,10 @@ void App::lyricView(){
         if(transfer)moving|=island.lyric.advance(screen(box),font,740,dt,reduce);
         if(transfer&&island.lyric.flying)continue;
         canvas.clip(r);
-        if(index==i){
-            auto endTime=i+1<int(lyrics.lines.size())?lyrics.lines[i+1].time:length;
-            auto time=pos+(t->offset+lyrics.offset)*.001;
-            auto progress=reduce?double(line.text.size()):line.progress(time,endTime);
-            canvas.sungText(line.text,box,font,weight,ink,theme.accent,progress,true);
-        }else canvas.text(line.text,box,font,ink,weight,Left,0,true);
+        if(index==i||cursor.overlapping==i){
+            if(reduce)canvas.text(line.text,box,font,theme.accent,weight,Left,face,true);
+            else canvas.sungText(line.text,box,font,weight,ink,theme.accent,line.karaoke(cursor.seconds),true,Left,face);
+        }else canvas.text(line.text,box,font,ink,weight,Left,face,true);
         canvas.unclip();
     }
     endScroll(scroller.y+lyrics.lines.size()*step+(lyrics.timed?scroller.h-step:0));

@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/cover_frame.h"
 namespace pm {
 void App::transport(Rect r){
     connected(r,{
@@ -83,11 +84,15 @@ void App::player(Rect bottom,Rect side,Rect full){
     auto ink=theme.onTint;
     auto sub=mix(theme.sub,ink,.42f);
     float split=panel.unit(),grown=expand.unit();
+    float lyricMix=stage.reveal.unit()*grown;
+    bool onCover=lyricMix>.001f;
     float open=std::lerp(split,1.f,grown);
     float opaque=enter(open,.19f,.96f);
-    canvas.glass(r,theme.surface.alpha(.51f),{34,.12f,0,0});
-    if(opaque>0)canvas.gradient(r,34,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
-    canvas.mask(r,34);hitClip=r;
+    float outerRadius=immersive?0.f:34.f*(1-lyricMix);
+    if(!immersive&&!onCover)canvas.glass(r,theme.surface.alpha(.51f),{outerRadius,.12f,0,0});
+    if(opaque>0)canvas.gradient(r,outerRadius,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
+    if(onCover)canvas.box(r,outerRadius,Color::rgb(0x000000).alpha(lyricMix));
+    canvas.mask(r,outerRadius);hitClip=r;
     // Derive all three resting geometries before interpolation. Changing
     // orientation while the player expands must not change its target midway.
     const auto docked=smallPlacement(bottom);
@@ -103,11 +108,13 @@ void App::player(Rect bottom,Rect side,Rect full){
         if(opacity<.52f)visible.resize(begin);
     };
     bool large=expanded;
-    layer(enter(open,.4f,.92f),[&]{
+    layer(enter(open,.4f,.92f)*(1-enter(lyricMix,0,.36f)),[&]{
         float top=r.y+16-11*(1-open);
         button({A::Expand,1},{r.x+17,top,38,38},large?ic::close_fullscreen:ic::keyboard_arrow_down,
             large?L"Collapse player":L"Minimize player",theme.surface.alpha(.68f),ink,22);
-        canvas.text(L"Now playing",{r.x+66,top,r.w-171,38},16,ink,680);
+        canvas.text(L"Now playing",{r.x+66,top,r.w-(large?221:171),38},16,ink,680);
+        if(large)button(A::Fullscreen,{r.r()-151,top,38,38},immersive?ic::close_fullscreen:ic::open_in_full,
+            immersive?L"Exit full screen":L"Full screen",theme.surface.alpha(.68f),ink,20);
         connected({r.r()-105,top,88,40},{
             {A::Timer,stopAt?ic::bedtime:ic::timer,L"Sleep timer",stopAt>0,Tone::Track},
             {{A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue",dest.page==Page::Queue,Tone::Track}
@@ -117,20 +124,29 @@ void App::player(Rect bottom,Rect side,Rect full){
     artRect=path(docked.album,normal.album,big.album);
     auto arc=4*open*(1-open);
     artRect.y=std::max(r.y+9,artRect.y-65*arc);
+    if(onCover)artRect=mix(artRect,stagePlacement(full),lyricMix);
     auto fullTray=upNext.lift.unit()>=.99999f&&open>.999f;
+    if(fullTray&&onCover){
+        queueSheet(r,firstControl);
+        canvas.unmask();return;
+    }
     if(fullTray&&!(big.landscape&&grown>.999f)){
         auto area=r;area.y+=62;area.h-=62;
         queueSheet(area,firstControl);
         canvas.unmask();
         return;
     }
-    auto& artworkButton=node(A::Expand,artRect,open<.52f?L"Open player":large?L"Exit full player":L"Expand artwork");
+    auto& artworkButton=node(onCover?A::CoverTap:A::Expand,artRect,onCover?(playing?L"Pause on cover":L"Play on cover"):
+        open<.52f?L"Open player":large?L"Exit full player":L"Expand artwork");
     artworkButton.artwork=artRect;
-    followPointer(artworkButton,artRect);
-    float hover=artworkButton.hover.unit(),down=artworkButton.press.unit();
+    if(!onCover)followPointer(artworkButton,artRect);
+    else artworkButton.hideTooltip=true;
+    float hover=onCover?0:artworkButton.hover.unit(),down=onCover?0:artworkButton.press.unit();
     auto crop=artRect.inset(down*std::min(5.f,artRect.w*.035f));
-    float radius=std::min(28.f,crop.w*.165f)+hover*4-4*down;
+    float radius=std::lerp(std::min(28.f,crop.w*.165f)+hover*4-4*down,
+        std::clamp(std::min(crop.w,crop.h)*.052f,19.f,38.f),lyricMix);
     if(!flying||flying!=current){
+        LiftOrigin origin(*this,artworkButton);
         canvas.mask(crop,radius);
         auto slice=[&](Id id,float fraction,bool full){
             if(!id||std::abs(fraction)>=1)return;
@@ -157,10 +173,22 @@ void App::player(Rect bottom,Rect side,Rect full){
     }
     // Direct3D samples the just-rendered artwork outside all D2D layers.
     canvas.unmask();
-    coverGlass(crop,radius,open);
-    canvas.mask(r,34);
-    state(artworkButton,crop,radius,theme.ink);
-    if(artworkButton.hover.get()>.01f){
+    bool carrying=peek.key==artworkButton.key;
+    if(!onCover){if(!carrying)coverGlass(crop,radius,open);}
+    else{
+        // D3D samples the original artwork before text and outside D2D layers.
+        auto count=visible.size();
+        coverGlass(crop,radius,1.f,true);
+        if(lyricMix<.65f||stage.controls.unit()<.45f)visible.resize(count);
+    }
+    canvas.mask(r,outerRadius);
+    if(lyricMix>=.36f){
+        layer(enter(lyricMix,.36f,.96f),[&]{stagePlayer(r,crop,radius,firstControl,artworkButton);});
+        canvas.unmask();return;
+    }
+    if(onCover)canvas.mask(r,0,1-enter(lyricMix,0,.36f));
+    if(!carrying)state(artworkButton,crop,radius,theme.ink);
+    if(!carrying&&!onCover&&artworkButton.hover.get()>.01f){
         Rect g{artRect.r()-45,artRect.b()-45+8*(1-hover),36,36};
         canvas.box(g,18,theme.surface.alpha(.86f*artworkButton.hover.unit()));
         canvas.icon(large?ic::close_fullscreen:ic::open_in_full,g,20,ink.alpha(artworkButton.hover.unit()));
@@ -253,12 +281,15 @@ void App::player(Rect bottom,Rect side,Rect full){
         area=area.move(0,(1-enter(open,.86f,1))*65);
         queueSheet(area,firstControl);
     }
+    if(onCover)canvas.unmask();
     canvas.unmask();
 }
-void App::coverGlass(Rect crop,float radius,float open){
-    auto fit=enter(crop.w,65,195)*open;
-    auto pad=std::lerp(3.f,6.f,fit);
+void App::coverGlass(Rect crop,float radius,float open,bool onStage){
+    auto fit=enter(crop.w,65,195)*(onStage?1.f:open);
+    auto pad=std::lerp(3.f,CoverFrame::pad,fit);
     auto centre=crop.r()+std::lerp(12.f,19.f,fit);
+    auto opacity=onStage?stage.controls.unit()*open:1.f;
+    if(onStage)centre=std::lerp(crop.r()-26.f,centre,opacity);
     auto height=std::min(crop.h*.73f,209.f);
     auto hitWidth=std::lerp(22.f,36.f,fit);
     auto hit=Rect{centre-hitWidth*.5f,crop.cy()-height*.5f-5,hitWidth,height+10};
@@ -280,11 +311,24 @@ void App::coverGlass(Rect crop,float radius,float open){
     // The glass follows the outer contour and blends into the fader.
     // It is sampled before the fill so that the level always reads true.
     if(!flying||flying!=current){
-        Lens surface{radius+pad,0,0,0,-500,-500,chamber,15+11*fit,Lens::Material::Cover};
-        canvas.glass(crop.inset(-pad),theme.player,surface);
+        // The same clear lens surrounds the actual artwork at every size.
+        // Only its right shoulder retracts when the lyrics controls sleep.
+        Lens surface{radius+pad,opacity,0,0,-500,-500,chamber,(15+11*fit)*opacity,Lens::Material::Cover};
+        auto rim=crop.inset(-pad);
+        if(onStage){
+            // Grow the lens over the fader's allowance. Ease into regular
+            // letterboxing as the window moves away from the cover aspect.
+            float gap=std::max(0.f,rim.y-playerRect.y);
+            float maxGap=CoverFrame::lipLimit(crop);
+            float extra=gap*(1-enter(gap,maxGap,maxGap+12))*stage.reveal.unit();
+            rim.y-=extra;rim.h+=2*extra;
+            surface.rimExtension=extra;
+        }
+        canvas.glass(rim,theme.player,surface);
     }
+    if(opacity<=.001f)return;
     Rect track{centre-width*.5f,crop.cy()-height*.5f,width,height};
-    canvas.mask(track,width*.5f);
+    canvas.mask(track,width*.5f,opacity);
     canvas.box(track,0,Color::rgb(0x05060a).alpha(.5f+.07f*u));
     auto amount=height*volumeFill.unit();
     canvas.box({track.x,track.b()-amount,width,amount},0,Color::rgb(0xffffff).alpha(.94f));

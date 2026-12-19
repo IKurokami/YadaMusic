@@ -1,7 +1,7 @@
 #include "ui/ui.h"
 #include "groups.h"
 namespace pm {
-void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float font){
+void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float font,float opening){
     if(parts.empty()||parts.size()>groups::capacity||group.w<1||group.h<1)return;
     std::array<Control*,groups::capacity> controls{};
     std::array<groups::State,groups::capacity> springs{};
@@ -27,7 +27,8 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
             cell.leading=cell.trailing=round*std::clamp(amount-.3f*press+.06f*hover,.36f,1.f);
         }
         Rect b=vertical?Rect{group.x,group.y+cell.start,group.w,cell.size}:Rect{group.x+cell.start,group.y,cell.size,group.h};
-        n.bounds=screen(b).intersect(hitClip);
+        auto cellMotion=motion(b,opening,float(i),flow::Axis::Y,!vertical);
+        n.zoom=pose.scale;n.unclipped=screen(b);n.bounds=n.unclipped.intersect(hitClip);
         if(n.bounds.h<=0||n.bounds.w<=0)continue;
         Color bg=theme.low,ink=theme.ink,selected=theme.accent,onSelected=theme.onAccent;
         switch(p.tone){
@@ -36,7 +37,9 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         case Tone::Negative:bg=theme.red;ink=theme.surface;break;
         case Tone::Danger:ink=theme.red;break;
         case Tone::Track:bg=theme.surface.alpha(.64f);ink=theme.onTint;break;
-        case Tone::Glass:bg=theme.ink.alpha(.058f);break;
+        // Keep lettering legible over crisp, refracted artwork. Only the
+        // buttons carry the extra colour, just as in Control center.
+        case Tone::Glass:bg=p.caption?theme.high.alpha(.73f):theme.ink.alpha(.058f);break;
         case Tone::Soft:bg=theme.high;break;
         case Tone::Row:bg=theme.surface.alpha(.76f);ink=theme.sub;break;
         case Tone::Transport:bg=theme.accent;ink=theme.onAccent;break;
@@ -46,7 +49,7 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         if(vertical){selected=theme.tint;onSelected=theme.onTint;}
         bg=mix(bg,selected,n.color.unit());ink=mix(ink,onSelected,n.color.unit());
         bg=mix(bg,ink,std::clamp(hover*.085f+press*.095f,0.f,.22f));
-        if(vertical&&modal)bg=bg.alpha(.69f);
+        if(vertical&&modal&&p.tone!=Tone::Glass)bg=bg.alpha(.69f);
         if(p.disabled){bg=bg.alpha(.50f);ink=ink.alpha(.36f);}
         // Clip two rounded-rect fills to disjoint halves. The GPU rounds the
         // outside ends independently, without allocating a geometry per frame.
@@ -78,7 +81,7 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         }else if(vertical){
             float left=p.icon?51.f:18.f;
             if(p.icon)canvas.icon(p.icon,{center.x+12,center.y,30,center.h},21, p.tone==Tone::Danger?ink:theme.accent,p.filled||p.checked);
-            canvas.text(p.name,{center.x+left,center.y,b.w-left-40,b.h},font,ink,620);
+            titleLine(n,p.name,{center.x+left,center.y,b.w-left-(p.checked?40:14),b.h},font,ink,620);
             if(p.checked)canvas.icon(ic::check,{b.r()-39,center.y,30,b.h},20,ink,true);
         }else if(p.caption||!p.icon){
             float prefix=p.icon?24.f:0.f;

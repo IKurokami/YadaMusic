@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "ui/app.h"
+#include "ui/search_title.h"
+
+namespace pm {
+namespace {
+using K=yt::Kind;
+using F=yt::Filter;
+using G=SearchIndex;
+using Form=shape::Form;
+
+Id resultId(const yt::Entry& e){return stableId((e.track()?L"ytm:":L"ytart:")+e.id);}
+Str byline(const yt::Entry& e){
+    if(!e.artist.empty()&&e.artist!=e.title)return e.artist;
+    if(!e.subtitle.empty()&&e.subtitle!=e.title)return e.subtitle;
+    return Str(catalogKind(e.kind));
+}
+}
+float App::searchHeading(bool local){
+    float x=mainRect.x+24,y=mainRect.y+19,w=mainRect.w-48;
+    bool stack=w<471,miniSource=w<576&&!stack;
+    float sources=std::min(w-49,miniSource?209.f:268.f);
+    auto target=Rect{x+2,y,stack?w-3:w-sources-69,43};
+    float size=w>636?31.f:26.f;
+    auto& i=island;
+    auto queryWidth=canvas.text(i.submitted,{0,0,2048,45},size,{},725);
+    if(queryWidth>target.w)size=std::max(21.f,size*target.w/queryWidth);
+    if(i.title.advance(target,size,725,dt,reduce))moving=true;
+    if(!i.title.flying)canvas.text(i.submitted.empty()?View(L"Search"):View(i.submitted),
+        target,size,theme.ink,725,Left,0,false,-size*.015f);
+    if(stack)y+=48;
+    if(dest.music)connected({stack?x:x+w-sources-50,y+2,sources,40},{
+        {{A::SearchSource,0},miniSource?wchar_t{}:ic::play_circle,L"YouTube Music",!local,Tone::Surface,true,1.5f},
+        {{A::SearchSource,1},miniSource?wchar_t{}:ic::library_music,L"Library",local,Tone::Surface,true}
+    },false,miniSource?12.5f:13.5f);
+    if(local)button(A::Sort,{x+w-40,y+2,40,40},ic::sort,L"Sort",theme.low,theme.ink,20);
+    else button(A::MusicRefresh,{x+w-40,y+2,40,40},ic::refresh,L"Refresh music results",theme.low,theme.ink,20);
+    y+=56;
+    if(local)return y;
+    auto& page=*dest.music;
+    auto category=page.query.filter;
+    auto resolved=page.result.appliedFilter.value_or(category);
+    bool playlists=category==F::Playlists||category==F::Featured||category==F::Community;
+    constexpr View labels[]={L"All",L"Songs",L"Videos",L"Albums",L"Artists",L"Playlists"};
+    constexpr wchar_t icons[]={ic::auto_awesome,ic::music_note,ic::slideshow,ic::album,ic::artist,ic::playlist_play};
+    bool compact=w<613,wrap=w<410;
+    float font=w<481&&!wrap?12.25f:13.5f;
+    float widths[6]{},sum=0;
+    for(int j=0;j<6;++j){
+        widths[j]=canvas.text(labels[j],{0,0,118,28},font,{},635)+(compact?26:49);
+        sum+=widths[j]+(j?6:0);
+    }
+    float left=x;
+    for(int j=0;j<6;++j){
+        if(wrap&&j==3){y+=41;left=x;}
+        bool checked=F(j)==category||(playlists&&j==int(F::Playlists));
+        auto width=wrap?(w-12)/3:widths[j]*std::min(1.f,(w-30)/(sum-30));
+        Rect r{left,y,width,35};
+        auto& n=node({A::MusicFilter,Id(j)},r,labels[j],checked);
+        float sel=n.color.unit();
+        float radius=std::clamp(12+6*sel+4*n.hover.unit()-5*n.press.unit(),7.f,17.5f);
+        auto ink=mix(theme.sub,theme.onAccent,sel);
+        canvas.box(r,radius,mix(theme.low,theme.accent,sel));state(n,r,radius,ink);
+        if(!compact)canvas.icon(icons[j],{r.x+11,r.y,21,r.h},18,ink,checked);
+        float pad=compact?2.f:34.f;
+        canvas.text(labels[j],{r.x+pad,y,width-pad-(compact?2:11),35},font,ink,635,Mid);
+        left=r.r()+6;
+    }
+    page.playlistTypes.to(playlists);
+    tick(page.playlistTypes,{410,.92});
+    auto u=page.playlistTypes.unit();
+    if(u>.001f){
+        Rect types{x,y+43,std::min(380.f,w),35};
+        Rect clip{x,y+36,w,43*u};
+        auto previousClip=hitClip;
+        hitClip=screen(clip).intersect(hitClip);
+        auto before=visible.size();
+        canvas.clip(clip);
+        auto optionsMotion=motion(types,u,0,flow::Axis::None);
+        connected(types,{
+            {{A::MusicFilter,Id(F::Featured)},0,L"Featured playlists",resolved!=F::Community},
+            {{A::MusicFilter,Id(F::Community)},0,L"Community playlists",resolved==F::Community}
+        },false,w<340?12.f:13.f);
+        canvas.unclip();hitClip=previousClip;
+        if(!playlists||u<.6f)visible.resize(before);
+    }
+    return y+52+43*u;
+}
+void App::searchHero(Rect r,size_t index,bool local){
+    auto track=local?song(items[index]):nullptr;
+    if(local&&!track)return;
+    auto entry=local?nullptr:&dest.music->result.rows[index];
+    auto id=local?items[index]:resultId(*entry);
+    bool playable=local||entry->track();
+    bool artistResult=entry&&entry->kind==K::Channel;
+    bool selected=playable&&id==current;
+    auto slot=int(index);
+    auto& label=local?track->title:entry->title;
+    auto meta=local?track->artist:byline(*entry);
+    if(!local&&!artistResult&&meta!=catalogKind(entry->kind))meta=Str(catalogKind(entry->kind))+L"  ·  "+meta;
+    auto& n=node({local?A::Select:A::MusicRow,id,slot},r,
+        local?track->description:label+L" · "+Str(catalogKind(entry->kind)),selected);
+    LiftOrigin origin(*this,n);
+    float hotness=n.hover.unit(),down=n.press.unit();
+    float rad=std::min(34.f,r.h*.18f)+5*hotness-6*down;
+    bool dense=r.h<196||r.w<402;
+    float pad=dense?17.f:25.f;
+    float d=std::min(r.w*.408f,r.h-30);
+    Rect photo{r.r()-d-std::min(24.f,r.w*.05f),r.cy()-d*.5f,d,d};
+    auto ink=theme.onTint;
+    auto bg=mix(theme.tint,theme.accent,.035f+.07f*hotness);
+    canvas.mask(r,rad);
+    canvas.gradient(r,0,bg,mix(theme.tint,theme.alt,.44f));
+    auto offset=reduce?0.f:photo.w*(.08f*pose.artY+.04f*hotness);
+    auto halo=photo.inset(-.21f*d).move(.09f*d,offset);
+    canvas.form(halo,ink.alpha(.082f),Form::Sunny,.8f,17+hotness*26+offset*.6f);
+    canvas.form(photo.inset(-.065f*d).move(0,offset*.5f),theme.alt,artistResult?Form::Cookie:Form::SoftSquare,
+        1,-9+9*hotness);
+    if(artistResult)canvas.circle(photo.cx(),photo.cy(),photo.w*.505f,theme.alt);
+    albumCard(n,id,local?View{}:View(entry->image),photo,artistResult?d*.5f:d*.157f,0,!local);
+    canvas.unmask();
+    auto stamp=Rect{r.x+pad-1,r.y+(dense?13:21),22,24};
+    canvas.rotatingIcon(local?ic::library_music:ic::auto_awesome,stamp,20,ink,-15*hotness,true);
+    float tw=photo.x-r.x-pad-std::max(14.f,d*.132f);
+    canvas.text(local?L"In your library":L"Top result",{stamp.r()+6,stamp.y,tw-23,24},13,ink,660);
+    float h=dense?37.f:43.f;
+    float actionTop=r.b()-h-(dense?14:20);
+    float titleTop=stamp.b()+4,room=actionTop-titleTop-30;
+    auto headingText=SearchTitle::fit(canvas,label,tw,room,std::clamp(std::min(tw*.151f,r.h*.173f),20.f,38.f));
+    Rect headingBox{r.x+pad,titleTop+(room-headingText.height)*.5f,tw,headingText.height};
+    n.caption=screen(headingBox);n.captionSize=headingText.size*pose.scale;
+    headingText.draw(canvas,label,headingBox,ink);
+    if(artistResult&&tw<185)meta=L"Artist";
+    canvas.text(meta,{r.x+pad+1,headingBox.b()+1,tw,22},dense?13.f:14.5f,ink.alpha(.86f),535);
+    auto caption=playable?(selected&&playing?L"Pause":L"Play"):artistResult?L"View artist":
+        entry->kind==K::Album?L"View album":entry->kind==K::Playlist?L"View playlist":L"Open";
+    float capw=canvas.text(caption,{0,0,184,h},14,{},680);
+    Rect go{r.x+pad,actionTop,std::min(tw,capw+54),h};
+    auto goInk=theme.onAccent;
+    canvas.box(go,h*.5f-6*down,theme.accent);
+    canvas.icon(playable?(selected&&playing?ic::pause:ic::play_arrow):ic::arrow_forward,
+        {go.x+11+2*hotness,go.y,23,h},21,goInk,true);
+    canvas.text(caption,{go.x+38,go.y,go.w-41,h},14,goInk,680);
+    state(n,r,rad,ink,false);
+    if(playable){
+        auto left=go.r()+7;
+        if(tw>=go.w+2*h+12){
+            if(local)button({A::Like,id,slot},{left,go.y,h,h},ic::favorite,track->liked?L"Unlike":L"Like",ink.alpha(.09f),ink,20,99,track->liked,track->liked);
+            else button({A::MusicOfficial,0,slot},{left,go.y,h,h},ic::open_in_new,L"Open in YouTube Music",ink.alpha(.09f),ink,19);
+            left+=h+4;
+        }
+        if(left+h<photo.x-3)button({local?A::More:A::MusicMore,id,slot},{left,go.y,h,h},ic::more_vert,L"Song options",ink.alpha(.09f),ink,20);
+    }
+}
+
+void App::searchTrack(Rect r,size_t index,int rank){
+    auto& entry=dest.music->result.rows[index];
+    auto id=resultId(entry);
+    bool selected=current==id;
+    auto slot=int(index);
+    auto& n=node({A::MusicRow,id,slot},r,entry.title+L" · "+Str(catalogKind(entry.kind)),selected);
+    LiftOrigin origin(*this,n);
+    float hover=n.hover.unit();
+    auto ink=selected?theme.onTint:theme.ink;
+    auto radius=17+6*hover+7*n.color.unit()-5*n.press.unit();
+    canvas.box(r,radius,mix(theme.low.alpha(.74f),theme.tint,n.color.unit()));
+    state(n,r,radius,ink);
+    float left=r.x+9;
+    if(rank&&r.w>=416){
+        canvas.text(std::to_wstring(rank),{left-3,r.y,27,r.h},13,selected?ink:theme.sub,610,Mid);
+        left+=27;
+    }
+    Rect photo{left,r.cy()-23,entry.kind==K::Video?71.f:46.f,46};
+    albumCard(n,id,entry.image,photo,12+4*hover,0,true);
+    if(hover>.01f||selected){
+        auto a=selected?1.f:hover;
+        canvas.box(photo,12+4*hover,Color::rgb(0).alpha(.36f*a));
+        canvas.rotatingIcon(selected&&playing?ic::graphic_eq:ic::play_arrow,photo,23,Color::rgb(0xffffff).alpha(a),-17*(1-a),true);
+    }
+    float right=r.r()-91;
+    connected({right,r.cy()-20,83,40},{
+        {{A::MusicOfficial,0,slot},ic::open_in_new,L"Open in YouTube Music",false,Tone::Row},
+        {{A::MusicMore,id,slot},ic::more_vert,L"Song options",false,Tone::Row}
+    });
+    if(entry.seconds&&r.w>427){
+        right-=57;
+        canvas.text(timeText(entry.seconds),{right,r.y,47,r.h},13,theme.sub,550,Right);
+    }
+    auto x=photo.r()+12+hover;
+    titleLine(n,entry.title,{x,r.cy()-23,right-x-9,24},15.5f,ink,665);
+    auto sub=byline(entry);
+    if(!entry.album.empty()&&entry.album!=entry.title&&entry.album!=sub)sub+=L"  ·  "+entry.album;
+    canvas.text(sub,{x,r.cy()+1,right-x-9,21},13.5f,selected?ink:theme.sub,500);
+}
+void App::searchTile(Rect r,size_t index){
+    auto& e=dest.music->result.rows[index];
+    auto id=resultId(e);
+    auto slot=int(index);
+    auto& n=node({A::MusicRow,id,slot},r,e.title+L" · "+Str(catalogKind(e.kind)),e.track()&&current==id);
+    LiftOrigin origin(*this,n);
+    auto hover=n.hover.unit(),down=n.press.unit();
+    bool artistResult=e.kind==K::Channel;
+    bool video=e.kind==K::Video;
+    auto d=r.h-57.f;
+    auto source=Rect{r.x,r.y,r.w,d};
+    float radius=std::min(d*.19f,24.f)+7*hover-6*down;
+    if(artistResult){
+        source=source.center(d,d);radius=d*.5f;
+        canvas.form(source.inset(-3),theme.tint,Form::Cookie,.84f,hover*24);
+    }else if(e.kind==K::Album){
+        // Give an album a visible vinyl edge without cutting the square art.
+        source.w=d;
+        auto disc=source.move(r.w-d-6+6*hover,0).inset(3.f);
+        canvas.circle(disc.cx(),disc.cy(),disc.w*.5f,mix(Color::rgb(0x13141c),theme.accent,.18f));
+        for(float size:{.78f,.86f,.94f})
+            canvas.box(disc.center(size*disc.w,size*disc.w),disc.w*.5f,Color::rgb(0xffffff).alpha(.19f),.85f);
+    }else if(!video){
+        canvas.box(source.inset(8).move(0,-8),15,theme.tint);
+        canvas.box(source.inset(4).move(0,1),17,theme.accent.alpha(.53f));
+        source.y+=10;source.h-=10;
+    }
+    albumCard(n,id,e.image,source,radius,0,true);
+    if(hover>.01f){
+        auto button=source.center(44,44).move(0,9*(1-hover));
+        canvas.box(button,22,theme.accent.alpha(hover));
+        canvas.icon(e.track()?ic::play_arrow:ic::arrow_forward,button,22,theme.onAccent.alpha(hover),true);
+    }
+    if(keyboard&&focus==n.key)canvas.box(source.inset(2),radius-2,theme.accent,2);
+    if(video&&e.seconds>0){
+        Rect time{source.r()-59,source.b()-29,51,22};
+        canvas.box(time,8,Color::rgb(0).alpha(.77f));
+        canvas.text(timeText(e.seconds),time,12.5f,Color::rgb(0xffffff),595,Mid);
+    }
+    auto width=r.w-(video?42:2);
+    auto align=artistResult?Mid:Left;
+    Rect caption{r.x+1,source.b()+8,width,22};
+    float measured=canvas.text(e.title,caption,15.5f,theme.ink,680,align);
+    if(align==Mid&&measured<width)caption=caption.center(measured,caption.h);
+    n.caption=screen(caption);n.captionSize=15.5f*pose.scale;
+    canvas.text(byline(e),{r.x+1,source.b()+31,width,20},13.5f,theme.sub,500,align);
+    if(video){
+        button({A::MusicMore,id,slot},{r.r()-37,source.b()+10,37,38},ic::more_vert,L"Song options",theme.low,theme.ink,19);
+        button({A::MusicOfficial,0,slot},{source.x+7,source.y+7,32,32},ic::open_in_new,
+            L"Open in YouTube Music",Color::rgb(0x11111a).alpha(.73f),Color::rgb(0xffffff),17);
+    }
+}
+float App::searchResults(float x,float y,float w){
+    auto& page=*dest.music;
+    auto& search=page.search;
+    bool allResults=page.query.filter==F::All;
+    auto visibleAt=[&](float yy,float h){return yy+offsetY<scroller.b()&&yy+offsetY+h>scroller.y;};
+    if(allResults&&!items.empty()){
+        if(visibleAt(y,63))row({x,y,w,63},items.front(),0,false,false,arrivals[0].unit());
+        y+=76;
+    }
+    auto& hits=search.featured;
+    if(!hits.empty()){
+        SearchLead lead(w,hits.size()-1);
+        Rect r{x,y,lead.width,lead.height};
+        if(visibleAt(y,r.h)){
+            auto animation=motion(r,arrivals[0].unit());
+            searchHero(r,hits[0],false);
+        }
+        auto left=lead.split?r.r()+15:x;
+        auto top=lead.split?y:r.b()+12;
+        for(size_t j=1;j<hits.size();++j){
+            Rect line{left,top,w+x-left,63};
+            if(visibleAt(top,63)){
+                auto animation=motion(line,arrivals[j].unit());
+                searchTrack(line,hits[j],int(j));
+            }
+            top+=68;
+        }
+        y=(lead.split||hits.size()==1?r.b():top-5)+19;
+    }
+    // Let a short visual section share a band with a second kind of result.
+    // A disclosure always gets the full height it needs, including mid-flight.
+    std::array<bool,G::Count> placed{};
+    auto pair=[&](G::Group a,G::Group b,float left){
+        if(placed[a]||placed[b]||search.groups[a].empty()||search.groups[b].empty())return;
+        auto first=searchGroup(a,x,y,left);
+        auto second=searchGroup(b,x+left+23,y,w-left-23);
+        y=std::max(first,second);
+        placed[a]=placed[b]=true;
+    };
+    if(allResults&&w>=840){
+        auto albums=search.groups[G::Albums].size();
+        float side=std::min(w*.545f,232.f*std::max(1.f,float(albums)));
+        if(albums&&albums<=4)pair(G::Albums,G::Tracks,side);
+        else if(!albums)pair(G::Videos,G::Tracks,w*.51f);
+        auto artists=search.groups[G::Artists].size();
+        if(artists&&artists<=3){
+            auto left=std::min(w*.49f,230.f*artists);
+            pair(G::Artists,G::Playlists,left);
+            pair(G::Artists,G::Videos,left);
+            pair(G::Artists,G::Albums,left);
+        }
+    }
+    for(auto g:{G::Albums,G::Tracks,G::Videos,G::Artists,G::Playlists,G::Other}){
+        if(!placed[g]&&!search.groups[g].empty())y=searchGroup(g,x,y,w);
+    }
+    return y;
+}
+float App::searchGroup(size_t g,float x,float y,float w){
+    constexpr View names[]={L"Songs",L"Albums",L"Artists",L"Playlists",L"Videos",L"More results"};
+    auto& page=*dest.music;
+    auto& group=page.search.groups[g];
+    bool allResults=page.query.filter==F::All;
+    auto visibleAt=[&](float yy,float h){return yy+offsetY<scroller.b()&&yy+offsetY+h>scroller.y;};
+    bool songs=g==G::Tracks,video=g==G::Videos;
+    int cols=G::columns(G::Group(g),w,int(group.size()),allResults);
+    float stride=(w+15)/cols,width=stride-15;
+    float d=video?width*9/16:g==G::Albums?width*.875f:g==G::Artists?width*.86f:width;
+    float height=songs?63.f:d+57;
+    float step=height+(songs?5.f:14.f);
+    int count=int(group.size());
+    int lines=(count+cols-1)/cols;
+    int compact=allResults?std::min(lines,songs?4:1):lines;
+    bool more=compact<lines;
+    auto& open=page.disclosures[g];
+    if(more)tick(open,{310,.91});
+    float u=more?open.unit():1.f;
+    if(allResults){
+        if(visibleAt(y,44)){
+            auto head=motion({x,y,w,40});
+            canvas.text(names[g],{x+1,y,w-(more?129:1),40},23,theme.ink,720,Left,0,false,-.34f);
+            if(more){
+                bool expandedGroup=open.goal>.5;
+                Rect target{x+w-120,y+2,120,36};
+                auto caption=expandedGroup?Str(L"Show less"):std::format(L"Show all {}",count);
+                auto& n=node({A::SearchExpand,g},target,caption+L" · "+Str(names[g]),expandedGroup);
+                canvas.box(target,18-5*n.press.unit(),theme.low);
+                state(n,target,18,theme.ink);
+                canvas.text(caption,{target.x+8,target.y,83,target.h},13,theme.ink,640,Mid);
+                canvas.rotatingIcon(ic::expand_more,{target.r()-34,target.y,28,target.h},19,theme.ink,180*u);
+            }
+        }
+        y+=47;
+    }
+    auto full=std::lerp(float(compact),float(lines),u)*step-(step-height);
+    if(visibleAt(y,full)){
+        auto saved=hitClip;
+        bool clip=more&&u>0&&u<1;
+        if(clip){
+            Rect area{x-5,y-3,w+10,full+3};
+            canvas.clip(area);hitClip=screen(area).intersect(saved);
+        }
+        auto first=std::max(0,int((scroller.y-offsetY-y)/step));
+        auto last=std::min(lines,int((std::min(scroller.b()-offsetY-y,full)-1)/step)+1);
+        for(int line=first;line<last;++line){
+            for(int col=0;col<cols;++col){
+                auto j=line*cols+col;
+                if(j>=count)break;
+                Rect tile{x+stride*col,y+line*step,width,height};
+                auto progress=std::min(line<compact?1.f:u,arrivals[std::min(size_t(j+1),arrivals.size()-1)].unit());
+                auto animation=motion(tile,progress,float(j-compact*cols));
+                if(songs)searchTrack(tile,group[j],allResults?0:j+1);
+                else searchTile(tile,group[j]);
+            }
+        }
+        if(clip){canvas.unclip();hitClip=saved;}
+    }
+    return y+full+19;
+}
+void App::searchLibrary(){
+    float x=mainRect.x+24,w=mainRect.w-48;
+    auto y=searchHeading(true);
+    if(items.empty()){
+        empty(ic::manage_search,L"No library matches",L"Try another artist or song title.");
+        return;
+    }
+    beginScroll(y);scope=4;
+    auto first=Rect{x,y,w,std::clamp(w*.34f,178.f,216.f)};
+    if(first.b()+offsetY>scroller.y){
+        auto animation=motion(first,arrivals[0].unit());
+        searchHero(first,0,true);
+    }
+    y=first.b()+15;
+    if(items.size()>1){
+        auto motionHeader=motion({x,y,w,41},arrivals[1].unit());
+        connected({x,y,226,41},{
+            {A::PlayAll,ic::play_arrow,L"Play all",false,Tone::Filled,true,1,false,true},
+            {A::ShuffleAll,ic::shuffle,L"Shuffle",false,Tone::Accent,true}
+        });
+        canvas.text(std::format(L"{} songs",items.size()),{x+234,y,w-236,41},13,theme.sub,555,Right);
+        y+=55;
+    }
+    auto line=std::max(0,int((scroller.y-offsetY-y)/68));
+    for(size_t i=1+line;i<items.size();++i){
+        float top=y+68*(i-1);
+        if(top+offsetY>scroller.b())break;
+        row({x,top,w,63},items[i],i,false,false,arrivals[std::min(i+1,arrivals.size()-1)].unit());
+    }
+    endScroll(y+68*(items.size()-1));
+}
+}

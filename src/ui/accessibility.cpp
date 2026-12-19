@@ -4,7 +4,7 @@
 #include <bit>
 namespace pm {
 struct Element {
-    int id{};Str label;Rect bounds;
+    int id{};Str label,status;Rect bounds;
     bool range{},selected{},edit{},disabled{};
     double value{},lo{},hi{};
 };
@@ -67,7 +67,11 @@ public:
         case UIA_HasKeyboardFocusPropertyId:{
             std::lock_guard lock(data->mutex);p->vt=VT_BOOL;p->boolVal=key==data->focus?VARIANT_TRUE:VARIANT_FALSE;break;
         }
-        case UIA_ItemStatusPropertyId:if(n.selected){p->vt=VT_BSTR;p->bstrVal=SysAllocString(L"Selected");}break;
+        case UIA_ItemStatusPropertyId:
+            if(!n.status.empty()||n.selected){
+                p->vt=VT_BSTR;p->bstrVal=SysAllocString(n.status.empty()?L"Selected":n.status.c_str());
+            }
+            break;
         default:break;
         }return S_OK;
     }
@@ -150,6 +154,7 @@ void Accessibility::sync(const UI& ui,float scale){
         for(auto n:ui.controls()){
             Rect r=n->bounds;
             auto& e=nodes[i++];e.id=n->key;e.label=n->label;e.bounds={pt.x+r.x*scale,pt.y+r.y*scale,r.w*scale,r.h*scale};
+            e.status=n->status;
             if(n->action.type==A::MusicFilter)e.label=L"Search filter, "+e.label;
             if(n->action.type==A::SearchSource)e.label=L"Search in "+e.label;
             e.range=n->range;e.selected=n->selected;e.edit=n->edit;e.disabled=n->disabled;e.value=n->value;e.lo=n->lo;e.hi=n->hi;

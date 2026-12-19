@@ -2,7 +2,6 @@
 #include "innertube/innertube.h"
 namespace pm::yt {
 namespace {
-constexpr View savedPlaylistsToken=L"4qmFsgIrEhdGRW11c2ljX2xpa2VkX3BsYXlsaXN0cxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D";
 constexpr View savedAlbumsToken=L"4qmFsgIoEhRGRW11c2ljX2xpa2VkX2FsYnVtcxoQZ2dNR0tnUUlBQkFCb0FZQg%3D%3D";
 Json dataRequest(InnerTubeClient& api,Stop stop,View path,View method=L"GET",Json body={}){
     auto grant=api.session.grant(stop);
@@ -39,8 +38,11 @@ Result webLibraryGet(InnerTubeClient& api,const Query& q,Stop stop){
     Request req{Endpoint::Browse,L"",L"",q.token,false,q.refresh};
     if(q.token.empty()){
         switch(q.page){
-        case Page::Library:case Page::Likes:req=Request{Endpoint::Browse,L"FEmusic_liked_videos",L"",{},false,q.refresh};break;
-        case Page::MyPlaylists:req=Request{Endpoint::Browse,L"",L"",savedPlaylistsToken,false,q.refresh};break;
+        case Page::Library:req=Request{Endpoint::Browse,L"FEmusic_liked_videos",L"",{},false,q.refresh};break;
+        // The song library is a different collection. VLLM is the account's
+        // actual Liked Music playlist, including liked music videos.
+        case Page::Likes:req=Request{Endpoint::Browse,L"VLLM",L"",{},false,q.refresh};break;
+        case Page::MyPlaylists:req=Request{Endpoint::Browse,L"FEmusic_liked_playlists",L"",{},false,q.refresh};break;
         case Page::Albums:req=Request{Endpoint::Browse,L"",L"",savedAlbumsToken,false,q.refresh};break;
         case Page::Subscriptions:req=Request{Endpoint::Browse,L"FEmusic_library_corpus_artists",L"",{},false,q.refresh};break;
         case Page::History:req=Request{Endpoint::Browse,L"FEmusic_history",L"oggECgIIAQ%3D%3D",{},false,q.refresh};break;
@@ -52,11 +54,6 @@ Result webLibraryGet(InnerTubeClient& api,const Query& q,Stop stop){
         }
     }
     auto r=detail::catalog(api.call(req,stop),q);
-    if(q.page==Page::MyPlaylists){
-        for(auto& row:r.rows){
-            if(row.kind==Kind::Playlist&&row.id!=L"LM"&&row.id!=L"SE")row.editable=true;
-        }
-    }
     if(q.page==Page::Details&&q.source.kind==Kind::Playlist&&q.source.editable)r.editable=true;
     return r;
 }

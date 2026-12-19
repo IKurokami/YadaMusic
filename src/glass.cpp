@@ -43,6 +43,14 @@ void GlassPipeline::reserve(ID3D11Device* d,UINT x,UINT y){
     capacityX=desc.Width;capacityY=desc.Height;
     copy=std::move(replacement);input=std::move(view);
 }
+// All floating panels use the original Control center's clear lens.
+// Fade the completed optical result, not the tint or the underlying scene.
+void Canvas::panelGlass(Rect r,float radius,const Theme& theme,float x,float y,float opacity,Rect anchor,float join){
+    if(opacity<=0)return;
+    Lens pane{radius,.08f,0,0,x,y,anchor,join};
+    pane.opacity=std::min(opacity,1.f);
+    glass(r,theme.surface.alpha(.49f),pane);
+}
 // Finish the D2D batch before interop. Call outside of a clip/layer. No Map of a
 // rendered image, pipeline query, CPU blur or runtime shader compilation.
 void Canvas::glass(Rect r,Color tint,const Lens& l){
@@ -50,10 +58,10 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     auto& g=optics;
     if(!g.ps||solidMaterials){
         if(l.material==Lens::Material::Cover){
-            box(l.joined,l.joined.w*.5f,Color::rgb(0x11131a).alpha(.68f));
+            if(l.softness>0)box(l.joined,l.joined.w*.5f,Color::rgb(0x11131a).alpha(.68f*l.energy));
             return;
         }
-        tint.a=1;box(r,l.radius,tint);
+        tint.a=l.opacity;box(r,l.radius,tint);
         if(l.joined.w>0)box(l.joined,l.joined.h*.5f,tint);
         return;
     }
@@ -76,7 +84,9 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     Surface values{shape(r),shape(l.joined),
         {float(source.left),float(source.top),1.f/g.capacityX,1.f/g.capacityY},
         {std::min({l.radius,r.w*.5f,r.h*.5f})*s,joined?l.softness*s:0,s,float(l.material)},
-        {l.pointerX*s,l.pointerY*s,l.energy,l.audio},tint,{l.phase,float(source.right-source.left),float(source.bottom-source.top),0}};
+        {l.pointerX*s,l.pointerY*s,l.energy,l.audio},tint,
+        {l.phase,float(source.right-source.left),float(source.bottom-source.top),
+            l.material==Lens::Material::Cover?l.rimExtension:l.opacity}};
     auto c=g.gpu.Get();
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check(c->Map(g.constants.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));

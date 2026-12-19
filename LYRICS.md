@@ -1,0 +1,77 @@
+# Lời nhạc trên ảnh bìa
+
+Mở bài hát rồi nhấn **L** hoặc bấm **Lyrics**. Lời và ảnh bìa dùng hết **cửa sổ hiện tại**, kể cả vùng thanh tiêu đề. Cửa sổ giữ nguyên vị trí và kích thước. Kéo sát mép trên để di chuyển cửa sổ hoặc kéo cạnh để đổi kích thước. Bấm đúp gần mép trên để phóng to hoặc khôi phục.
+
+Ảnh ngang và ảnh vuông đều được phóng lớn theo đúng tỉ lệ. Viền Liquid Glass ôm cả bốn cạnh ảnh và nối liền với thanh âm lượng. Viền kính vẫn hiện khi các nút phát nhạc tự ẩn. Rê chuột cạnh phải ảnh để thanh âm lượng nở ra rồi kéo dọc để chỉnh âm lượng. Phần giữa ảnh giữ nguyên độ nét. Hiệu ứng lời chỉ tác động lên chữ.
+
+Nếu tỉ lệ cửa sổ khác tỉ lệ bìa, phần dư bên ngoài khung ảnh có màu đen để giữ trọn bố cục gốc. Khi tỉ lệ gần khớp và chỉ còn một khe mỏng ở mép trên, dưới, viền kính dùng màu từ chính mép ảnh để lấp khe.
+
+- Khi đang phát, các nút điều khiển tự ẩn sau 2,8 giây. Di chuột hoặc chạm để hiện lại. Bấm vào ảnh để phát hoặc tạm dừng.
+- Nút **✨** bên cạnh nút lời nhạc mở bảng **Lyrics**. Bạn có thể nhập tệp, đổi kiểu chữ, chọn phụ đề, thử hiệu ứng và chỉnh đồng bộ. Nút **Lyrics list** cạnh **Reset effects** mở danh sách lời nếu bạn muốn chọn câu để tua.
+- Nếu chữ chậm hơn giọng hát, bấm **+** ở mục **Sync** để lời xuất hiện sớm hơn 50 ms. Nếu chữ chạy trước, bấm **−**. Bấm vào số mili giây để đưa riêng bài này về **+0 ms**. Thiết lập này cộng thêm vào mốc đồng bộ mặc định và giá trị `[offset:…]` trong tệp LRC.
+- Nhấn **L** lần nữa để trở về trạng thái trước khi xem lời. **Esc** đóng hàng đợi hoặc bảng tùy chỉnh trước, sau đó thoát chế độ lời. **F11** là lệnh riêng để bật hoặc tắt toàn màn hình, kể cả khi đang xem lời.
+- Khi mở **Up next**, bạn có thể đổi bài ngay trong hàng đợi. Thanh tua sẽ hiện lại khi đóng bảng. Nếu dùng trình đọc màn hình, bạn có thể đọc câu hát và phụ đề hiện tại qua thuộc tính **ItemStatus** của nút trên ảnh bìa.
+
+## Tại sao có lúc chỉ còn ảnh bìa?
+
+Ở phần mở đầu, nhạc dạo dài và đoạn kết, ứng dụng để trống ảnh bìa. Ba chấm báo trước lúc giọng hát trở lại. Khi chỉ có một khoảng nghỉ ngắn, câu đã hát xong còn trên bìa cho tới câu kế tiếp. Mốc từ cuối vẫn giữ nguyên. Lời chính và bè có thể được tô cùng lúc.
+
+Ảnh bìa, danh sách lời và thanh thu gọn dùng cùng [đồng hồ phát của ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/src/ui/lyric_prefs.rs#L216) được chuyển sang C++. Theo [thiết lập gốc](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/src/ui/karaoke.rs#L1626), lời có mốc từ được hiển thị sớm 150 ms và lời có mốc câu sớm 115 ms. Khoảng 0,5 giây cuộn sớm chỉ áp dụng cho danh sách lời. Khi tạm dừng hay tua, màu chữ theo ngay vị trí mới.
+
+Tệp LRC chỉ có mốc đầu câu không ghi chính xác lúc ca sĩ ngừng hát. Pixel Music ước lượng thời gian giữ câu theo tốc độ các câu gần đó. Các từ hiện dần cách nhau 50 ms. Với một nốt ngân dài, thêm mốc kết thúc từ vào tệp sẽ chính xác hơn. Tệp văn bản thuần cho phép chuyển từng câu bằng tay.
+
+## Tệp và nguồn lời
+
+Đặt tệp cùng tên bài nhạc vào cùng thư mục, chẳng hạn `Nang.ogg` và `Nang.ttml`, hoặc dùng **Import** để chọn `.ttml`, `.lrc` hay `.txt`. Tệp nhập được ưu tiên. Ví dụ LRC dưới đây có hai câu bằng tiếng Nhật và phụ đề tiếng Việt. Giữa hai câu có sáu giây nhạc dạo.
+
+```text
+[lang:ja]
+[00:04.00]<00:04.00>今日の<00:05.50>青空<00:07.00>
+[00:04.00]Bầu trời xanh hôm nay
+[00:13.00]<00:13.00>小さな<00:14.50>風<00:16.00>
+[00:13.00]Cơn gió nhỏ
+```
+
+Với bài trên YouTube Music, Pixel Music ưu tiên [nguồn có thời gian từng từ như ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/src/lyrics.rs). Bản lưu cũ chỉ có mốc câu được kiểm tra lại tự động. Tệp bạn nhập thủ công vẫn được ưu tiên. Dữ liệu từ kênh Better Lyrics có mốc từ được lưu tối đa 28 ngày trong giới hạn bộ nhớ đệm.
+
+**Quyền riêng tư.** Khi **Settings → Sync with Better Lyrics, Unison and LRCLIB** đang bật (mặc định), ứng dụng gửi mã video, tên bài, nghệ sĩ, album và thời lượng nếu có tới [dịch vụ lời của ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/PRIVACY.md) và có thể tra cứu thêm trên [Unison](https://unison.betterlyrics.org/) hoặc [LRCLIB](https://lrclib.net/). Các truy vấn này không kèm cookie hay thông tin đăng nhập của bạn. Tắt mục này để ngừng tra cứu tự động ở các nguồn bổ sung. Bạn có thể xóa bản lưu với **Clear cached lyrics, pages and artwork**. Với nhạc trên máy, bấm **Find lyrics** khi muốn tìm trên LRCLIB.
+
+## Hiệu ứng và ngôn ngữ
+
+**Auto** cân nhắc thời lượng, số chữ, nhịp lời, tiếng Nhật, tỉ lệ bìa và mốc từng từ để ghép hiệu ứng. Tua lại cùng câu sẽ giữ cách trình bày. **Gentle** giảm chuyển động, **Kinetic** nhấn mạnh nhịp, **Japanese** ưu tiên kiểu Nhật, **All packs** mở rộng lựa chọn và **Plain** dùng chữ tĩnh. Một số hiệu ứng trong **All packs** hoặc khi chọn thủ công có nháy sáng. Dùng **Plain** hoặc bật giảm chuyển động nếu cần.
+
+Trình phát sử dụng 1.035 mục của 5 nhóm chữ, gồm 364 bố cục, 251 cách xuất hiện, 98 chuyển động trong câu, 221 cách kết thúc và 101 kiểu xử lý nét chữ. Chỉ nét chữ, màu hát và bóng chữ được vẽ trên ảnh. Các lớp nền, camera, họa tiết trang trí, bộ lọc toàn khung và chuyển cảnh video đều tắt, kể cả khi cấu hình cũ đã ghim chúng.
+
+Dùng mũi tên ở tên nhóm và chọn một mục để ghim hiệu ứng. Các nhóm còn lại tiếp tục chọn tự động. Chọn **Automatic** cho từng nhóm hoặc **Reset effects** để bỏ mọi ghim. Các chữ nối nét, tổ hợp dấu và emoji được giữ nguyên cụm khi dựng chữ.
+
+**Font · Automatic** có thể chuyển sang 12 phông chữ đi kèm. Nhấn mũi tên phải một lần để chọn **Furifont** có kana, hoặc mũi tên trái một lần để chọn **Furifont Rōmaji**. Cách đọc tùy từ điển của phông chữ. Tên riêng hoặc chữ có nhiều cách đọc có thể thiếu hoặc sai phiên âm.
+
+Hàng **Caption** xuất hiện khi nguồn lời có phụ đề, bản dịch hoặc phiên âm. **Auto** ưu tiên tiếng Việt nếu có. Chọn **Captions off** để ẩn. Ứng dụng hiển thị dữ liệu có sẵn, không tự dịch.
+
+## Kiểm tra đồng bộ và hiệu ứng
+
+Nếu tự biên dịch, sau khi chạy `tools\build.cmd`, bạn có thể cài riêng bốn công cụ kiểm thử cạnh ứng dụng bằng lệnh `cmake --install out --prefix dist/PixelMusic --component LyricChecks`. Bản cài thông thường chỉ chứa trình phát.
+
+Nếu dùng bản ZIP kèm công cụ kiểm thử, mở PowerShell trong thư mục chứa `PixelMusic.exe`. Các lệnh dưới đây chạy ngoại tuyến, không dùng tài khoản hay hồ sơ nghe nhạc.
+
+```powershell
+.\lyric_clock_test.exe
+.\kinetic_test.exe --preview .\lyric-sheet.png
+.\kinetic_reference_test.exe
+.\kinetic_signatures_test.exe
+.\kinetic_test.exe --lyrics-only
+.\kinetic_test.exe --lyrics-only --latin
+.\kinetic_test.exe --lyrics-only --mixed
+.\kinetic_test.exe --all
+.\kinetic_test.exe --all --latin
+.\kinetic_test.exe --mixed
+.\kinetic_test.exe --hd
+```
+
+Để kiểm tra trực tuyến bản **Và Thế Giới Đã Mất Đi Một Người Cô Đơn** của marzuz và Changg, chạy `.\lyric_clock_test.exe --live`. Công cụ đối chiếu mã băm nội dung và mốc thời gian của 33 câu, 345 từ (gồm 10 từ bè) với dữ liệu tham chiếu ytm-rs của bản `SDNEti5YyJU`. Nguồn bên ngoài có thể được cập nhật.
+
+Muốn kiểm tra phần chữ thật sự đổi màu, chạy `.\lyric_clock_test.exe --render`. Công cụ dựng hai khung hình ở giữa mỗi từ, chỉ thay đổi phần tô của chính từ ấy, rồi so sánh các điểm ảnh. Phép thử chạy cho cả bìa vuông và bìa ngang. Dữ liệu ảnh chỉ nằm trong bộ nhớ.
+
+Nếu dùng `--play` thay cho `--live`, công cụ còn phát trọn bài ở âm lượng 0 trong phiên khách và kiểm tra đồng hồ từng từ. Phép đo này kiểm tra thời gian của trình phát so với nguồn lời. Nó không đánh giá độ trễ của tai nghe hay xác định giọng hát từ sóng âm.
+
+Ảnh `lyric-sheet.png` cho phép so sánh chữ ở đầu, giữa và cuối câu. Các lệnh có `--lyrics-only` dùng đúng chế độ chữ của trình phát. Các lệnh `--all`, `--mixed` và `--hd` kiểm thử cả những hiệu ứng hình ảnh giữ lại trong mã nguồn để đối chiếu với bản gốc. Bộ kiểm tra đối chiếu tham số với [JIZURA v0.14.0](https://github.com/852wa/JIZURA/tree/46a33b7efda08eab72c14e458394f6350959a798), kiểm tra hình vẽ bằng DirectWrite và Direct2D, rồi thử các tổ hợp trên khung ngang và vuông. Đây là bản chuyển sang C++ cho ảnh bìa trong suốt. Khử răng cưa, ngắt dòng và cách hòa màu có thể khác bản trình duyệt. Xem [nguồn phông và giấy phép](licenses/Lyric-rendering.md).

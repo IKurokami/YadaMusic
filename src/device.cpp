@@ -17,8 +17,23 @@ void Canvas::initFonts(){
     auto dir=exeDir()/L"assets";
     if(!external)add(dir/L"GoogleSansFlex.ttf");
     add(dir/L"Symbols0.ttf");add(dir/L"Symbols1.ttf");
+    add(dir/L"FurifontSansVF.ttf");
+    for(auto& font:lyricFonts)add(dir/L"lyrics"/font.file);
     ComPtr<IDWriteFontSet> set;check(builder->CreateFontSet(&set));
     check(dw->CreateFontCollectionFromFontSet(set.Get(),&fonts));
+    for(size_t i=0;i<std::size(lyricFonts);++i){
+        auto alternate=lyricFonts[i].role==L"romaji"?View(L"Furifont Sans Romaji VF ExtraLight"):lyricFonts[i].label;
+        for(auto face:{lyricFonts[i].family,alternate}){
+            UINT32 index{};BOOL found{};
+            if(SUCCEEDED(fonts->FindFamilyName(face.data(),&index,&found))&&found){
+                lyricFamilies[i]=face;break;
+            }
+        }
+    }
+    for(auto face:{L"Furifont Sans VF",L"Furifont Sans VF ExtraLight"}){
+        UINT32 index{};BOOL found{};
+        if(SUCCEEDED(fonts->FindFamilyName(face,&index,&found))&&found){furigana=face;break;}
+    }
     if(external){
         ComPtr<IDWriteFontFamily> f;
         ComPtr<IDWriteLocalizedStrings> names;
@@ -115,8 +130,8 @@ void Canvas::replay(bool start){
     dc->DrawBitmap(scene.Get(),RectF(0,0,w(),h()),1,D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
 }
 void Canvas::beginPage(Rect r,Color background){
-    // Keep only two full-size GPU surfaces. The previous page stays available
-    // for a back gesture without re-running layout or any requests.
+    // The live and previous panes persist. A rail drag temporarily lends us
+    // two other targets so Back never loses its full-resolution image.
     UINT x=UINT(std::ceil(r.w*dpi/96)),y=UINT(std::ceil(r.h*dpi/96));
     auto size=page.bitmap?page.bitmap->GetPixelSize():SizeU();
     if(!page.bitmap||size.width<x||size.height<y){

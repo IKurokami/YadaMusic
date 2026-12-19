@@ -2,6 +2,7 @@
 // Live delivery and playback have separate opt-in tests in music_live.cpp.
 #include "innertube/innertube.h"
 #include "models/profile_photo.h"
+#include "ui/search_index.h"
 #include "vault.h"
 #include <cstdio>
 #include <fstream>
@@ -23,6 +24,51 @@ struct Profile {
     Profile(){REQUIRE(fs::create_directory(folder));}
     ~Profile(){std::error_code ec;fs::remove_all(folder,ec);}
 };
+void searchGroups(){
+    Result page;
+    page.rows={{Kind::Video,L"bad"},{Kind::Channel,L"MPLAabcd"},{Kind::Album,L"MPREabcd"},
+               {Kind::Song,L"abcdefg0001"},{Kind::Video,L"abcdefg0001"},{Kind::Video,L"abcdefg0002"},
+               {Kind::Song,L"abcdefg0003"},{Kind::Playlist,L"PLabc"},{Kind::Radio,L"PLabc"},
+               {Kind::Song,L"abcdefg0004"},{Kind::Song,L"abcdefg0005"},{Kind::Song,L"abcdefg0006"}};
+    SearchIndex index;
+    index.build(page,Filter::All);
+    REQUIRE(index.featured==std::vector<size_t>({1,3,6,9,10}));
+    REQUIRE(index.groups[SearchIndex::Albums]==std::vector<size_t>({2}));
+    REQUIRE(index.groups[SearchIndex::Videos]==std::vector<size_t>({5}));
+    REQUIRE(index.groups[SearchIndex::Tracks]==std::vector<size_t>({11}));
+    REQUIRE(index.groups[SearchIndex::Playlists]==std::vector<size_t>({7,8}));
+    REQUIRE(index.groups[SearchIndex::Artists].empty());
+    // A continuation keeps service indices usable for radio, menus and playback.
+    page.rows.push_back(page.rows[9]);
+    page.rows.back().params=L"radio";
+    index.build(page,Filter::All);
+    REQUIRE(index.groups[SearchIndex::Tracks]==std::vector<size_t>({11,12}));
+    index.build(page,Filter::Songs);
+    REQUIRE(index.featured.empty()&&index.groups[SearchIndex::Tracks]==std::vector<size_t>({3,6,9,10,11,12}));
+    REQUIRE(index.groups[SearchIndex::Artists]==std::vector<size_t>({1}));
+    page.rows.resize(7);
+    index.build(page,Filter::All);
+    REQUIRE(index.featured==std::vector<size_t>({1,3,6,5}));
+    index.build({},Filter::All);
+    REQUIRE(index.featured.empty()&&std::ranges::all_of(index.groups,[](auto& group){return group.empty();}));
+    REQUIRE(SearchIndex::columns(SearchIndex::Videos,1178,6,true)==3);
+    REQUIRE(SearchIndex::columns(SearchIndex::Videos,1178,7,true)==4);
+    REQUIRE(SearchIndex::columns(SearchIndex::Videos,1178,7,false)==5);
+    REQUIRE(SearchIndex::columns(SearchIndex::Albums,1178,7,true)==4);
+    for(int width=320;width<2400;width+=3){
+        for(int count=1;count<=32;++count){
+            int cols=SearchIndex::columns(SearchIndex::Albums,float(width),count,true);
+            REQUIRE(cols>=1&&cols<=7);
+            REQUIRE(SearchIndex::columns(SearchIndex::Tracks,float(width),count,true)==1);
+        }
+        for(size_t n=0;n<=4;++n){
+            SearchLead lead(float(width),n);
+            REQUIRE(lead.width<=width&&lead.diameter()>90&&lead.diameter()<=lead.height-30);
+            if(lead.split)REQUIRE(width-lead.width-15>=400&&lead.height==68*n-5);
+            else REQUIRE(lead.width==width);
+        }
+    }
+}
 void login(){
     for(View uri:{L"https://lh3.googleusercontent.com/a/example=s96-c",L"https://yt3.ggpht.com/a/any=s88",
                   L"https://yt3.googleusercontent.com/example=s88-c-k-c0x00ffffff-no-rj"})
@@ -83,6 +129,49 @@ void login(){
     REQUIRE(state.channels[0].picture==L"https://lh3.googleusercontent.com/a/test=s96-c");
     REQUIRE(state.channels[1].picture.empty()&&provider->stats().requests==0);
 }
+void collaborators(){
+    auto data=parse(R"({
+      "contents":{"sectionListRenderer":{"contents":[
+        {"musicShelfRenderer":{"contents":[
+          {"musicResponsiveListItemRenderer":{
+            "videoId":"abcdefghijk","title":{"simpleText":"Duet"},
+            "flexColumns":[{},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[
+              {"text":"Song"},{"text":" • "},
+              {"text":"A, B","navigationEndpoint":{"browseEndpoint":{"browseId":"UC1234567890123456789012"}}},
+              {"text":" & "},
+              {"text":"Tâm","navigationEndpoint":{"browseEndpoint":{"browseId":"UC2234567890123456789012"}}},
+              {"text":"Tâm","navigationEndpoint":{"browseEndpoint":{"browseId":"UC2234567890123456789012"}}},
+              {"text":" • "},{"text":"Album","navigationEndpoint":{"browseEndpoint":{"browseId":"MPRE12345"}}}
+            ]}}}]}},
+          {"playlistPanelVideoRenderer":{
+            "videoId":"abcdefghij2","title":{"simpleText":"Radio"},
+            "shortBylineText":{"runs":[{"text":"A, B","navigationEndpoint":{"browseEndpoint":{"browseId":"MPLAartist1"}}}]},
+            "longBylineText":{"runs":[
+              {"text":"A, B","navigationEndpoint":{"browseEndpoint":{"browseId":"MPLAartist1"}}},
+              {"text":" and "},{"text":"日本語","navigationEndpoint":{"browseEndpoint":{"browseId":"MPLAartist2"}}},
+              {"text":" • "},{"text":"3:45"}
+            ]}}},
+          {"musicTwoRowItemRenderer":{
+            "videoId":"abcdefghij3","title":{"simpleText":"Group"},
+            "subtitle":{"runs":[{"text":"C, D & E","navigationEndpoint":{"browseEndpoint":{"browseId":"MPLAartist3"}}}]}}}
+        ]}}
+      ]}}
+    })");
+    auto r=yt::detail::catalog(data,{Page::Search,L"Duet"});
+    REQUIRE(r.rows.size()==3);
+    auto& duet=r.rows[0];auto& radio=r.rows[1];auto& group=r.rows[2];
+    REQUIRE(duet.credits.size()==2&&duet.credits[0].name==L"A, B"&&duet.credits[1].name==L"Tâm");
+    REQUIRE(duet.artist==L"A, B, Tâm"&&duet.credits.front().channel==duet.channel&&duet.albumId==L"MPRE12345");
+    REQUIRE(duet.credits[1].channel==L"UC2234567890123456789012");
+    REQUIRE(radio.credits.size()==2&&radio.credits[1].channel==L"MPLAartist2"&&radio.seconds==225);
+    REQUIRE(group.credits.size()==1&&group.credits.front().name==L"C, D & E");
+    Track t;t.artist=group.artist;t.credits=group.credits;t.path=L"ytm:abcdefghij3";t.prepare();
+    REQUIRE(t.credits.size()==1&&t.hasArtist(L"C, D & E")&&!t.hasArtist(L"E"));
+    auto legacy=artistNames(L"A, B, C",L"MPLAartist1",true);
+    REQUIRE(legacy.size()==3&&legacy[0].channel==L"MPLAartist1"&&legacy[1].channel.empty());
+    auto local=artistNames(L"AC/DC; Tyler, The Creator; A & B feat. Nhật; Nhật");
+    REQUIRE(local.size()==4&&local[1].name==L"Tyler, The Creator"&&local.back().name==L"Nhật");
+}
 void metadata(){
     auto data=parse(R"({
       "contents":{"sectionListRenderer":{"contents":[
@@ -133,6 +222,24 @@ void metadata(){
       ]}}})");
     auto list=yt::detail::catalog(playlist,{Page::Details,{},Entry{Kind::Playlist,L"PL1234"}});
     REQUIRE(list.editable&&list.rows.size()==2&&list.rows[0].item!=list.rows[1].item);
+    auto library=parse(R"({"contents":{"gridRenderer":{"items":[
+        {"musicTwoRowItemRenderer":{"title":{"simpleText":"Liked Music"},
+            "navigationEndpoint":{"browseEndpoint":{"browseId":"VLLM"}}}},
+        {"musicTwoRowItemRenderer":{"title":{"simpleText":"My playlist"},
+            "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLmine"}},
+            "menu":{"menuRenderer":{"items":[{"menuNavigationItemRenderer":{"navigationEndpoint":{"playlistEditorEndpoint":{}}}}]}}}},
+        {"musicTwoRowItemRenderer":{"title":{"simpleText":"Saved playlist"},
+            "navigationEndpoint":{"browseEndpoint":{"browseId":"VLPLsaved"}}}},
+        {"musicResponsiveListItemRenderer":{"title":{"simpleText":"Liked song"},"playlistItemData":{"videoId":"12345678901"}}},
+        {"musicResponsiveListItemRenderer":{"title":{"simpleText":"Liked video"},"playlistItemData":{"videoId":"abcdefghijk"}}},
+        {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"library-more"}}}}
+    ]}}})");
+    auto favorites=yt::detail::catalog(library,{Page::Likes});
+    REQUIRE(favorites.rows.size()==2&&favorites.rows.front().id==L"12345678901"&&favorites.more==L"library-more");
+    auto savedLists=yt::detail::catalog(library,{Page::MyPlaylists});
+    REQUIRE(savedLists.rows.size()==3&&savedLists.more==L"library-more");
+    REQUIRE(savedLists.rows[0].id==L"LM"&&!savedLists.rows[0].editable);
+    REQUIRE(savedLists.rows[1].id==L"PLmine"&&savedLists.rows[1].editable&&!savedLists.rows[2].editable);
     auto panel=parse(R"({"contents":{"singleColumnMusicWatchNextResultsRenderer":{"tabbedRenderer":{
        "watchNextTabbedResultsRenderer":{"tabs":[
           {"tabRenderer":{"content":{"musicQueueRenderer":{"content":{"playlistPanelRenderer":{"contents":[
@@ -143,8 +250,11 @@ void metadata(){
         ]}}}}})");
     Query seed{Page::Radio,{},Entry{Kind::Song,L"12345678901"}};
     auto request=parse(yt::detail::radioBody(seed));
-    REQUIRE(request==parse(R"({"playlistId":"RDAMVM12345678901","params":"wAEB8gECeAE%3D",
+    REQUIRE(request==parse(R"({"videoId":"12345678901","playlistId":"RDAMVM12345678901","params":"wAEB8gECeAE%3D",
         "enablePersistentPlaylistPanel":true,"isAudioOnly":true,"tunerSettingValue":"AUTOMIX_SETTING_NORMAL"})"));
+    seed.source={Kind::Video,L"abcdefghijk"};
+    auto other=parse(yt::detail::radioBody(seed));
+    REQUIRE(other.at("videoId")=="abcdefghijk"&&other.at("playlistId")=="RDAMVMabcdefghijk");
     seed.source={Kind::Radio,L"RDAMVM12345678901"};
     REQUIRE(parse(yt::detail::radioBody(seed))==parse(R"({"playlistId":"RDAMVM12345678901","params":"wAEB",
         "enablePersistentPlaylistPanel":true,"isAudioOnly":true})"));
@@ -200,6 +310,18 @@ void metadata(){
     REQUIRE(yt::detail::lyricsText(parse(R"({"contents":{"elementRenderer":{"newElement":{"type":{"componentType":{"model":{
         "timedLyricsModel":{"lyricsData":{"timedLyricsData":[{"cueRange":{"startTimeMilliseconds":"61050"},"lyricLine":"Example"}]}}
         }}}}}}})"))==L"[01:01.050]Example\n");
+    REQUIRE(yt::detail::lyricsText(parse(R"({"contents":{"elementRenderer":{"newElement":{"type":{"componentType":{"model":{
+        "timedLyricsModel":{"lyricsData":{"timedLyricsData":[
+            {"cueRange":{"startTimeMilliseconds":"0","endTimeMilliseconds":"1820"},"lyricLine":"First"},
+            {"cueRange":{"startTimeMilliseconds":9300,"endTimeMilliseconds":10400},"lyricLine":"Later"},
+            {"cueRange":{"startTimeMilliseconds":"unknown"},"lyricLine":"invalid"},
+            {"cueRange":{},"lyricLine":"missing"}]}}
+        }}}}}}})"))==L"[00:00.000]First<00:01.820>\n[00:09.300]Later<00:10.400>\n");
+    REQUIRE(yt::detail::lyricsText(parse(R"({"contents":{
+        "elementRenderer":{"newElement":{"type":{"componentType":{"model":{"timedLyricsModel":{"lyricsData":{
+            "timedLyricsData":[{"cueRange":{"startTimeMilliseconds":"0"},"lyricLine":"♪"}]}}}}}}},
+        "sectionListRenderer":{"contents":[{"musicDescriptionShelfRenderer":{"description":{"runs":[{"text":"Plain"}]}}}]}
+    }})"))==L"Plain");
     REQUIRE(yt::detail::suggest(parse(R"({"contents":[{"searchSuggestionsSectionRenderer":{"contents":[
          {"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"artist"}]}}},
          {"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"Artist"}]}}}
@@ -275,10 +397,27 @@ void caching(){
         REQUIRE(counts.memoryHits==1);
         REQUIRE(*c.obtain("browse",60,true,{},[]{return "fresh";},true)=="fresh");
         c.obtain("query",20,false,{},[]{return "memory only";});
+        c.obtain("home",60,true,{},[]{return "old cursor";});
     }
     MetadataCache c(temp.folder,counts);
     REQUIRE(*c.obtain("browse",60,true,{},[]{return "err";})=="fresh"&&counts.diskHits==1);
     REQUIRE(*c.obtain("query",20,false,{},[]{return "new query";})=="new query");
+    // Offline use must not pin a visitor-specific cursor across sessions.
+    constexpr auto offline=MetadataCache::DiskUse::OfflineFallback;
+    auto disconnected=[]()->std::string{throw std::runtime_error("unavailable");};
+    REQUIRE(*c.obtain("home",60,true,{},disconnected,false,offline)=="old cursor");
+    std::stop_source stopped;
+    bool cancelled=false;
+    try{
+        c.obtain("home",60,true,stopped.get_token(),[&]{stopped.request_stop();return disconnected();},false,offline);
+    }catch(const std::runtime_error&){cancelled=true;}
+    REQUIRE(cancelled);
+    bool failedRefresh=false;
+    try{c.obtain("home",60,true,{},disconnected,true,offline);}
+    catch(const std::runtime_error&){failedRefresh=true;}
+    REQUIRE(failedRefresh);
+    REQUIRE(*c.obtain("home",60,true,{},[]{return "new cursor";},false,offline)=="new cursor");
+    REQUIRE(*c.obtain("home",60,true,{},[]{return "unnecessary fetch";},false,offline)=="new cursor");
     c.clear();REQUIRE(*c.obtain("browse",60,true,{},[]{return "cleared";})=="cleared");
     c.limit(1);
     for(int i=0;i<30;++i)c.obtain(std::to_string(i),60,true,{},[]{return std::string(180000,'a');});
@@ -327,6 +466,8 @@ int main(){
         check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
         login();puts("Anonymous access, PKCE, consent gates and DPAPI lifecycle passed");
         metadata();puts("Catalog, continuation, lyrics and metadata parsing passed");
+        collaborators();puts("Linked artists, guest IDs, duplicates, punctuation and legacy credits passed");
+        searchGroups();puts("Search grouping, original row actions and responsive lead layout passed");
         formats();puts("Direct-format selection and playback restrictions passed");
         caching();puts("Cache bounds, expiry, refresh, reuse and cancellation passed");
         CoUninitialize();

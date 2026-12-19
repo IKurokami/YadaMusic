@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "lyric_regions.h"
 #include <numbers>
 #include <bit>
 namespace pm {
@@ -87,14 +88,20 @@ IDWriteTextLayout* Canvas::typeset(View str,float widthDip,float heightDip,float
     size_t key=keyOf({fk,std::hash<View>{}(str),quant(r.w),quant(r.h),size_t(align),quant(spacing)});
     auto p=layouts.find(key);
     if(!p){
+        bool phonetic=symbol==FuriganaFace&&!furigana.empty();
+        bool icon=symbol==1||symbol==2;
         auto format=formats.find(fk);
         if(!format){
             ComPtr<IDWriteTextFormat> f;
-            auto name=symbol==1?L"PixelSymbols0":symbol==2?L"PixelSymbols1":family.c_str();
-            check(dw->CreateTextFormat(name,fonts.Get(),DWRITE_FONT_WEIGHT(weight),DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,L"en-US",&f));
+            bool systemFamily=symbol==SerifFace||symbol==MonoFace;
+            auto name=symbol==1?L"PixelSymbols0":symbol==2?L"PixelSymbols1":phonetic?furigana.c_str():
+                symbol==SerifFace?L"Georgia":symbol==MonoFace?L"Consolas":family.c_str();
+            if(symbol>=FirstLyricFace&&hasLyricFont(symbol-FirstLyricFace+2))
+                name=lyricFamilies[symbol-FirstLyricFace].c_str();
+            check(dw->CreateTextFormat(name,systemFamily?nullptr:fonts.Get(),DWRITE_FONT_WEIGHT(weight),DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,isReadingFace(symbol)?L"ja-JP":L"en-US",&f));
             f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             f->SetWordWrapping(wrap?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP);
-            if(!wrap&&!symbol){
+            if(!wrap&&!icon){
                 if(!ellipsis)dw->CreateEllipsisTrimmingSign(f.Get(),&ellipsis);
                 DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
                 f->SetTrimming(&trim,ellipsis.Get());
@@ -103,9 +110,22 @@ IDWriteTextLayout* Canvas::typeset(View str,float widthDip,float heightDip,float
         }
         ComPtr<IDWriteTextLayout> layout;
         check(dw->CreateTextLayout(str.data(),UINT32(str.size()),format->Get(),r.w,r.h,&layout));
+        if(!icon&&std::ranges::any_of(str,[](wchar_t c){return c>=0x590&&c<=0x8ff;})){
+            // Choose the paragraph direction by its first strong character.
+            // Keep UI alignment relative to the same physical edge.
+            for(auto ch:str){
+                WORD cls{};
+                if(!GetStringTypeW(CT_CTYPE2,&ch,1,&cls))continue;
+                if(cls==C2_LEFTTORIGHT)break;
+                if(cls!=C2_RIGHTTOLEFT)continue;
+                layout->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
+                if(align!=Mid)align=align==Left?Right:Left;
+                break;
+            }
+        }
         layout->SetTextAlignment(align==Left?DWRITE_TEXT_ALIGNMENT_LEADING:align==Mid?DWRITE_TEXT_ALIGNMENT_CENTER:DWRITE_TEXT_ALIGNMENT_TRAILING);
         ComPtr<IDWriteTextLayout4> varied;
-        if(!symbol&&SUCCEEDED(layout.As(&varied))){
+        if(!icon&&SUCCEEDED(layout.As(&varied))){
             DWRITE_FONT_AXIS_VALUE axes[]={{DWRITE_FONT_AXIS_TAG_WEIGHT,float(weight)},
                 {DWRITE_FONT_AXIS_TAG_OPTICAL_SIZE,size},
                 {DWRITE_FONT_AXIS_TAG(DWRITE_MAKE_FONT_AXIS_TAG('R','O','N','D')),size>=20?65.f:32.f}};
@@ -122,26 +142,73 @@ float Canvas::text(View str,Rect r,float size,Color c,int weight,Align align,int
     if(c.a>0)dc->DrawTextLayout({r.x,r.y},p,pen(c),D2D1_DRAW_TEXT_OPTIONS_NO_SNAP|D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     DWRITE_TEXT_METRICS m{};p->GetMetrics(&m);return m.widthIncludingTrailingWhitespace;
 }
-void Canvas::sungText(View str,Rect r,float size,int weight,Color base,Color sung,double progress,bool wrap){
+void Canvas::sungText(View str,Rect r,float size,int weight,Color base,Color sung,double progress,bool wrap,Align align,int face){
     if(str.empty()||r.w<=0||r.h<=0)return;
-    if(progress>=str.size()){text(str,r,size,sung,weight,Left,0,wrap);return;}
-    text(str,r,size,base,weight,Left,0,wrap);
+    if(progress>=str.size()){text(str,r,size,sung,weight,align,face,wrap);return;}
+    text(str,r,size,base,weight,align,face,wrap);
     if(progress<=0)return;
     // A proportional font cannot be swept accurately by multiplying the
     // string width by elapsed time. Ask DirectWrite for the current cluster.
-    auto layout=typeset(str,r.w,r.h,size,weight,Left,0,wrap);
-    DWRITE_HIT_TEST_METRICS hit{};
-    float x{},y{};
-    if(FAILED(layout->HitTestTextPosition(UINT32(progress),false,&x,&y,&hit)))return;
-    auto f=std::clamp(float((progress-hit.textPosition)/std::max(1u,hit.length)),0.f,1.f);
-    float leading=hit.left+hit.width*((hit.bidiLevel&1)?1-f:f);
-    auto paint=[&](Rect bounds){
-        auto part=bounds.intersect(r);
-        if(part.w<=0||part.h<=0)return;
-        clip(part);text(str,r,size,sung,weight,Left,0,wrap);unclip();
+    auto layout=typeset(str,r.w,r.h,size,weight,align,face,wrap);
+    sungRegions(layout,r,progress,[&](Rect part){
+        clip(part);text(str,r,size,sung,weight,align,face,wrap);unclip();
+    });
+}
+void paintKaraoke(ID2D1DeviceContext* dc,IDWriteTextLayout* layout,Rect area,Color sung,Karaoke timing){
+    if(timing.tokens.empty()||sung.a<=0)return;
+    ComPtr<ID2D1SolidColorBrush> solid;
+    ComPtr<ID2D1LinearGradientBrush> ramp;
+    auto draw=[&](Rect r,bool rtl,WordInk ink){
+        auto clip=r.intersect(area);
+        if(clip.w<=0||clip.h<=0||!ink.visible())return;
+        ID2D1Brush* pen{};
+        if(ink.complete()){
+            if(!solid)check(dc->CreateSolidColorBrush(rgba(sung),&solid));
+            solid->SetOpacity(ink.opacity);pen=solid.Get();
+        }else{
+            auto x=[&](float t){return rtl?r.r()-r.w*t:r.x+r.w*t;};
+            if(!ramp){
+                D2D1_GRADIENT_STOP stops[]={{0,rgba(sung)},{1,rgba(sung.alpha(0))}};
+                ComPtr<ID2D1GradientStopCollection> colors;
+                check(dc->CreateGradientStopCollection(stops,2,&colors));
+                check(dc->CreateLinearGradientBrush(LinearGradientBrushProperties({0,0},{1,0}),colors.Get(),&ramp));
+            }
+            ramp->SetStartPoint({x(ink.solid),0});ramp->SetEndPoint({x(ink.edge)+(rtl?-1.f:1.f),0});
+            ramp->SetOpacity(ink.opacity);pen=ramp.Get();
+        }
+        dc->PushAxisAlignedClip(clip.raw(),D2D1_ANTIALIAS_MODE_ALIASED);
+        dc->DrawTextLayout({area.x,area.y},layout,pen,D2D1_DRAW_TEXT_OPTIONS_NO_SNAP|D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+        dc->PopAxisAlignedClip();
     };
-    if(wrap&&hit.top>0)paint({r.x,r.y,r.w,hit.top});
-    paint({r.x+((hit.bidiLevel&1)?leading:0),r.y+hit.top,(hit.bidiLevel&1)?r.w-leading:leading,hit.height});
+    for(auto& cue:timing.tokens){
+        auto ink=timing.ink(cue);
+        if(!ink.visible()||cue.last<=cue.first)continue;
+        if(karaokeLetters(layout,area,cue,ink,draw))continue;
+        DWRITE_HIT_TEST_METRICS local[12],*hits=local;
+        UINT count{};
+        auto range=[&](UINT capacity){
+            return layout->HitTestTextRange(UINT(cue.first),UINT(cue.last-cue.first),area.x,area.y,hits,capacity,&count);
+        };
+        auto result=range(UINT(std::size(local)));
+        std::vector<DWRITE_HIT_TEST_METRICS> extra;
+        if(result==HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER)&&count<=4096){
+            extra.resize(count);hits=extra.data();result=range(count);
+        }
+        if(FAILED(result))continue;
+        float width=0,offset=0;
+        for(unsigned i=0;i<count;++i)width+=hits[i].width;
+        if(!width)continue;
+        for(unsigned i=0;i<count;++i){
+            auto& hit=hits[i];
+            draw({hit.left,hit.top,hit.width,hit.height},(hit.bidiLevel&1)!=0,ink.portion(offset/width,hit.width/width));
+            offset+=hit.width;
+        }
+    }
+}
+void Canvas::sungText(View str,Rect r,float size,int weight,Color base,Color sung,Karaoke timing,bool wrap,Align align,int face){
+    if(str.empty()||r.w<=0||r.h<=0)return;
+    text(str,r,size,base,weight,align,face,wrap);
+    if(!timing.tokens.empty())paintKaraoke(dc.Get(),typeset(str,r.w,r.h,size,weight,align,face,wrap),r,sung,timing);
 }
 size_t Canvas::hitText(View str,Rect r,float x,float offset){
     if(str.empty())return 0;

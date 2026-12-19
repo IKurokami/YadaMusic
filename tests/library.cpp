@@ -69,23 +69,129 @@ int wmain()try{
     Track fixture;fixture.path=(dir/L"Nhạc.m4a").wstring();
     writeText(dir/L"Nhạc.lrc",L"[00:01]one\n[00:15]two\n");
     auto lyrics=readLyrics(fixture,dir);
-    VERIFY(lyrics.timed&&lyrics.lines.size()==2&&lyrics.index(20)==1);
+    VERIFY(lyrics.timed&&lyrics.lines.size()==2&&lyrics.index(15)==1&&lyrics.index(20)==-1);
+    writeText(dir/L"Nhạc.ttml",LR"(<tt><p begin="0s" end="11s"><span begin="3s" end="4s">Một</span></p></tt>)");
+    auto sidecar=readLyrics(fixture,dir);
+    VERIFY(sidecar.wordTimed()&&sidecar.index(1)==-1&&sidecar.index(3)==0&&sidecar.index(4)==-1);
+    fs::create_directories(dir/L"lyrics");
+    auto imported=dir/L"lyrics"/std::format(L"{}.lrc",fixture.id);
+    writeText(imported,L"[00:04]My edit");
+    VERIFY(readLyrics(fixture,dir).lines.front().text==L"My edit");
+    Track cloudTrack;cloudTrack.id=fixture.id;cloudTrack.path=L"ytm:a1234567890";
+    fs::create_directories(dir/L"cache");
+    auto cache=lyricPath(dir,cloudTrack.id);
+    writeText(cache,L"[00:01]Old line");
+    auto manual=readLyrics(cloudTrack,dir);
+    VERIFY(!manual.needsLookup()&&manual.lines.front().text==L"My edit");
+    fs::remove(imported);fs::remove(dir/L"Nhạc.ttml");
+    auto saved=readLyrics(cloudTrack,dir);
+    VERIFY(saved.timed&&saved.needsLookup()&&saved.lines.front().text==L"Old line");
+    writeText(cache,L"Cached plain text");
+    auto plain=readLyrics(cloudTrack,dir);
+    VERIFY(!plain.timed&&plain.needsLookup()&&plain.lines.size()==1);
+    writeText(cache,L"[00:01]<00:01>Đã <00:02>khớp<00:03>");
+    auto precise=readLyrics(cloudTrack,dir);
+    VERIFY(precise.wordTimed()&&!precise.needsLookup());
+    fs::remove(cache);
     auto lrc=parseLyrics(L"[offset:-200]\n[00:01.55][00:23.6]Một ngày\n[00:13]Second");
     VERIFY(lrc.index(1.7)==-1&&lrc.index(1.8)==0&&lrc.index(23.8)==2);
     auto enhanced=parseLyrics(L"[00:01.0]<00:01.00>Đêm <00:02.00>nay<00:03.00>\n[00:07]End");
     VERIFY(enhanced.lines.size()==2&&enhanced.lines[0].text==L"Đêm nay");
     VERIFY(enhanced.lines[0].words.size()==2&&enhanced.lines[0].end==3);
-    VERIFY(enhanced.lines[0].progress(1.5,7)==2&&enhanced.lines[0].progress(4,7)==7);
+    VERIFY(enhanced.lines[0].progress(1.5)==2&&enhanced.lines[0].progress(4)==7);
     auto ttml=parseLyrics(LR"(<tt xmlns="http://www.w3.org/ns/ttml"><body><div>
         <p begin="00:01.200" end="3s"><span begin="1200ms" end="2s">Ánh</span> <span begin="2.5s" end="3s">trăng</span></p>
         <p begin="00:00:04.000">Second</p>
         </div></body></tt>)");
     VERIFY(ttml.timed&&ttml.lines.size()==2&&ttml.index(1.25)==0&&ttml.index(4)==1);
-    VERIFY(ttml.lines[0].text==L"Ánh trăng"&&ttml.lines[0].words.size()==2&&ttml.lines[0].progress(2.3,4)==4);
+    VERIFY(ttml.lines[0].text==L"Ánh trăng"&&ttml.lines[0].words.size()==2&&ttml.lines[0].progress(2.3)==4);
+    // A lyric stops at the actual vocal end, never at the following verse or EOF.
+    VERIFY(ttml.index(3)==-1&&enhanced.at(5).active==-1&&enhanced.at(5).anchor==0);
+    auto longTrack=parseLyrics(LR"(<m:tt xmlns:m="http://www.w3.org/ns/ttml"><m:body>
+        <m:p begin="385000ms">Đoạn cuối</m:p><m:p begin="385600ms"/>
+        <m:p begin="395s"><m:span begin="395200ms" end="396500ms">Coda</m:span></m:p>
+        </m:body></m:tt>)");
+    VERIFY(longTrack.timed&&longTrack.lines.size()==2&&longTrack.wordTimed());
+    VERIFY(longTrack.index(385.5)==0&&longTrack.index(385.6)==-1&&longTrack.index(395)==-1);
+    VERIFY(longTrack.index(395.2)==1&&longTrack.index(396.5)==-1);
+    auto phrase=parseLyrics(LR"(<tt><body><p begin="0s" end="28s">
+        <span begin="1s" end="2s">♪</span> <span begin="4s" end="5s">Ngày</span>
+        <span begin="5s" end="11s"> </span><span begin="11s" end="12s">mai</span>
+        <span begin="12s" end="24s">♫</span></p></body></tt>)");
+    VERIFY(phrase.timed&&phrase.lines[0].time==4&&phrase.lines[0].words.size()==2&&phrase.lines[0].end==12);
+    VERIFY(phrase.lines[0].text==L"Ngày mai");
+    VERIFY(phrase.at(2).nextVocal==4&&phrase.index(4.99)==0&&phrase.index(5)==-1);
+    VERIFY(phrase.at(9).nextVocal==11&&phrase.index(11)==0&&phrase.index(12)==-1&&phrase.at(12).nextVocal==-1);
+    VERIFY(phrase.at(11,-50).active==-1&&phrase.at(10.95,50).active==0&&phrase.at(8).anchor==0);
+    auto nested=parseLyrics(LR"(<tt><body><p begin="0s" end="29s">
+      <span begin="0s" end="28s">
+        <span begin="6s" end="7s">Xin</span>
+        <span begin="7s" end="8s"><span>chào</span></span>
+      </span></p></body></tt>)");
+    VERIFY(nested.wordTimed()&&nested.lines[0].words.size()==2&&nested.lines[0].text==L"Xin chào");
+    VERIFY(nested.at(5.5).active==-1&&nested.at(6).active==0&&nested.at(8).active==-1);
+    VERIFY(nested.lines[0].progress(6)==0&&nested.lines[0].progress(7)==4);
+    auto untimed=parseLyrics(L"<tt><body><p>Chưa có giờ</p><p>Second line</p></body></tt>");
+    VERIFY(!untimed.timed&&untimed.lines.size()==2&&untimed.lines[0].text==L"Chưa có giờ");
+    auto copiedEnd=parseLyrics(L"[00:02]Oh<00:30>\n[00:30]We meet again<00:34>");
+    VERIFY(copiedEnd.at(2.5).active==0&&copiedEnd.at(10).active==-1&&copiedEnd.at(10).nextVocal==30);
+    VERIFY(ttml.index(2.3)==0); // A half-second breath should not flash the line off.
+    auto chorus=parseLyrics(L"[offset:250]\n[00:03][00:23]rain\n[00:25]\n[00:05]\n[00:31]sun<00:36.400>");
+    VERIFY(chorus.lines.size()==3&&chorus.lines[0].end==5&&chorus.lines[1].end==25);
+    VERIFY(chorus.at(2.80,-50).active==0&&chorus.at(4.8,-50).active==-1);
+    VERIFY(chorus.at(29).anchor==1&&chorus.at(35).active==2&&chorus.at(36.15).active==-1);
+    auto gap=parseLyrics(L"[00:04]Đêm\n[00:26]♪\n[00:51]Dưới ánh trăng\n[00:55]Câu cuối");
+    VERIFY(gap.lines.size()==3&&gap.lines.front().end<8&&gap.index(10)==-1&&gap.index(26)==-1&&gap.index(80)==-1);
+    auto markers=parseLyrics(L"[00:01]Lời\n[00:02][…]\n[00:03]【NHẠC DẠO】\n[00:04](INSTRUMENTAL)\n[00:15]歌");
+    VERIFY(markers.lines.size()==2&&markers.lines[0].end==2&&markers.at(4).nextVocal==15);
+    auto spans=parseLyrics(LR"(<tt xml:lang="ja"><body><p begin="1s" end="21s"><span begin="1s" dur="1s">空</span><span begin="2s" end="4s">の星</span></p>
+        <p><span begin="22s" end="23s">笑う</span></p></body></tt>)");
+    VERIFY(spans.language==L"ja"&&spans.lines.size()==2&&spans.wordTimed());
+    VERIFY(spans.lines[0].end==4&&spans.index(7)==-1&&spans.index(22)==1&&spans.index(23)==-1);
+    auto lastWord=parseLyrics(L"[00:02]<00:02>A <00:03>song\n[00:31]B");
+    VERIFY(lastWord.index(3.2)==0&&lastWord.index(6)==-1&&lastWord.lines[0].progress(6)==6);
+    auto sustain=parseLyrics(L"[00:01]<00:01>Ah<00:12>\n[00:24]B");
+    VERIFY(sustain.index(11)==0&&sustain.index(12)==-1&&sustain.lines[0].progress(6.5)==1);
+    auto untagged=parseLyrics(L"[00:01]Say <00:02>hey<00:04>");
+    VERIFY(untagged.lines[0].words.size()==2&&untagged.lines[0].progress(1.5)==2);
+    auto bilingual=parseLyrics(L"[00:01]夕暮れ\n[00:01]Chạng vạng\n[00:04]夜\n[00:04]Đêm");
+    VERIFY(bilingual.lines.size()==2&&bilingual.captionLanguages.size()==1&&bilingual.language==L"ja");
+    VERIFY(bilingual.lines[0].caption(L"Second line")==L"Chạng vạng"&&bilingual.lines[1].text==L"夜");
+    // Both translations use the leading paragraph time. The first actual
+    // word starts later. None of the three texts should paint in the intro.
+    auto lateStart=parseLyrics(L"[00:01]Mùa hè\n[00:01]<00:04>夏<00:05>の日<00:06>\n[00:01]Summer\n[00:14]夜");
+    VERIFY(lateStart.lines.size()==2&&lateStart.lines[0].text==L"夏の日"&&lateStart.lines[0].words.size()==2);
+    VERIFY(lateStart.index(1)==-1&&lateStart.at(3.99).nextVocal==4&&lateStart.index(4)==0&&lateStart.index(6)==-1);
+    VERIFY(lateStart.captionLanguages.size()==2&&lateStart.lines[0].captions[0].text==L"Mùa hè"&&
+        lateStart.lines[0].captions[1].text==L"Summer");
+    auto translated=parseLyrics(LR"(<tt xmlns:i="urn:lyric-test" xml:lang="ja">
+      <head><metadata><i:iTunesMetadata>
+        <translations xml:lang="vi"><translation><text for="L1">Trời <span>xanh</span></text></translation></translations>
+        <transliterations><transliteration><text for="L1">aozora</text></transliteration></transliterations>
+      </i:iTunesMetadata></metadata></head>
+      <body><p begin="2s" end="14s" i:key="L1"><span begin="4s" end="5s">青空</span></p>
+      <p begin="15s" end="16s">星<span i:role="x-translation" xml:lang="vi">Sao</span></p></body></tt>)");
+    VERIFY(translated.lines.size()==2&&translated.captionLanguages.size()==2);
+    VERIFY(translated.index(2.9)==-1&&translated.index(4.1)==0&&translated.index(5)==-1);
+    VERIFY(translated.lines[0].caption(L"vi")==L"Trời xanh"&&translated.lines[0].caption(L"Romanization")==L"aozora");
+    VERIFY(translated.lines[1].caption(L"vi")==L"Sao"&&translated.lines[1].text==L"星");
+    auto noLang=parseLyrics(LR"(<tt><p begin="1s">はな</p><p begin="6s">花</p></tt>)");
+    VERIFY(noLang.language==L"ja"&&noLang.japanese(noLang.lines.back().text));
     VERIFY(!parseLyrics(L"<tt><p begin=\"1s\">invalid").timed);
     VERIFY(matchLyrics(R"([{"duration":40,"syncedLyrics":"[00:01]wrong"},{"duration":80,"syncedLyrics":null},
         {"duration":82.1,"syncedLyrics":"[00:01]good"},{"duration":80,"instrumental":true,"syncedLyrics":"[00:01]wrong"}])",80)==L"[00:01]good");
     VERIFY(matchLyrics(R"([{"duration":93.1,"syncedLyrics":"[00:03]wrong"}])",90).empty());
+    auto choices=R"json([{"trackName":"Nàng Thơ (Live)","artistName":"Hoàng Dũng","duration":220,"syncedLyrics":"[00:01]live"},
+        {"trackName":"Nàng Thơ","artistName":"Different singer","duration":220,"syncedLyrics":"[00:03]cover"},
+        {"trackName":"Nang Tho","artistName":"Hoang Dung, Duet","duration":223,"syncedLyrics":"[00:05]studio"}])json";
+    VERIFY(matchLyrics(choices,220,L"Nàng Thơ (Official MV)",L"Hoàng Dũng")==L"[00:05]studio");
+    VERIFY(matchLyrics(choices,220,L"Nàng Thơ (Live)",L"Hoàng Dũng")==L"[00:01]live");
+    VERIFY(matchLyrics(choices,220,L"Nàng Thơ (Remix)",L"Hoàng Dũng").empty());
+    VERIFY(matchLyrics(choices,219.99,L"Nàng Thơ",L"Hoàng Dũng").empty());
+    Lyrics credits;credits.unisonVideo=L"v_123";credits.curatorKey=L"a-b";
+    VERIFY(credits.creditUrl(false)==L"https://unison.betterlyrics.org/song/v_123");
+    VERIFY(credits.creditUrl(true)==L"https://unison.betterlyrics.org/curator/a-b");
+    credits.curatorKey=L"../another-key";VERIFY(credits.creditUrl(true).empty());
     VERIFY(urlEncode(L"thử #") == L"th%E1%BB%AD%20%23");
     fs::copy_file(exeDir()/L"test-signals"/L"Pulse.m4a",dir/L"Nhạc.m4a");
     writeText(dir/L"Chill.m3u8",L"#EXTM3U\nNhạc.m4a\nNhạc.m4a\n");
@@ -124,6 +230,9 @@ int wmain()try{
         };
         auto a=remote(L"abcdefghijk"),b=remote(L"1234567890A"),c=remote(L"1234567890B");
         auto d=remote(L"1234567890C"),e=remote(L"1234567890D");
+        a.artist=L"First, Second";
+        a.credits={{L"First",a.artistId},{L"Second",L"UC2234567890123456789012"}};
+        b.artist=L"Single, Group";b.credits={{b.artist,b.artistId}};
         b.liked=true;c.plays=1;d.image=L"https://unapproved.invalid/image";
         db.playlist(L"",{a.id,a.id,b.id,c.id,d.id,e.id},false,{a,b,c,d,e});
         auto queued=db.read();
@@ -132,11 +241,17 @@ int wmain()try{
         auto stored=find(queued,a.id);
         VERIFY(stored!=queued.tracks.end()&&stored->music()&&stored->path==a.path&&stored->image==a.image);
         VERIFY(stored->artistId==a.artistId&&stored->albumId==a.albumId&&stored->title==a.title);
+        VERIFY(stored->credits==a.credits&&stored->hasArtist(L"Second"));
+        VERIFY(find(queued,b.id)->credits==b.credits);
         VERIFY(find(queued,d.id)!=queued.tracks.end()&&find(queued,d.id)->image.empty());
         db.playlist(L"Keep",{d.id});db.save({{L"marks"+std::to_wstring(e.id),L"6.2 "}});
         db.playlist(L"",{});
         auto after=db.read();
         VERIFY(find(after,a.id)==after.tracks.end());
+        a.credits.clear();a.artist=L"Replaced";db.put({a});
+        auto replaced=db.read();
+        VERIFY(find(replaced,a.id)->credits.empty());
+        db.remove(a.id);
         for(auto id:{b.id,c.id,d.id,e.id})VERIFY(find(after,id)!=after.tracks.end());
         db.playlist(L"Keep",{},true);
         after=db.read();VERIFY(find(after,d.id)==after.tracks.end());

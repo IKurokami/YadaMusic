@@ -2,6 +2,7 @@
 
 namespace pm {
 void App::toggleUpNext(bool show){
+    if(upNext.open&&!show)showStageControls();
     upNext.open=show;
     upNext.lift.to(show?1:0);
     if(show){
@@ -32,6 +33,8 @@ float App::queueFilters(float x,float y,float w){
         Rect r{left,y+1,widths[i],36};
         left+=widths[i]+5;
         if(r.r()<=x||r.x>=band.r())continue;
+        auto chipMotion=motion(r,upNext.open||upNext.lift.active()?upNext.lift.unit():1.f,
+                              float(i),overflow?flow::Axis::X:flow::Axis::None);
         auto& n=node({A::QueueFilter,i},r,chip.label,chip.selected);
         float on=n.color.unit();
         auto ink=mix(theme.ink,theme.onAccent,on);
@@ -93,29 +96,31 @@ void App::queueSheet(Rect area,size_t firstControl){
         float x=body.x+13,y=body.y+57,w=body.w-26;
         auto t=active();
         Rect nowRow{x,y,w,65};
-        canvas.box(nowRow,21,theme.tint);
-        cover(current,{x+9,y+9,47,47},14);
-        bool wide=w>=358;
-        auto controls=wide?129.f:82.f;
-        auto captionWidth=w-81-controls;
-        canvas.text(t->title,{x+66,y+9,captionWidth,25},15,theme.onTint,690);
-        canvas.text(t->artist,{x+66,y+33,captionWidth,22},13,theme.onTint.alpha(.78f),520);
-        Rect buttons{nowRow.r()-controls-9,y+11,controls,43};
-        Part playToggle{A::Play,ic::play_arrow,playing?L"Pause":L"Play",playing,Tone::Play};
-        Part nextTrack{A::Next,ic::skip_next,L"Next song",false,Tone::Track};
-        if(wide)connected(buttons,{{A::Previous,ic::skip_previous,L"Previous song",false,Tone::Track},playToggle,nextTrack});
-        else connected(buttons,{playToggle,nextTrack});
+        {
+            auto cardMotion=motion(nowRow,u,0,flow::Axis::None);
+            canvas.box(nowRow,21,theme.tint);
+            cover(current,{x+9,y+9,47,47},14);
+            bool wide=w>=358;
+            auto controls=wide?129.f:82.f;
+            auto captionWidth=w-81-controls;
+            canvas.text(t->title,{x+66,y+9,captionWidth,25},15,theme.onTint,690);
+            canvas.text(t->artist,{x+66,y+33,captionWidth,22},13,theme.onTint.alpha(.78f),520);
+            Rect buttons{nowRow.r()-controls-9,y+11,controls,43};
+            Part playToggle{A::Play,ic::play_arrow,playing?L"Pause":L"Play",playing,Tone::Play};
+            Part nextTrack{A::Next,ic::skip_next,L"Next song",false,Tone::Track};
+            if(wide)connected(buttons,{{A::Previous,ic::skip_previous,L"Previous song",false,Tone::Track},playToggle,nextTrack});
+            else connected(buttons,{playToggle,nextTrack});
+        }
         y+=75;
         y=queueFilters(x,y,w);
         constexpr float step=62;
         auto& list=tray.list;
-        auto view=Rect{x,y,w,std::max(1.f,body.b()-y-10)};
+        auto view=Rect{x,y,w,std::max(1.f,body.b()-y)};
         // The pinned card already represents this occurrence. Leave other
         // copies of the same track in their original positions.
         int count=std::max(0,int(playback.queue.size())-1);
         int cursor=int(playback.cursor);
-        int capacity=std::max(1,int(view.h/step));
-        list.bounds(std::max(0,count-capacity)*step,view.h,reduce);
+        list.bounds(std::max(0.f,count*step+10-view.h),view.h,reduce);
         if(tray.recenter&&!list.held()){
             auto target=cursor*step;
             if(u<.85f||std::abs(target-list.get())>2*view.h)list.jump(target);
@@ -136,13 +141,15 @@ void App::queueSheet(Rect area,size_t firstControl){
                 auto id=playback.queue[i];
                 auto track=song(id);if(!track)continue;
                 Rect row{x,y+rowIndex*step-list.get(),w,step-3};
+                auto rowMotion=motion(row,u,float(rowIndex-first+1));
                 bool earlier=i<cursor;
                 auto& n=node({A::Jump,id,i},row,L"Queue, "+track->title+L" · "+track->artist);
+                LiftOrigin origin(*this,n);
                 auto ink=earlier?theme.sub:theme.ink;
                 canvas.box(row,15+5*n.hover.unit(),earlier?mix(theme.surface,theme.low,.55f):theme.low);
                 state(n,row,16,ink);
                 Rect art{x+7,row.y+7,45,45};
-                cover(id,art,12);n.artwork=art.intersect(hitClip);
+                albumCard(n,id,{},art,12,0);
                 if(earlier){
                     canvas.box(art,12,Color::rgb(0x000000).alpha(.46f));
                     canvas.icon(ic::history,art,21,Color::rgb(0xffffff));

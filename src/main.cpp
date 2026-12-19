@@ -105,11 +105,46 @@ LRESULT CALLBACK App::proc(HWND hwnd,UINT m,WPARAM w,LPARAM l){
     try{return self->handle(m,w,l);}
     catch(const std::exception& e){self->messageError(wide(e.what()));return 0;}
 }
+void App::fullscreen(bool enable){
+    if(enable==immersive)return;
+    constexpr auto flags=SWP_NOACTIVATE|SWP_NOOWNERZORDER|SWP_FRAMECHANGED;
+    auto setFrameStyle=[&](bool full){
+        MARGINS margins{0,0,0,full?0:1};
+        DwmExtendFrameIntoClientArea(hwnd,&margins);
+        auto rounding=full?DWMWCP_DONOTROUND:DWMWCP_ROUND;
+        DwmSetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&rounding,sizeof(rounding));
+    };
+    if(enable){
+        MONITORINFO info{sizeof(info)};
+        if(!current||!GetWindowPlacement(hwnd,&beforeFull)||
+            !GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info))return;
+        beforeStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        if(!IsWindowVisible(hwnd))beforeFull.showCmd=SW_HIDE;
+        immersive=expanded=true;
+        island.lyric.flying=false;
+        auto style=(beforeStyle&~LONG_PTR(WS_OVERLAPPEDWINDOW|WS_MAXIMIZE))|WS_POPUP;
+        SetWindowLongPtrW(hwnd,GWL_STYLE,style);
+        setFrameStyle(true);
+        auto r=info.rcMonitor;
+        if(!SetWindowPos(hwnd,HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,flags)){
+            fullscreen(false);return;
+        }
+    }else{
+        immersive=false;
+        if(!coverLyrics){stage.reveal.jump(0);stage.panel.jump(0);}
+        SetWindowLongPtrW(hwnd,GWL_STYLE,beforeStyle);
+        setFrameStyle(false);
+        SetWindowPlacement(hwnd,&beforeFull);
+        SetWindowPos(hwnd,nullptr,0,0,0,0,flags|SWP_NOZORDER|SWP_NOMOVE|SWP_NOSIZE);
+    }
+    cachedFrame=false;
+    request();
+}
 LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     switch(msg){
     case WM_NCCALCSIZE:
         if(w){
-            if(IsZoomed(hwnd)){
+            if(!immersive&&IsZoomed(hwnd)){
                 auto params=reinterpret_cast<NCCALCSIZE_PARAMS*>(l);
                 MONITORINFO info{sizeof(info)};GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info);
                 params->rgrc[0]=info.rcWork;
@@ -117,11 +152,14 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             return 0;
         }
         return 0;
-    case WM_SHOWWINDOW:request();break;
+    case WM_SHOWWINDOW:if(!w)closePreview(true);request();break;
+    case WM_ACTIVATEAPP:if(!w&&initialized)cancelContact();break;
     case WM_GETMINMAXINFO:{
+        if(immersive)return 0;
         auto mm=reinterpret_cast<MINMAXINFO*>(l);mm->ptMinTrackSize={LONG(620*scale),LONG(565*scale)};return 0;
     }
     case WM_NCHITTEST:{
+        if(immersive)return HTCLIENT;
         POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&p);
         float x=p.x/scale,y=p.y/scale;
         if(initialized&&!IsZoomed(hwnd)){
@@ -133,10 +171,20 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             if(bottom)return left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM;
             if(left||right)return left?HTLEFT:HTRIGHT;
         }
+        if(coverLyrics&&!modal&&!shade.active&&!pages.active()){
+            // Keep a small draggable top edge for the window. Do not reserve
+            // a single layout pixel for it, and never intercept the tray.
+            if(y<32&&!upNext.open&&!stage.tools)return HTCAPTION;
+            return HTCLIENT;
+        }
         if(y<71&&!modal&&!shade.active&&!pages.active()&&!at(x,y))return HTCAPTION;
         return HTCLIENT;
     }
+    case WM_NCMOUSEMOVE:
+        if(coverLyrics&&w==HTCAPTION)showStageControls();
+        break;
     case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT){
+        if(coverLyrics&&stage.controls.unit()<.01f){SetCursor(nullptr);return TRUE;}
         auto n=at(mx,my);
         bool grip=drag.active||(n&&n->action.type==A::Reorder);
         SetCursor(LoadCursorW(nullptr,grip?IDC_SIZEALL:!n?IDC_ARROW:n->edit?IDC_IBEAM:IDC_HAND));return TRUE;
@@ -152,6 +200,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         return 0;
     case WM_SIZE:
+        if(sidebar.active){cancelGesture();sidebar={};}
         if(initialized&&w==SIZE_MINIMIZED)resumePending=true;
         if(initialized&&w!=SIZE_MINIMIZED){
             if(resumePending){resumePending=false;arriveHome();}
@@ -163,17 +212,30 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             }
             request();
         }return 0;
-    case WM_DPICHANGED:{
-        scale=HIWORD(w)/96.f;auto rect=reinterpret_cast<RECT*>(l);
-        SetWindowPos(hwnd,nullptr,rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,SWP_NOZORDER|SWP_NOACTIVATE);
+    case WM_DPICHANGED:case WM_DISPLAYCHANGE:{
+        if(msg==WM_DPICHANGED)scale=HIWORD(w)/96.f;
+        canvas.occluded=false;
+        auto rect=msg==WM_DPICHANGED?reinterpret_cast<RECT*>(l):nullptr;
+        MONITORINFO monitor{sizeof(monitor)};
+        if(immersive&&GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&monitor))
+            rect=&monitor.rcMonitor;
+        if(rect)SetWindowPos(hwnd,nullptr,rect->left,rect->top,rect->right-rect->left,rect->bottom-rect->top,
+            SWP_NOZORDER|SWP_NOACTIVATE);
         request();return 0;
     }
     case WM_SETTINGCHANGE:if(initialized){scrollSettings();updateTheme();}return 0;
-    case WM_DISPLAYCHANGE:case Canvas::occlusionMessage:canvas.occluded=false;request();return 0;
+    case Canvas::occlusionMessage:canvas.occluded=false;request();return 0;
     case WM_GETOBJECT:if(automation&&LONG(l)==-25){
         auto result=automation->get(w,l);automation->sync(*this,scale);return result;
     }break;
-    case Accessibility::command:if(automation)automation->apply(*this,w,l);return 0;
+    case Accessibility::command:
+        if(automation){
+            // Invoking a button through Narrator does not send a mouse or
+            // keyboard message. Give those actions the same idle grace period.
+            showStageControls();
+            automation->apply(*this,w,l);
+        }
+        return 0;
     case WM_DROPFILES:{
         auto drop=reinterpret_cast<HDROP>(w);Paths paths;
         UINT count=DragQueryFileW(drop,0xffffffff,nullptr,0);
@@ -185,13 +247,14 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     }
     case WM_CANCELMODE:cancelContact();return 0;
     case WM_CAPTURECHANGED:
-        if(!touching)cancelGesture();
+        if(!touching&&(peek.held||dwell.hold))closePreview();
+        if(!touching){cancelGesture();scrub=-1;}
         textDragging=false;
         if(scroll.phase()==ScrollMotion::Mode::Thumb)scroll.release();
         pressed=0;request();return 0;
     case WM_POINTERDOWN:case WM_POINTERUPDATE:case WM_POINTERUP:case WM_POINTERCAPTURECHANGED:{
         POINTER_INPUT_TYPE type{};
-        if(touch.id==GET_POINTERID_WPARAM(w)||(GetPointerType(GET_POINTERID_WPARAM(w),&type)&&(type==PT_TOUCH||type==PT_PEN))){
+        if(touchId==GET_POINTERID_WPARAM(w)||(GetPointerType(GET_POINTERID_WPARAM(w),&type)&&(type==PT_TOUCH||type==PT_PEN))){
             touchInput(msg,w,l);return 0;
         }
         break;
@@ -199,19 +262,24 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case WM_LBUTTONDOWN:case WM_LBUTTONUP:case WM_RBUTTONUP:case WM_MOUSEMOVE:case WM_MOUSELEAVE:case WM_LBUTTONDBLCLK:
         if(touching||(GetMessageExtraInfo()&0xffffff00)==0xff515700)return 0;
         if(msg==WM_LBUTTONDOWN)inputStamp=now();
+        if(msg!=WM_MOUSELEAVE)showStageControls();
         if(msg!=WM_MOUSELEAVE&&directGesture(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,
             GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale))return 0;
         if(msg==WM_LBUTTONDOWN&&modal&&!popup.has(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale)){hide();return 0;}
         if(msg==WM_MOUSEMOVE||msg==WM_MOUSELEAVE){
-            islandPointer(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale,msg==WM_MOUSELEAVE);
+            if(!immersive&&!coverLyrics)islandPointer(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale,msg==WM_MOUSELEAVE);
             if(!reduce&&msg==WM_MOUSEMOVE){
                 auto n=at(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale);
                 if(n&&(n->artwork.w>0||n->action.type==A::Mix||n->action.type==A::Daily))request();
             }
         }
         if(fieldPointer(msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale))return 0;
-        pointer(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale);return 0;
+        pointer(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale);
+        if(msg==WM_LBUTTONDOWN&&pressed)previewPointer(mx,my,true);
+        if(msg==WM_MOUSEMOVE||msg==WM_MOUSELEAVE||(msg==WM_LBUTTONUP&&peek.shown()))previewPointer(mx,my);
+        return 0;
     case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:{
+        showStageControls();
         POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&p);
         mx=p.x/scale;my=p.y/scale;
         INPUT_MESSAGE_SOURCE origin{};GetCurrentInputMessageSource(&origin);
@@ -234,6 +302,8 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(editor.bound()&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==editor.handle())editor.update(false);
         return 0;
     case WM_KEYDOWN:
+        if((w==VK_F11||w=='L')&&(l&(1u<<30)))return 0;
+        showStageControls();
         inputStamp=now();key(UINT(w),GetKeyState(VK_CONTROL)<0,GetKeyState(VK_SHIFT)<0);return 0;
     case WM_CHAR:if(editor.bound())SendMessageW(editor.handle(),msg,w,l);return 0;
     case WM_APPCOMMAND:{
@@ -253,6 +323,8 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         case 8:PostMessageW(hwnd,WM_CLOSE,0,0);break;
         case 9:validateScenario();break;
         case 14:KillTimer(hwnd,14);suggestMusic();break;
+        case 15:KillTimer(hwnd,15);previewTimer();break;
+        case recoveryTimer:recoverPlayback();break;
         case 10:if(!editor.bound())KillTimer(hwnd,10);
             else if(!IsIconic(hwnd)&&GetFocus()==editor.handle()&&editor.lo==editor.hi){blink=!blink;request();}
             break;
@@ -265,25 +337,16 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case Audio::ready:
         if(audio&&w==audio->generation){
             if(audio->duration>0){length=audio->duration;if(active())active()->duration=length;}
+            if(lyricsNeedLength&&active()&&active()->music()&&active()->duration>0)lookupMusicLyrics(*active());
             mediaUpdate();request();
         }return 0;
     case Audio::failed:
-        if(audio&&w==audio->generation){
-            playing=false;readyToPlay=false;recordPlay=false;mediaUpdate();
-            if(active()&&active()->music()){
-                playbackProblem=audio->failureReason();
-                if(playbackProblem.empty())playbackProblem=L"Direct audio is unavailable. Open this track in YouTube Music.";
-                messageError(playbackProblem);return 0;
-            }
-            if(active()&&active()->online()){
-                messageError(HRESULT(l)==E_ACCESSDENIED?L"Stream access expired or was denied. Use a fresh link.":L"Stream unavailable. Check the connection and try Play again.");
-                return 0;
-            }
-            messageError(std::format(L"Playback failed · Check the file, codec or audio output ({:08X})",unsigned(l)));
-        }return 0;
+        if(audio&&w==audio->generation)playbackFailed(HRESULT(l));
+        return 0;
     case Audio::changed:
         if(audio&&w==audio->generation&&song(Id(l))){
             if(!playback.advance(Id(l))){skip(1,true);return 0;}
+            cancelRecovery();
             previousCover=current;trackDirection=1;
             current=Id(l);position=audio->position;recordPlay=false;playbackProblem.clear();
             switched(true);request();

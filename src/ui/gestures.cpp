@@ -1,5 +1,4 @@
 #include "ui/app.h"
-#include "overview.h"
 #include <windowsx.h>
 namespace pm {
 void App::scrollSettings(){
@@ -11,164 +10,296 @@ void App::breakFollow(){
         freeScrollUntil=now()+4;SetTimer(hwnd,6,4010,nullptr);
     }
 }
-bool App::gestureStart(float x,float y){
-    if(drag.type!=Drag::Type::None)cancelGesture();
-    if(modal||!loaded)return false;
-    if(pages.menu&&!pages.sheet.has(x,y)&&!brandRect().has(x,y)){toggleDrawer(false);return true;}
-    if(shade.active&&!shade.surface.has(x,y)){
-        toggleControls(false);return true;
+ScrollMotion* App::gestureSurface(Drag::Type type){
+    using T=Drag::Type;
+    switch(type){
+    case T::PageScroll:return &scroll;
+    case T::MenuScroll:return &menuScroll;
+    case T::QueueList:return &upNext.list;
+    case T::QueueChips:return &upNext.filters;
+    case T::EffectsList:return &stage.scroll;
+    case T::Carousel:if(auto row=carousel(drag.carousel))return &row->offset;break;
+    default:break;
     }
+    return nullptr;
+}
+void App::releaseCandidates(Drag::Type keep){
+    for(auto t:{drag.horizontal,drag.vertical}){
+        if(t==keep)continue;
+        if(auto surface=gestureSurface(t);surface&&surface->held()){
+            surface->release(1);
+            if(t==Drag::Type::Carousel)if(auto row=carousel(drag.carousel))row->snap();
+        }
+    }
+}
+App::TabNeighbors App::tabGestures(Action target)const{
+    // Read the visible tab order, including wrapped search filters. Never
+    // manufacture an adjacent destination that isn't offered on this page.
+    A group=A::None;
+    if(dest.page==Page::Library)group=A::Tab;
+    if(accountSection(dest.page)&&dest.music)group=A::LibrarySource;
+    if(dest.page==Page::Search&&dest.music){
+        if(target.type==A::SearchSource)group=A::SearchSource;
+        else if(!dest.music->local)group=A::MusicFilter;
+    }
+    if(dest.page==Page::Music&&dest.music&&dest.music->query.page!=yt::Page::Explore)group=A::Catalog;
+    if(group==A::None)return {};
+    TabNeighbors adjacent;
+    bool found=false;
+    for(auto n:accessible){
+        auto a=n->action;
+        if(a.type!=group||n->disabled||!mainRect.has(n->bounds.cx(),n->bounds.cy()))continue;
+        if(group==A::MusicFilter&&a.arg>Id(yt::Filter::Playlists))continue;
+        if(group==A::Catalog&&(!n->connected||a.arg>Id(yt::Page::Releases)))continue;
+        if(found){adjacent.next=a;break;}
+        if(n->selected)found=true;
+        else adjacent.previous=a;
+    }
+    return found?adjacent:TabNeighbors{};
+}
+bool App::gestureStart(float x,float y){
+    using T=Drag::Type;
+    wheelTabs={};
+    if(drag.type!=T::None)cancelGesture();
+    if(!loaded)return false;
     auto n=at(x,y);
-    if(n&&(n->disabled||n->range||n->edit))return false;
-    auto type=n?n->action.type:A::None;
-    using Type=Drag::Type;
-    if(pages.menu){
-        drag.type=Type::Drawer;drag.initial=pages.drawer.unit();
+    auto target=n?n->action:Action{};
+    auto type=target.type;
+    if(type==A::Peek)return false;
+    if(peek.shown()&&peek.contains(x,y))return true;
+    closePreview(true);
+    const float edge=touching?42.f:32.f;
+    const rail::Track track(canvas.w(),canvas.h());
+    const bool inPlayer=current&&playerRect.has(x,y);
+    auto& horizontal=drag.horizontal;
+    auto& vertical=drag.vertical;
+    // Resolve the topmost layer before looking at rectangles belonging to
+    // the page. Sliders, text selection and reorder handles are exclusive.
+    if(modal){
+        if(!menuList.has(x,y)||menuScroll.maximum()<=0)return false;
+        vertical=T::MenuScroll;
+    }else if(pages.menu){
+        if(!pages.sheet.has(x,y)&&!brandRect().has(x,y)){toggleDrawer(false);return true;}
+        horizontal=T::Drawer;
     }else if(pages.recent){
-        if(type==A::ChooseRecent&&n->action.slot==0){
+        if(type==A::ChooseRecent&&target.slot==0){
             pages.snapAt=0;
-            drag.type=Type::PanCards;drag.slot=int(n->action.arg);drag.initial=pages.offset.get();
+            horizontal=T::PanCards;vertical=T::RemoveCard;
+            drag.slot=int(target.arg);
         }else if(!n){toggleOverview(false);return true;}
         else return false;
-    }else if(!shade.active&&!searchFocus&&(type==A::Drawer||(x<32&&y>=72&&!expanded))){
-        drag.type=Type::Drawer;drag.initial=pages.drawer.unit();
-    }else if(type==A::Overview){
-        drag.type=Type::Indicator;
-    }else if(type==A::Controls||(shade.active&&(shade.grip.has(x,y)||(!n&&shade.surface.has(x,y))))){
-        drag.type=Type::Shade;drag.initial=shade.active?1.f:0.f;
-    }else if(!shade.active&&!searchFocus&&type==A::QueueSheet){
-        drag.type=Type::QueueSheet;drag.initial=upNext.lift.unit();
-    }else if(!shade.active&&!searchFocus&&upNext.chips.has(x,y)){
-        drag.type=Type::QueueChips;
-    }else if(!shade.active&&!searchFocus&&upNext.rows.has(x,y)){
-        drag.type=Type::QueueList;
-    }else if(!shade.active&&type==A::Reorder&&sortable()){
-        drag.type=Type::Reorder;drag.slot=n->action.slot;
-        drag.initial=y-(scroller.y+drag.slot*68+31.5f-scroll.get());
-    }else if(!shade.active&&type==A::Expand&&artRect.has(x,y)&&playback.queue.size()>1){
-        drag.type=Type::Artwork;
-    }else if(!shade.active&&!expanded&&!reduce&&!searchFocus&&!backstack.empty()&&
-             ((previewReady&&canvas.hasPrevious())||backstack.back().preview)&&
-             mainRect.has(x,y)&&x-mainRect.x<25&&nav.unit()>.95f&&!dest.viaPanel){
-        drag.type=Type::Back;
-    }else if(auto index=carouselAt(x,y);index!=-1){
-        drag.type=Type::Carousel;drag.carousel=index;
-    }else return false;
-    drag.x=drag.lastX=x;drag.y=drag.lastY=y;drag.lastTime=now();
-    if(!touching&&!n&&!cfg.hidden)SetCapture(hwnd);
-    return false;
+    }else if(shade.active){
+        if(!shade.surface.has(x,y)){toggleControls(false);return true;}
+        if(!n||shade.grip.has(x,y)||type==A::Controls)vertical=T::Shade;
+    }else if(searchFocus||textDragging||(n&&(n->range||n->edit)))return false;
+    else if(type==A::Overview){
+        horizontal=vertical=T::Indicator;
+    }else if(!expanded&&(type==A::Nav||!n)&&track.hit(x,y)>=0){
+        drag.slot=track.hit(x,y);
+        vertical=T::Rail;
+        if(x<edge)horizontal=T::Drawer;
+    }else if(type==A::Drawer||(!expanded&&x<edge&&y>=72)){
+        horizontal=T::Drawer;
+    }else if(type==A::Controls){
+        vertical=T::Shade;
+    }else if(type==A::QueueSheet){
+        vertical=T::QueueSheet;
+    }else if(upNext.chips.has(x,y)){
+        if(upNext.filters.maximum()>0)horizontal=T::QueueChips;
+        vertical=upNext.open?T::QueueList:T::PageScroll;
+    }else if(upNext.rows.has(x,y)){
+        vertical=T::QueueList;
+    }else if(inPlayer&&upNext.open&&upNext.handle.w>0&&
+             x>=upNext.handle.x&&x<upNext.handle.r()&&y>=upNext.handle.y){
+        // The pinned current song and list margins are part of the tray.
+        vertical=y<upNext.rows.y?T::QueueSheet:T::QueueList;
+    }else if(inPlayer&&coverLyrics&&stage.tools&&stage.options.has(x,y)){
+        if(stage.list.has(x,y))vertical=T::EffectsList;
+    }else if(inPlayer){
+        bool art=(type==A::Expand||type==A::CoverTap)&&artRect.has(x,y);
+        if(art&&playback.queue.size()>1)horizontal=T::Artwork;
+        if(art||!n||type==A::Expand||type==A::OpenAlbum||type==A::OpenArtist)vertical=T::Player;
+        if(expanded&&x<edge)horizontal=T::Back;
+    }else if(!expanded&&mainRect.has(x,y)){
+        if(type==A::Reorder&&sortable()&&!n->disabled){
+            vertical=T::Reorder;drag.slot=target.slot;
+            drag.initial=y-(scroller.y+drag.slot*68+31.5f-scroll.get());
+        }else{
+            if(canScroll&&scroll.maximum()>0)vertical=T::PageScroll;
+            drag.carousel=carouselAt(x,y);
+            if(drag.carousel!=-1)horizontal=T::Carousel;
+            else{
+                auto tabs=tabGestures(target);
+                drag.previous=tabs.previous;drag.next=tabs.next;
+                if(drag.previous||drag.next)horizontal=T::Tabs;
+            }
+            if((x-mainRect.x<edge||type==A::Back)&&(!backstack.empty()||dest.page!=Page::Home))
+                horizontal=T::Back;
+        }
+    }
+    if(horizontal==T::None&&vertical==T::None){
+        // Sliding across a song on a short, non-scrolling page is still
+        // a drag, not a click or a long press on the original song.
+        if(type==A::Select||type==A::MusicRow||type==A::Collection||type==A::Quick||type==A::SpeedDial)
+            vertical=T::Ignore;
+        else{drag={};return false;}
+    }
+    drag.type=T::Pending;
+    drag.x=drag.lastX=x;drag.y=drag.lastY=y;
+    // Catch inertia at pointer-down, before the hit row can move away. Both
+    // scroll axes stay eligible until the user passes the direction threshold.
+    auto time=now();
+    for(auto t:{horizontal,vertical}){
+        if(auto surface=gestureSurface(t);surface&&surface->maximum()>0){
+            surface->advanceTo(time);
+            drag.interrupted|=std::abs(surface->velocity())>55;
+            if(t==T::Carousel)if(auto row=carousel(drag.carousel))row->snapAt=0;
+            surface->grab();
+        }
+    }
+    if(!touching&&(!n||n->disabled||drag.interrupted)&&!cfg.hidden)SetCapture(hwnd);
+    if(drag.interrupted){pressed=hot=0;request();}
+    return drag.interrupted;
 }
 void App::cancelGesture(){
-    using Type=Drag::Type;
+    using T=Drag::Type;
+    if(drag.type==T::None)return;
+    releaseCandidates(T::None);
     auto last=std::exchange(drag,{});
-    if(last.type==Type::None)return;
     if(last.active){
         switch(last.type){
-        case Type::Reorder:finishOrder(false);break;
-        case Type::Carousel:if(auto row=carousel(last.carousel)){row->offset.release(1);row->snap();}break;
-        case Type::Back:backDrag.to(0);break;
-        case Type::Shade:toggleControls(last.initial>.5f);break;
-        case Type::Artwork:artSwipe.to(0);break;
-        case Type::Drawer:toggleDrawer(last.initial>.5f);break;
-        case Type::QueueSheet:toggleUpNext(upNext.open);break;
-        case Type::QueueList:upNext.list.release(1);break;
-        case Type::QueueChips:upNext.filters.release(1);break;
-        case Type::Overview:toggleOverview(false);break;
-        case Type::Quick:pages.quick.to(0);break;
-        case Type::PanCards:stepRecent(0);break;
-        case Type::RemoveCard:pages.dismiss.to(0);break;
+        case T::Rail:finishRail(false);break;
+        case T::Reorder:finishOrder(false);break;
+        case T::Back:backDrag.to(0);break;
+        case T::Shade:toggleControls(last.initial>.5f);break;
+        case T::Artwork:artSwipe.to(0);break;
+        case T::Drawer:toggleDrawer(last.initial>.5f);break;
+        case T::QueueSheet:toggleUpNext(upNext.open);break;
+        case T::Overview:toggleOverview(last.initial>.5f);break;
+        case T::Quick:pages.quick.to(0);break;
+        case T::PanCards:stepRecent(0);break;
+        case T::RemoveCard:pages.dismiss.to(0);break;
         default:break;
         }
     }
+    pagePull.to(0);playerPull.to(0);
     pressed=0;
     if(!touching&&GetCapture()==hwnd)ReleaseCapture();
     request();
 }
 bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
-    using Type=Drag::Type;
+    using T=Drag::Type;
+    if(previewHold(msg,x,y))return true;
+    if(msg==WM_LBUTTONUP&&dwell.hold)closePreview(true);
     if(msg==WM_LBUTTONDOWN){
         auto handled=gestureStart(x,y);
-        if(drag.type==Type::Indicator)drag.lift.push(eventTime,y);
+        if(drag.type==T::Pending){
+            drag.timestamp=eventTime;
+            drag.across.push(eventTime,x);drag.lift.push(eventTime,y);
+        }
         return handled;
     }
-    if(drag.type==Type::None)return false;
+    if(drag.type==T::None)return false;
     bool end=msg==WM_LBUTTONUP;
-    if(!end&&msg!=WM_MOUSEMOVE)return drag.active;
+    if(!end&&msg!=WM_MOUSEMOVE)return drag.active||drag.interrupted;
     float dx=x-drag.x,dy=y-drag.y;
-    double time=now(),elapsed=std::max(.001,time-drag.lastTime);
     if(!drag.active){
-        if(std::hypot(dx,dy)<5.5f){
-            if(end)drag={};
-            return false;
+        auto axis=gesture::direction(dx,dy,touching,end);
+        if(axis==gesture::Axis::Pending){
+            bool caught=drag.interrupted;
+            if(end){
+                releaseCandidates(T::None);drag={};
+                if(caught&&GetCapture()==hwnd)ReleaseCapture();
+                request();
+            }
+            return caught;
         }
-        bool sideways=std::abs(dx)>1.08f*std::abs(dy);
-        if(drag.type==Type::Indicator){
-            bool canSwitch=!backstack.empty()&&((previewReady&&canvas.hasPrevious())||backstack.back().preview);
-            drag.type=sideways&&canSwitch?Type::Quick:Type::Overview;
+        bool sideways=axis==gesture::Axis::Horizontal;
+        auto kind=sideways?drag.horizontal:drag.vertical;
+        if(kind==T::Indicator)kind=sideways?(!backstack.empty()?T::Quick:T::Ignore):T::Overview;
+        if(kind==T::RemoveCard){
+            if(dy>0)kind=T::Overview;
+            else if(drag.slot<0||drag.slot>=int(pages.order.size())||pages.order[drag.slot]<0)kind=T::Ignore;
         }
-        if(drag.type==Type::PanCards&&!sideways&&dy<0&&drag.slot>=0&&
-            drag.slot<int(pages.order.size())&&pages.order[drag.slot]>=0)
-            drag.type=Type::RemoveCard;
-        if(drag.type==Type::QueueList&&dy>0&&upNext.list.get()<=.1f){
-            drag.type=Type::QueueSheet;drag.initial=upNext.lift.unit();
+        if(kind==T::Player&&dy<0&&(expanded||panel.unit()>.86f)&&!upNext.open)kind=T::QueueSheet;
+        if(kind==T::Back&&dx<0){
+            if(drag.carousel!=-1){kind=T::Carousel;drag.horizontal=kind;}
+            else kind=drag.next?T::Tabs:T::Ignore;
         }
-        if(((drag.type==Type::Carousel||drag.type==Type::Artwork||drag.type==Type::QueueChips)&&!sideways)||(drag.type==Type::Back&&(!sideways||dx<0))||
-            (drag.type==Type::Shade&&sideways)||(drag.type==Type::Drawer&&!sideways)){
-            drag={};pressed=0;return false;
-        }
-        if(scroll.held())scroll.release(1);
-        switch(drag.type){
-        case Type::Reorder:
+        // A drag in an unsupported direction still cancels the original
+        // click. Never activate a song, a tab or a menu item on release.
+        if(kind==T::None)kind=T::Ignore;
+        releaseCandidates(kind);
+        drag.type=kind;
+        switch(kind){
+        case T::Rail:beginRail(drag.slot);break;
+        case T::Reorder:
             if(drag.slot<0||drag.slot>=int(items.size())){cancelGesture();return true;}
             scroll.jump(scroll.get());
             reorder={};reorder.from=reorder.to=drag.slot;reorder.id=items[drag.slot];
             reorder.grab=drag.initial;reorder.lift.to(1);break;
-        case Type::Back:backPreview=true;backDrag.jump(0);break;
-        case Type::Drawer:toggleDrawer(true);break;
-        case Type::QueueList:upNext.list.grab();break;
-        case Type::QueueChips:upNext.filters.grab();break;
-        case Type::Overview:toggleOverview(true);break;
-        case Type::Quick:pages.swapping=true;pages.sign=dx>0?1:-1;pages.quick.jump(0);break;
-        case Type::RemoveCard:pages.removing=drag.slot;pages.dismiss.jump(0);break;
-        case Type::Shade:toggleControls(true);break;
-        case Type::Carousel:
-            if(auto row=carousel(drag.carousel)){
-                row->snapAt=0;row->offset.advanceTo(time);row->offset.grab();
-            }else{cancelGesture();return true;}
+        case T::Back:
+            backPreview=!expanded&&!upNext.open&&!reduce&&!dest.viaPanel&&!backstack.empty()&&
+                ((previewReady&&canvas.hasPrevious())||backstack.back().preview);
+            backDrag.jump(0);break;
+        case T::Drawer:drag.initial=pages.drawer.unit();toggleDrawer(true);break;
+        case T::QueueSheet:drag.initial=upNext.lift.unit();break;
+        case T::Overview:
+            drag.initial=pages.recent?1.f:0.f;
+            if(!pages.recent)toggleOverview(true);
             break;
+        case T::Quick:
+            pages.swapping=true;pages.sign=dx>0?1:-1;pages.quick.jump(0);break;
+        case T::PanCards:drag.initial=pages.offset.get();break;
+        case T::RemoveCard:pages.removing=drag.slot;pages.dismiss.jump(0);break;
+        case T::Shade:drag.initial=shade.open.unit();toggleControls(true);break;
+        case T::Player:drag.initial=expanded||panel.unit()>.5f?1.f:0.f;break;
+        case T::PageScroll:breakFollow();break;
         default:break;
         }
         drag.active=true;pressed=focus=hot=0;
+        closePreview(true);
     }
-    mx=x;my=y;
+    // WM_POINTER and mouse timestamps describe input, even if several events
+    // reach the render thread together. Use the last movement for hold decay.
     float stepX=x-drag.lastX,stepY=y-drag.lastY;
-    if(stepX||stepY){
-        bool horizontal=drag.type==Type::Back||drag.type==Type::Artwork||drag.type==Type::Quick||
-                        drag.type==Type::Drawer||drag.type==Type::PanCards||drag.type==Type::QueueChips;
-        auto speed=std::clamp((horizontal?stepX:stepY)/elapsed,-2400.,2400.);
-        if(drag.type==Type::PanCards||drag.type==Type::RemoveCard||drag.type==Type::Quick||drag.type==Type::QueueSheet)
-            drag.velocity=std::lerp(drag.velocity,speed,1-std::exp(-elapsed/.038));
-        else drag.velocity=speed;
-        drag.lastTime=time;drag.lastX=x;drag.lastY=y;
-    }else if(elapsed>.065)drag.velocity=0;
-    switch(drag.type){
-    case Type::QueueSheet:upNext.lift.jump(std::clamp(drag.initial-dy/upNext.travel,0.f,1.f));break;
-    case Type::QueueList:case Type::QueueChips:{
-        bool horizontal=drag.type==Type::QueueChips;
-        auto& surface=horizontal?upNext.filters:upNext.list;
-        float delta=horizontal?stepX:stepY;
-        if(delta)surface.drag(-delta,elapsed);
-        if(end)surface.release(time-drag.lastTime);
-        break;
+    double elapsed=(eventTime-drag.timestamp)*.001;
+    bool horizontal=drag.type==T::Carousel||drag.type==T::QueueChips||drag.type==T::PanCards||
+        drag.type==T::Back||drag.type==T::Tabs||drag.type==T::Artwork||drag.type==T::Quick||drag.type==T::Drawer;
+    auto delta=horizontal?stepX:stepY;
+    if(delta!=0)drag.timestamp=eventTime;
+    drag.lastX=x;drag.lastY=y;
+    if(end)drag.velocity=horizontal?drag.across.speed(eventTime,x):drag.lift.speed(eventTime,y);
+    else{drag.across.push(eventTime,x);drag.lift.push(eventTime,y);}
+    mx=end&&!touching?x:-500;my=end&&!touching?y:-500;
+    if(drag.type==T::QueueList&&stepY>0&&stepY>upNext.list.get()&&upNext.open){
+        // Consume only the travel up to the first row. The remainder pulls
+        // the tray down in the same gesture, without a second press or jump.
+        auto remainder=stepY-std::max(0.f,upNext.list.get());
+        upNext.list.jump(0);
+        drag.type=T::QueueSheet;drag.initial=upNext.lift.unit();
+        drag.y=y-remainder;dy=remainder;
+    }else if(drag.type==T::QueueSheet&&drag.vertical==T::QueueList&&dy<0){
+        // Changing direction gives the excess movement back to the list.
+        upNext.lift.jump(1);drag.type=T::QueueList;delta=dy;
     }
-    case Type::Drawer:pages.drawer.jump(std::clamp(drag.initial+dx/324.f,0.f,1.f));break;
-    case Type::Overview:
-        // Ease into the stack without hitting a hard stop on fast swipes.
-        if(end)drag.velocity=drag.lift.speed(eventTime,y);
-        else drag.lift.push(eventTime,y);
-        pages.overview.jump(overview::pull(-dy,canvas.h()));break;
-    case Type::Quick:pages.quick.jump(std::clamp(pages.sign*dx/mainRect.w,0.f,1.f));break;
-    case Type::PanCards:{
+    if(auto surface=gestureSurface(drag.type)){
+        surface->advanceTo(now());
+        if(!surface->held())surface->grab();
+        if(delta)surface->drag(-delta,elapsed);
+        if(end){
+            surface->release(delta?0:elapsed);
+            if(drag.type==T::Carousel)if(auto row=carousel(drag.carousel))row->snap();
+            if(drag.type==T::PageScroll)breakFollow();
+        }
+    }else switch(drag.type){
+    case T::Rail:moveRail(y);break;
+    case T::QueueSheet:upNext.lift.jump(std::clamp(drag.initial-dy/upNext.travel,0.f,1.f));break;
+    case T::Drawer:pages.drawer.jump(std::clamp(drag.initial+dx/324.f,0.f,1.f));break;
+    case T::Overview:
+        pages.overview.jump(drag.initial>0?1-overview::pull(dy,canvas.h()):overview::pull(-dy,canvas.h()));break;
+    case T::Quick:pages.quick.jump(std::clamp(pages.sign*dx/mainRect.w,0.f,1.f));break;
+    case T::PanCards:{
         float pos=drag.initial+dx/pages.stride;
         float limit=float(pages.order.size())-1;
         float edge=std::clamp(pos,0.f,std::max(0.f,limit));
@@ -176,84 +307,110 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         pages.offset.jump(edge+extra/(1+5.8f*std::abs(extra)));
         pages.panY.to(std::clamp(dy*.21f,-30.f,25.f));break;
     }
-    case Type::RemoveCard:pages.dismiss.jump(std::clamp(-dy/canvas.h(),0.f,1.f));break;
-    case Type::Reorder:dragOrder(y);break;
-    case Type::Carousel:
-        if(auto row=carousel(drag.carousel)){
-            if(stepX)row->offset.drag(-stepX,elapsed);
-            if(end){row->offset.release(time-drag.lastTime);row->snap();}
-        }
+    case T::RemoveCard:pages.dismiss.jump(std::clamp(-dy/canvas.h(),0.f,1.f));break;
+    case T::Reorder:dragOrder(y);break;
+    case T::Shade:shade.open.jump(std::clamp(drag.initial+dy/310.f,0.f,1.f));break;
+    case T::Back:
+        if(backPreview)backDrag.jump(std::clamp(dx/mainRect.w,0.f,1.f));
+        else if(!reduce&&!expanded&&!upNext.open)pagePull.jump(gesture::resistance(std::max(0.f,dx)));
         break;
-    case Type::Shade:
-        shade.open.jump(std::clamp(drag.initial+dy/310.f,0.f,1.f));break;
-    case Type::Back:backDrag.jump(std::clamp(dx/mainRect.w,0.f,1.f));break;
-    case Type::Artwork:artSwipe.jump(std::clamp(dx/std::max(70.f,artRect.w),-1.f,1.f));break;
+    case T::Tabs:if(!reduce)pagePull.jump(gesture::resistance(dx,(dx<0?drag.next:drag.previous)?42.f:12.f));break;
+    case T::Player:
+        if(!reduce)playerPull.jump(gesture::resistance(drag.initial?std::max(0.f,dy):std::min(0.f,dy),32.f));
+        break;
+    case T::Artwork:artSwipe.jump(std::clamp(dx/std::max(70.f,artRect.w),-1.f,1.f));break;
     default:break;
     }
-    if(end){
-        auto last=std::exchange(drag,{});
-        if(!touching&&GetCapture()==hwnd)ReleaseCapture();
-        if(last.type==Type::QueueSheet){
-            auto velocity=-last.velocity/upNext.travel;
-            auto projected=upNext.lift.x+velocity*.16;
-            toggleUpNext(projected>(upNext.open?.69:.31));
-            upNext.lift.v=velocity;
-        }
-        if(last.type==Type::Drawer){
-            toggleDrawer(pages.drawer.x+last.velocity*.00037>.48);
-            pages.drawer.v=last.velocity/324;
-        }
-        if(last.type==Type::Overview){
-            if(last.velocity<-850&&dy<-65){
-                flickHome(-last.velocity);
-            }else{
-                bool stay=pages.overview.x-last.velocity*.00028>.43;
-                pages.recent=stay;pages.overview.to(stay?1:0);
-                pages.overview.v=-last.velocity/(canvas.h()*.34);
-            }
-        }
-        if(last.type==Type::Quick){
-            bool commit=pages.quick.x+pages.sign*last.velocity*.17/mainRect.w>.26;
-            if(commit)quickSwitch(pages.sign,pages.quick.unit());
-            else pages.quick.to(0);
-            pages.quick.v=pages.sign*last.velocity/mainRect.w;
-        }
-        if(last.type==Type::PanCards){
-            auto projected=pages.offset.x+last.velocity*.14/pages.stride;
-            pages.offset.to(std::clamp(std::round(projected),0.,double(pages.order.size()-1)));
-            pages.offset.v=last.velocity/pages.stride;
-        }
-        if(last.type==Type::RemoveCard){
-            if(pages.dismiss.x-last.velocity*.13/canvas.h()>.19)forgetRecent(last.slot);
-            else pages.dismiss.to(0);
-        }
-        if(last.type==Type::Reorder)finishOrder(scroller.inset(-38).has(x,y));
-        if(last.type==Type::Shade){
-            toggleControls(shade.open.x+last.velocity*.00026>.41);
-            shade.open.v=last.velocity/310;
-        }
-        if(last.type==Type::Back){
-            if(backDrag.x+last.velocity*.16/mainRect.w>.34){
-                back();nav.v=std::max(0.,last.velocity/mainRect.w);
-            }else{backDrag.to(0);backDrag.v=last.velocity/mainRect.w;}
-        }
-        if(last.type==Type::Artwork){
-            double velocity=last.velocity/std::max(70.f,artRect.w);
-            if(std::abs(artSwipe.x+.11*velocity)>.32&&std::abs(artSwipe.x)>.07&&playback.queue.size()>1){
-                auto step=artSwipe.x<0?1:-1;
-                auto next=(playback.cursor+playback.queue.size()+step)%playback.queue.size();
-                double progress=std::abs(artSwipe.x);
-                moveTo(next,0,playing);
-                trackDirection=step;
-                nowArt.jump(progress);nowArt.to(1);nowArt.v=-velocity*step;
-                artSwipe.jump(0);
-            }else{artSwipe.to(0);artSwipe.v=velocity;}
-        }
-    }
+    if(end)finishGesture(dx,dy);
     request();return true;
 }
+void App::finishGesture(float dx,float dy){
+    using T=Drag::Type;
+    auto last=std::exchange(drag,{});
+    if(!touching&&GetCapture()==hwnd)ReleaseCapture();
+    pagePull.to(0);playerPull.to(0);
+    switch(last.type){
+    case T::Rail:finishRail(rail::Track(canvas.w(),canvas.h()).within(last.lastX));break;
+    case T::QueueSheet:{
+        auto velocity=last.vertical==T::QueueList&&dy<28?0.:-last.velocity/upNext.travel;
+        auto projected=upNext.lift.x+velocity*.16;
+        bool show=projected>(upNext.open?.69:.31);
+        if(show==upNext.open)upNext.lift.to(show?1:0);
+        else toggleUpNext(show);
+        upNext.lift.v=velocity;
+        break;
+    }
+    case T::Drawer:
+        toggleDrawer(pages.drawer.x+last.velocity*.00037>.48);
+        pages.drawer.v=last.velocity/324;break;
+    case T::Overview:
+        if(!last.initial&&last.velocity<-850&&dy<-65)flickHome(-last.velocity);
+        else{
+            bool stay=pages.overview.x-last.velocity*.00028>.43;
+            if(last.initial&&!stay)toggleOverview(false);
+            else{pages.recent=stay;pages.overview.to(stay?1:0);}
+            pages.overview.v=-last.velocity/(canvas.h()*.34);
+        }
+        break;
+    case T::Quick:
+        if(gesture::commit(pages.sign*dx,pages.sign*last.velocity,mainRect.w))
+            quickSwitch(pages.sign,pages.quick.unit());
+        else pages.quick.to(0);
+        pages.quick.v=pages.sign*last.velocity/mainRect.w;break;
+    case T::PanCards:{
+        auto projected=pages.offset.x+last.velocity*.14/pages.stride;
+        pages.offset.to(std::clamp(std::round(projected),0.,double(pages.order.size()-1)));
+        pages.offset.v=last.velocity/pages.stride;break;
+    }
+    case T::RemoveCard:
+        if(pages.dismiss.x-last.velocity*.13/canvas.h()>.19)forgetRecent(last.slot);
+        else pages.dismiss.to(0);
+        break;
+    case T::Reorder:finishOrder(scroller.inset(-38).has(last.lastX,last.lastY));break;
+    case T::Shade:
+        toggleControls(shade.open.x+last.velocity*.00026>.41);
+        shade.open.v=last.velocity/310;break;
+    case T::Back:
+        if(gesture::commit(dx,last.velocity,mainRect.w)){
+            bool interactive=backPreview;
+            back();
+            if(interactive)nav.v=std::max(0.,last.velocity/mainRect.w);
+        }else{backDrag.to(0);backDrag.v=last.velocity/mainRect.w;}
+        break;
+    case T::Tabs:{
+        auto destAction=dx<0?last.next:last.previous;
+        if(destAction&&gesture::commit(std::abs(dx),dx<0?-last.velocity:last.velocity,mainRect.w*.73f))
+            action(destAction);
+        break;
+    }
+    case T::Player:
+        if(last.initial&&gesture::commit(dy,last.velocity,playerRect.h*.64f)){
+            if(expanded||upNext.open)back();
+            else action({A::Expand,1});
+        }else if(!last.initial&&gesture::commit(-dy,-last.velocity,playerRect.h))action(A::Expand);
+        break;
+    case T::Artwork:{
+        double velocity=last.velocity/std::max(70.f,artRect.w);
+        if(playback.queue.size()>1&&gesture::commit(std::abs(dx),dx<0?-last.velocity:last.velocity,artRect.w)){
+            auto step=dx<0?1:-1;
+            auto next=(playback.cursor+playback.queue.size()+step)%playback.queue.size();
+            double progress=std::abs(artSwipe.x);
+            moveTo(next,0,playing);
+            trackDirection=step;
+            nowArt.jump(progress);nowArt.to(1);nowArt.v=-velocity*step;
+            artSwipe.jump(0);
+        }else{artSwipe.to(0);artSwipe.v=velocity;}
+        break;
+    }
+    default:break;
+    }
+}
 void App::wheel(int delta,bool fine,bool horizontalAxis){
-    if(!delta||touch.id||drag.active)return;
+    if(!delta||touchId||drag.type!=Drag::Type::None||pressed||textDragging)return;
+    // Hover is passive. A wheel stroke over the lifted item should dismiss
+    // it and scroll immediately, without discarding the first detent.
+    if(peek.held)return;
+    closePreview();
     if(pages.recent){
         if(!fine)stepRecent(delta<0?1:-1);
         else{
@@ -263,7 +420,7 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
         }
         return;
     }
-    if(pages.menu||searchFocus||(!shade.active&&island.shell.has(mx,my)))return;
+    if(!modal&&(pages.menu||searchFocus||(!coverLyrics&&!immersive&&island.shell.has(mx,my))))return;
     if(!modal){
         if(auto n=at(mx,my);!horizontalAxis&&n&&n->action.type==A::Volume){
             setVolume((muted?0:volume)+delta/120.f*.04f);return;
@@ -277,22 +434,41 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
     if(shade.active)return;
     auto units=horizontalAxis?wheelChars:wheelLines;
     if(!units)return;
+    if(!modal&&!expanded&&mainRect.has(mx,my)&&expand.get()<.5f){
+        if(fine&&horizontalAxis&&wheelTabs.latched&&now()-wheelTabs.last<=.195){
+            wheelTabs.last=now();return;
+        }
+        if(!horizontalAxis||carouselAt(mx,my)==-1){
+            auto step=wheelTabs.step(now(),double(delta)/WHEEL_DELTA,fine,horizontalAxis);
+            if(step){
+                auto n=at(mx,my);
+                auto tabs=tabGestures(n?n->action:Action{});
+                auto tab=step>0?tabs.next:tabs.previous;
+                if(tab){action(tab);request();}
+                return;
+            }
+        }
+    }
     ScrollMotion* owner=nullptr;
     if(modal){
-        if(dialog==Dialog::AddTo&&popup.has(mx,my)&&!horizontalAxis)owner=&menuScroll;
-    }else if(upNext.chips.has(mx,my)){
+        if(menuList.has(mx,my)&&!horizontalAxis)owner=&menuScroll;
+    }else if(coverLyrics&&stage.tools&&!upNext.open&&stage.list.has(mx,my)){
+        if(!horizontalAxis)owner=&stage.scroll;
+    }else if(upNext.chips.has(mx,my)&&upNext.filters.maximum()>0&&(horizontalAxis||!fine)){
         owner=&upNext.filters;
     }else if(upNext.rows.has(mx,my)){
         if(!horizontalAxis)owner=&upNext.list;
     }else if(upNext.handle.has(mx,my)){
         if(!horizontalAxis)toggleUpNext(delta<0);
         return;
+    }else if(upNext.open&&playerRect.has(mx,my)){
+        if(!horizontalAxis)owner=&upNext.list;
     }else if(horizontalAxis){
         if(auto row=carousel(carouselAt(mx,my))){
             if(!fine){row->step(delta/WHEEL_DELTA);request();return;}
             owner=&row->offset;row->snap(.135);
         }
-    }else if(canScroll&&(!expanded||expand.get()<.5f)){
+    }else if(canScroll&&mainRect.has(mx,my)&&!expanded&&expand.get()<.5f){
         owner=&scroll;breakFollow();
     }
     if(!owner||owner->maximum()<=0)return;
@@ -313,85 +489,35 @@ void App::dragThumb(int message,float y){
     request();
 }
 void App::cancelContact(){
+    closePreview(true);
     cancelGesture();
     if(scroll.held())scroll.release(1);
     if(menuScroll.held())menuScroll.release(1);
-    touch={};touching=false;pressed=0;scrub=-1;request();
+    touchId=0;touching=false;pressed=0;scrub=-1;textDragging=false;
+    if(GetCapture()==hwnd)ReleaseCapture();
+    request();
 }
 void App::touchInput(UINT message,WPARAM w,LPARAM l){
     auto id=GET_POINTERID_WPARAM(w);
-    if(touch.id&&touch.id!=id)return;
+    if(touchId!=id&&(touchId||message!=WM_POINTERDOWN))return;
     if(message==WM_POINTERCAPTURECHANGED||IS_POINTER_CANCELED_WPARAM(w)){cancelContact();return;}
+    showStageControls();
     POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&p);
     float x=p.x/scale,y=p.y/scale;
     POINTER_INFO pi{};
-    bool info=GetPointerInfo(id,&pi)!=FALSE;
-    DWORD timestamp=info?pi.dwTime:GetTickCount();
-    double time=now();
-    using Owner=Contact::Owner;
-    if(message==WM_POINTERDOWN){
+    DWORD timestamp=GetPointerInfo(id,&pi)?pi.dwTime:DWORD(GetMessageTime());
+    bool down=message==WM_POINTERDOWN,end=message==WM_POINTERUP;
+    if(down){
         if(modal&&!popup.has(x,y)){hide();return;}
-        inputStamp=time;
-        touch={};touch.id=id;touching=true;
-        if(directGesture(WM_LBUTTONDOWN,x,y,timestamp)){touch={};touching=false;return;}
-        touch.x=touch.lastX=x;touch.y=touch.lastY=y;touch.time=touch.lastMotion=time;touch.timestamp=timestamp;
-        Control* n=at(x,y);
-        bool overContent=!modal&&!shade.active&&!pages.active()&&canScroll&&scroller.has(x,y)&&!expanded&&
-            drag.type!=Drag::Type::Indicator;
-        bool menu=modal&&dialog==Dialog::AddTo&&menuScroll.maximum()>0;
-        if((n&&n->range)||(!overContent&&!menu)||drag.type==Drag::Type::Reorder)touch.owner=Owner::Control;
-        else{
-            auto& surface=menu?menuScroll:scroll;
-            surface.advanceTo(time);
-            touch.interrupted=std::abs(surface.velocity())>55;
-            surface.grab();
-            if(auto row=carousel(drag.carousel))touch.interrupted|=std::abs(row->offset.velocity())>55;
-        }
-        if(!touch.interrupted)pointer(WM_LBUTTONDOWN,x,y);
-        else{hot=pressed=0;request();}
-        return;
+        inputStamp=now();touchId=id;touching=true;
     }
-    if(!touch.id)return;
-    bool end=message==WM_POINTERUP;
-    if(directGesture(end?WM_LBUTTONUP:WM_MOUSEMOVE,x,y,timestamp)){
-        touch.owner=Owner::Gesture;
-        if(end){touch={};touching=false;mx=my=-500;hot=pressed=0;request();}
-        return;
-    }
-    if(touch.owner==Owner::Gesture){
-        if(end)cancelContact();
-        return;
-    }
-    if(touch.owner==Owner::Pending&&std::hypot(x-touch.x,y-touch.y)>6){
-        if(modal)touch.owner=Owner::Menu;
-        else{
-            touch.owner=Owner::Vertical;
-            breakFollow();
-        }
-        pressed=hot=focus=0;mx=my=-500;
-    }
-    if(touch.owner==Owner::Control){
-        pointer(end?WM_LBUTTONUP:WM_MOUSEMOVE,x,y);
-    }else if(touch.owner==Owner::Pending){
-        if(end){
-            scroll.release(1);menuScroll.release(1);
-            if(!touch.interrupted)pointer(WM_LBUTTONUP,x,y);
-        }
-    }else{
-        auto& surface=touch.owner==Owner::Menu?menuScroll:scroll;
-        auto distance=touch.lastY-y;
-        double elapsed=double(timestamp-touch.timestamp)*.001;
-        if(elapsed<=0||elapsed>.25)elapsed=std::max(.001,time-touch.time);
-        surface.advanceTo(time);
-        if(std::abs(distance)>.01f){
-            surface.drag(distance,elapsed);touch.lastMotion=time;touch.time=time;
-            touch.lastX=x;touch.lastY=y;touch.timestamp=timestamp;
-        }
-        if(end)surface.release(time-touch.lastMotion);
-        request();
-    }
-    if(end){
-        touch={};touching=false;mx=my=-500;hot=0;pressed=0;request();
+    UINT msg=down?WM_LBUTTONDOWN:end?WM_LBUTTONUP:WM_MOUSEMOVE;
+    bool handled=directGesture(msg,x,y,timestamp);
+    if(!handled)pointer(msg,x,y);
+    if(down&&!handled&&pressed)previewPointer(x,y,true);
+    if(end||(down&&handled&&drag.type==Drag::Type::None)){
+        if(dwell.key)closePreview(true);
+        touchId=0;touching=false;mx=my=-500;hot=pressed=0;request();
     }
 }
 }

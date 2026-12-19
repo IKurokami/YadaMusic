@@ -11,7 +11,8 @@ void App::body(){
     case Page::Bookmarks:bookmarks();break;
     case Page::Tuner:tuner();break;
     case Page::Music:musicView();break;
-    case Page::Search:if(dest.music&&!dest.music->local)musicView();else library();break;
+    case Page::Liked:case Page::Playlists:case Page::Search:
+        if(dest.music&&!dest.music->local)musicView();else library();break;
     case Page::Accounts:accounts();break;
     default:library();break;
     }
@@ -20,7 +21,8 @@ void App::empty(wchar_t icon,View label,View sub,Action act,View command){
     auto b=mainRect.inset(23);
     bool compact=b.h<395;
     float d=compact?65.f:112.f;
-    if(dest.page==Page::Library||dest.page==Page::Search||dest.page==Page::Lyrics){
+    if(dest.page==Page::Library||dest.page==Page::Search||dest.page==Page::Lyrics||
+       (accountSection(dest.page)&&dest.music)){
         b.y+=compact?104:115;b.h-=compact?104:115;
     }else{b.y+=48;b.h-=48;}
     float enter=reduce?1:std::min({opening.unit(),nav.unit(),tabArrival.unit()});
@@ -40,12 +42,14 @@ void App::heading(View name,wchar_t icon){
     auto t=entryProgress(0);
     canvas.text(name,{x,y+17*(1-t),mainRect.r()-x-154,44},mainRect.w>570?33.f:27.f,theme.ink.alpha(.38f+.62f*t),730);
 }
-void App::row(Rect r,Id id,size_t index,bool inQueue,bool history){
+void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress){
     auto ptr=song(id);if(!ptr)return;auto& t=*ptr;
     bool selected=inQueue?index==playback.cursor:id==current;
     bool queueRow=inQueue&&dest.page==Page::Queue;
     bool lifted=sortable()&&(int(index)==reorder.from||int(index)==reorder.settling);
+    auto rowMotion=motion(r,progress,0,flow::Axis::Y,lifted||reorder.from>=0);
     auto& n=node({inQueue?A::Jump:A::Select,id,int(index)},r,t.description,selected);
+    LiftOrigin origin(*this,n);
     auto fill=mix(theme.low.alpha(.73f),theme.tint,n.color.unit());
     if(lifted){
         auto amount=reorder.lift.unit();
@@ -56,9 +60,8 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history){
     canvas.box(r,radius,fill);state(n,r,radius,theme.ink);
     float x=r.x+9;
     Rect thumb{x,r.cy()-22,44,44};
-    n.artwork=screen(thumb);
     auto thumbRadius=11+8*n.select.unit()+3*n.hover.unit();
-    cover(id,thumb,thumbRadius);
+    albumCard(n,id,{},thumb,thumbRadius,0);
     if(selected&&playing){
         canvas.box(thumb,thumbRadius,Color::rgb(0).alpha(.48f));
         if(recordFrame&&meterBounds.w==0){
@@ -134,10 +137,6 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
                 tick(shift,{490,.81},.05);r.y+=shift.get();
             }
         }
-        if(dest.page==Page::Search&&i<int(arrivals.size())){
-            float u=arrivals[i].unit();
-            r.y+=23*(1-u);r=r.inset(4*(1-u));
-        }
         if(screen(r).b()>=y&&screen(r).y<=scroller.b())row(r,data[i],i,isQueue,history);
     }
     if(sorting){
@@ -158,10 +157,13 @@ void App::collections(float y){
         float lag=std::min(i-top,9)*.042f;
         float enter=std::min(entryProgress(float(i-top)+1),std::clamp((tabArrival.unit()-lag)/(1-lag),0.f,1.f));
         r.x+=tabDirection*(1-enter)*53;r.y+=(1-enter)*18;
+        auto tileMotion=motion(r,enter,float(i-top));
         auto& n=node({A::Collection,Id(i)},r,g.title);
+        LiftOrigin origin(*this,n);
         float rad=dest.tab==Tab::Artists?d/2:23+n.hover.unit()*11;
         Rect art{r.x,r.y,d,d};
         art=art.inset(3*n.press.unit());
+        n.artwork=screen(art).intersect(hitClip);
         if(dest.page==Page::Playlists&&g.ids.size()>=4){
             followPointer(n,art);
             canvas.mask(art,rad);
@@ -174,8 +176,7 @@ void App::collections(float y){
                 canvas.unclip();
             }
             canvas.unmask();
-        }else if(!g.ids.empty())albumCard(n,g.ids.front(),{},art,rad,
-            std::clamp((screen(art).cy()-scroller.cy())/scroller.h,-.75f,.75f));else{
+        }else if(!g.ids.empty())albumCard(n,g.ids.front(),{},art,rad,0);else{
             canvas.box(art,rad,theme.tint);canvas.icon(ic::queue_music,art,54,theme.onTint);
         }
         state(n,art,rad,theme.ink);

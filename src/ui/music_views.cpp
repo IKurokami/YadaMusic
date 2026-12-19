@@ -37,8 +37,12 @@ View catalogKind(K kind){
 void CatalogPage::index(){
     // Heights are in DIPs. Rebuild only when the response changes, then binary
     // search by the viewport on each frame (including during thumb drags).
-    shelves.resize(result.shelves.size());
     lines.clear();height=0;hasTracks=false;
+    if(query.page==P::Search){
+        search.build(result,query.filter);
+        return;
+    }
+    shelves.resize(result.shelves.size());
     auto& groups=result.shelves;
     std::stable_sort(groups.begin(),groups.end(),[](auto& a,auto& b){return a.first<b.first;});
     size_t section=0;
@@ -47,8 +51,7 @@ void CatalogPage::index(){
         while(section<groups.size()&&groups[section].first<=i){
             auto& s=groups[section];
             if(!s.title.empty()&&s.title!=result.title&&
-               (section==0||s.title!=groups[section-1].title)&&
-               (query.page!=P::Search||query.filter==yt::Filter::All)){
+               (section==0||s.title!=groups[section-1].title)){
                 lines.push_back({height,section,true});height+=46;
             }
             ++section;
@@ -70,39 +73,18 @@ void App::musicView(){
     if(p==P::Details)caption=result.title.empty()?View(page.query.source.title):View(result.title);
     if(caption.empty())caption=catalogKind(page.query.source.kind);
     if(home){
-        beginScroll(mainRect.y+8);
+        beginScroll(mainRect.y);
         y=homeTop(x,y-3,w);
         y=speedDialView(x,y,w);
         canvas.text(L"YouTube Music",{x+1,y,w,40},25,theme.ink,720,Left,0,false,-.36f);
         y+=48;
-    }else if(search){
-        searchHeading();
-        button(A::MusicRefresh,{x+w-42,y,42,42},ic::refresh,L"Refresh music results",theme.low,theme.ink);
-    }else{
-        heading(caption,p==P::Discover?0:ic::arrow_back);
+    }else if(search)y=searchHeading();
+    else{
+        heading(caption,p==P::Discover||accountSection(dest.page)?0:ic::arrow_back);
         if(p!=P::Details||page.query.source.valid())musicTools({x+w-136,y,136,42},Tone::Soft,page.busy);
     }
-    if(!home)y+=57;
-    if(search){
-        connected({x,y,w,40},{{{A::SearchSource,0},ic::play_circle,L"YouTube Music",true,Tone::Surface,true},
-                              {{A::SearchSource,1},ic::library_music,L"Library",false,Tone::Surface,true}});
-        y+=50;
-        std::array<Part,6> choices{};
-        constexpr View labels[]={L"All",L"Songs",L"Videos",L"Albums",L"Artists",L"Playlists"};
-        bool listsFilter=page.query.filter==yt::Filter::Playlists||page.query.filter==yt::Filter::Community||
-                         page.query.filter==yt::Filter::Featured;
-        for(size_t i=0;i<choices.size();++i)
-            choices[i]={{A::MusicFilter,i},0,labels[i],i==size_t(page.query.filter)||(listsFilter&&i==5)};
-        connected({x,y,w,38},choices,false,w<500?12.7f:14.f);y+=49;
-        if(listsFilter){
-            auto selectedFilter=result.appliedFilter.value_or(page.query.filter);
-            connected({x,y,w,37},{
-                {{A::MusicFilter,Id(yt::Filter::Featured)},0,L"Featured playlists",selectedFilter==yt::Filter::Featured},
-                {{A::MusicFilter,Id(yt::Filter::Community)},0,L"Community playlists",selectedFilter==yt::Filter::Community}
-            });
-            y+=47;
-        }
-    }else if(browse&&p!=P::Explore){
+    if(!home&&!search)y=librarySources(x,y+57,w);
+    if(browse&&p!=P::Explore){
         constexpr P sections[]={P::Discover,P::Explore,P::Trending,P::Releases,P::Moods};
         constexpr View titles[]={L"For you",L"Explore",L"Charts",L"Releases",L"Moods"};
         std::array<Part,5> options{};
@@ -117,14 +99,10 @@ void App::musicView(){
         return top-scroll.get()+height>=scroller.y&&top-scroll.get()<scroller.b();
     };
     if(search&&!result.correctedQuery.empty()){
+        auto correctionMotion=motion({x,y,w,41});
         auto prompt=(result.corrected?L"Showing results for ":L"Did you mean ")+result.correctedQuery+(result.corrected?L"":L"?");
         pill(A::MusicCorrection,{x,y,w,41},ic::search,prompt,theme.tint,theme.onTint);
         y+=51;
-    }
-    if(search&&page.query.filter==yt::Filter::All&&!items.empty()){
-        canvas.text(L"In your library",{x+3,y,w,34},18,theme.ink,700);y+=40;
-        if(visibleLine(y,63))row({x,y,w,63},items.front(),0);
-        y+=73;
     }
     if(active()&&active()->music()&&!playbackProblem.empty()){
         if(visibleLine(y,72)){
@@ -146,7 +124,16 @@ void App::musicView(){
     if(page.addSong&&p==P::MyPlaylists){
         canvas.text(L"Choose a playlist you own",{x,y,w,33},16,theme.accent,650);y+=40;
     }
-    if(detail&&(page.hasTracks||(result.editable&&account.canEdit()))){
+    if(p==P::Likes&&page.hasTracks){
+        auto actionMotion=motion({x,y,w,41});
+        connected({x,y,232,41},{{A::MusicPlay,ic::play_arrow,L"Play all",false,Tone::Filled,true},
+                                  {A::MusicShuffle,ic::shuffle,L"Shuffle",false,Tone::Accent,true}});
+        auto count=result.rows.size();
+        auto label=std::format(L"{}{} {}",count,result.more.empty()&&!result.limited?L"":L"+",count==1?L"song":L"songs");
+        canvas.text(label,{x+241,y,w-244,41},13.5f,theme.sub,550,Right);
+        y+=54;
+    }else if(detail&&(page.hasTracks||(result.editable&&account.canEdit()))){
+        auto actionMotion=motion({x,y,w,41});
         if(page.hasTracks)connected({x,y,219,41},{{A::MusicPlay,ic::play_arrow,L"Play",false,Tone::Filled,true},
                                 {A::MusicShuffle,ic::shuffle,L"Shuffle",false,Tone::Accent,true}});
         if(result.editable&&account.canEdit()){
@@ -155,13 +142,18 @@ void App::musicView(){
         }
         y+=52;
     }else if(p==P::MyPlaylists&&account.canEdit()){
+        auto createMotion=motion({x,y,w,41});
         pill(A::MusicPlaylist,{x,y,197,41},ic::add,L"Private playlist",theme.tint,theme.onTint);y+=54;
     }
     if(!result.notice.empty()){
         canvas.text(result.notice,{x,y,w,44},14,theme.sub,540,Left,0,true);y+=54;
     }
     beginResults();
-    if((p==P::Moods||p==P::Releases)&&!result.rows.empty()){
+    if(search){
+        y=searchResults(x,y,w);
+    }else if(p==P::MyPlaylists&&!page.addSong&&!result.rows.empty()){
+        y=releaseGrid(x,y,w,0,result.rows.size());
+    }else if((p==P::Moods||p==P::Releases)&&!result.rows.empty()){
         auto grid=[&](size_t start,size_t count){
             if(start>=result.rows.size()||!count)return;
             count=std::min(count,result.rows.size()-start);
@@ -175,6 +167,7 @@ void App::musicView(){
             if(group.first>next)grid(next,group.first-next);
             if(!group.title.empty()&&group.title!=caption){
                 if(visibleLine(y,46)){
+                    auto headerMotion=motion({x,y,w,41});
                     canvas.text(group.title,{x+2,y,w-55,41},21,theme.ink,715);
                     if(group.more.valid())button({A::MusicShelf,section},
                         {x+w-45,y+2,42,36},ic::arrow_forward,L"Explore "+group.title,theme.low,theme.ink,19);
@@ -193,63 +186,66 @@ void App::musicView(){
             y=home?homeSection(x,y,w,section):shelf(x,y,w,group.title,int(section));
         }
     }else{
-    float top=y;
-    auto begin=std::lower_bound(page.lines.begin(),page.lines.end(),scroll.get()+scroller.y-top-68,
-        [](const auto& line,float pos){return line.y<pos;});
-    for(auto i=begin;i!=page.lines.end();++i){
-        auto offset=top+i->y;
-        if(offset-scroll.get()>scroller.b())break;
-        if(i->header){
-            auto& h=result.shelves[i->index];
-            canvas.text(h.title,{x+2,offset,w-55,41},19,theme.ink,700);
-            if(h.more.valid())button({A::MusicShelf,i->index},{x+w-45,offset+2,42,36},ic::arrow_forward,L"Explore "+h.title,theme.low,theme.ink,19);
-            continue;
-        }
-        auto& e=result.rows[i->index];
-        auto id=stableId((e.track()?L"ytm:":L"ytart:")+e.id);
-        float rank=p==P::Trending?49.f:0.f;
-        if(rank){
-            auto after=std::upper_bound(result.shelves.begin(),result.shelves.end(),i->index,
-                [](size_t row,const auto& shelf){return row<shelf.first;});
-            size_t place=i->index-(after==result.shelves.begin()?0:std::prev(after)->first);
-            Rect badge{x,offset+11,41,41};
-            if(place<3)canvas.form(badge,place==0?theme.alt:theme.tint,shape::Form::Cookie,1,-12.f+17.f*place);
-            canvas.text(std::to_wstring(place+1),badge,15,place==0?theme.onAlt:place<3?theme.onTint:theme.sub,680,Mid);
-        }
-        Rect box{x+rank,offset,w-rank,63};
-        const auto slot=int(i->index);
-        bool selected=e.track()&&id==current;
-        auto& n=node({A::MusicRow,id,slot},box,e.title+L" · "+Str(catalogKind(e.kind)),selected);
-        canvas.box(box,17,selected?theme.tint:theme.low.alpha(.65f));state(n,box,17,theme.ink);
-        Rect thumb{box.x+9,offset+9,44,44};
-        if(!e.image.empty())albumCard(n,id,e.image,thumb,e.kind==K::Channel?22.f:11.f,0,true);
-        else{canvas.box(thumb,12,theme.tint);canvas.icon(e.track()?ic::music_note:ic::explore,thumb,22,theme.onTint);}
-        float right=box.r()-10;
-        if(e.track()){
-            bool removable=result.editable&&account.canEdit()&&!e.item.empty();
-            if(removable){
-                right-=40;button({A::MusicRemove,id,slot},{right,offset+12,40,39},ic::playlist_remove,L"Remove from online playlist",{},theme.red,20);
+        float top=y;
+        auto begin=std::lower_bound(page.lines.begin(),page.lines.end(),scroll.get()+scroller.y-top-68,
+            [](const auto& line,float pos){return line.y<pos;});
+        for(auto i=begin;i!=page.lines.end();++i){
+            auto offset=top+i->y;
+            if(offset-scroll.get()>scroller.b())break;
+            auto rowMotion=motion({x,offset,w,i->header?41.f:63.f});
+            if(i->header){
+                auto& h=result.shelves[i->index];
+                canvas.text(h.title,{x+2,offset,w-55,41},19,theme.ink,700);
+                if(h.more.valid())button({A::MusicShelf,i->index},{x+w-45,offset+2,42,36},ic::arrow_forward,L"Explore "+h.title,theme.low,theme.ink,19);
+                continue;
             }
-            right-=84;
-            connected({right,offset+12,84,39},{
-                {{A::MusicOfficial,0,slot},ic::open_in_new,L"Open in YouTube Music",false,Tone::Row},
-                {{A::MusicMore,id,slot},ic::more_vert,L"Song options",false,Tone::Row}
-            });
-            if(e.seconds&&w>430){
-                right-=61;
-                canvas.text(timeText(e.seconds),{right,offset,51,63},13,theme.sub,550,Right);
+            auto& e=result.rows[i->index];
+            auto id=stableId((e.track()?L"ytm:":L"ytart:")+e.id);
+            float rank=p==P::Trending?49.f:0.f;
+            if(rank){
+                auto after=std::upper_bound(result.shelves.begin(),result.shelves.end(),i->index,
+                    [](size_t row,const auto& shelf){return row<shelf.first;});
+                size_t place=i->index-(after==result.shelves.begin()?0:std::prev(after)->first);
+                Rect badge{x,offset+11,41,41};
+                if(place<3)canvas.form(badge,place==0?theme.alt:theme.tint,shape::Form::Cookie,1,-12.f+17.f*place);
+                canvas.text(std::to_wstring(place+1),badge,15,place==0?theme.onAlt:place<3?theme.onTint:theme.sub,680,Mid);
             }
-        }else{
-            right-=42;canvas.icon(ic::chevron_right,{right,offset,42,63},22,theme.sub);
+            Rect box{x+rank,offset,w-rank,63};
+            const auto slot=int(i->index);
+            bool selected=e.track()&&id==current;
+            auto& n=node({A::MusicRow,id,slot},box,e.title+L" · "+Str(catalogKind(e.kind)),selected);
+            LiftOrigin origin(*this,n);
+            canvas.box(box,17,selected?theme.tint:theme.low.alpha(.65f));state(n,box,17,theme.ink);
+            Rect thumb{box.x+9,offset+9,44,44};
+            n.artwork=screen(thumb).intersect(hitClip);
+            if(!e.image.empty())albumCard(n,id,e.image,thumb,e.kind==K::Channel?22.f:11.f,0,true);
+            else{canvas.box(thumb,12,theme.tint);canvas.icon(e.track()?ic::music_note:ic::explore,thumb,22,theme.onTint);}
+            float right=box.r()-10;
+            if(e.track()){
+                bool removable=result.editable&&account.canEdit()&&!e.item.empty();
+                if(removable){
+                    right-=40;button({A::MusicRemove,id,slot},{right,offset+12,40,39},ic::playlist_remove,L"Remove from online playlist",{},theme.red,20);
+                }
+                right-=84;
+                connected({right,offset+12,84,39},{
+                    {{A::MusicOfficial,0,slot},ic::open_in_new,L"Open in YouTube Music",false,Tone::Row},
+                    {{A::MusicMore,id,slot},ic::more_vert,L"Song options",false,Tone::Row}
+                });
+                if(e.seconds&&w>430){
+                    right-=61;
+                    canvas.text(timeText(e.seconds),{right,offset,51,63},13,theme.sub,550,Right);
+                }
+            }else{
+                right-=42;canvas.icon(ic::chevron_right,{right,offset,42,63},22,theme.sub);
+            }
+            titleLine(n,e.title,{box.x+66,offset+8,right-box.x-75,24},15.5f,selected?theme.onTint:theme.ink,660);
+            Str sub(catalogKind(e.kind));
+            if(!e.artist.empty()&&e.artist!=e.title)sub+=L"  ·  "+e.artist;
+            else if(!e.subtitle.empty()&&!e.subtitle.starts_with(sub))sub+=L"  ·  "+e.subtitle;
+            if(!e.album.empty()&&e.album!=e.title&&p!=P::Details)sub+=L"  ·  "+e.album;
+            canvas.text(sub,{box.x+66,offset+33,right-box.x-75,21},13.5f,theme.sub,500);
         }
-        titleLine(n,e.title,{box.x+66,offset+8,right-box.x-75,24},15.5f,selected?theme.onTint:theme.ink,660);
-        Str sub(catalogKind(e.kind));
-        if(!e.artist.empty()&&e.artist!=e.title)sub+=L"  ·  "+e.artist;
-        else if(!e.subtitle.empty()&&!e.subtitle.starts_with(sub))sub+=L"  ·  "+e.subtitle;
-        if(!e.album.empty()&&e.album!=e.title&&p!=P::Details)sub+=L"  ·  "+e.album;
-        canvas.text(sub,{box.x+66,offset+33,right-box.x-75,21},13.5f,theme.sub,500);
-    }
-    y=top+page.height;
+        y=top+page.height;
     }
     if(page.busy){
         y=loadingResults(x,y,w);
@@ -257,11 +253,14 @@ void App::musicView(){
         canvas.text(page.error,{x+4,y,w-8,55},15,theme.sub,550,Left,0,true);y+=64;
         pill(result.rows.empty()?A::MusicRefresh:A::MusicContinue,{x,y,142,42},ic::refresh,L"Try again",theme.tint,theme.onTint);y+=52;
     }else if(result.rows.empty()){
-        canvas.text(search?L"No music matches. Try another search.":L"No music available on this page.",{x+2,y,w,48},15,theme.sub,530);
+        auto emptyText=p==P::Likes?L"No liked songs on YouTube Music yet.":
+            p==P::MyPlaylists?L"No playlists on YouTube Music yet.":
+            search?L"No music matches. Try another search.":L"No music available on this page.";
+        canvas.text(emptyText,{x+2,y,w,48},15,theme.sub,530);
         y+=54;
     }
     endResults();
-    if(!page.busy&&page.error.empty()&&!result.more.empty()&&!expanded&&!modal&&!shade.active&&!pages.active()&&
+    if(!previewScope&&!page.busy&&page.error.empty()&&!result.more.empty()&&!expanded&&!modal&&!shade.active&&!pages.active()&&
        loading.progress>=1&&y-scroll.get()<=scroller.b()+std::min(320.f,scroller.h*.52f))loadMusic(true);
     endScroll(y+5);
 }

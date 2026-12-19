@@ -48,16 +48,29 @@ void sample(const char* mode){
 }
 int playback(YouTubeMusic& provider,const Entry& a,const Entry& b,bool personal=false,bool through=false){
     auto first=provider.resolver(a.id,Quality::Automatic);
-    auto second=provider.resolver(b.id,Quality::Automatic);
+    auto second=[resolve=provider.resolver(b.id,Quality::Automatic)](std::stop_token stop)mutable{
+        auto start=now();
+        try{
+            auto lease=resolve(stop);
+            printf("Next track resolved in %.1f ms, %u bps\n",(now()-start)*1000.,lease.bitrate);
+            return lease;
+        }catch(const MediaError& e){
+            printf("Next track unavailable after %.1f ms, status=%08X, cancelled=%d\n",
+                   (now()-start)*1000.,unsigned(e.code),stop.stop_requested());
+            throw;
+        }
+    };
     sample("Idle");
     printf("Requesting InnerTube audio for %s\n",personal?"liked track":utf8(a.title).c_str());
     Audio engine(nullptr);engine.volume=0;
     Source one{101,{},0,first},two{102,{},0,second};
     auto wait=[&](auto good,double timeout=24.){
         auto end=now()+timeout;
-        while(!good()&&now()<end&&SUCCEEDED(engine.error))Sleep(10);
+        while(!good()&&now()<end&&engine.playing&&SUCCEEDED(engine.error))Sleep(10);
         printf("WASAPI frames=%lld position=%.2f underruns=%u status=%08X\n",engine.frames.load(),
             engine.position.load(),engine.underruns.load(),unsigned(engine.error.load()));
+        if(!good())printf("Playing=%d, primed=%u, transitions=%u\n",
+            engine.playing.load(),engine.prepared.load(),engine.transitions.load());
         require(good()&&SUCCEEDED(engine.error),"Playback did not reach the requested state");
     };
     engine.load(one,two);
@@ -76,7 +89,7 @@ int playback(YouTubeMusic& provider,const Entry& a,const Entry& b,bool personal=
     engine.close();return 0;
 }
 int run(int argc,wchar_t** argv){
-    require(argc>=2,"Use --search, --catalog, --play, --lyrics or --resolve with an optional search term");
+    require(argc>=2,"Use --search, --catalog, --play, --lyrics or --resolve with an optional search term, --next title or --row n");
     View command=argv[1];
     if(command==L"--account"){
         PWSTR dir=nullptr;
@@ -133,6 +146,9 @@ int run(int argc,wchar_t** argv){
         }
         {
             auto lists=probe("Playlists",{Page::MyPlaylists});
+            require(std::ranges::all_of(lists.rows,[](const auto& item){
+                return item.kind==Kind::Playlist&&(item.id!=L"LM"||!item.editable);
+            }),"Unexpected account playlist entry");
             if(!lists.rows.empty()){
                 Query list{Page::Details,{},lists.rows.front()};
                 auto contents=probe("Playlist contents",list);
@@ -141,13 +157,22 @@ int run(int argc,wchar_t** argv){
                     probe("Playlist continuation",list);
                 }
             }
-            auto liked=probe("Liked music",{Page::Library});
+            probe("Song library",{Page::Library});
+            auto liked=probe("Liked music",{Page::Likes});
+            require(std::ranges::all_of(liked.rows,[](const auto& row){return row.track();}),
+                    "A non-track appeared in Liked Music");
+            if(argc>2&&(View(argv[2])==L"--liked-radio"||View(argv[2])==L"--liked-play")){
+                require(!liked.rows.empty(),"Need a liked track to test song radio");
+                auto& seed=liked.rows.front();
+                auto station=probe("Liked song radio",{Page::Radio,{},seed});
+                require(std::ranges::any_of(station.rows,[&](const auto& row){return row.track()&&row.valid()&&row.id!=seed.id;}),
+                        "The liked song did not return a recommendation");
+            }
             if(argc>2&&View(argv[2])==L"--liked-play"){
                 require(liked.rows.size()>=2,"Need at least two liked tracks");
                 playback(*profile,liked.rows[0],liked.rows[1],true);
             }
             probe("Subscriptions",{Page::Subscriptions});
-            probe("Likes",{Page::Likes});
         }
         Query test{Page::Search,L"Cartoon On and On NCS"};test.filter=Filter::Songs;
         auto results=probe("Search",test);
@@ -155,7 +180,7 @@ int run(int argc,wchar_t** argv){
         if(argc>2&&View(argv[2])==L"--play")playback(*profile,results.rows[0],results.rows[1]);
         return ok&&!home.rows.empty()?0:1;
     }
-    require(command==L"--search"||command==L"--catalog"||command==L"--play"||command==L"--lyrics"||command==L"--resolve","Unknown test");
+    require(command==L"--search"||command==L"--catalog"||command==L"--play"||command==L"--lyrics"||command==L"--artists"||command==L"--resolve","Unknown test");
     Str term=argc>2?argv[2]:L"Daft Punk";
     Temp profile;
     auto begin=now();auto client=connect(profile.dir);
@@ -169,23 +194,54 @@ int run(int argc,wchar_t** argv){
     Query search{Page::Search,term};search.filter=Filter::Songs;
     auto songs=get("Songs",search);
     require(songs.rows.size()>=2&&songs.rows.front().track(),"Expected at least two songs");
+    if(command==L"--artists"){
+        for(auto& row:songs.rows)if(row.credits.size()>=2){
+            printf("Track %s (%s), %zu credits\n",utf8(row.title).c_str(),utf8(row.id).c_str(),row.credits.size());
+            std::set<Str> ids;
+            for(auto& credit:row.credits){
+                Entry artist{Kind::Channel,credit.channel,credit.name};
+                require(artist.valid()&&ids.insert(artist.id).second,"Invalid or duplicated artist");
+                auto page=get("Artist details",{Page::Details,{},artist});
+                printf("  %s  ->  %s  [%s]\n",utf8(credit.name).c_str(),utf8(page.title).c_str(),utf8(artist.id).c_str());
+                require(!page.rows.empty(),"Empty artist page");
+                if(ids.size()>=4)break;
+            }
+            return 0;
+        }
+        throw std::runtime_error("No shared track in these results");
+    }
     if(command==L"--lyrics"){
-        auto& item=songs.rows.front();
+        size_t row=0;
+        bool timings=false;
+        for(int i=3;i<argc;++i){
+            if(View(argv[i])==L"--row"&&i+1<argc)row=size_t(_wtoi(argv[++i]));
+            else if(View(argv[i])==L"--timings")timings=true;
+            else throw std::runtime_error("Unknown lyrics option");
+        }
+        require(row<songs.rows.size(),"Invalid song index");
+        auto& item=songs.rows[row];
         Track t;
         t.artist=item.artist;t.title=item.title;t.album=item.album;t.duration=item.seconds;t.path=L"ytm:"+item.id;
-        auto lines=parseLyrics(client->lyrics(item.id,{}));
-        printf("YouTube Music: %zu lines, timed=%d\n",lines.lines.size(),lines.timed);
+        printf("Recording %s, %s / %s, album %s, %.2f s\n",utf8(item.id).c_str(),utf8(t.title).c_str(),
+            utf8(t.artist).c_str(),utf8(t.album).c_str(),t.duration);
+        auto lines=syncedLyrics(t,{});
         if(!lines.timed){
-            try{
-                auto rich=unisonLyrics(t,{});
-                printf("Unison: %zu lines, timed=%d\n",rich.lines.size(),rich.timed);
-                if(rich.timed)lines=std::move(rich);
-            }catch(...){puts("Unison unavailable");}
+            auto original=parseLyrics(client->lyrics(item.id,{}));
+            original.source=L"YouTube Music";
+            if(lyricRank(original)<lyricRank(lines))lines=std::move(original);
         }
-        if(!lines.timed){
-            auto synced=parseLyrics(findLyrics(t));
-            printf("LRCLIB: %zu lines, timed=%d\n",synced.lines.size(),synced.timed);
-            if(synced.timed)lines=std::move(synced);
+        if(lines.timed&&!lines.lines.empty()){
+            size_t total=0,backing=0;
+            for(size_t i=0;i<lines.lines.size();++i){
+                auto& line=lines.lines[i];
+                if(timings)printf("Row %zu %.0f %.0f %zu\n",i,line.time*1000,line.end*1000,line.text.size());
+                for(auto& cue:line.tokens){
+                    ++total;backing+=cue.backing;
+                    if(timings)printf("Cue %zu %.0f %.0f %d %zu\n",i,cue.start*1000,cue.end*1000,cue.backing,cue.last-cue.first);
+                }
+            }
+            printf("Source %s, %zu vocal lines, %zu tokens (%zu backing), lead %.0f ms, %.3f to %.3f s\n",
+                utf8(lines.source).c_str(),lines.lines.size(),total,backing,lines.lead()*1000,lines.lines.front().time,lines.lines.back().end);
         }
         return !lines.timed||lines.lines.empty()?2:0;
     }
@@ -197,9 +253,25 @@ int run(int argc,wchar_t** argv){
         };
         try{
             if(command==L"--play"){
-                auto code=playback(*client,songs.rows[0],songs.rows[1],false,argc>3&&View(argv[3])==L"--through");reportPlayer();return code;
+                auto next=songs.rows[1];
+                bool through=false;
+                for(int i=3;i<argc;++i){
+                    auto arg=View(argv[i]);
+                    if(arg==L"--through")through=true;
+                    else if(arg==L"--next"&&i+1<argc){
+                        Query q{Page::Search,argv[++i]};q.filter=Filter::Songs;
+                        auto found=get("Next song",q);
+                        require(!found.rows.empty()&&found.rows.front().track(),"Missing next track");
+                        next=found.rows.front();
+                    }else throw std::runtime_error("Unknown playback option");
+                }
+                require(!songs.rows.front().same(next),"Two distinct guest tracks required");
+                auto code=playback(*client,songs.rows[0],next,false,through);reportPlayer();return code;
             }
-            auto resolve=client->resolver(songs.rows[0].id,Quality::Automatic);
+            int row=argc>4&&View(argv[3])==L"--row"?_wtoi(argv[4])-1:0;
+            require(row>=0&&size_t(row)<songs.rows.size(),"Bad result number");
+            printf("Resolve result %d: %s / %s\n",row+1,utf8(songs.rows[row].title).c_str(),utf8(songs.rows[row].artist).c_str());
+            auto resolve=client->resolver(songs.rows[row].id,Quality::Automatic);
             auto lease=resolve({});
             auto count=client->stats().requests;
             auto warm=resolve({});
@@ -263,7 +335,13 @@ int run(int argc,wchar_t** argv){
     auto count=client->stats();
     printf("Requests=%llu response bytes=%llu memory hits=%llu retries=%llu\n",count.requests,count.bytes,count.memoryHits,count.retries);
     client.reset();auto restart=connect(profile.dir);
-    require(!restart->get({Page::Discover},{}).rows.empty()&&restart->stats().diskHits==1,"Cold disk cache miss");
+    auto restored=restart->get({Page::Discover},{});
+    require(!restored.rows.empty()&&restart->stats().diskHits==1,"Cold disk cache miss");
+    if(!restored.more.empty()){
+        auto extra=restart->get({Page::Discover,{},{},restored.more},{});
+        require(!extra.rows.empty(),"Empty Home continuation after restart");
+        printf("Home after restart: %zu entries plus %zu more\n",restored.rows.size(),extra.rows.size());
+    }
     return 0;
 }
 }

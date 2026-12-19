@@ -63,6 +63,7 @@ void App::accounts(){
     float order=1;
     auto section=[&](View title){
         y+=12;
+        auto titleMotion=motion({x,y,w,38});
         canvas.text(title,{x+4,y,w-8,38},19,theme.ink,720);y+=45;
     };
     auto row=[&](Action cmd,wchar_t icon,View label,View sub=View{},bool selected=false,
@@ -71,6 +72,7 @@ void App::accounts(){
         float h=sub.empty()?56.f:73.f;
         Rect r{x,y+17*(1-u),w,h};y+=h+5;
         if(screen(r).b()<=scroller.y||screen(r).y>=scroller.b())return;
+        auto accountMotion=motion(r,u);
         auto& n=node(cmd,r,label,selected);
         float p=n.press.unit(),over=n.hover.unit();
         auto b=r.inset(1.7f*p);
@@ -93,48 +95,51 @@ void App::accounts(){
     // Keep the primary action in the first viewport even with a mini-player.
     float t=entryProgress(order++);
     Rect hero{x,y+18*(1-t),w,compact?156.f:182.f};
-    auto textX=hero.x+(compact?19:30);
-    auto colWidth=hero.w-(compact?38.f:232.f);
-    auto accent=theme.accent;
-    canvas.gradient(hero,32,theme.tint,mix(theme.tint,theme.alt,.52f));
-    canvas.mask(hero,32);
-    float d=compact?68.f:99.f;
-    auto portrait=Rect{hero.r()-d-(compact?24:56),hero.cy()-d*.5f-(compact?19.f:0.f),d,d};
-    canvas.form(portrait.inset(-30).move(37,21),theme.alt,shape::Form::Clover,t,-27+44*t);
-    canvas.form(portrait.inset(-14),theme.accent.alpha(.18f),shape::Form::SoftSquare,t,26-70*(1-t));
-    canvas.form(portrait.inset(-9),theme.surface,shape::Form::Cookie,t,-52*(1-t)+12);
-    if(webPhoto)profileAvatar(portrait,websitePhoto,{});
-    else{
-        canvas.form(portrait,theme.accent,shape::Form::Sunny,t,24-72*(1-t));
-        canvas.rotatingIcon(ic::headphones,portrait,d*.47f,theme.onAccent,-15*(1-t),true);
+    {
+        auto heroMotion=motion(hero,t);
+        auto textX=hero.x+(compact?19:30);
+        auto colWidth=hero.w-(compact?38.f:232.f);
+        auto accent=theme.accent;
+        canvas.gradient(hero,32,theme.tint,mix(theme.tint,theme.alt,.52f));
+        canvas.mask(hero,32);
+        float d=compact?68.f:99.f;
+        auto portrait=Rect{hero.r()-d-(compact?24:56),hero.cy()-d*.5f-(compact?19.f:0.f),d,d};
+        canvas.form(portrait.inset(-30).move(37,21),theme.alt,shape::Form::Clover,t,-27+44*t);
+        canvas.form(portrait.inset(-14),theme.accent.alpha(.18f),shape::Form::SoftSquare,t,26-70*(1-t));
+        canvas.form(portrait.inset(-9),theme.surface,shape::Form::Cookie,t,-52*(1-t)+12);
+        if(webPhoto)profileAvatar(portrait,websitePhoto,{});
+        else{
+            canvas.form(portrait,theme.accent,shape::Form::Sunny,t,24-72*(1-t));
+            canvas.rotatingIcon(ic::headphones,portrait,d*.47f,theme.onAccent,-15*(1-t),true);
+        }
+        if(!compact){
+            auto sparkle=portrait.center(39,39).move(-d*.67f,-d*.58f);
+            canvas.form(sparkle,theme.onAlt,shape::Form::Fan,t,63*t-20);
+            canvas.icon(ic::music_note,sparkle,20,theme.alt,true);
+        }
+        float textWidth=std::max(190.f,portrait.x-textX-31);
+        float top=hero.y+(compact?15:22);
+        canvas.text(L"YouTube Music",{textX,top,textWidth,compact?35.f:44.f},compact?26.f:34.f,theme.onTint,760,Left,0,false,-.45f);
+        View hint=starting?L"Opening YouTube Music…":opened?L"Continue in the YouTube Music window.":
+            webPhoto?L"Open your playlists and listening history.":L"Sign in for your playlists and listening history.";
+        canvas.text(hint,{textX,top+(compact?34.f:47.f),textWidth,compact?38.f:32.f},
+            compact?13.5f:15.f,theme.onTint.alpha(.86f),520,Left,0,true);
+        auto primaryLabel=starting||opened?L"Show window":webPhoto?L"Open Music":!websiteError.empty()?L"Try again":L"Sign in";
+        Action launch=webPhoto&&!opened&&!starting?A::MusicSiteOpen:A::MusicWebSignIn;
+        float bottom=hero.b()-(compact?63.f:73.f);
+        auto label=opened?L"Show YouTube Music window":starting?L"Connecting to YouTube Music":
+            webPhoto?L"Open YouTube Music":L"Sign in to YouTube Music";
+        auto& primary=node(launch,{textX,bottom,166,46},label);
+        auto box=Rect{textX,bottom,166,46}.inset(1.6f*primary.press.unit());
+        canvas.box(box,23-9*primary.press.unit(),accent);
+        canvas.rotatingIcon(webPhoto?ic::play_arrow:ic::login,{box.x+11,box.y,31,box.h},22,theme.onAccent,
+            -16*primary.press.get(),true);
+        canvas.text(primaryLabel,{box.x+42,box.y,box.w-54,box.h},15,theme.onAccent,690,Mid);
+        state(primary,box,23,theme.onAccent);
+        pill(A::MusicBrowser,{textX+175,bottom,std::min(195.f,colWidth-175),46},ic::open_in_new,
+            L"Open in browser",theme.surface.alpha(.85f),theme.onTint,false,14);
+        canvas.unmask();
     }
-    if(!compact){
-        auto sparkle=portrait.center(39,39).move(-d*.67f,-d*.58f);
-        canvas.form(sparkle,theme.onAlt,shape::Form::Fan,t,63*t-20);
-        canvas.icon(ic::music_note,sparkle,20,theme.alt,true);
-    }
-    float textWidth=std::max(190.f,portrait.x-textX-31);
-    float top=hero.y+(compact?15:22);
-    canvas.text(L"YouTube Music",{textX,top,textWidth,compact?35.f:44.f},compact?26.f:34.f,theme.onTint,760,Left,0,false,-.45f);
-    View hint=starting?L"Opening YouTube Music…":opened?L"Continue in the YouTube Music window.":
-        webPhoto?L"Open your playlists and listening history.":L"Sign in for your playlists and listening history.";
-    canvas.text(hint,{textX,top+(compact?34.f:47.f),textWidth,compact?38.f:32.f},
-        compact?13.5f:15.f,theme.onTint.alpha(.86f),520,Left,0,true);
-    auto primaryLabel=starting||opened?L"Show window":webPhoto?L"Open Music":!websiteError.empty()?L"Try again":L"Sign in";
-    Action launch=webPhoto&&!opened&&!starting?A::MusicSiteOpen:A::MusicWebSignIn;
-    float bottom=hero.b()-(compact?63.f:73.f);
-    auto label=opened?L"Show YouTube Music window":starting?L"Connecting to YouTube Music":
-        webPhoto?L"Open YouTube Music":L"Sign in to YouTube Music";
-    auto& primary=node(launch,{textX,bottom,166,46},label);
-    auto box=Rect{textX,bottom,166,46}.inset(1.6f*primary.press.unit());
-    canvas.box(box,23-9*primary.press.unit(),accent);
-    canvas.rotatingIcon(webPhoto?ic::play_arrow:ic::login,{box.x+11,box.y,31,box.h},22,theme.onAccent,
-        -16*primary.press.get(),true);
-    canvas.text(primaryLabel,{box.x+42,box.y,box.w-54,box.h},15,theme.onAccent,690,Mid);
-    state(primary,box,23,theme.onAccent);
-    pill(A::MusicBrowser,{textX+175,bottom,std::min(195.f,colWidth-175),46},ic::open_in_new,
-        L"Open in browser",theme.surface.alpha(.85f),theme.onTint,false,14);
-    canvas.unmask();
     y+=hero.h+10;
     if(!websiteError.empty()){
         canvas.text(websiteError,{x+8,y,w-16,48},14,theme.red,580,Left,0,true);y+=56;
@@ -153,6 +158,7 @@ void App::accounts(){
         float u=entryProgress(order++);
         Rect b{x+i*slot,y+16*(1-u),slot-9,compact?95.f:108.f};
         if(screen(b).intersect(scroller).h<=0)continue;
+        auto linkMotion=motion(b,u);
         auto& n=node({A::MusicWeb,Id(item.page)},b,Str(item.name)+L" on YouTube Music");
         float over=n.hover.unit(),p=n.press.unit();
         b=b.inset(p*2);auto alt=i==1||i==2;

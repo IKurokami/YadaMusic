@@ -1,4 +1,5 @@
 #include "models/playback_queue.h"
+#include "models/playback_recovery.h"
 #include <cstdio>
 
 using namespace pm;
@@ -76,5 +77,57 @@ int main(){
         VERIFY(tracks[order.queue[i]].artist!=tracks[order.queue[i-1]].artist);
     VERIFY(!order.appendRadio({1,2501},rng));
     order.toggle(rng);VERIFY(order.queue==large);
+    using Fault=PlaybackRecovery::Fault;
+    using Step=PlaybackRecovery::Step;
+    PlaybackRecovery retry;
+    order.reset({3,3,5,6,7},0,false,rng);
+    retry.plan(41,3,14.25,Fault::Temporary,10.);
+    VERIFY(retry.step==Step::Retry&&retry.valid(41,true)&&!retry.valid(41,false)&&!retry.valid(42,true));
+    VERIFY(retry.due>10.&&retry.due<11.);
+    retry.plan(42,3,14.25,Fault::Temporary,12.);
+    VERIFY(retry.step==Step::Retry&&retry.due>13.);
+    retry.plan(43,3,14.26,Fault::Temporary,16.);
+    VERIFY(retry.step==Step::Advance&&retry.next(order)==2);
+    VERIFY(order.move(3,2)&&order.queue[*retry.next(order)]==6);
+    order.cursor=2;
+    retry.plan(44,6,0,Fault::Unavailable,17.);
+    VERIFY(retry.next(order)==3&&order.queue[*retry.next(order)]==5);
+    order.repeat=2;VERIFY(retry.next(order)==3);
+    order.cursor=4;order.repeat=1;
+    retry.plan(45,7,0,Fault::Unavailable,18.);
+    VERIFY(retry.next(order)==3);
+    order.cursor=3;
+    retry.plan(46,5,0,Fault::Unavailable,19.);
+    VERIFY(!retry.next(order));
+    order.repeat=0;
+    VERIFY(!retry.next(order));
+    VERIFY(order.appendRadio({8,9},rng)==2&&retry.next(order)==5);
+    order.cursor=5;
+    retry.plan(47,8,.1,Fault::Temporary,20.);
+    VERIFY(retry.step==Step::Retry&&retry.attempts==1&&retry.skipped.size()==4);
+    retry.plan(48,8,10.,Fault::Temporary,30.);
+    VERIFY(retry.skipped.empty()&&retry.attempts==1);
+    retry={};
+    retry.plan(1,3,28.,Fault::Temporary,1.);
+    retry.plan(2,3,28.,Fault::Temporary,2.);
+    retry.plan(3,3,38.,Fault::Temporary,12.);
+    VERIFY(retry.step==Step::Retry&&retry.attempts==1);
+    retry={};
+    retry.plan(4,3,38.,Fault::Throttled,31.,161.);
+    VERIFY(retry.step==Step::Retry&&retry.due>=161.);
+    retry.plan(5,3,38.,Fault::Throttled,162.);
+    VERIFY(retry.due>=222.);
+    retry.plan(6,3,38.,Fault::Throttled,223.);
+    VERIFY(retry.step==Step::Idle&&retry.skipped.empty());
+    retry={};
+    for(unsigned i=0;i<7;++i){
+        retry.plan(i,2,0,Fault::Output,1.);
+        VERIFY(retry.step!=Step::Advance);
+    }
+    VERIFY(retry.step==Step::Idle&&retry.skipped.empty());
+    retry={};
+    for(unsigned i=1;i<=6;++i)retry.plan(i,i,0,Fault::Unavailable,1.);
+    VERIFY(retry.step==Step::Idle&&retry.skipped.size()==5);
+    puts("Playback recovery, retry limits, stale loads, queue edits, late radio and repeat passed");
     puts("Artist spacing, album spacing, radio deduplication and queue restoration passed");
 }

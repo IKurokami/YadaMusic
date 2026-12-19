@@ -13,18 +13,27 @@ function(pixel_build_ffmpeg out)
     if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
         message(FATAL_ERROR "Select the x64 MSVC toolchain")
     endif()
-    pixel_source(ffmpeg-9.1.tar.xz 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
-        "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz")
     set(recipe "${PROJECT_SOURCE_DIR}/tools/build-ffmpeg.sh")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${recipe}")
     file(SHA256 "${recipe}" hash)
     string(SUBSTRING "${hash}" 0 12 key)
     set(sdk "${PROJECT_SOURCE_DIR}/.tools/ffmpeg-9.1-${key}")
     set(${out} "${sdk}" PARENT_SCOPE)
-    if(EXISTS "${sdk}/include/libavformat/avformat.h" AND EXISTS "${sdk}/bin/avformat.lib"
-       AND EXISTS "${sdk}/bin/avcodec-63.dll" AND EXISTS "${sdk}/bin/swresample-7.dll")
+    # A complete SDK can be used even after clearing source archives and
+    # object files. Only fetch the large upstream release for a new SDK.
+    set(ready TRUE)
+    foreach(dll avformat-63 avcodec-63 swresample-7 avutil-61)
+        string(REGEX REPLACE "-[0-9]+$" "" name "${dll}")
+        if(NOT EXISTS "${sdk}/include/lib${name}/${name}.h" OR NOT EXISTS "${sdk}/bin/${name}.lib"
+           OR NOT EXISTS "${sdk}/bin/${dll}.dll")
+            set(ready FALSE)
+        endif()
+    endforeach()
+    if(ready)
         return()
     endif()
+    pixel_source(ffmpeg-9.1.tar.xz 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+        "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz" 1800)
     find_program(PIXEL_MSYS_BASH bash.exe PATHS "C:/msys64/usr/bin" "$ENV{MSYS2_ROOT}/usr/bin"
                  NO_DEFAULT_PATH REQUIRED DOC "MSYS2 bash executable for building FFmpeg")
     set(make_pkg make-4.4.1-3-x86_64.pkg.tar.zst)

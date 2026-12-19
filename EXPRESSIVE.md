@@ -1,0 +1,49 @@
+# Pixel Music trên Windows
+
+## Tìm nhạc
+
+Nhấn **Ctrl K** để mở bảng gợi ý. Nhập tên bài, nghệ sĩ hoặc album, dùng **↑** và **↓** để chọn, **Enter** để mở và **Esc** để đóng. Khi chưa nhập từ khóa, bảng hiển thị tìm kiếm gần đây và các lối tắt khám phá.
+
+- **YouTube Music** đặt kết quả nổi bật cạnh các bài liên quan nếu cửa sổ đủ rộng. Ở cửa sổ hẹp, danh sách chuyển xuống dưới. Hình tròn giúp nhận ra nghệ sĩ, bìa đĩa dành cho album và khung ngang dành cho video.
+- Chọn **Show all** trong một nhóm để mở thêm kết quả ngay tại chỗ. Bấm **Show less** để thu gọn. Bộ lọc **Playlists** có hai lựa chọn **Featured playlists** và **Community playlists**.
+- Chọn **Library** để tìm trong thư viện và sắp xếp bài bằng **Sort**. Khi đang ở nguồn này, nhập từ khóa mới vẫn tìm trong thư viện. Chọn **YouTube Music** để tìm từ khóa đó trên mạng.
+
+Với bài có nhiều người hát, bấm tên nghệ sĩ trong trình phát hoặc **View artist** trong menu bài hát, rồi chọn từng người. Pixel Music dùng mã kênh đi kèm tên do YouTube Music trả về. Với bản ghi cũ thiếu mã của một nghệ sĩ, ứng dụng tìm riêng tên người đó trong **Artists**. Với nhạc trên máy, có thể dùng dấu chấm phẩy, **feat.** hoặc **ft.** để phân tách các tên. Dấu phẩy, dấu gạch chéo và dấu & trong tên ban nhạc được giữ nguyên.
+
+## Xem nhanh
+
+Giữ chuột trái hoặc chạm giữ khoảng 0,55 giây trên bài hát, album, mục trong hàng đợi hoặc ảnh đang phát. Mục đó phóng lớn, đổi bố cục và hiện các thao tác ở dưới. Thả tại chỗ để đưa mục về vị trí cũ, hoặc kéo tới một thao tác rồi thả để chọn.
+
+Nếu dùng chuột, bạn cũng có thể dừng con trỏ trên mục khoảng 0,78 giây. Bấm vào nút muốn dùng hoặc nhấn **Tab** để chuyển giữa các nút và **Enter** để chọn. Nhấn **Esc**, đưa con trỏ ra ngoài hoặc cuộn để trở lại danh sách. Việc mở xem nhanh không tự phát nhạc.
+
+Các bảng **Add music**, **Sort**, **Sleep timer** và tùy chọn bài hát mở gần nút vừa bấm. Mặt kính dùng cùng kiểu khúc xạ với **Control center**. Nền giữ chi tiết gốc. Khi bật chế độ tương phản cao của Windows, ứng dụng có thể thay kính bằng màu đặc để dễ đọc.
+
+## Cuộn và mở bảng
+
+Bấm logo **Pixel Music** để mở ngăn điều hướng kính. Trên **Home**, cách sắp xếp phụ thuộc vào từng nhóm nhạc. Các danh sách phát có thể trông như thư mục, album như bao đĩa, còn video có một ảnh lớn cạnh các ảnh nhỏ.
+
+- Giữ chuột trái hoặc chạm vào một mục trên thanh bên trái rồi kéo dọc. Vùng chọn và trang xem trước đi theo tay, kể cả khi bạn đổi hướng. Thả ở mục cần mở. Chỉ trang được chọn mới được ghi vào lịch sử.
+- Để hủy, kéo ra xa thanh bên rồi thả hoặc nhấn **Esc**. Trang ban đầu giữ nguyên vị trí cuộn. Bấm nhanh vào mục đang xem để cuộn lên đầu danh sách.
+- Vuốt ngang để chuyển thẻ trong **Library** hoặc chuyển bộ lọc tìm kiếm. Vuốt trên hàng kết quả cuộn ngang để duyệt riêng hàng đó. Vuốt dọc để cuộn trang, kể cả khi bắt đầu trên một bài hát.
+- Kéo sang phải từ mép trái vùng nội dung để quay lại. Vuốt trên thanh dưới cùng để xem các trang gần đây.
+- Vuốt ngang trên ảnh đang phát để đổi bài. Kéo trình phát thu gọn lên để mở, kéo xuống để thu lại.
+
+Khi cuộn theo chiều ngang hoặc dọc, mục đang đi qua mép thu nhỏ dần. Hình bên trong dịch nhẹ so với khung và trở về đúng vị trí khi tiến vào giữa. Các mục con lần lượt hiện ra khi mở nhóm. Bật **Settings → Reduce motion** để giảm chuyển động. Ứng dụng cũng đọc tùy chọn giảm chuyển động của Windows.
+
+## Nhạc yêu thích và danh sách phát
+
+Sau khi đăng nhập, mở **Liked** hoặc **Playlists** trên thanh bên để xem thư viện **YouTube Music**. Nút làm mới lấy lại danh sách từ tài khoản. Chọn **On this device** để xem các bài đã đánh dấu và danh sách đã lưu trong Pixel Music. Bạn cũng có thể vuốt ngang để đổi nguồn.
+
+Khi bật **Settings → Start song radio and autoplay related music**, bấm riêng một bài YouTube Music trong **Liked** để tạo hàng đợi theo bài đó. Chọn **Play all** để nghe theo thứ tự danh sách hoặc **Shuffle** để phát ngẫu nhiên. Khi đang xem một album hoặc playlist thông thường, chọn một bài sẽ giữ thứ tự của album hoặc playlist.
+
+## Khi nghe nhạc
+
+Kéo **Up next** từ dưới trình phát lên để xem hàng đợi. Bấm một bài trong hàng đợi để chuyển bài ngay trong bảng. Kéo xuống khi đã ở đầu danh sách để đóng bảng và dùng lại thanh tua. Các bộ lọc đề xuất phụ thuộc vào dữ liệu YouTube Music trả về cho bài hiện tại.
+
+Khi luồng nhạc bị gián đoạn, Pixel Music tự thử phát lại từ vị trí đang nghe, kể cả khi bạn thu nhỏ cửa sổ. Nếu bài không phát được, ứng dụng tìm bài kế tiếp trong hàng đợi. Bấm **Pause**, tua hoặc chuyển bài để hủy lần thử đang chờ. Khi mất thiết bị âm thanh hoặc máy chủ yêu cầu chờ, ứng dụng giữ nguyên bài hiện tại.
+
+Rê chuột lên thanh nhỏ bên phải ảnh bìa rồi kéo dọc để chỉnh âm lượng. Nhấn **L** để xem lời trong toàn cửa sổ. Xem [hướng dẫn lời bài hát](LYRICS.md) để chọn phụ đề, chỉnh thời gian hoặc thay kiểu chữ.
+
+## Tham khảo thiết kế
+
+Giao diện Windows được vẽ trực tiếp bằng Direct2D và Direct3D. Cách thu nhỏ ở mép lấy cảm hứng từ [carousel Material 3](https://developer.android.com/develop/ui/compose/components/carousel). Pixel Music áp dụng thêm nguyên tắc này cho cuộn dọc và mục con. Bảng gợi ý dựa trên [mẫu tìm kiếm mở rộng của Material](https://developer.android.com/develop/ui/compose/components/search-bar).

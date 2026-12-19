@@ -136,7 +136,81 @@ int main()try{
             }
         }
     }
+    uint64_t outside=0,leaked=0,plateChanges=0,trayChanges=0,tracking=0,contrastErrors=0,bandSamples=0;
+    unsigned seam=0;
+    uint64_t panelChecked=0,panelChanged=0,panelLines=0,softened=0;
+    for(float dpi:{96.f,120.f,144.f})for(bool dark:{true,false}){
+        c.resize(960,580,dpi);
+        auto t=Theme::make(0x486fc5,dark);
+        Rect plate{37,36,534,167},tray{51,204,506,147};
+        Rect whole{plate.x,plate.y,plate.w,tray.b()+14-plate.y};
+        auto lift=[&](int pass){
+            c.begin(t.bg,false);
+            for(int i=0;i<50;++i)
+                c.box({i*16.f,0,16,575},0,Color::rgb(i%2?0xf4763b:0x0829f4));
+            // Exact material and pointer response of the original Control center.
+            if(pass==3)c.glass(whole,t.surface.alpha(.49f),{34,.08f,0,0,-500,-500});
+            else if(pass)c.panelGlass(whole,34,t,pass==1?-500.f:64.f,pass==1?-500.f:38.f,pass==4?0.f:1.f);
+            c.capture(file);check(c.end());return Frame(file);
+        };
+        auto original=lift(0),image=lift(1),pointer=lift(2);
+        auto control=lift(3),released=lift(4);
+        if(released.pixels!=original.pixels)throw std::runtime_error("The fully released frame did not restore the page");
+        for(UINT y=0;y<image.h;y++)for(UINT x=0;x<image.w;x++){
+            float a=(x+.5f)*96/dpi,b=(y+.5f)*96/dpi;
+            auto n=size_t(y)*image.w+x;
+            if(whole.has(a,b)){
+                ++panelChecked;
+                if(control.pixels[n]!=image.pixels[n])++panelChanged;
+            }
+            bool changed=image.pixels[n]!=original.pixels[n];
+            if(!whole.inset(-2).has(a,b)){
+                ++outside;leaked+=changed;
+            }
+            if(plate.inset(8).has(a,b))plateChanges+=changed;
+            if(tray.inset(8).has(a,b))trayChanges+=changed;
+            if(plate.inset(24).has(a,b)||tray.inset(24).has(a,b)){
+                float l=luminance(Color::rgb(image.pixels[n]));
+                auto ink=luminance(t.ink);
+                if((std::max(l,ink)+.05f)/(std::min(l,ink)+.05f)<4.5f)++contrastErrors;
+            }
+            // The scene is constant vertically. Across the former join the
+            // shader must not introduce a horizontal ridge or a double rim.
+            if(a>plate.x+110&&a<plate.r()-110&&std::abs(b-plate.b())<18){
+                auto sample=image.pixels[n],ref=image.pixels[n-unsigned(26*dpi/96)*image.w];
+                for(int shift:{0,8,16}){
+                    auto diff=std::abs(int((sample>>shift)&255)-int((ref>>shift)&255));
+                    seam=std::max(seam,unsigned(diff));
+                    ++bandSamples;
+                }
+            }
+            tracking+=image.pixels[n]!=pointer.pixels[n];
+        }
+        // Test the *tinted panel*, not just a transparent reference lens.
+        // Adjacent, opposite one-pixel stripes must retain both their phase
+        // and contrast deep in the flat region, even at fractional DPI.
+        c.begin(t.bg,false);
+        float px=96.f/dpi;
+        for(int j=0;j<580;++j)
+            c.box({0,j*px,960*px,px},0,Color::rgb(j%2?0:0xffffff));
+        c.panelGlass(whole,34,t,whole.cx(),whole.cy());
+        c.capture(file);check(c.end());Frame lines(file);
+        for(UINT y=0;y+1<lines.h;y+=2)for(UINT x=0;x<lines.w;x++){
+            if(std::abs((x+.5f)*px-whole.cx())>120||std::abs((y+1)*px-whole.cy())>45)continue;
+            auto n=size_t(y)*lines.w+x;
+            auto green=[](uint32_t c){return int((c>>8)&255);};
+            ++panelLines;
+            if(green(lines.pixels[n])-green(lines.pixels[n+lines.w])<32)++softened;
+        }
+    }
+    printf("Lifted glass: %llu exterior pixels, %llu leaks, %llu plate and %llu tray pixels changed, %llu pointer responses, %llu contrast failures.\n",
+        outside,leaked,plateChanges,trayChanges,tracking,contrastErrors);
+    printf("Action boundary: %llu colour samples, maximum discontinuity %u of 255.\n",bandSamples,seam);
+    printf("Control center vs UI panel: %llu pixel comparisons, %llu differences. Full frame restored on release.\n",panelChecked,panelChanged);
+    printf("Tinted glass, one-pixel line pairs: %llu, softened or inverted: %llu.\n",panelLines,softened);
     DestroyWindow(window);fs::remove(file);
+    if(panelChecked<1500000||panelChanged||panelLines<90000||softened)return 1;
+    if(leaked||outside<500000||plateChanges<250000||trayChanges<150000||tracking<1000||contrastErrors||bandSamples<100000||seam>1)return 1;
     printf("Saturated colours, minimum contrast %.3f:1, below 4.5:1 at %llu of %llu\n",worst,colourFailures,colourSamples);
     printf("Exterior pixels %llu changed %llu, refracted edges %llu, pointer response %llu\n",examined,outerChanges,refracted,highlights);
     printf("Dispersed edge pixels %llu\n",dispersion);

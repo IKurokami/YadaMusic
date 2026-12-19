@@ -12,20 +12,22 @@ void UI::paintStart(){
 void UI::blockBelow(){visible.clear();scope=22;hitClip={0,0,canvas.w(),canvas.h()};}
 Control& UI::node(Action act,Rect r,View name,bool selected){
     size_t key=(((size_t(act.type)*1315423911u+act.arg)*1099511628211ull+uint32_t(act.slot))*1099511628211ull+scope);
+    if(previewScope)key+=size_t(previewScope)*0x517cc1b727220a95ull;
     // A command can be repeated in a surface (artwork and chevron, for example).
     // Expose every occurrence under its own persistent automation identity.
     while(nodes.contains(key)&&nodes.at(key).frame==frame)key=key*1099511628211ull+0x9e3779b9u;
     auto& n=nodes[key];
     if(!n.key){n.key=++serial;n.select.jump(selected);n.color.jump(selected);}
-    n.action=act;n.bounds=screen(r).intersect(hitClip);n.frame=frame;
+    n.action=act;n.unclipped=screen(r);n.zoom=pose.scale;n.bounds=n.unclipped.intersect(hitClip);n.frame=frame;
     if(n.label!=name)n.label.assign(name);
-    n.selected=selected;n.disabled=n.connected=false;n.range=n.edit=n.dial=n.hideTooltip=false;n.artwork=n.track={};
+    n.status.clear();
+    n.selected=selected;n.disabled=n.connected=false;n.range=n.edit=n.dial=n.hideTooltip=false;n.artwork=n.track=n.caption={};
     if(reduce){n.pulseEnd=0;n.rippleAge=1;}
     n.hover.to(n.key==hot);n.press.to(n.key==pressed||n.pulseEnd>clock);n.select.to(selected);n.color.to(selected);
     tick(n.hover,fastEffect);tick(n.press,fast);tick(n.select,spatial);tick(n.color,effect);
     if(n.pulseEnd>clock&&!reduce)moving=true;
     if(n.rippleAge<.46f&&!reduce){n.rippleAge+=float(dt);moving=true;}
-    if(n.bounds.w>0&&n.bounds.h>0&&act)visible.push_back(&n);
+    if(!previewScope&&n.bounds.w>0&&n.bounds.h>0&&act)visible.push_back(&n);
     return n;
 }
 void UI::followPointer(Control& n,Rect r){
@@ -36,6 +38,7 @@ void UI::followPointer(Control& n,Rect r){
     tick(n.tiltX,{510,.88},.002);tick(n.tiltY,{510,.88},.002);
 }
 void UI::titleLine(Control& n,View text,Rect box,float font,Color ink,int weight){
+    if(!n.caption.w){n.caption=screen(box);n.captionSize=font*pose.scale;}
     // Long metadata stays still while browsing. Hover to read the hidden
     // portion without growing the card or shifting the neighbouring controls.
     double elapsed=clock-hoverStart-.6;
@@ -100,6 +103,7 @@ void UI::pill(Action a,Rect r,wchar_t icon,View name,Color bg,Color ink,bool sel
 }
 void UI::slider(Action a,Rect r,View name,float value,float low,float high,Color c,Color rest,bool vertical){
     auto& n=node(a,r,name);n.range=true;n.vertical=vertical;n.value=value;n.lo=low;n.hi=high;
+    n.track=screen(r);
     float f=std::clamp((value-low)/(high-low),0.f,1.f);
     if(vertical){
         auto y=std::lerp(r.b()-4,r.y+4,f);
@@ -140,8 +144,10 @@ void UI::paintEnd(){
 void UI::activate(Control* n){
     if(!n||n->disabled)return;
     if(!reduce)n->pulseEnd=now()+.06;
-    n->rippleAge=0;n->rippleX=n->bounds.w*.5f;n->rippleY=n->bounds.h*.5f;
+    n->rippleAge=0;n->rippleX=n->unclipped.w*.5f/n->zoom;n->rippleY=n->unclipped.h*.5f/n->zoom;
+    auto previous=std::exchange(invoking,n->key);
     action(n->action);
+    invoking=previous;
 }
 void UI::pointer(int msg,float x,float y){
     mx=x;my=y;
@@ -167,7 +173,7 @@ void UI::pointer(int msg,float x,float y){
         if(target){
             if(!touching&&IsWindowVisible(hwnd))SetCapture(hwnd);
             pressBounds=target->bounds;target->rippleAge=0;
-            target->rippleX=x-target->bounds.x;target->rippleY=y-target->bounds.y;
+            target->rippleX=(x-target->unclipped.x)/target->zoom;target->rippleY=(y-target->unclipped.y)/target->zoom;
         }
         request();
     }
@@ -175,7 +181,8 @@ void UI::pointer(int msg,float x,float y){
     if(drag&&drag->action.type==A::Scroll)dragThumb(msg,y);
     else if(drag&&drag->range){
         auto b=drag->track.w>0?drag->track:drag->bounds;
-        double t=drag->vertical?(b.b()-4-y)/std::max(1.f,b.h-8):(x-b.x-4)/std::max(1.f,b.w-8);
+        auto inset=4*drag->zoom;
+        double t=drag->vertical?(b.b()-inset-y)/std::max(1.f,b.h-2*inset):(x-b.x-inset)/std::max(1.f,b.w-2*inset);
         if(drag->dial){
             // 270 degrees, with the gap at the bottom. Ignore the centre
             // when clicking the readout so the value cannot jump by accident.
@@ -196,13 +203,16 @@ void UI::pointer(int msg,float x,float y){
         request();
     }
 }
-void UI::cycleFocus(bool reverse){
+void UI::cycleFocus(bool reverse,Act only){
     if(accessible.empty())return;
     int i=0;for(auto n:accessible){if(n->key==focus)break;++i;}
     int count=int(accessible.size());if(i==count)i=reverse?0:-1;
     for(int attempt=0;attempt<count;attempt++){
         i=(i+(reverse?-1:1)+count)%count;
-        if(!accessible[i]->disabled){focusControl(accessible[i]->key);break;}
+        auto item=accessible[i];
+        if(!item->disabled&&(only==A::None||item->action.type==only)){
+            focusControl(item->key);break;
+        }
     }
 }
 }

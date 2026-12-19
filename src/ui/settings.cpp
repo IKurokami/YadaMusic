@@ -10,6 +10,7 @@ void App::preferences(){
     canvas.form(paletteGroup.center(32,32).move(30,0),theme.tint,shape::Form::Clover,1,28*palette.get());
     beginScroll(y);
     auto label=[&](View text){
+        auto titleMotion=motion({x,y,w,31});
         canvas.text(text,{x+4,y,w,31},19,theme.ink,710);y+=40;
     };
     int line=0;
@@ -18,6 +19,7 @@ void App::preferences(){
         float u=entryProgress(float(index)+3);
         Rect r{x,y+(1-u)*24,w,61};y+=65;
         if(screen(r).b()<scroller.y||screen(r).y>scroller.b())return;
+        auto settingMotion=motion(r,u);
         auto& n=node(a,r,name,value);
         n.disabled=a.type==A::Reduced&&systemReduced;
         float h=n.hover.unit(),p=n.press.unit();
@@ -40,6 +42,7 @@ void App::preferences(){
     for(int i=0;i<3;i++){
         float width=(w-16)/3;
         Rect b{x+i*(width+8),y+16*(1-entryProgress(float(i))),width,104};
+        auto themeMotion=motion(b,entryProgress(float(i)));
         auto& n=node({A::CycleTheme,Id(i+1)},b,titles[i],themeMode==i);
         float u=n.select.unit(),p=n.press.unit(),h=n.hover.unit();
         b=b.inset(2*p);float radius=std::lerp(21.f,31.f,u)-7*p;
@@ -70,7 +73,7 @@ void App::preferences(){
     row({A::Nav,Id(Page::Duplicates)},ic::library_music,L"Find duplicate songs");
     row({A::Nav,Id(Page::Accounts)},ic::account_circle,L"YouTube Music and accounts");
     row(A::AutoplayRadio,ic::radio,L"Start song radio and autoplay related music",true,autoplayRadio);
-    row(A::SyncSources,ic::lyrics,L"Sync online lyrics with Unison and LRCLIB",true,syncSources);
+    row(A::SyncSources,ic::lyrics,L"Sync with Better Lyrics, Unison and LRCLIB",true,syncSources);
     row(A::OnlineSuggestions,ic::manage_search,L"YouTube Music typing suggestions",true,onlineSuggestions);
     row({A::MusicWeb,0},ic::download,L"Downloads in YouTube Music");
     y+=18;label(L"Storage");
@@ -125,9 +128,10 @@ void App::bookmarks(){
         for(int i=0;i<int(times.size());i++){
             Rect r{x,y,w,62};any=true;
             if(screen(r).y<scroller.b()&&screen(r).b()>scroller.y){
+                auto bookmarkMotion=motion(r);
                 auto& t=tracks[id];auto& n=node({A::Bookmarks,id,i},r,t.title);
                 canvas.box(r,18,theme.low);state(n,r,18,theme.ink);
-                cover(id,{x+9,y+8,46,46},12);
+                albumCard(n,id,{}, {x+9,y+8,46,46},12,0);
                 canvas.text(t.title,{x+69,y,w-223,62},16,theme.ink,640);
                 canvas.text(timeText(times[i]),{r.r()-141,y,73,62},14,theme.accent,620,Right);
                 button({A::DeleteBookmark,id,i},{r.r()-50,y+10,41,41},ic::close,L"Remove bookmark",{},theme.sub);

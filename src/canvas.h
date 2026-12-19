@@ -1,5 +1,7 @@
 #pragma once
 #include "platform.h"
+#include "lyric_fonts.h"
+#include "karaoke.h"
 #include "color.h"
 #include "shapes.h"
 #include "motion.h"
@@ -27,6 +29,7 @@ inline Rect mix(Rect a,Rect b,float t){
     return {std::lerp(a.x,b.x,t),std::lerp(a.y,b.y,t),std::lerp(a.w,b.w,t),std::lerp(a.h,b.h,t)};
 }
 enum Align {Left,Mid,Right};
+inline constexpr int SerifFace=4,MonoFace=5;
 struct Pixels { UINT width{},height{};std::vector<uint32_t> data;uint32_t seed{}; };
 template<class T> class Cache {
     struct Item{size_t key;T value;size_t cost;};
@@ -59,7 +62,9 @@ struct Lens {
     float pointerX=-500, pointerY=-500;
     Rect joined{};
     float softness=0;
-    enum class Material { Clear, Cover, Drawer } material=Material::Clear;
+    enum class Material { Clear, Cover } material=Material::Clear;
+    float rimExtension=0;
+    float opacity=1;
 };
 struct GlassPipeline {
     ComPtr<ID3D11DeviceContext> gpu;
@@ -86,10 +91,13 @@ class Canvas {
     ComPtr<ID2D1Device> device;
     ComPtr<ID2D1DeviceContext> dc;
     ComPtr<ID2D1Bitmap1> target,scene;
+public:
     struct Pane {
         ComPtr<ID2D1Bitmap1> bitmap;
         Rect source{};
-    } page,prior;
+    };
+private:
+    Pane page,prior;
     float pageX=0,pageY=0;
     bool recording=false;
     ComPtr<ID2D1SolidColorBrush> brush;
@@ -97,7 +105,8 @@ class Canvas {
     ComPtr<IDWriteFactory5> dw;
     ComPtr<IDWriteFontCollection1> fonts;
     ComPtr<IDWriteInlineObject> ellipsis;
-    Str family=L"Google Sans Flex";
+    Str family=L"Google Sans Flex",furigana;
+    std::array<Str,std::size(lyricFonts)> lyricFamilies;
     Cache<ComPtr<IDWriteTextLayout>> layouts{540};
     Cache<ComPtr<IDWriteTextFormat>> formats{90};
     Cache<ComPtr<ID2D1Geometry>> paths{190};
@@ -119,6 +128,10 @@ public:
     static constexpr UINT occlusionMessage=WM_APP+50;
     float dpi=96;
     bool software=false,occluded=false;
+    ID2D1DeviceContext* context()const{return dc.Get();}
+    bool hasLyricFont(int selection)const{
+        return selection==1?!furigana.empty():selection>=2&&selection<lyricFontCount&&!lyricFamilies[selection-2].empty();
+    }
     float w()const{return width*96.f/dpi;}
     float h()const{return height*96.f/dpi;}
     HANDLE waitable()const{return latency.h;}
@@ -131,12 +144,16 @@ public:
     void clearScene(){if(!recording){scene.Reset();optics.cacheView.Reset();optics.cache.Reset();}}
     bool solidMaterials=false;
     void glass(Rect,Color tint,const Lens&);
+    void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0);
     HRESULT end();
     void recover();
-    void translate(float x,float y){dc->SetTransform(D2D1::Matrix3x2F::Translation(x-pageX,y-pageY));}
+    void translate(float x,float y,float zoom=1){
+        dc->SetTransform(D2D1::Matrix3x2F(zoom,0,0,zoom,x-pageX,y-pageY));
+    }
     void beginPage(Rect r,Color background);
     void endPage();
     void turnPage(){std::swap(page,prior);}
+    void swapPage(Pane& other){std::swap(page,other);}
     bool hasPage(Rect r)const{return page.bitmap&&page.source.w==r.w&&page.source.h==r.h;}
     bool hasPrevious()const{return prior.bitmap!=nullptr;}
     void drawPage(Rect r,bool previous=false,float alpha=1);
@@ -153,7 +170,8 @@ public:
     void glow(Rect r,Color color);
     void line(float x1,float y1,float x2,float y2,float thickness,Color color);
     float text(View text,Rect r,float size,Color color,int weight=500,Align align=Left,int symbol=0,bool wrap=false,float spacing=0);
-    void sungText(View,Rect,float size,int weight,Color base,Color sung,double progress,bool wrap);
+    void sungText(View,Rect,float size,int weight,Color base,Color sung,double progress,bool wrap,Align align=Left,int face=0);
+    void sungText(View,Rect,float size,int weight,Color base,Color sung,Karaoke timing,bool wrap,Align align=Left,int face=0);
     IDWriteTextLayout* typeset(View,float width,float height,float size,int weight,Align,int symbol=0,bool wrap=false,float spacing=0);
     float edit(View,Rect,Color ink,Color selection,Color accent,size_t lo,size_t hi,size_t caret,bool composition,bool blink,float& offset);
     size_t hitText(View,Rect,float x,float offset);
@@ -169,6 +187,10 @@ public:
     void wave(Rect r,float fraction,float amplitude,float phase,Color c,Color rest);
     void upload(size_t key,const Pixels& pixels,int requested=0);
     int imageSize(size_t key){auto p=images.find(key);return p?p->requested:0;}
+    float imageAspect(size_t key){
+        auto p=images.find(key);if(!p||!p->bitmap)return 0;
+        auto size=p->bitmap->GetPixelSize();return float(size.width)/std::max(1u,size.height);
+    }
     bool image(size_t key,Rect r,float radius=0,float opacity=1);
     bool logo(Rect r,float phase,float opacity=1);
     void clearImages(){images.clear();}

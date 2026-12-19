@@ -1,18 +1,28 @@
 #pragma once
 #include "ui/ui.h"
+#include "ui/gesture.h"
+#include "ui/rail.h"
 #include "ui/native_edit.h"
+#include "ui/search_index.h"
 #include "choreography.h"
 #include "overview.h"
 #include "scroll.h"
 #include "art.h"
 #include "online.h"
+#include "kinetic/renderer.h"
 #include "models/playback_queue.h"
+#include "models/playback_recovery.h"
 #include "innertube/youtube.h"
 #include <random>
 
 namespace pm {
 enum class Page { Home,Library,Liked,Playlists,History,Equalizer,Settings,Lyrics,Queue,Search,Collection,Daily,Stats,Bookmarks,Tuner,Duplicates,Music,Accounts };
-enum class Dialog {None,Add,More,AddTo,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,About,Edit,ConfirmClear,Source,OnlineList,OnlineRemove};
+constexpr std::optional<yt::Page> accountSection(Page page){
+    if(page==Page::Liked)return yt::Page::Likes;
+    if(page==Page::Playlists)return yt::Page::MyPlaylists;
+    return {};
+}
+enum class Dialog {None,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,About,Edit,ConfirmClear,Source,OnlineList,OnlineRemove};
 enum class Tab {Songs,Albums,Artists,Folders,Genres};
 struct Group {Str title;Ids ids;};
 struct Carousel {
@@ -31,6 +41,9 @@ struct CatalogPage {
     struct Line {float y;size_t index;bool header;};
     std::vector<Line> lines;
     std::vector<Carousel> shelves;
+    SearchIndex search;
+    std::array<Spring,SearchIndex::Count> disclosures{};
+    Spring playlistTypes;
     float height{};
     void index();
     yt::Query query;
@@ -57,7 +70,8 @@ struct Config {
     Page page=Page::Home;
     yt::Page section=yt::Page::Explore;
     bool exercise=false,focusSearch=false,controls=false,drawer=false,overview=false;
-    bool preview=false,fullPlayer=false,showQueue=false;
+    bool preview=false,fullPlayer=false,showQueue=false,coverLyrics=false;
+    int motionStyle=-1,motionGroup=-1;
     float previewScroll{};
     Str searchText;
     int startTrack=-1,hoverX=-1,hoverY=-1;
@@ -72,7 +86,33 @@ struct Metrics {
 class MusicSite;
 struct MediaKeys;
 struct Accessibility;
-class App final:public UI {
+// A page's view state can be exchanged as a unit while painting a neighbour
+// on the navigation rail. The player, history and account stay with the app.
+struct PageContent {
+    Destination dest{Page::Home,Tab::Songs,{},{},false};
+    Ids items,quick,daily,speedDial;
+    std::vector<Group> groups;
+    double collectionSeconds=0;
+    Carousel picks;
+    ScrollMotion scroll;
+    Rect thumbRect{},scrollTrack{},scroller{};
+    float maxScroll=0,contentBottom=0;
+    bool canScroll=false;
+    Spring nav{1},tabArrival{1},arrival{1};
+    float pageEntry=0;
+    struct Placeholder {
+        enum Kind {Card,Row,Promo,Mood,Heading} kind{};
+        Rect surface{},photo{},title{},byline{};
+    };
+    struct Loading {
+        std::vector<Placeholder> shapes;
+        size_t firstRow=0,firstControl=0;
+        double sample=0;
+        float progress=1;
+        bool waiting=false,home=false,layer=false;
+    } loading;
+};
+class App final:public UI,private PageContent {
     static constexpr UINT dispatchMessage=WM_APP+1;
     static constexpr UINT mediaMessage=WM_APP+2;
     Config cfg;
@@ -106,7 +146,7 @@ class App final:public UI {
         bool open{},recenter{};
     } upNext;
     Spring volumeWidth,volumeFill;
-    void coverGlass(Rect cover,float radius,float open);
+    void coverGlass(Rect cover,float radius,float open,bool onStage=false);
     void toggleUpNext(bool show);
     void queueSheet(Rect area,size_t firstControl);
     float queueFilters(float x,float y,float w);
@@ -118,9 +158,16 @@ class App final:public UI {
     bool accountBusy{},recordPlay{},onlineSuggestions=true;
     double searchMs{};
     Str playbackProblem;
+    PlaybackRecovery recovery;
+    static constexpr UINT_PTR recoveryTimer=16;
+    void cancelRecovery();
+    void playbackFailed(HRESULT error);
+    void recoverPlayback();
+    void reportPlaybackError();
     yt::Command pendingCommand{};
     void openMusic(yt::Query,Id addSong=0);
     void loadMusic(bool append=false,bool refresh=false);
+    float librarySources(float x,float y,float w);
     void musicView();
     void accounts();
     void profileAvatar(Rect,View picture,View name);
@@ -155,17 +202,6 @@ class App final:public UI {
     std::unordered_map<Id,uint32_t> seeds;
     std::unordered_set<size_t> pending,noArt;
     std::unordered_map<size_t,double> artArrival;
-    struct Placeholder {
-        enum Kind {Card,Row,Promo,Mood,Heading} kind{};
-        Rect surface{},photo{},title{},byline{};
-    };
-    struct Loading {
-        std::vector<Placeholder> shapes;
-        size_t firstRow=0,firstControl=0;
-        double sample=0;
-        float progress=1;
-        bool waiting=false,home=false,layer=false;
-    } loading;
     void loadingFrame();
     void beginResults();
     void endResults();
@@ -175,25 +211,70 @@ class App final:public UI {
     void placeholder(Placeholder);
     void paintPlaceholder(const Placeholder&,size_t order,float settle=0,Id image=0);
     void loadingArt(Rect,float radius,size_t key,float alpha=1);
-    Ids all,items,quick,daily,speedDial;
-    std::vector<Group> groups;
+    Ids all;
     unsigned long long statPlays=0;
     size_t statLikes=0,statSongs=0;
-    double collectionSeconds=0;
     std::array<Spring,3> statReveal;
     std::map<Id,std::vector<double>> marks;
     Lists lists;
     Id current=0,chosen=0;
+    ArtistCredits artistChoices;
     Id flying=0;
     std::mt19937 rng{unsigned(GetTickCount64())};
-    Destination dest{Page::Home,Tab::Songs,{},{},false};
     std::vector<Destination> backstack;
     Dialog dialog=Dialog::None,dismissing=Dialog::None;
     Rect dialogSource{};
+    int dialogAnchor{};
+    // Pointer dwell may already belong to the next item while the previous
+    // preview is animating out. Their lifetimes are independent.
+    struct Dwell {
+        int key{};
+        float x{},y{};
+        double due{};
+        bool hold{};
+    } dwell;
+    struct Preview {
+        int key{};
+        float x{},y{};
+        double leave{};
+        bool held{},moved{},round{},mosaic{};
+        Spring open;
+        Rect source{},hero{},menu{};
+        bool contains(float a,float b,float pad=0)const{
+            return hero.inset(-pad).has(a,b)||(menu.w>0&&menu.inset(-pad).has(a,b));
+        }
+        Action action;
+        Id id{};
+        yt::Entry entry;
+        Str name,by,detail;
+        Ids covers;
+        bool shown()const{return open.goal>0;}
+    } peek;
+    // Keep layout and artwork metrics live, but paint one instance of the
+    // lifted item. Nested buttons belong to the compact presentation only.
+    struct LiftOrigin {
+        App* app{};
+        size_t count{};
+        bool clipped{};
+        LiftOrigin(App&,Control&);
+        LiftOrigin(const LiftOrigin&)=delete;
+        ~LiftOrigin();
+    };
+    bool previewHold(UINT message,float x,float y);
+    void previewMotion();
+    void previewPointer(float x,float y,bool contact=false);
+    void previewTimer();
+    void closePreview(bool immediate=false);
+    void previewAction(Action);
+    void drawPreview();
     Str loadError;
     Page beforeLyrics=Page::Home;
     bool pendingList=false;
     bool searchFocus=false,typing=false,selectText=false,expanded=false,mini=false;
+    bool immersive=false;
+    WINDOWPLACEMENT beforeFull{sizeof(WINDOWPLACEMENT)};
+    LONG_PTR beforeStyle{};
+    void fullscreen(bool enable);
     Str query,input,toast,filter,title,artist,album;
     Island island;
     NativeEdit editor;
@@ -203,7 +284,14 @@ class App final:public UI {
     void islandOverlay();
     void submitSearch(Str value,Rect origin={});
     void dismissSearch();
-    void searchHeading();
+    void revealSearch();
+    float searchHeading(bool local=false);
+    float searchResults(float x,float y,float w);
+    float searchGroup(size_t group,float x,float y,float w);
+    void searchHero(Rect,size_t index,bool local);
+    void searchTrack(Rect,size_t index,int rank);
+    void searchTile(Rect,size_t index);
+    void searchLibrary();
     void islandPointer(float,float,bool leaving=false);
     void chooseSuggestion(size_t);
     void setFlight(Id,Rect);
@@ -228,15 +316,48 @@ class App final:public UI {
     double toastUntil=0,stopAt=0,position=0,length=0,scrub=-1,lastSave=0;
     int importing=0,added=0,skipped=0;
     bool playing=false,readyToPlay=false,textWaiting=false,lookup=false,syncSources=true;
+    bool coverLyrics=false,lyricsNeedLength=false;
+    unsigned lyricRevision{};
+    int plainLine{};
     Lyrics lyrics;
+    LyricClock lyricClock;
+    unsigned lastUnderrun{};
+    double lyricPosition()const{return scrub>=0?scrub:lyricClock.shown;}
+    struct LyricStage {
+        Spring reveal,ratio{1},panel,controls{1};
+        bool wasExpanded{},wasImmersive{};
+        double awakeUntil{};
+        bool tools{},refocus=true;
+        Rect list{},options{};
+        ScrollMotion scroll;
+        int group=0;
+        kinetic::Style style=kinetic::Auto;
+        kinetic::Pins pins{};
+        kinetic::Arrangement selected;
+        kinetic::Renderer renderer;
+        int font{};
+        Str caption=L"auto";
+        unsigned version{};
+        int index=-1;
+        bool wide{};
+    } stage;
+    void toggleCoverLyrics(bool returnToWindow=false);
+    void showStageControls();
+    void stageAction(Action);
+    Rect stagePlacement(Rect);
+    void stagePlayer(Rect r,Rect cover,float radius,size_t firstControl,Control& artwork);
+    void stageTransport(Rect dock);
+    void stageText(Rect cover,Control& artwork);
+    void stageOptions(Rect);
+    void lyricCredit(Rect,Align);
     int lyricIndex=-1;
     double freeScrollUntil=0;
     Theme previous{},desired{};
     uint32_t seed=0x5268bd;
-    Spring palette{1},morph,nav{1},panel{1},expand,flight{1},sheet,lyricFocus,amplitude,nowArt{1},marker;
+    Spring palette{1},morph,panel{1},expand,flight{1},sheet,lyricFocus,amplitude,nowArt{1},marker;
     Spring opening,backDrag,markerMorph,markerAngle;
     bool returningPage=false,backPreview=false,previewReady=false;
-    Spring tabArrival{1},artSwipe;
+    Spring artSwipe;
     Id previousCover{};
     int trackDirection=1,tabDirection=1;
     struct Shade {
@@ -262,8 +383,6 @@ class App final:public UI {
         bool visible()const{return active()||drawer.unit()>.001f||overview.unit()>.001f;}
     } pages;
     bool resumePending=false,watchUnlock=false;
-    Spring arrival{1};
-    float pageEntry=0;
     float entryProgress(float order)const;
     void arriveHome();
     void toggleDrawer(bool);
@@ -289,16 +408,43 @@ class App final:public UI {
     float speedDialView(float x,float y,float w);
     float moodsGrid(float x,float y,float w,size_t first,size_t count);
     float releaseGrid(float x,float y,float w,size_t first,size_t count);
+    void likedArtwork(Rect,float radius,float hover);
     void moodArt(Control&,Rect,View name,int variant,bool compact,float parallax=0);
     float detailHero(float x,float y,float w,View caption,View subtitle,View image);
     struct Drag {
-        enum class Type {None,Carousel,Reorder,Shade,Back,Artwork,Drawer,Indicator,Overview,Quick,PanCards,RemoveCard,QueueSheet,QueueList,QueueChips} type=Type::None;
-        bool active=false;
+        enum class Type {
+            None,Pending,Ignore,PageScroll,MenuScroll,Carousel,Reorder,Shade,Back,Tabs,Artwork,Player,
+            Rail,Drawer,Indicator,Overview,Quick,PanCards,RemoveCard,QueueSheet,QueueList,QueueChips,EffectsList
+        } type=Type::None,horizontal=Type::None,vertical=Type::None;
+        bool active=false,interrupted=false;
         float x{},y{},lastX{},lastY{},initial{};
-        double lastTime{},velocity{};
-        overview::Swipe lift;
+        DWORD timestamp{};
+        double velocity{};
+        overview::Swipe across,lift;
+        Action previous,next;
         int carousel=-1,slot=-1;
     } drag;
+    struct RailMotion {
+        struct Card { int slot=-1; Canvas::Pane pane; };
+        std::array<Card,2> cards{};
+        Spring position,lift,blend;
+        int origin=-1,landing=-1;
+        bool active=false,cancelled=false;
+    } sidebar;
+    void beginRail(int slot);
+    void moveRail(float y);
+    void finishRail(bool accept);
+    void advanceRail();
+    void composePage();
+    void prepareRailPage(int slot);
+    void railLayer();
+    Spring pagePull,playerPull;
+    ScrollMotion* gestureSurface(Drag::Type);
+    void releaseCandidates(Drag::Type keep);
+    struct TabNeighbors {Action previous,next;};
+    TabNeighbors tabGestures(Action target)const;
+    gesture::WheelTabs wheelTabs;
+    void finishGesture(float dx,float dy);
     struct SortDrag {
         int from=-1,to=-1,settling=-1;
         Id id{};
@@ -312,22 +458,14 @@ class App final:public UI {
         bool curve=false;
         int lastBass=5,lastFade=4;
     } eq;
-    Carousel picks;
-    ScrollMotion scroll,menuScroll;
+    ScrollMotion menuScroll;
     UINT wheelLines=3,wheelChars=3;
     float thumbOffset=0;
-    Rect thumbRect{},scrollTrack{};
-    struct Contact {
-        UINT id{};
-        float x{},y{},lastX{},lastY{};
-        double time{},lastMotion{};
-        DWORD timestamp{};
-        enum class Owner {Pending,Vertical,Control,Menu,Gesture} owner=Owner::Pending;
-        bool interrupted=false;
-    } touch;
-    Rect mainRect{},playerRect{},artRect{},flyFrom{},scroller{},bar{},popup{};
-    float maxScroll=0,lastWidth=0,contentBottom=0;
-    bool canScroll=false,cachedFrame=false,recordFrame=false;
+    UINT touchId{};
+    Rect menuList{};
+    Rect mainRect{},playerRect{},artRect{},flyFrom{},bar{},popup{};
+    float lastWidth=0;
+    bool cachedFrame=false,recordFrame=false;
     int cachedSecond=-1;
     Rect waveBounds{},meterBounds{},meterClip{};
     void animatedLayer();
@@ -363,6 +501,7 @@ class App final:public UI {
     Track* active(){return song(current);}
     bool available(Id id);
     void start(Ids source,size_t index=0,bool shuffle=false);
+    void startRadio(Id id);
     void moveTo(size_t index,double from=0,bool play=true);
     void switched(bool count);
     void play();
@@ -371,6 +510,7 @@ class App final:public UI {
     void seek(double seconds);
     void syncNext();
     void readLines();
+    void setLyrics(Lyrics);
     void onlineLyrics();
     void mediaUpdate();
     void applyFx();
@@ -417,7 +557,7 @@ class App final:public UI {
     void heading(View title,wchar_t icon=0);
     void empty(wchar_t icon,View title,View subtitle,Action action={},View command={});
     void list(float y,const Ids&,bool isQueue=false,bool history=false);
-    void row(Rect,Id,size_t,bool isQueue=false,bool history=false);
+    void row(Rect,Id,size_t,bool isQueue=false,bool history=false,float progress=1);
     void collections(float y);
     float collectionIntro(float x,float y,float w);
     void library();

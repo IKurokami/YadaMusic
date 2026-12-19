@@ -87,7 +87,8 @@ void byline(Entry& e,Node text){
     if(!text)return;
     auto display=label(text);
     if(!display.empty()&&e.subtitle.empty())e.subtitle=display;
-    Str artist,plain;
+    ArtistCredits artists;
+    Str plain;
     bool delimiter=false;
     each(text,"runs",[&](Node part){
         auto word=trim(str(part,"text"));
@@ -98,17 +99,29 @@ void byline(Entry& e,Node text){
             e.album=word.substr(0,512);e.albumId=id;return;
         }
         if(id.starts_with(L"UC")||id.starts_with(L"MPLA")){
-            if(e.channel.empty())e.channel=id;
-            if(artist.size()<360){if(!artist.empty())artist+=L", ";artist+=word.substr(0,128);}
+            if(!Entry{Kind::Channel,id}.valid())id.clear();
+            if(!std::ranges::any_of(artists,[&](auto& credit){
+                return !id.empty()?credit.channel==id:credit.name==word;
+            }))artists.push_back({word.substr(0,256),std::move(id)});
             return;
         }
         if(word==L"•"||word==L"·"){delimiter=!plain.empty();return;}
-        if(!delimiter&&word!=L"Song"&&word!=L"Video"&&word!=L"Playlist"&&word!=L"Album"&&word!=L"Artist"&&
+        if(!delimiter&&word!=L"Song"&&word!=L"Video"&&word!=L"Episode"&&word!=L"Podcast"&&
+           word!=L"Playlist"&&word!=L"Album"&&word!=L"Artist"&&
            word!=L"Single"&&word!=L"EP"&&word!=L"&"&&word!=L","&&!word.ends_with(L" plays")&&
            !word.ends_with(L" views")&&!word.ends_with(L" subscribers")&&!word.ends_with(L" monthly audience")&&
            !word.ends_with(L" monthly listeners")&&plain.empty())plain=word.substr(0,256);
     },48);
-    if(!artist.empty()&&e.artist.empty())e.artist=std::move(artist);
+    // Radio rows can contain a shortened byline and a full set of linked
+    // artists. Choose one complete set, without adding album or view runs.
+    if(artists.size()>e.credits.size()){
+        e.credits=std::move(artists);e.channel=e.credits.front().channel;
+        e.artist.clear();
+        for(auto& credit:e.credits){
+            if(!e.artist.empty())e.artist+=L", ";
+            e.artist+=credit.name;
+        }
+    }
     else if(e.artist.empty()&&!plain.empty())e.artist=std::move(plain);
     if(!e.seconds)e.seconds=clockSeconds(display);
 }
@@ -156,7 +169,9 @@ Entry item(Node r,Filter filter){
     e.seconds=clockSeconds(title(r,"lengthText"));
     if(!e.seconds)e.seconds=clockSeconds(label(column(r,0,true)));
     byline(e,column(r,1));byline(e,column(r,2));byline(e,column(r,3));
-    byline(e,first(r,{"subtitle","shortBylineText","longBylineText","straplineTextOne"}));
+    byline(e,first(r,{"subtitle","shortBylineText","straplineTextOne"}));
+    byline(e,sub(r,"longBylineText"));
+    if(e.credits.empty())byline(e,sub(r,"byline"));
     if(e.artist.empty())e.artist=title(r,"byline");
     if(e.kind==Kind::Channel)e.artist=e.title;
     if(e.seconds==0)e.seconds=int(std::min<uint64_t>(604800,number(r,"lengthSeconds")));
@@ -216,15 +231,31 @@ struct CatalogParser {
     void append(Node r){
         auto entry=item(r,query.page==Page::Radio?Filter::Songs:query.filter);
         if(!entry.valid())return;
+        if(query.page==Page::Likes&&!entry.track())return;
+        if(query.page==Page::MyPlaylists){
+            if(entry.kind!=Kind::Playlist)return;
+            // Saved playlists can belong to other people. Only offer edits
+            // for a playlist whose menu actually provides the editor.
+            if(entry.id!=L"LM"&&entry.id!=L"SE")
+                each(path(r,{"menu","menuRenderer"}),"items",[&](Node item){
+                    auto nav=sub(item,"menuNavigationItemRenderer");
+                    if(path(nav,{"navigationEndpoint","playlistEditorEndpoint"})||
+                       str(sub(nav,"icon"),"iconType")==L"EDIT")entry.editable=true;
+                },40);
+        }
         if(query.page==Page::Details&&query.source.kind==Kind::Album&&entry.track()){
             if(entry.album.empty())entry.album=out.title;
             if(entry.albumId.empty())entry.albumId=query.source.id;
             if(entry.image.empty())entry.image=out.image.empty()?query.source.image:out.image;
-            if(entry.artist.empty())entry.artist=query.source.artist;
+            if(entry.artist.empty()){
+                entry.artist=query.source.artist;entry.channel=query.source.channel;
+                entry.credits=query.source.credits;
+            }
         }
         if(query.page==Page::Details&&query.source.kind==Kind::Channel&&entry.track()&&entry.artist.empty()){
             entry.artist=out.title;
             if(entry.channel.empty())entry.channel=query.source.id;
+            if(!entry.artist.empty())entry.credits={{entry.artist,entry.channel}};
         }
         const bool ordered=query.page==Page::History||(query.page==Page::Details&&
             (query.source.kind==Kind::Playlist||query.source.kind==Kind::Album));
@@ -305,6 +336,7 @@ struct CatalogParser {
                     if(!track.track()||!track.artist.empty())continue;
                     track.artist=out.rows[start].title;
                     if(track.channel.empty())track.channel=out.rows[start].id;
+                    track.credits={{track.artist,track.channel}};
                 }
                 auto h=sectionHeader(node);
                 auto name=title(h);
@@ -340,7 +372,7 @@ struct CatalogParser {
                 each(cmd,"continuationItems",[&](Node row){visit(row);});
             },32);
         if(!recognized&&!out.rows.size()&&out.lyricsId.empty()&&out.relatedId.empty())
-            throw std::runtime_error("YouTube Music returned an unrecognized page");
+            throw UnknownCatalog{};
         if(out.shelves.empty()&&!out.rows.empty()&&!out.title.empty())
             out.shelves.push_back({out.title,0,out.rows.size(),{}});
         return std::move(out);
@@ -400,14 +432,22 @@ Str lyricsText(Node root){
     auto contents=sub(root,"contents");
     auto timed=path(contents,{"elementRenderer","newElement","type","componentType","model","timedLyricsModel","lyricsData"});
     Str text;
+    bool hasWords=false;
     each(timed,"timedLyricsData",[&](Node line){
         auto timing=sub(line,"cueRange");
         auto ms=number(timing,"startTimeMilliseconds");
         auto words=str(line,"lyricLine");
-        if(!timing||ms>=360000000||words.empty()||text.size()>512*1024)return;
-        text+=std::format(L"[{:02}:{:02}.{:03}]{}\n",ms/60000,ms/1000%60,ms%1000,words.substr(0,1024));
+        auto start=member(timing,"startTimeMilliseconds");
+        if(!start||(!ms&&*start!=0&&*start!="0")||ms>=360000000||text.size()>512*1024)return;
+        auto end=number(timing,"endTimeMilliseconds");
+        hasWords|=words.find_first_not_of(L" \r\n\t♪♫♬♩…・.·—-")!=Str::npos;
+        text+=std::format(L"[{:02}:{:02}.{:03}]{}",ms/60000,ms/1000%60,ms%1000,words.substr(0,1024));
+        if(!words.empty()&&end>ms&&end<360000000)
+            text+=std::format(L"<{:02}:{:02}.{:03}>",end/60000,end/1000%60,end%1000);
+        text+=L'\n';
     },5000);
-    if(!text.empty())return text;
+    if(hasWords)return text;
+    text.clear();
     each(sub(contents,"sectionListRenderer"),"contents",[&](Node raw){
         if(text.empty())text=label(path(raw,{"musicDescriptionShelfRenderer","description"}),512*1024);
     },12);

@@ -122,7 +122,9 @@ public:
     }
     void grab(bool thumb=false){
         pending=remaining=0;mode=thumb?Mode::Thumb:Mode::Touch;
-        if(thumb)raw.jump(clamp(raw.x));else raw.to(raw.x);
+        // A new contact catches the surface where it is. Inheriting the old
+        // fling velocity makes a small reverse drag fly the wrong way.
+        raw.jump(thumb?clamp(raw.x):raw.x);
     }
     void drag(double distance,double elapsed){
         if(mode!=Mode::Touch||limit<=.01)return;

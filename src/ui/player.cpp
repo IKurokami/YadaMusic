@@ -18,6 +18,11 @@ Source App::nextSong(){
     return {};
 }
 void App::syncNext(){if(current)audio->setNext(current,nextSong());}
+void App::startRadio(Id id){
+    if(!available(id))return;
+    start({id});
+    extendRadio(-1,true);
+}
 void App::start(Ids order,size_t index,bool random){
     if(order.empty())return;
     Id selected=order[std::min(index,order.size()-1)];
@@ -29,6 +34,7 @@ void App::start(Ids order,size_t index,bool random){
 void App::moveTo(size_t index,double from,bool playNow){
     if(index>=playback.queue.size())return;
     auto t=song(playback.queue[index]);if(!t)return;
+    cancelRecovery();
     bool different=current!=t->id;
     if(different){
         previousCover=current;
@@ -55,6 +61,7 @@ void App::markPlayed(){
     request();
 }
 void App::switched(bool count){
+    lyricClock={};
     upNext.recenter=true;
     if(!radio&&filterSeed&&filterSeed!=current)cancelRadio();
     if(auto t=active()){
@@ -66,60 +73,165 @@ void App::switched(bool count){
     }
     syncNext();
 }
+void App::cancelRecovery(){
+    if(recovery.step!=PlaybackRecovery::Step::Idle)KillTimer(hwnd,recoveryTimer);
+    recovery={};
+}
+void App::playbackFailed(HRESULT error){
+    auto t=active();if(!t)return;
+    readyToPlay=false;
+    if(audio->current==current)position=audio->position.load();
+    lyricClock={};
+    if(!playing||closing){cancelRecovery();return;}
+    using Fault=PlaybackRecovery::Fault;
+    auto fault=Fault::Unavailable;
+    if(error==Audio::outputError)fault=Fault::Output;
+    else if(error==HRESULT_FROM_WIN32(ERROR_RETRY))fault=Fault::Throttled;
+    else if(error==HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED)||
+            error==HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)||error==HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION)||
+            (t->online()&&error!=E_ACCESSDENIED&&error!=HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)))
+        fault=Fault::Temporary;
+    recovery.plan(audio->generation,current,position,fault,now(),audio->retryAt);
+    if(recovery.step==PlaybackRecovery::Step::Idle){reportPlaybackError();return;}
+    if(recovery.step==PlaybackRecovery::Step::Retry){
+        // Discard a broken lease and its byte window. Output changes leave
+        // both usable, and a server cooldown stays attached to the lease.
+        if(t->music()&&fault==Fault::Temporary)locations.erase(current);
+        if(recovery.attempts==1)showToast(fault==Fault::Output?L"Reconnecting audio output…":
+            fault==Fault::Throttled?L"Waiting for the audio server…":L"Retrying playback…",1.6);
+    }
+    recoverPlayback();
+}
+void App::recoverPlayback(){
+    using Step=PlaybackRecovery::Step;
+    KillTimer(hwnd,recoveryTimer);
+    if(!recovery.valid(audio->generation,playing)||closing||!active())return;
+    double wait=recovery.due-now();
+    if(wait>0){
+        auto millis=UINT(std::clamp(std::ceil(wait*1000),10.,60000.));
+        if(SetTimer(hwnd,recoveryTimer,millis,nullptr))return;
+        reportPlaybackError();return;
+    }
+    if(recovery.step==Step::Retry){
+        recovery.step=Step::Idle;
+        // Keep recordPlay and the lyric document. Only a first audible
+        // start counts as a play, even after a failed seek or a reconnect.
+        audio->load(playSource(*active()),nextSong(),position,true);
+        readyToPlay=true;lyricClock={};mediaUpdate();request();
+        return;
+    }
+    bool finished=recovery.step==Step::Finish;
+    auto target=finished?playback.next():recovery.next(playback);
+    if(target){
+        auto unavailable=std::move(recovery.skipped);
+        moveTo(*target);
+        recovery.skipped=std::move(unavailable);
+        if(!finished)showToast(L"Skipped an unavailable song",1.7);
+        return;
+    }
+    // The first song may fail before its radio response arrives. Resolve
+    // the next index from the live queue, including edits during the wait.
+    if(extendingRadio&&SetTimer(hwnd,recoveryTimer,180,nullptr))return;
+    if(!finished){reportPlaybackError();return;}
+    cancelRecovery();playing=readyToPlay=false;position=0;mediaUpdate();request();
+}
+void App::reportPlaybackError(){
+    cancelRecovery();playing=readyToPlay=recordPlay=false;mediaUpdate();
+    auto reason=audio->failureReason();
+    auto code=audio->error.load();
+    if(reason.empty()){
+        if(active()&&active()->music())reason=L"Direct audio is unavailable. Open this track in YouTube Music.";
+        else if(active()&&active()->online())reason=code==E_ACCESSDENIED?
+            L"Stream access expired or was denied. Use a fresh link.":L"Stream unavailable. Check the connection.";
+        else reason=std::format(L"Playback failed · Check the file, codec or audio output ({:08X})",unsigned(code));
+    }
+    if(active()&&active()->music()&&code!=Audio::outputError)playbackProblem=reason;
+    messageError(reason);request();
+}
 void App::play(){
     if(!current){show(Dialog::Add);return;}
-    if(!readyToPlay||audio->current!=current||FAILED(audio->error)){
-        moveTo(playback.cursor,position>=length-.05?0:position,true);return;
+    if(playing){
+        // Pause always wins, including between a decoder failure and the
+        // delivery of its window message, or during the retry delay.
+        cancelRecovery();playing=false;audio->pause(true);
+        if(audio->current==current)position=audio->position.load();
+    }else if(!readyToPlay||audio->current!=current||FAILED(audio->error)){
+        moveTo(playback.cursor,length>0&&position>=length-.05?0:position,true);return;
+    }else{
+        playing=true;audio->pause(false);
     }
-    playing=!playing;audio->pause(!playing);mediaUpdate();request();
+    lyricClock={};mediaUpdate();request();
+    if(playing&&!textWaiting&&active()->music()&&lyrics.needsLookup())lookupMusicLyrics(*active());
 }
 void App::skip(int delta,bool natural){
     if(playback.queue.empty())return;
     if(delta<0&&position>3&&!natural){seek(0);return;}
     if(natural){
-        if(auto next=playback.next()){moveTo(*next);return;}
-        playing=false;readyToPlay=false;position=0;mediaUpdate();request();return;
+        if(auto next=playback.next()){moveTo(*next,0,playing);return;}
+        cancelRecovery();readyToPlay=false;
+        if(playing&&extendingRadio){
+            recovery.generation=audio->generation;recovery.step=PlaybackRecovery::Step::Finish;
+            recoverPlayback();return;
+        }
+        playing=false;position=0;mediaUpdate();request();return;
     }
     size_t i=delta>0?(playback.cursor+1)%playback.queue.size():(playback.cursor+playback.queue.size()-1)%playback.queue.size();
     moveTo(i);trackDirection=delta<0?-1:1;
 }
 void App::seek(double at){
     if(!active()||length<=0)return;
+    cancelRecovery();
+    lyricClock={};
     position=std::clamp(at,0.,std::max(0.,length-.02));scrub=-1;
     playbackProblem.clear();
     audio->load(playSource(*active()),nextSong(),position,playing);readyToPlay=true;freeScrollUntil=0;
     mediaUpdate();request();
 }
+void App::setLyrics(Lyrics lines){
+    lyrics=std::move(lines);++lyricRevision;
+    lyricIndex=-1;plainLine=0;freeScrollUntil=0;
+    island.dirty=true;request();
+}
 void App::readLines(){
     lyricRequest.request_stop();lyricRequest=std::stop_source{};
-    lyrics={};lyricIndex=-1;freeScrollUntil=0;textWaiting=false;
+    setLyrics({});textWaiting=lookup=lyricsNeedLength=false;
     if(auto t=active()){
         textWaiting=true;
         pictures.enqueue([this,t=*t,token=lyricRequest.get_token()]{
             auto text=readLyrics(t,cfg.root);
             post([this,text=std::move(text),id=t.id,token]()mutable{
                 if(token.stop_requested()||current!=id)return;
-                lyrics=std::move(text);textWaiting=false;lyricIndex=-1;
-                if(lyrics.lines.empty()&&active()&&active()->music()&&(playing||dest.page==Page::Lyrics))lookupMusicLyrics(*active());
+                setLyrics(std::move(text));textWaiting=false;
+                if(lyrics.needsLookup()&&active()&&active()->music()&&(playing||coverLyrics||dest.page==Page::Lyrics))lookupMusicLyrics(*active());
             });
         },true);
     }
 }
 void App::onlineLyrics(){
     if(!active()||lookup||textWaiting)return;
-    if(active()->music()&&lyrics.lines.empty()&&!textWaiting){lookupMusicLyrics(*active());return;}
+    if(active()->music()&&(lyrics.lines.empty()||syncSources)){lookupMusicLyrics(*active());return;}
     lookup=true;request();
     network.enqueue([this,t=*active(),limit=cacheMb-cacheMb/2,token=lyricRequest.get_token()]{
-        auto result=findLyrics(t,token);
+        Str result;
+        try{result=findLyrics(t,token);}
+        catch(...){
+            post([this,id=t.id,token]{
+                if(current!=id||token.stop_requested())return;
+                lookup=false;showToast(L"LRCLIB is unavailable");
+            });
+            return;
+        }
+        if(token.stop_requested())return;
         if(!result.empty()&&limit){
-            auto path=lyricPath(cfg.root,t.id);fs::create_directories(path.parent_path());
+            auto path=lyricPath(cfg.root,t.id);std::error_code error;fs::create_directories(path.parent_path(),error);
             if(writeText(path,result))trimCache(path.parent_path(),limit);
         }
         auto lines=parseLyrics(result);
         post([this,id=t.id,token,lines=std::move(lines)]()mutable{
-            lookup=false;if(current!=id||token.stop_requested())return;
+            if(current!=id||token.stop_requested())return;
+            lookup=false;
             if(lines.lines.empty())showToast(L"No lyrics found on LRCLIB");
-            else{lyrics=std::move(lines);lyrics.source=L"LRCLIB";lyricIndex=-1;freeScrollUntil=0;}
+            else{lines.source=L"LRCLIB";setLyrics(std::move(lines));}
         });
     });
 }

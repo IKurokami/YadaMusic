@@ -5,14 +5,23 @@
 
 namespace pm {
 void App::show(Dialog d){
-    auto source=keyboard?byKey(focus):at(mx,my);
-    dialogSource=source?source->bounds:Rect{};
+    closePreview(true);
+    auto source=invoking?byKey(invoking):keyboard?byKey(focus):at(mx,my);
+    if(!modal){
+        dialogSource=source?source->bounds:Rect{};
+        dialogAnchor=source?source->key:0;
+        // Right-clicking a wide row should open at the pointer, not at
+        // the centre of a list that may span the entire window.
+        if(!keyboard&&!invoking&&dialogSource.has(mx,my)&&(dialogSource.w>180||dialogSource.h>125)){
+            dialogSource={mx-10,my-10,20,20};dialogAnchor=0;
+        }
+    }
     if(shade.active)toggleControls(false);
     if(pages.menu)toggleDrawer(false);
     if(pages.recent)toggleOverview(false);
     cancelGesture();
     dismissSearch();lostFocus();
-    dialog=d;menuOffset=0;menuScroll.reset();modal=true;typing=false;focus=pressed=0;keyboard=false;
+    dialog=d;menuOffset=0;menuScroll.reset();menuList={};modal=true;typing=false;focus=pressed=0;keyboard=false;
     input.clear();caret=0;selectText=false;editIndex=0;
     dismissing=Dialog::None;sheet.jump(0);sheet.to(1);request();
     if(d==Dialog::NewList||d==Dialog::OnlineList)typing=true;
@@ -22,6 +31,7 @@ void App::show(Dialog d){
     }
 }
 void App::hide(){
+    if(modal&&drag.type!=Drag::Type::None)cancelGesture();
     if(dialog!=Dialog::None){
         dismissing=reduce?Dialog::None:dialog;
         sheet.to(0);
@@ -35,6 +45,7 @@ void App::lostFocus(){
 void App::context(Action a){
     if(dialog!=Dialog::None||shade.active||pages.active()||drag.active)return;
     switch(a.type){
+    case A::Peek:if(peek.id)previewAction({A::Peek,a.arg,3});break;
     case A::MusicRow:musicAction({A::MusicMore,a.arg,a.slot});break;
     case A::Quick:case A::Select:case A::Jump:case A::More:case A::Like:chosen=a.arg;show(Dialog::More);break;
     case A::Expand:if(current){chosen=current;show(Dialog::More);}break;
@@ -42,6 +53,7 @@ void App::context(Action a){
     }
 }
 void App::action(Action a){
+    if(a.type==A::Peek){previewAction(a);return;}
     if(pages.menu&&a.type!=A::Drawer)toggleDrawer(false);
     if(pages.recent&&a.type==A::Nav)toggleOverview(false);
     if(a.type>=A::Catalog||a.type==A::SearchSource){
@@ -57,6 +69,10 @@ void App::action(Action a){
     case A::PanelSettings:openPanelSettings();break;
     case A::Drawer:toggleDrawer(!pages.menu);break;
     case A::QueueSheet:toggleUpNext(!upNext.open);break;
+    case A::CoverTap:play();break;
+    case A::Fullscreen:fullscreen(!immersive);break;
+    case A::MotionTools:case A::MotionStyle:case A::MotionFont:case A::MotionGroup:case A::MotionPart:
+    case A::MotionPage:case A::MotionReset:case A::CaptionLanguage:case A::PlainLine:stageAction(a);break;
     case A::QueueFilter:extendRadio(int(id));break;
     case A::QueueScroll:upNext.filters.to(upNext.filters.goal()+a.slot*upNext.filters.page()*.75);break;
     case A::Overview:toggleOverview(!pages.recent);break;
@@ -93,15 +109,14 @@ void App::action(Action a){
         if(!searchFocus){
             if(modal)hide();searchFocus=true;typing=false;island.dirty=true;
             island.hover=false;island.holdOff=0;island.energyUntil=now()+2.5;
+            if(onlineSuggestions&&query.size()>=2)SetTimer(hwnd,14,260,nullptr);
         }
         focusField();break;
     case A::Suggestion:chooseSuggestion(size_t(a.slot));break;
     case A::SubmitSearch:submitSearch(query);break;
     case A::DismissSearch:if(id)toastUntil=0;else dismissSearch();break;
     case A::ForgetSearch:island.history.clear();island.dirty=true;showToast(L"Recent searches cleared");break;
-    case A::IslandLyrics:
-        if(island.activeLyric.w>0&&dest.page!=Page::Lyrics)island.lyric.launch(island.activeLyric,14,570);
-        action(A::Lyrics);break;
+    case A::IslandLyrics:action(A::Lyrics);break;
     case A::ShowUpcoming:action({A::Nav,Id(Page::Queue)});break;
     case A::IslandPlay:play();break;
     case A::IslandNext:skip(1);break;
@@ -143,10 +158,13 @@ void App::action(Action a){
             if(size_t(a.slot)>=playback.queue.size()||playback.queue[a.slot]!=id)break;
             if(size_t(a.slot)==playback.cursor)play();else moveTo(a.slot);
         }
-        else if(id==current&&readyToPlay)play();
+        else if(id==current&&(readyToPlay||playing))play();
         else if(t->music()&&autoplayRadio&&
-                (a.type==A::SpeedDial||a.type==A::Quick||dest.page==Page::Search||dest.page==Page::History)){
-            start({id});extendRadio(-1,true);
+                (a.type==A::SpeedDial||a.type==A::Quick||dest.page==Page::Search||dest.page==Page::History||
+                 dest.page==Page::Liked||dest.page==Page::Library)){
+            // A single pick is a station seed. Play all, Shuffle, explicit
+            // playlists and jumps in Up next keep their own running order.
+            startRadio(id);
         }else start(a.type==A::SpeedDial?speedDial:a.type==A::Quick?quick:items,size_t(a.slot));
         break;
     }
@@ -170,6 +188,7 @@ void App::action(Action a){
         showToast(playback.repeat==2?L"Repeat one":playback.repeat?L"Repeat all":L"Repeat off",1.5);break;
     case A::Expand:
         if(upNext.open)toggleUpNext(false);
+        if(coverLyrics){toggleCoverLyrics(true);expanded=false;break;}
         if(expanded)expanded=false;
         else if(id==1&&panel.goal>0)mini=true;
         else if(canvas.w()>=1030&&mini)mini=false;
@@ -177,32 +196,56 @@ void App::action(Action a){
         break;
     case A::Lyrics:
         if(upNext.open)toggleUpNext(false);
-        expanded=false;if(dest.page==Page::Lyrics)back();else go(Page::Lyrics);break;
+        if(current)toggleCoverLyrics();else go(Page::Lyrics);break;
     case A::FindLyrics:onlineLyrics();break;
+    case A::LyricCredit:{
+        auto url=lyrics.creditUrl(id==1);
+        if(!url.empty()&&INT_PTR(ShellExecuteW(hwnd,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
+            showToast(L"Could not open the lyric source");
+        break;
+    }
     case A::SyncSources:
         syncSources=!syncSources;
         if(active()&&active()->music())readLines();
         persist();break;
     case A::Continue:freeScrollUntil=0;break;
     case A::SeekLyric:if(id<lyrics.lines.size()&&active())seek(lyrics.lines[id].time-(active()->offset+lyrics.offset)*.001);break;
-    case A::Offset:if(active())adjust(A::Offset,std::clamp(active()->offset+(id?50:-50),-60000,60000),true);break;
+    case A::Offset:
+        if(active())adjust(A::Offset,id==2?0:std::clamp(active()->offset+(id?50:-50),-60000,60000),true);
+        break;
     case A::Collection:if(id<groups.size()){
         auto& g=groups[id];
-        open({Page::Collection,Tab::Songs,g.title,g.ids,dest.page==Page::Playlists});
+        // Library groups are live views. More members can arrive after the
+        // listener opens a group while the scanner is processing a folder.
+        if(dest.page==Page::Library)open({Page::Collection,dest.tab,g.title});
+        else open({Page::Collection,Tab::Songs,g.title,g.ids,dest.page==Page::Playlists});
     }break;
-    case A::OpenAlbum:case A::OpenArtist:{
+    case A::OpenAlbum:case A::OpenArtist:case A::ChooseArtist:{
         if(!t)t=selected;if(!t)break;
-        bool by=a.type==A::OpenArtist;auto name=by?t->artist:t->album;
+        bool by=a.type!=A::OpenAlbum;
+        ArtistCredit credit{t->artist,t->artistId};
+        if(a.type==A::ChooseArtist){
+            if(dialog!=Dialog::Artists||a.arg!=chosen||a.slot<0||size_t(a.slot)>=artistChoices.size())break;
+            credit=artistChoices[a.slot];
+        }else if(by&&t->credits.size()>1){
+            chosen=t->id;artistChoices=t->credits;show(Dialog::Artists);break;
+        }else if(by&&!t->credits.empty())credit=t->credits.front();
+        auto name=by?credit.name:t->album;
         if(t->music()){
-            yt::Entry link{by?yt::Kind::Channel:yt::Kind::Album,by?t->artistId:t->albumId,name};
+            yt::Entry link{by?yt::Kind::Channel:yt::Kind::Album,by?credit.channel:t->albumId,name};
             if(link.valid())openMusic({yt::Page::Details,{},link});
+            else if(by&&!name.empty()){
+                // Legacy rows can lack the guest's ID. Search just that artist.
+                auto page=std::make_shared<CatalogPage>();
+                page->query={yt::Page::Search,name};page->query.filter=yt::Filter::Artists;
+                hide();open({Page::Search,Tab::Songs,name,{},false,std::move(page)});
+                revealSearch();
+            }
             else if(!name.empty()){hide();submitSearch(name);}
             else messageError(L"That information is missing from YouTube Music");
             break;
         }
-        Ids members;
-        for(auto key:all)if(available(key)&&(by?tracks[key].artist:tracks[key].album)==name)members.push_back(key);
-        hide();open({Page::Collection,Tab::Songs,name,std::move(members),false});break;
+        hide();open({Page::Collection,by?Tab::Artists:Tab::Albums,std::move(name)});break;
     }
     case A::Sort:show(Dialog::Sort);break;
     case A::Order:if(int(id)==sort)descending=!descending;else{sort=int(id);descending=false;}
@@ -227,7 +270,7 @@ void App::action(Action a){
         size_t i=size_t(a.slot);
         if(i>=playback.queue.size())break;
         auto currentRemoved=playback.erase(i);
-        if(playback.queue.empty()){audio->stop();current=0;playing=false;readyToPlay=false;mediaUpdate();}
+        if(playback.queue.empty()){cancelRecovery();audio->stop();current=0;playing=false;readyToPlay=false;mediaUpdate();}
         else if(currentRemoved)moveTo(playback.cursor,0,playing);
         libraryDirty=true;saveQueue();break;
     }
@@ -265,7 +308,7 @@ void App::action(Action a){
         std::erase(all,chosen);std::erase(playback.original,chosen);std::erase(playback.queue,chosen);
         for(auto& [name,v]:lists)std::erase(v,chosen);
         if(current==chosen){
-            if(playback.queue.empty()){playing=readyToPlay=false;current=playback.cursor=0;audio->stop();mediaUpdate();}
+            if(playback.queue.empty()){cancelRecovery();playing=readyToPlay=false;current=playback.cursor=0;audio->stop();mediaUpdate();}
             else moveTo(std::min(playback.cursor,playback.queue.size()-1),0,playing);
         }else if(current)playback.cursor=std::find(playback.queue.begin(),playback.queue.end(),current)-playback.queue.begin();
         tracks.erase(chosen);files.enqueue([this,id=chosen]{store.remove(id);});
@@ -275,7 +318,8 @@ void App::action(Action a){
     case A::Edit:show(Dialog::Edit);break;
     case A::Field:typing=true;editIndex=int(id);focusField();break;
     case A::SaveEdit:if(selected&&!trim(title).empty()){
-        selected->title=trim(title);selected->artist=trim(artist);selected->album=trim(album);selected->prepare();
+        selected->title=trim(title);selected->artist=trim(artist);selected->credits.clear();
+        selected->album=trim(album);selected->prepare();
         saveTrack(chosen);hide();libraryDirty=true;mediaUpdate();
     }break;
     case A::Bookmark:addBookmark();break;

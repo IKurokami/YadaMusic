@@ -4,7 +4,8 @@ namespace pm {
 namespace {
 constexpr UINT hoverTimer=11, releaseTimer=12, announcementTimer=13;
 constexpr double leadTime=8;
-constexpr float rowHeight=51;
+constexpr float rowHeight=58;
+using Shortcut=Island::Suggestion::Shortcut;
 float saturate(float x){return std::clamp(x,0.f,1.f);}
 }
 void App::islandPointer(float x,float y,bool leaving){
@@ -58,8 +59,14 @@ void App::refreshSuggestions(){
     };
     const auto& candidates=key.empty()&&!quick.empty()?quick:all;
     auto& matches=remoteSuggestions.matches;
-    auto limit=remoteSuggestions.terms.empty()&&matches.empty()?5u:2u;
+    auto limit=key.empty()?3u:remoteSuggestions.terms.empty()&&matches.empty()?5u:2u;
     for(Id id:candidates){take(id);if(out.size()>=limit)break;}
+    if(key.empty()){
+        out.push_back({L"Charts",L"Trending on YouTube Music",0,false,false,-1,Shortcut::Charts});
+        out.push_back({L"New releases",L"Explore the latest albums",0,false,false,-1,Shortcut::Releases});
+        if(out.size()<5)out.push_back({L"Moods & genres",L"Find a mix for the moment",0,false,false,-1,Shortcut::Moods});
+        return;
+    }
     auto termLimit=5-std::min<size_t>(2,matches.size());
     for(auto& term:remoteSuggestions.terms){
         if(out.size()>=termLimit)break;
@@ -78,13 +85,18 @@ void App::chooseSuggestion(size_t index){
     auto& i=island;
     if(index>=i.suggestions.size())return;
     auto& s=i.suggestions[index];
+    if(s.shortcut!=Shortcut::None){
+        auto destination=s.shortcut==Shortcut::Charts?yt::Page::Trending:
+            s.shortcut==Shortcut::Releases?yt::Page::Releases:yt::Page::Moods;
+        dismissSearch();expanded=false;openMusic({destination});return;
+    }
     if(s.match>=0){
         if(size_t(s.match)>=remoteSuggestions.matches.size()||editor.composing())return;
         auto hit=remoteSuggestions.matches[s.match];
         if(!hit.valid()||s.label!=hit.title)return;
         dismissSearch();
         if(hit.track()){
-            if(auto id=rememberMusic(hit)){start({id});extendRadio(-1,true);}
+            if(auto id=rememberMusic(hit))startRadio(id);
         }else openMusic({hit.kind==yt::Kind::Radio?yt::Page::Radio:yt::Page::Details,{},hit});
         return;
     }
@@ -113,7 +125,20 @@ void App::submitSearch(Str value,Rect origin){
     if(i.history.size()>10)i.history.resize(10);
     i.dirty=true;expanded=false;
     if(dest.page!=Page::Search)open({Page::Search,Tab::Songs,value,{},false});
-    else{dest.title=value;dest.music.reset();loadMusic();scroll.reset();canScroll=false;libraryDirty=true;}
+    else{
+        dest.title=value;
+        if(dest.music&&dest.music->local){
+            // A second library query should remain local. Do not send it to
+            // the provider until the listener explicitly changes sources.
+            dest.music=std::make_shared<CatalogPage>();
+            dest.music->query={yt::Page::Search,value};
+            dest.music->local=true;
+        }else{dest.music.reset();loadMusic();}
+        scroll.reset();canScroll=false;libraryDirty=true;
+    }
+    revealSearch();
+}
+void App::revealSearch(){
     for(auto& row:arrivals){if(!row.active())row.jump(0);row.to(1);}
     request();
 }
@@ -132,8 +157,8 @@ void App::islandMotion(){
     if(i.leaveAt&&clock>=i.leaveAt){i.leaveAt=0;i.hover=false;}
     auto before=i.mode;
     auto track=active();
-    int line=track?lyrics.index(position+track->offset*.001):-1;
-    bool displayLyrics=playing&&line>=0&&line<int(lyrics.lines.size())&&!lyrics.lines[line].text.empty();
+    int line=track?lyrics.playhead(lyricPosition(),track->offset).displayed:-1;
+    bool displayLyrics=playing&&!coverLyrics&&line>=0&&line<int(lyrics.lines.size())&&!lyrics.lines[line].text.empty();
     double remaining=length-position-fx.fade;
     Id next=0;
     if(playing&&remaining<=leadTime&&remaining>-.25&&playback.repeat!=2&&!playback.queue.empty()){
@@ -176,7 +201,7 @@ void App::islandMotion(){
     wanted.h+=9*strength+6*i.compact.unit();
     i.bar=wanted;
     auto amount=std::min(i.suggestions.size(),size_t(5));
-    const float extra=amount?float(amount)*rowHeight+50:92.f;
+    const float extra=float(std::max(size_t(1),amount))*rowHeight+52;
     wanted.h+=extra*i.open.unit()+std::clamp(i.yPull.get(),-40.f,65.f);
     wanted.h=std::max(i.bar.h,wanted.h);
     moving|=i.geometry.follow(wanted,dt,{940,.86},reduce);
@@ -201,7 +226,6 @@ void App::drawIsland(){
     auto r=i.shell,top=i.bar;
     bool open=i.presenting();
     if(r.w<80)return;
-    auto tint=mix(theme.surface,theme.low,.10f*i.open.unit());
     float emphasis=i.emphasis.unit();
     float reveal=i.open.unit();
     float shadow=i.depth.unit();
@@ -214,9 +238,10 @@ void App::drawIsland(){
     auto& search=node(A::Search,top,L"Search music",searchFocus);
     search.edit=true;
     float corner=std::min(std::min(r.w,r.h)*.5f,std::lerp(top.h*.5f,32.f,reveal));
-    Lens lens{corner,reduce?0:i.lighting.unit(),float(i.phase),rhythm.unit(),mx,my};
     bool submit=!query.empty()&&open&&top.w>265;
     // Share the exact animated contour between optics and content masking.
+    auto tint=mix(theme.surface,theme.low,.10f*reveal);
+    Lens lens{corner,reduce?0:i.lighting.unit(),float(i.phase),rhythm.unit(),mx,my};
     canvas.glass(r,tint.alpha(std::lerp(.26f,.57f,reveal)),lens);
     if(keyboard&&focus==search.key)canvas.box(r.inset(-1.5f),corner+1,theme.accent,2);
     canvas.mask(r,corner);
@@ -274,12 +299,12 @@ void App::drawIsland(){
             }
         }
     }else{
-        area.w-=submit?41.f:0;
+        area.w-=submit?41.f:query.empty()&&top.w>310?23.f:0.f;
         if(searchFocus){
             if(query.empty())canvas.text(area.w>285?L"Search YouTube Music or your library":L"Search music",area.move(2,0),15,detailInk,520);
             editField(area,query,A::Search,true);
         }else if(!query.empty())canvas.text(query,area,15,theme.ink,500);
-        else canvas.text(top.w>308?L"Search songs, artists, albums":L"Search",area,15,theme.sub,490);
+        else canvas.text(area.w>=219?L"Search songs, artists, albums":area.w>=155?L"Search songs, artists":L"Search",area,15,theme.sub,490);
         if(!query.empty()){
             button(A::ClearSearch,{top.r()-(submit?87.f:43.f),top.cy()-18,36,36},ic::close,L"Clear search",{},theme.sub,20);
             if(submit)button(A::SubmitSearch,{top.r()-46,top.cy()-18,36,36},ic::arrow_forward,L"Search now",theme.accent,theme.onAccent,20);
@@ -292,45 +317,62 @@ void App::drawIsland(){
     if(r.h-top.h>1&&reveal>.001f){
         auto clip=Rect{r.x+5,top.b(),r.w-10,r.h-top.h-5};
         canvas.clip(clip);hitClip=clip;
-        canvas.box({r.x+22,top.b(),r.w-44,1},0,theme.ink.alpha(.11f*reveal));
-        float y=top.b()+6;
-        canvas.text(query.empty()?L"Suggested for you":L"Search suggestions",{r.x+23,y,r.w-90,30},13,detailInk.alpha(reveal),650);
-        if(!i.history.empty()&&open)button(A::ForgetSearch,{r.r()-51,y-1,34,32},ic::history,L"Clear recent searches",{},theme.sub,18);
-        y+=32;
-        if(i.suggestions.empty())canvas.text(query.empty()?L"Add music to get suggestions":L"Press Enter to see all results",
-            {r.x+23,y,r.w-45,39},14,detailInk,520);
-        for(size_t index=0;index<i.suggestions.size()&&index<i.rows.size();index++){
-            auto& item=i.suggestions[index];float u=i.rows[index].unit();
-            Rect hit{r.x+11,y+index*rowHeight,r.w-22,rowHeight-3};
+        float y=top.b()+5;
+        canvas.text(query.empty()?L"Quick picks":L"Suggestions",{r.x+22,y,r.w-83,30},13,theme.accent.alpha(reveal),665);
+        if(!i.history.empty()&&query.empty()&&open)
+            button(A::ForgetSearch,{r.r()-51,y-1,34,32},ic::history,L"Clear recent searches",{},theme.sub,18);
+        y+=34;
+        auto count=std::max(size_t(1),i.suggestions.size());
+        for(size_t index=0;index<count&&index<i.rows.size();++index){
+            Rect hit{r.x+11,y+index*rowHeight,r.w-22,rowHeight-4};
+            float u=i.rows[index].unit();
             if(hit.y>=clip.b()||u<.01f)continue;
-            Rect line=hit.move(0,-14*(1-u));
-            bool selected=int(index)==i.choice;
-            // Protect the lettering on busy covers without filtering the scene.
-            float tx=line.x+56;
-            if(!selected){
-                auto measure=[&](View text,float size,int weight){
-                    return canvas.text(text,{0,0,line.w-99,22},size,{},weight);
-                };
-                float width=std::min(line.w-99,std::max(measure(item.label,14.5f,630),measure(item.sub,12.5f,550)));
-                canvas.glow(line.center(2*width+91,87).move(tx+width*.5f-line.cx(),0),theme.surface.alpha(.52f*u));
+            auto entering=motion(hit,u,0,flow::Axis::None);
+            bool direct=i.suggestions.empty();
+            Island::Suggestion fallback;
+            if(direct)fallback={query,L"Search all results"};
+            auto& item=direct?fallback:i.suggestions[index];
+            bool selected=!direct&&int(index)==i.choice;
+            bool shortcut=item.shortcut!=Shortcut::None;
+            auto remote=item.match>=0&&size_t(item.match)<remoteSuggestions.matches.size()?
+                &remoteSuggestions.matches[item.match]:nullptr;
+            float hover=0;
+            auto ink=selected?theme.onTint:theme.ink;
+            auto secondary=selected?theme.onTint:theme.sub;
+            auto base=selected?theme.tint:mix(theme.surface,theme.high,direct?.71f:shortcut?.36f:.48f);
+            auto radius=std::lerp(14.f,22.f,selected?1.f:0.f);
+            canvas.box(hit,radius,base.alpha((selected?.97f:.81f)*u));
+            if(open&&u>.32f){
+                auto label=direct?L"Search for "+item.label:remote?item.label+L" · "+item.sub:item.label;
+                auto& n=node(direct?Action(A::SubmitSearch,1):Action(A::Suggestion,item.track,int(index)),hit,label,selected);
+                hover=n.hover.unit();
+                state(n,hit,radius,ink);
+                if(n.key==focus||selected)i.anchor=screen(hit);
             }
-            if(open&&u>.38f){
-                auto label=item.match>=0?item.label+L" · "+item.sub:item.label;
-                auto& n=node({A::Suggestion,item.track,int(index)},hit,label,selected);
-                if(selected)canvas.box(hit,17,theme.tint);
-                state(n,hit,17,theme.ink);
-                if(n.key==focus)i.anchor=hit;
+            Rect thumb{hit.x+9,hit.cy()-19,38,38};
+            if(item.track)cover(item.track,thumb,11);
+            else if(remote&&!remote->image.empty()){
+                auto key=stableId((remote->track()?L"ytm:":L"ytart:")+remote->id);
+                musicCover(key,remote->image,thumb,remote->kind==yt::Kind::Channel?19.f:11.f,false);
+            }else{
+                bool releases=item.shortcut==Shortcut::Releases;
+                bool moods=item.shortcut==Shortcut::Moods;
+                auto mark=shortcut?(releases?ic::album:moods?ic::graphic_eq:ic::trending_up):
+                    remote?(remote->track()?ic::play_circle:remote->kind==yt::Kind::Channel?ic::person:ic::album):
+                    item.recent?ic::history:ic::search;
+                auto form=shortcut?(releases?shape::Form::SoftSquare:moods?shape::Form::Clover:shape::Form::Cookie):
+                    shape::Form::SoftSquare;
+                canvas.form(thumb,(releases?theme.alt:theme.tint).alpha(u),form,shortcut?1.f:.18f,
+                    (shortcut?-18.f:0.f)*(1-hover)+30*(1-u));
+                canvas.icon(mark,thumb,20,(releases?theme.onAlt:theme.onTint).alpha(u),true);
             }
-            Rect thumb{line.x+10,line.cy()-17,34,34};
-            if(item.track)cover(item.track,thumb.inset(3*(1-u)),11);
-            else if(item.match>=0&&size_t(item.match)<remoteSuggestions.matches.size()){
-                auto& suggestion=remoteSuggestions.matches[item.match];
-                canvas.icon(suggestion.track()?ic::play_circle:suggestion.kind==yt::Kind::Channel?ic::person:ic::album,
-                    thumb,21,theme.sub.alpha(u));
-            }else canvas.icon(item.recent?ic::history:ic::search,thumb,21,theme.sub.alpha(u));
-            canvas.text(item.label,{tx,line.cy()-20,line.w-99,22},14.5f,theme.ink.alpha(u),630);
-            canvas.text(item.sub,{tx,line.cy()+1,line.w-99,19},12.5f,detailInk.alpha(u),550);
-            canvas.icon(ic::arrow_forward,{line.r()-38,line.y,28,line.h},19,detailInk.alpha(u));
+            float tx=thumb.r()+12+2*hover;
+            float tw=hit.r()-tx-42;
+            canvas.text(item.label,{tx,hit.cy()-21,tw,23},15,ink.alpha(u),650);
+            canvas.text(item.sub,{tx,hit.cy()+2,tw,18},12.5f,secondary.alpha(u),525);
+            auto symbol=remote&&remote->track()?ic::play_arrow:ic::arrow_forward;
+            canvas.rotatingIcon(symbol,{hit.r()-40+hover*3,hit.y,28,hit.h},19,
+                (selected?ink:theme.accent).alpha(u),symbol==ic::arrow_forward&&!shortcut?-35*(1-hover):0.f,true);
         }
         canvas.unclip();
     }
@@ -347,21 +389,14 @@ void App::islandOverlay(){
     }
     if(i.mode!=IslandMode::Lyric||i.renderedLine<0||i.renderedLine>=int(lyrics.lines.size())||!active())return;
     auto& line=lyrics.lines[i.renderedLine];
-    double end=i.renderedLine+1<int(lyrics.lines.size())?lyrics.lines[i.renderedLine+1].time:length;
-    double time=position+(active()->offset+lyrics.offset)*.001;
+    auto cursor=lyrics.playhead(lyricPosition(),active()->offset);
+    if(cursor.displayed!=i.renderedLine)return;
     canvas.sungText(line.text,i.activeLyric,14,570,mix(theme.sub,theme.ink,i.inkFocus),theme.accent,
-        reduce?0:line.progress(time,end),false);
+        reduce?Karaoke{}:line.karaoke(cursor.seconds),false,Left,lyrics.japanese(line.text)?FuriganaFace:0);
     for(int strip=0;strip<3;strip++){
         float h=reduce?8.f:4+2*i.inkFocus+rhythm.unit()*(10+5*float(std::cos(clock*6+strip*2)));
         canvas.box({r.x+strip*5,r.cy()-h*.5f,2.8f,h},2,theme.accent);
     }
-}
-void App::searchHeading(){
-    auto& i=island;
-    auto target=Rect{mainRect.x+26,mainRect.y+22,mainRect.w-110,44};
-    float size=mainRect.w>570?31.f:26.f;
-    if(i.title.advance(target,size,725,dt,reduce))moving=true;
-    if(!i.title.flying)canvas.text(i.submitted.empty()?View(L"Search"):View(i.submitted),target,size,theme.ink,725,Left,0,false,-size*.015f);
 }
 void App::setFlight(Id id,Rect from){
     if(upNext.open||upNext.lift.unit()>.001f)return;

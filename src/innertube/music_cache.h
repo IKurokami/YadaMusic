@@ -19,11 +19,12 @@ struct Counters {
 // byte cost. In-flight requests are shared even when the TTL is zero.
 class MetadataCache {
 public:
+    enum class DiskUse { Normal, OfflineFallback };
     using Bytes=std::shared_ptr<const std::string>;
     using Fetch=std::function<std::string()>;
     explicit MetadataCache(fs::path folder,Counters& metrics);
     ~MetadataCache();
-    Bytes obtain(std::string key,int seconds,bool disk,Stop,Fetch,bool refresh=false);
+    Bytes obtain(std::string key,int seconds,bool disk,Stop,Fetch,bool refresh=false,DiskUse=DiskUse::Normal);
     void limit(size_t mb);
     void clear();
 private:
@@ -46,7 +47,7 @@ private:
     void remember(const std::string&,Bytes,int64_t);
     void open();
     void trim();
-    Bytes read(const std::string&,int64_t);
+    Bytes read(const std::string&,int64_t,DiskUse);
     void write(const std::string&,const std::string&,int64_t);
 };
 class ArtworkCache {

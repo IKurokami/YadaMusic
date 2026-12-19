@@ -7,7 +7,7 @@ namespace {
 yt::Entry metadata(const Track* t){
     if(!t||!t->music())return {};
     yt::Entry e{yt::Kind::Song,t->path.substr(4),t->title,t->artist,t->image,t->artistId};
-    e.album=t->album;e.albumId=t->albumId;e.seconds=int(t->duration);
+    e.album=t->album;e.albumId=t->albumId;e.seconds=int(t->duration);e.credits=t->credits;
     return e;
 }
 }
@@ -30,13 +30,16 @@ void App::accountAction(yt::Command cmd){
             if(switched||command==Op::SignOut||command==Op::UsePublic){
                 pageRequest.request_stop();cancelRadio();
                 locations.clear();remoteSuggestions={};suggestionRequest.request_stop();lyricRequest.request_stop();
-                textWaiting=false;island.dirty=true;
+                textWaiting=lookup=lyricsNeedLength=false;island.dirty=true;
                 std::erase_if(backstack,[](const auto& d){return bool(d.music);});
                 if(active()&&active()->music()&&command!=Op::Restore){
-                    audio->stop();playing=readyToPlay=recordPlay=false;mediaUpdate();
-                    lyrics={};playbackProblem.clear();
-                }
-                if(dest.music){
+                    cancelRecovery();audio->stop();playing=readyToPlay=recordPlay=false;mediaUpdate();
+                    setLyrics({});playbackProblem.clear();
+                }else if(active()&&lyrics.lines.empty())readLines();
+                if(accountSection(dest.page)){
+                    dest.music.reset();loading={};scroll.reset();libraryDirty=true;
+                    loadMusic();
+                }else if(dest.music){
                     dest.music->result={};dest.music->query.token.clear();
                     dest.music->busy=dest.music->received=false;
                     dest.music->error.clear();dest.music->addSong=0;dest.music->index();
@@ -44,12 +47,17 @@ void App::accountAction(yt::Command cmd){
                     loadMusic();
                 }
             }
-            else if(dest.page==Page::Home&&dest.music&&dest.music->busy)loadMusic();
+            else if((dest.page==Page::Home||accountSection(dest.page))&&dest.music&&dest.music->busy)loadMusic();
             if(!error.empty()){messageError(error);return;}
             if(!message.empty())showToast(message);
+            if(command>=Op::RateLike){
+                for(auto& previousPage:backstack)if(accountSection(previousPage.page)&&previousPage.music)
+                    previousPage.music->received=false;
+                if(accountSection(dest.page)&&dest.music)dest.music->received=false;
+            }
             if(command==Op::CreatePlaylist)openMusic({yt::Page::MyPlaylists});
             else if(command>=Op::RateLike&&dest.music){
-                dest.music->addSong=0;loadMusic();
+                dest.music->addSong=0;loadMusic(false,true);
             }
             if(command!=Op::Restore)persist();
         });
@@ -70,16 +78,31 @@ void App::musicAction(Action a){
         else if(P(a.arg)==P::Discover){hide();go(Page::Home);}
         else openMusic({P(a.arg)});
         break;
-    case A::SearchSource:
-        if(page){
+    case A::LibrarySource:case A::SearchSource:
+        if(page&&(a.type==A::LibrarySource?accountSection(dest.page)==page->query.page:page->query.page==P::Search)){
+            if(page->local==(a.arg!=0)){setScroll(0);break;}
             page->local=a.arg!=0;
-            if(page->local){pageRequest.request_stop();page->busy=false;}
+            if(page->local){pageRequest.request_stop();page->busy=false;loading={};}
             else if(!page->received)loadMusic();
             else pageRequest=std::stop_source{};
             scroll.reset();libraryDirty=true;
+            if(a.type==A::SearchSource)revealSearch();
+            else{
+                tabDirection=page->local?1:-1;
+                tabArrival.jump(0);tabArrival.to(1);
+            }
         }break;
     case A::MusicFilter:
-        if(page){page->query.filter=yt::Filter(a.arg);loadMusic();}break;
+        if(page&&page->query.page==P::Search&&a.arg<=Id(yt::Filter::Featured)){
+            if(page->query.filter==yt::Filter(a.arg)&&page->received){setScroll(0);break;}
+            page->query.filter=yt::Filter(a.arg);page->disclosures={};loadMusic();revealSearch();
+        }break;
+    case A::SearchExpand:
+        if(page&&page->query.page==P::Search&&a.arg<page->disclosures.size()){
+            auto& group=page->disclosures[a.arg];
+            group.to(group.goal<.5?1:0);
+        }
+        break;
     case A::MusicCorrection:
         if(page&&!page->result.correctedQuery.empty())submitSearch(page->result.correctedQuery);
         break;
@@ -130,7 +153,7 @@ void App::musicAction(Action a){
             if(chosen)show(Dialog::More);
         }break;
     case A::MusicRefresh:if(page&&!page->busy)loadMusic(false,true);break;
-    case A::MusicContinue:if(page)loadMusic(true);break;
+    case A::MusicContinue:if(page)loadMusic(true,true);break;
     case A::MusicRadio:case A::MusicRelated:{
         auto source=metadata(selected);
         if(source.valid())openMusic({a.type==A::MusicRadio?P::Radio:P::Related,{},source});

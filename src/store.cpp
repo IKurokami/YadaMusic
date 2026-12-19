@@ -48,6 +48,8 @@ void Store::open(const fs::path& dir){
         CREATE TABLE IF NOT EXISTS prefs(k TEXT PRIMARY KEY,v TEXT);
         CREATE TABLE IF NOT EXISTS music_meta(
             id INTEGER PRIMARY KEY,image TEXT,artist TEXT,album TEXT);
+        CREATE TABLE IF NOT EXISTS music_artists(
+            id INTEGER,slot INTEGER,name TEXT,channel TEXT,PRIMARY KEY(id,slot));
         CREATE TABLE IF NOT EXISTS lists(name TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS entries(name TEXT,slot INTEGER,id INTEGER,PRIMARY KEY(name,slot));
         CREATE INDEX IF NOT EXISTS by_song ON entries(id);
@@ -62,6 +64,15 @@ void Store::open(const fs::path& dir){
 }
 Library Store::read(){
     Library result;
+    std::unordered_map<Id,ArtistCredits> credits;
+    Query namesBySong(sql,"SELECT id,name,channel FROM music_artists ORDER BY id,slot");
+    while(namesBySong.step()){
+        auto name=namesBySong.text(1),channel=namesBySong.text(2);
+        if(name.empty())continue;
+        if(!yt::Entry{yt::Kind::Channel,channel}.valid())channel.clear();
+        auto& group=credits[namesBySong.num(0)];
+        if(group.size()<48)group.push_back({std::move(name),std::move(channel)});
+    }
     Query p(sql,"SELECT k,v FROM prefs");while(p.step())result.settings[p.text(0)]=p.text(1);
     Query s(sql,"SELECT songs.*,m.image,m.artist,m.album FROM songs LEFT JOIN music_meta m ON m.id=songs.id ORDER BY title COLLATE NOCASE");
     while(s.step()){
@@ -77,6 +88,7 @@ Library Store::read(){
         if(t.path.starts_with(L"ytm:")){
             if(!t.music()||!yt::Entry{yt::Kind::Song,t.path.substr(4)}.valid()||stableId(t.path)!=t.id)continue;
             t.image=s.text(17);t.artistId=s.text(18);t.albumId=s.text(19);
+            if(auto it=credits.find(t.id);it!=credits.end())t.credits=std::move(it->second);
             if(!yt::artworkUrl(t.image))t.image.clear();
         }
         result.tracks.push_back(std::move(t));
@@ -99,12 +111,21 @@ void Store::writeTracks(const std::vector<Track>& tracks){
     if(tracks.empty())return;
     Query q(sql,"INSERT OR REPLACE INTO songs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
     Query meta(sql,"INSERT OR REPLACE INTO music_meta VALUES(?,?,?,?)");
+    Query clearArtists(sql,"DELETE FROM music_artists WHERE id=?");
+    Query artist(sql,"INSERT INTO music_artists(id,slot,name,channel) VALUES(?,?,?,?)");
     for(auto& t:tracks){
         if(t.path.starts_with(L"ytm:")&&!t.music())continue;
         if(t.music()){
             if(!yt::Entry{yt::Kind::Song,t.path.substr(4)}.valid()||stableId(t.path)!=t.id)continue;
             meta.bind(1,t.id);meta.bind(2,yt::artworkUrl(t.image)?View(t.image):View{});
             meta.bind(3,t.artistId);meta.bind(4,t.albumId);meta.run();
+            clearArtists.bind(1,t.id);clearArtists.run();
+            int slot=0;
+            for(auto& credit:t.credits){
+                if(slot>=48)break;
+                artist.bind(1,t.id);artist.bind(2,slot++);
+                artist.bind(3,credit.name);artist.bind(4,credit.channel);artist.run();
+            }
         }
         q.bind(1,t.id);if(t.online()&&!t.music())q.bind(2,vault::protectLink(t.path));else q.bind(2,t.path);q.bind(3,t.title);q.bind(4,t.artist);q.bind(5,t.album);
         q.bind(6,t.genre);q.bind(7,t.format);q.real(8,t.duration);q.bind(9,t.hz);q.bind(10,t.bits);
@@ -114,7 +135,8 @@ void Store::writeTracks(const std::vector<Track>& tracks){
 }
 void Store::remove(Id id){
     BatchWrite tx(sql);
-    for(auto statement:{"DELETE FROM songs WHERE id=?","DELETE FROM entries WHERE id=?","DELETE FROM music_meta WHERE id=?"}){
+    for(auto statement:{"DELETE FROM songs WHERE id=?","DELETE FROM entries WHERE id=?","DELETE FROM music_meta WHERE id=?",
+                        "DELETE FROM music_artists WHERE id=?"}){
         Query q(sql,statement);q.bind(1,id);q.run();
     }tx.commit();
 }
@@ -139,6 +161,7 @@ void Store::playlist(const Str& name,const Ids& ids,bool erase,const std::vector
         AND liked=0 AND plays=0 AND NOT EXISTS (SELECT 1 FROM entries WHERE entries.id=songs.id)
         AND NOT EXISTS (SELECT 1 FROM prefs WHERE k='marks'||songs.id AND v<>''))");
     exec("DELETE FROM music_meta WHERE NOT EXISTS (SELECT 1 FROM songs WHERE songs.id=music_meta.id)");
+    exec("DELETE FROM music_artists WHERE NOT EXISTS (SELECT 1 FROM songs WHERE songs.id=music_artists.id)");
     tx.commit();
 }
 void Store::scan(const Paths& inputs,const std::function<void(Batch)>& send,const std::function<bool()>& cancel){

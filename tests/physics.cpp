@@ -1,6 +1,11 @@
 #include "scroll.h"
 #include "groups.h"
 #include "overview.h"
+#include "ui/flow.h"
+#include "ui/gesture.h"
+#include "ui/rail.h"
+#include "ui/lift.h"
+#include "ui/popover.h"
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -72,7 +77,171 @@ std::vector<double> trace(int hz){
     m.grab();m.drag(-450,.1);m.release();sample(.13);sample(.052);sample(.16);sample(.24);
     return result;
 }
+void viewportMotion(){
+    using namespace pm::flow;
+    constexpr Rect view{42,93,570,570};
+    auto approx=[](float a,float b){return std::abs(a-b)<.001f;};
+    for(auto axis:{Axis::X,Axis::Y}){
+        bool x=axis==Axis::X;
+        auto card=[&](float position){return Rect{x?position+view.x:view.cx()-80,x?view.cy()-80:position+view.y,160,160};};
+        auto centre=item(card(205),view,axis);
+        VERIFY(centre.scale==1&&centre.dx==0&&centre.dy==0&&centre.artX==0&&centre.artY==0);
+        float previous=0;
+        for(int i=0;i<=1600;++i){
+            float hidden=160-i*.1f;
+            auto a=card(-hidden),b=card(410+hidden);
+            auto leading=item(a,view,axis),trailing=item(b,view,axis);
+            auto aa=leading.map(a),bb=trailing.map(b);
+            VERIFY(approx(leading.scale,trailing.scale)&&leading.scale>=.63f&&leading.scale<=1);
+            VERIFY(leading.scale>=previous-.00001f&&(!previous||leading.scale-previous<.001f));
+            previous=leading.scale;
+            VERIFY((x?aa.x-view.x:aa.y-view.y)<=.001f&&(x?bb.r()-view.r():bb.b()-view.b())>=-.001f);
+            VERIFY(approx(x?leading.artX:leading.artY,x?-trailing.artX:-trailing.artY));
+            auto stack=Pose{8,-161,1}.then(leading).then(item(a,view,Axis::None,.74f,2));
+            auto raw=stack.inverse(stack.map(a));
+            VERIFY(approx(raw.x,a.x)&&approx(raw.y,a.y)&&approx(raw.w,a.w)&&approx(raw.h,a.h));
+        }
+        VERIFY(previous==1&&item(card(-140),view,axis).scale<.7f);
+    }
+    for(int i=0;i<=1000;++i){
+        float u=i*.001f;
+        VERIFY(reveal(u,0)>=reveal(u,1)&&reveal(u,1)>=reveal(u,4));
+        auto first=item({50,130,184,104},view,Axis::None,u,0);
+        auto last=item({50,189,184,104},view,Axis::None,u,6);
+        VERIFY(first.scale>=last.scale&&last.scale>=.7799f);
+    }
+    VERIFY(reveal(0,0)==0&&reveal(1,20)==1);
+    puts("Viewport motion, no dead strips, nested hit testing and staggered reveals passed.");
+}
+void inputSurfaces(){
+    using namespace gesture;
+    VERIFY(direction(3,4,false,true)==Axis::Pending);
+    VERIFY(direction(7,0,true,false)==Axis::Pending);
+    VERIFY(direction(7,7,false,false)==Axis::Pending);
+    VERIFY(direction(7,7,false,true)==Axis::Vertical);
+    VERIFY(direction(16,4,true,false)==Axis::Horizontal);
+    VERIFY(direction(-8,-19,true,false)==Axis::Vertical);
+    VERIFY(!commit(15,2400,380)&&!commit(64,0,620)&&commit(58,1500,1200));
+    VERIFY(commit(160,0,1900)&&!commit(174,-1600,965));
+    WheelTabs tabs;
+    VERIFY(tabs.step(1,.7,true,true)==0&&tabs.step(1.06,.52,true,true)==1);
+    for(int i=1;i<=8;++i)VERIFY(tabs.step(1.06+.04*i,.7,true,true)==0);
+    VERIFY(tabs.step(1.7,-1.5,true,true)==-1);
+    VERIFY(tabs.step(2,1.5,true,false)==0&&tabs.step(2.01,-1.2,true,true)==0);
+    VERIFY(tabs.step(2.5,1,false,true)==1&&tabs.step(2.55,-1,false,true)==-1);
+    ScrollMotion list;list.bounds(2000,560,false);list.jump(700);
+    list.grab();list.drag(100,.026);list.release();list.advance(.02);
+    VERIFY(list.velocity()>620);auto p=list.get();
+    list.grab();VERIFY(list.velocity()==0&&list.get()==p);
+    list.drag(-7,.018);list.release();list.advance(.09);
+    VERIFY(list.get()<p);
+    unsigned cases=0;
+    for(auto frame:{Rect{0,0,620,565},Rect{0,0,760,980},Rect{0,0,1330,848},Rect{0,0,1920,1080}}){
+        for(int i=0;i<=32;i++)for(int j=0;j<=32;j++){
+            Rect anchor{(frame.w-44)*i/32,(frame.h-42)*j/32,44,42};
+            for(auto size:{Rect{0,0,320,211},Rect{0,0,352,533},Rect{0,0,422,406},Rect{0,0,246,442}}){
+                auto result=popover::place(frame,anchor,size.w,size.h,size.w==246);
+                if(size.w==352){
+                    auto fit=popover::menuWidth(frame,anchor,size.w,size.h);
+                    VERIFY(fit<=size.w&&fit>=248);
+                    VERIFY(popover::place(frame,anchor,fit,size.h).side!=popover::Side::Center);
+                }
+                auto r=result.box;
+                VERIFY(r.x>=12&&r.y>=12&&r.r()<=frame.r()-12&&r.b()<=frame.b()-12);
+                VERIFY(r.w==size.w&&r.h==size.h);
+                if(result.side!=popover::Side::Center){
+                    VERIFY(r.intersect(anchor).w<=0||r.intersect(anchor).h<=0);
+                    VERIFY(std::hypot(result.tipX-result.x,result.tipY-result.y)<48);
+                }
+                ++cases;
+            }
+        }
+    }
+    printf("Axis lock, interrupted flings and %u anchored popup placements passed.\n",cases);
+}
+void liftPaths(){
+    unsigned tested=0;
+    for(auto view:{Rect{0,0,620,565},Rect{0,0,760,980},Rect{0,0,1248,760},Rect{0,0,1920,1080}}){
+        for(int i=0;i<=16;++i)for(int j=0;j<=16;++j){
+            for(auto source:{Rect{0,0,156,211},Rect{0,0,349,59},Rect{0,0,view.w-122,63},Rect{0,0,view.w*.61f,220}}){
+                source.x=(view.w-source.w)*i/16;source.y=(view.h-source.h)*j/16;
+                auto art=source.h<100?Rect{source.x+9,source.cy()-22,44,44}:source.center(140,140);
+                for(bool video:{false,true})for(int n=1;n<=3;n++){
+                    auto m=lift::layout(view,source,art,n,video);
+                    auto h=m.hero;
+                    VERIFY(h.w>=source.w&&h.h>source.h&&h.x>=17&&h.y>=17&&h.r()<=view.r()-17);
+                    VERIFY(m.menu.b()<=view.b()-17&&m.menu.y>h.b()&&m.menu.h>=(m.landscape?50:n*44));
+                    VERIFY(m.menu.x>=h.x&&m.menu.r()<=h.r()+.01f);
+                    VERIFY(m.art.x>=h.x&&m.art.r()<=h.r()&&m.art.y>=h.y&&m.art.b()<=h.b());
+                    VERIFY(m.text.w>120&&m.text.h>52&&m.text.r()<=h.r()&&m.text.b()<=h.b());
+                    auto overlap=m.art.intersect(m.text);
+                    VERIFY(overlap.w<=0||overlap.h<=0);
+                    auto start=lift::move(source,h,0),end=lift::move(source,h,1);
+                    VERIFY(start.x==source.x&&start.y==source.y&&start.w==source.w&&start.h==source.h);
+                    VERIFY(end.x==h.x&&end.y==h.y&&end.w==h.w&&end.h==h.h);
+                    for(int k=0;k<=12;++k){
+                        auto plate=lift::move(source,h,k/12.f);
+                        auto glass=lift::envelope(m,plate,k/12.f);
+                        VERIFY(glass.x>=0&&glass.y>=0&&glass.r()<=view.r()+.01f&&glass.b()<=view.b()+.01f);
+                        VERIFY(glass.x==plate.x&&glass.w==plate.w&&glass.y==plate.y&&glass.b()>=plate.b());
+                    }
+                    ++tested;
+                }
+            }
+        }
+    }
+    printf("Lift, layout change and return geometry guaranteed for %u combinations.\n",tested);
+}
+void railMotion(){
+    unsigned samples=0;
+    for(float w:{620.f,739.f,740.f,1330.f})for(float h:{565.f,647.f,760.f,1440.f}){
+        rail::Track track(w,h);
+        VERIFY(track.hit(-1,90)==-1&&track.hit(track.w,91)==-1);
+        VERIFY(track.hit(1,rail::top-.01f)==-1&&track.hit(3,track.row(rail::count))==-1);
+        VERIFY(track.within(track.w+15)&&!track.within(track.w+77)&&!track.within(-46));
+        for(int start=0;start<rail::count;start++)for(float fraction:{.02f,.25f,.51f,.97f}){
+            float down=track.row(start)+track.pitch*fraction;
+            VERIFY(track.hit(track.w*.5f,down)==start);
+            VERIFY(track.position(start,down,down)==start);
+            for(int slot=0;slot<rail::count;slot++){
+                VERIFY(std::abs(track.position(start,track.center(start),track.center(slot))-slot)<.00001f);
+                auto y=track.row(slot)+track.pitch*.5f;
+                VERIFY(rail::nearest(track.position(start,down,y))==slot);
+                auto pose=rail::frame(float(slot),slot,h);
+                VERIFY(pose.shift==0&&pose.scale==1);
+            }
+            for(int hz:{60,90,120,144,240}){
+                float previous=-1,lastShift=-2*h;
+                for(int j=0;j<=2*hz;j++){
+                    float y=std::lerp(-100.f,h+100,j/(2.f*hz));
+                    float pos=track.position(start,down,y);
+                    float shift=rail::frame(pos,0,h).shift;
+                    VERIFY(pos>=previous&&shift>=lastShift-.001f&&pos>=-.125f&&pos<=rail::count-1+.125f);
+                    int closest=rail::nearest(pos);
+                    auto pose=rail::frame(pos,closest,h);
+                    VERIFY(pose.scale>=.97f&&pose.scale<=1&&std::abs(pose.shift)<.52f*h);
+                    auto next=rail::frame(pos,closest+1,h);
+                    VERIFY(std::abs(pose.shift-next.shift-h-6)<.002f);
+                    previous=pos;lastShift=shift;samples++;
+                }
+                // Release and settle on the closest stop without crossing
+                // into another page, including on low-refresh displays.
+                Spring release(start+.497);release.to(start);
+                for(int j=0;j<hz;j++){
+                    release.step(1./hz,{510,.97},false,.0001);
+                    VERIFY(rail::nearest(release.get())==start);
+                }
+                VERIFY(!release.active());
+            }
+        }
+    }
+    printf("Sidebar continuous travel, endpoints and release verified at %u samples.\n",samples);
+}
 int main(){
+    railMotion();
+    inputSurfaces();
+    liftPaths();
+    viewportMotion();
     for(float lag:{-.7f,0.f,.7f}){
         auto prev=overview::pose(-2,lag,1);
         for(int i=-1999;i<=2000;++i){

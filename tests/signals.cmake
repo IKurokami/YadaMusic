@@ -9,5 +9,5 @@ foreach(track Sweep Pulse)
         -i "aevalsrc=${expr}:s=44100:d=83" -ac 2 -c:a aac -b:a 192k -movflags +faststart
         -metadata "artist=Test" -metadata "album=Diagnostics" -metadata "title=${track}" "${OUT}/${track}.m4a"
         COMMAND_ERROR_IS_FATAL ANY)
-    file(WRITE "${OUT}/${track}.lrc" "[00:00.00]Start\n[00:22.00]Second marker\n[01:10.00]End\n")
+    file(WRITE "${OUT}/${track}.lrc" "[00:00.00]Start\n[00:22.00]<00:22.00>Second <00:22.65>marker<00:23.35>\n[00:22.00]Mốc thứ hai\n[01:10.00]End\n")
 endforeach()

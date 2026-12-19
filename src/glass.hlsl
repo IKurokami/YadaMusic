@@ -8,7 +8,7 @@ cbuffer Surface : register(b0) {
     float4 optics; // radius, union radius, scale, material
     float4 interaction;
     float4 tint;
-    float4 animation;
+    float4 animation; // phase, copy dimensions, cover extension or panel opacity
 };
 float4 vsMain(uint i:SV_VertexID):SV_Position {
     float2 p=float2((i<<1)&2, i&2);
@@ -22,8 +22,10 @@ float distanceAt(float2 pos) {
     float a=roundBox(pos-bounds.xy,bounds.zw,optics.x);
     if(optics.y<=0)return a;
     float b=roundBox(pos-other.xy,other.zw,min(other.z,other.w));
-    float u=saturate(.5+.5*(b-a)/optics.y);
-    return lerp(b,a,u)-optics.y*u*(1-u);
+    // Keep the SDF exact outside the join. Evaluating b+(a-b) there
+    // lets rounding on the moving fader perturb the opposite rim's normal.
+    float overlap=saturate(1.-abs(a-b)/optics.y);
+    return min(a,b)-.25*optics.y*overlap*overlap;
 }
 // The clear preset in liquid-glass.js, evaluated in physical pixels. There is
 // one texture level, no neighbouring taps and no frosted pass. Fractional
@@ -48,28 +50,6 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float2 dd=float2(ddx(d),ddy(d));
     float aa=max(.45,abs(dd.x)+abs(dd.y));
     clip(.5-d);
-    // The larger drawer sits above dense labels and thumbnails. Diffuse
-    // their detail while retaining the underlying colours and a clear edge.
-    [branch] if(optics.w>1.5) {
-        float2 normal=dd*rsqrt(dot(dd,dd)+1.e-6);
-        float distance=max(-d,0.)/optics.z;
-        float curve=exp2(-distance*.26);
-        float2 dir=pos-normal*(17.*curve*optics.z);
-        float blur=(10.5-7.*curve)*optics.z;
-        float3 sky=readAt(dir)*.16;
-        [unroll] for(int i=0;i<12;++i){
-            float a=i*2.399963;
-            float2 tap=float2(cos(a),sin(a))*sqrt((i+.5)/12.);
-            sky+=readAt(dir+tap*blur)*.07;
-        }
-        float2 mouse=(interaction.xy-pos)/optics.z;
-        float hot=exp2(-dot(mouse,mouse)/14500.);
-        float3 frost=lerp(sky,tint.rgb,.78-.35*curve);
-        float light=saturate(dot(normal,float2(-.5,-.86)));
-        frost=lerp(frost,1.,(.07+.31*light+.11*hot)*exp2(-distance*1.27)+.028*hot);
-        float3 original=scene.Load(int3(int2(pos-sampleBox.xy),0)).rgb;
-        return float4(lerp(original,frost,1.-smoothstep(-.69*aa,.69*aa,d)),1);
-    }
     // A transparent cover lens shares a single silhouette with the fader.
     // Only the bevel and its side chamber bend pixels. Album lettering in
     // the flat centre remains at its original resolution and colour.
@@ -77,21 +57,32 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         float dp=optics.z;
         float2 normal=dd*rsqrt(dot(dd,dd)+1.e-6);
         float depthDip=max(-d,0.)/dp;
-        float bevel=1.-smoothstep(0.,min(12.,halfSize.x/dp*.22),depthDip);
+        float extra=animation.w*smoothstep(halfSize.y-optics.x-20.*dp,halfSize.y-optics.x,abs(p.y));
+        float bevel=1.-smoothstep(0.,min(12.,halfSize.x/dp*.22)+extra,depthDip);
         float rightEdge=pos.x-(bounds.x+bounds.z);
-        float side=smoothstep(-12.*dp,2.*dp,rightEdge);
+        // Leave full-resolution artwork untouched. The shoulder withdraws
+        // into the continuous rim without a second capsule fading over it.
+        if(depthDip>13.+extra && rightEdge < -13.*dp) discard;
+        float shoulder=1.-smoothstep(other.w,other.w+24.*dp,abs(pos.y-other.y));
+        float side=smoothstep(-12.*dp,2.*dp,rightEdge)*saturate(interaction.z)*shoulder;
         float2 sourcePos=pos-normal*(5.+7.*bevel)*dp*bevel;
+        // Map the extra lip back onto real pixels. The inner part of the
+        // photograph remains a 1:1 sample, independent of hover and lyrics.
+        float extensionFade=1.-smoothstep(extra+6.,extra+12.,depthDip);
+        sourcePos.y-=sign(p.y)*extra*dp*extensionFade;
         // Pull a curved sliver of the actual playing cover across the
         // volume reservoir. Its length is independent of pointer movement.
         float across=saturate((rightEdge+6.*dp)/max(other.x+other.z-bounds.x-bounds.z+6.*dp,1.));
         float2 reflection=float2(bounds.x+bounds.z-(11.+27.*across)*dp,
             pos.y+(pos.y-other.y)*(.08-.21*across));
         sourcePos=lerp(sourcePos,reflection,side);
-        sourcePos.x=min(sourcePos.x,bounds.x+bounds.z-7.5*dp);
+        if(other.z>0)sourcePos.x=min(sourcePos.x,bounds.x+bounds.z-7.5*dp);
         float2 fringe=normal*dp*(.65*bevel+.45*side);
         float3 original=scene.Load(int3(int2(pos-sampleBox.xy),0)).rgb;
         float3 refracted=float3(readAt(sourcePos+fringe).r,readAt(sourcePos).g,readAt(sourcePos-fringe).b);
-        float3 body=lerp(original,refracted,saturate(bevel*1.6+side*2.4));
+        // Samples at the original mask boundary are only partly covered.
+        // Keep them fully refracted until the sample is inside the art.
+        float3 body=lerp(original,refracted,saturate(max(bevel*2.8,extensionFade)+side*2.4));
         body=lerp(body,tint.rgb,side*.37);
         float upLight=saturate(dot(normal,float2(-.52,-.85)));
         float downLight=saturate(dot(normal,float2(.42,.9)));
@@ -153,6 +144,6 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float rim=1.-smoothstep(.12*scale,.78*scale+aa*.68,abs(d));
     float shine=.29+proximity*.13;
     c=lerp(c,float3(1,1,1),saturate(light*rim*shine));
-    float coverage=1.-smoothstep(-.69*aa,.69*aa,d);
+    float coverage=animation.w*(1.-smoothstep(-.69*aa,.69*aa,d));
     return float4(lerp(base,c,coverage),1);
 }

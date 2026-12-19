@@ -77,10 +77,12 @@ struct IslandPriority {
 };
 struct Island {
     struct Suggestion {
+        enum class Shortcut {None,Charts,Releases,Moods};
         Str label,sub;
         uint64_t track{};
         bool recent=false,online=false;
         int match=-1;
+        Shortcut shortcut{};
     };
     IslandMode mode=IslandMode::Rest;
     Rect home{},shell{},bar{},art{},activeLyric{},indicator{},anchor{};

@@ -78,7 +78,7 @@ void MetadataCache::remember(const std::string& key,Bytes bytes,int64_t expiry){
     }
     memory.emplace(key,Entry{std::move(bytes),expiry,++tick});used+=amount;
 }
-MetadataCache::Bytes MetadataCache::read(const std::string& key,int64_t time){
+MetadataCache::Bytes MetadataCache::read(const std::string& key,int64_t time,DiskUse policy){
     open();if(!db)return {};
     Statement q(db,"SELECT v,expiry FROM cache WHERE k=? AND expiry>? AND length(v)<=4194304");
     if(!q.bind(key)||sqlite3_bind_int64(q.s,2,time)!=SQLITE_OK||sqlite3_step(q.s)!=SQLITE_ROW)return {};
@@ -86,7 +86,8 @@ MetadataCache::Bytes MetadataCache::read(const std::string& key,int64_t time){
     auto data=static_cast<const char*>(sqlite3_column_blob(q.s,0));int n=sqlite3_column_bytes(q.s,0);
     if(!data||n<1||expiry>time+86400)return {};
     auto bytes=std::make_shared<std::string>(data,n);
-    remember(key,bytes,expiry);++counters.diskHits;return bytes;
+    if(policy==DiskUse::Normal)remember(key,bytes,expiry);
+    ++counters.diskHits;return bytes;
 }
 void MetadataCache::write(const std::string& key,const std::string& value,int64_t expiry){
     if(!db||value.size()>std::min<size_t>(4*MiB,budget/2)||key.size()>4096)return;
@@ -102,12 +103,13 @@ void MetadataCache::write(const std::string& key,const std::string& value,int64_
         insert();
     }
 }
-MetadataCache::Bytes MetadataCache::obtain(std::string key,int ttl,bool disk,Stop stop,Fetch fetch,bool refresh){
+MetadataCache::Bytes MetadataCache::obtain(std::string key,int ttl,bool disk,Stop stop,Fetch fetch,bool refresh,DiskUse policy){
     if(key.size()>32768)throw std::runtime_error("Music request is too large");
     std::unique_lock lock(mutex);
     // Clearing also separates later callers from work already in flight.
     auto stamp=epoch;
     auto flightKey=std::to_string(stamp)+"|"+key;
+    Bytes fallback;
     for(;;){
         if(stop.stop_requested())throw std::runtime_error("Request cancelled");
         auto clock=std::time(nullptr);
@@ -115,10 +117,15 @@ MetadataCache::Bytes MetadataCache::obtain(std::string key,int ttl,bool disk,Sto
             if(auto item=memory.find(key);item!=memory.end()&&item->second.expires>clock){
                 ++counters.memoryHits;item->second.last=++tick;return item->second.bytes;
             }
-            if(disk)if(auto bytes=read(key,clock))return bytes;
+            if(disk&&policy==DiskUse::Normal)if(auto bytes=read(key,clock,policy))return bytes;
         }
         auto existing=pending.find(flightKey);
-        if(existing==pending.end())break;
+        if(existing==pending.end()){
+            // Only the leader reads the backup. A disk copy is never promoted
+            // to a current-session entry, even after a network failure.
+            if(ttl>0&&!refresh&&disk&&policy==DiskUse::OfflineFallback)fallback=read(key,clock,policy);
+            break;
+        }
         auto f=existing->second;++counters.coalesced;
         f->signal.wait(lock,stop,[&]{return f->done;});
         if(stop.stop_requested())throw std::runtime_error("Request cancelled");
@@ -137,6 +144,11 @@ MetadataCache::Bytes MetadataCache::obtain(std::string key,int ttl,bool disk,Sto
             remember(key,answer,expiry);
             if(disk){open();write(key,*answer,expiry);}
         }
+    }catch(const std::runtime_error&){
+        if(!lock.owns_lock())lock.lock();
+        f->cancelled=stop.stop_requested();
+        if(fallback&&!f->answer&&!f->cancelled&&epoch==stamp)f->answer=std::move(fallback);
+        else f->error=std::current_exception();
     }catch(...){
         if(!lock.owns_lock())lock.lock();
         f->cancelled=stop.stop_requested();f->error=std::current_exception();

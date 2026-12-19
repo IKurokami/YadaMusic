@@ -371,16 +371,107 @@ public:
         }
     }
 };
+
+std::unique_ptr<StreamDecoder> openLease(StreamLease lease,Source& source,AudioInfo& info,
+                                          int64_t& cursor,double from,std::stop_token stop){
+    if(stop.stop_requested())throw MediaError{E_ABORT};
+    if(lease.gainDb)source.gainDb=*lease.gainDb;
+    info.duration=lease.seconds;
+    if(lease.isHls())return std::make_unique<HlsReader>(std::move(lease),source.resolve,stop,info,cursor,from);
+    return std::make_unique<AVReader>(std::move(lease),source.resolve,stop,info,cursor,from);
+}
+
+// Decouple a short-lived progressive lease from the output clock. Keep up
+// to two seconds of decoded stereo before EQ and crossfade. Playback starts
+// with the first packet, and a seek can discard the reserve immediately.
+class RenewableReader final:public StreamDecoder {
+    std::array<float,2*Audio::rate*2> pcm;
+    size_t head{},available{};
+    std::mutex mutex;
+    std::condition_variable_any changed;
+    std::exception_ptr failure;
+    bool finished{};
+    std::stop_source child;
+    std::stop_callback<std::function<void()>> cancel;
+    std::jthread worker;
+
+    void pump(std::unique_ptr<StreamDecoder> input,Source source,int64_t next)noexcept{
+        auto stop=child.get_token();
+        std::exception_ptr error;
+        try{
+            std::vector<float> frame;
+            bool replaced=false;
+            while(!stop.stop_requested()){
+                size_t offset=0;
+                try{
+                    if(!input->read(frame,offset))break;
+                }catch(const MediaError& e){
+                    if(!e.leaseInvalidated||replaced||stop.stop_requested())throw;
+                    replaced=true;
+                    input.reset();
+                    // Resume at the first sample not yet enqueued. The time
+                    // at the speakers is earlier and would repeat a phrase.
+                    AudioInfo info{};
+                    int64_t cursor=0;
+                    auto from=std::nextafter(double(next)/Audio::rate,double(next+1));
+                    input=openLease(source.resolve(stop),source,info,cursor,from,stop);
+                    if(cursor!=next)throw MediaError{MF_E_INVALIDREQUEST};
+                    continue;
+                }
+                while(offset<frame.size()){
+                    std::unique_lock lock(mutex);
+                    if(!changed.wait(lock,stop,[&]{return available<pcm.size();}))return;
+                    auto tail=(head+available)%pcm.size();
+                    auto count=std::min({pcm.size()-available,pcm.size()-tail,frame.size()-offset});
+                    std::copy_n(frame.data()+offset,count,pcm.data()+tail);
+                    available+=count;offset+=count;next+=int64_t(count/2);
+                    lock.unlock();changed.notify_one();
+                }
+            }
+        }catch(...){error=std::current_exception();}
+        std::scoped_lock lock(mutex);
+        failure=error;finished=true;changed.notify_all();
+    }
+public:
+    RenewableReader(StreamLease lease,Source& source,AudioInfo& info,int64_t& cursor,
+                    double from,std::stop_token parent)
+        :cancel(parent,[this]{child.request_stop();}){
+        auto input=openLease(std::move(lease),source,info,cursor,from,child.get_token());
+        worker=std::jthread(&RenewableReader::pump,this,std::move(input),source,cursor);
+    }
+    ~RenewableReader(){child.request_stop();}
+    bool read(std::vector<float>& stereo,size_t& offset)override{
+        auto stop=child.get_token();
+        std::unique_lock lock(mutex);
+        changed.wait(lock,stop,[&]{return available||finished;});
+        if(stop.stop_requested())throw MediaError{E_ABORT};
+        if(!available){
+            if(failure)std::rethrow_exception(failure);
+            return false;
+        }
+        auto count=std::min({available,pcm.size()-head,size_t(4096)});
+        stereo.assign(pcm.data()+head,pcm.data()+head+count);
+        offset=0;head=(head+count)%pcm.size();available-=count;
+        lock.unlock();changed.notify_one();
+        return true;
+    }
+};
 }
 
 std::unique_ptr<StreamDecoder> StreamDecoder::open(Source& source,AudioInfo& info,int64_t& cursor,
                                                    double from,std::stop_token stop){
     if(stop.stop_requested())throw MediaError{E_ABORT};
     auto lease=source.resolve?source.resolve(stop):StreamLease{source.path};
-    if(stop.stop_requested())throw MediaError{E_ABORT};
-    if(lease.gainDb)source.gainDb=*lease.gainDb;
-    info.duration=lease.seconds;
-    if(lease.isHls())return std::make_unique<HlsReader>(std::move(lease),source.resolve,stop,info,cursor,from);
-    return std::make_unique<AVReader>(std::move(lease),source.resolve,stop,info,cursor,from);
+    if(source.resolve&&lease.onRefused&&!lease.isHls()){
+        try{return std::make_unique<RenewableReader>(std::move(lease),source,info,cursor,from,stop);}
+        catch(const MediaError& e){
+            // Expiry during initial probing or a seek precedes the read
+            // loop. Accept only a provider-invalidated lease, once.
+            if(!e.leaseInvalidated||stop.stop_requested())throw;
+            lease=source.resolve(stop);
+            info={};cursor=0;
+        }
+    }
+    return openLease(std::move(lease),source,info,cursor,from,stop);
 }
 }

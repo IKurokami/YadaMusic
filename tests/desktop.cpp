@@ -1,22 +1,96 @@
 // Drive the shipped UI through the public Windows accessibility surface.
 // This test uses its own profile and a muted session.
-#include "platform.h"
+#include "stream_origin.h"
+#include "lyric_source.h"
 #include <ole2.h>
 #include <uiautomation.h>
+#include <cstdio>
 #include <iostream>
+#include <unordered_set>
 using namespace pm;
 int wmain(int argc,wchar_t** argv)try{
     if(argc<2||argc>3)return 2;
+    setvbuf(stdout,nullptr,_IONBF,0);
     bool music=argc==3&&View(argv[2])==L"--music";
+    bool duet=argc==3&&View(argv[2])==L"--duet";
     bool signIn=argc==3&&View(argv[2])==L"--sign-in-page";
     bool compact=argc==3&&View(argv[2])==L"--compact";
+    bool stage=argc==3&&View(argv[2])==L"--stage";
+    bool compactGestures=argc==3&&View(argv[2])==L"--gestures-compact";
+    bool gestures=compactGestures||(argc==3&&View(argv[2])==L"--gestures");
+    bool recording=argc==3&&View(argv[2])==L"--recording";
+    bool recovery=argc==3&&View(argv[2])==L"--recovery";
+    bool likedRadio=argc==3&&View(argv[2])==L"--liked-radio";
+    std::unique_ptr<StreamOrigin> origin;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
     auto profile=exeDir()/std::format(L"interaction-state-{}-{}",GetCurrentProcessId(),GetTickCount64());
     Str command=std::format(L"\"{}\" --mute --test-hidden --seconds 55 --profile \"{}\" --report \"{}\"",
         argv[1],profile.wstring(),(exeDir()/(music?L"catalog-interaction.json":signIn?L"sign-in-interaction.json":L"interaction-metrics.json")).wstring());
-    if(music)command+=L" --query \"Sơn Tùng M-TP\"";
-    else if(signIn)command+=L" --size 620x565 --dpi 144";
+    if(recovery||likedRadio){
+        Store store;store.open(profile);
+        std::vector<Track> rows;
+        Ids order;
+        auto add=[&](Str name,Str path,Str artist=L"Test"){
+            Track t;
+            t.title=std::move(name);t.path=std::move(path);t.artist=std::move(artist);
+            t.id=stableId(t.music()?t.path:t.title);t.liked=likedRadio;t.duration=83;
+            order.push_back(t.id);rows.push_back(std::move(t));
+        };
+        auto file=(exeDir()/L"test-signals"/L"Pulse.m4a").wstring();
+        if(recovery){
+            origin=std::make_unique<StreamOrigin>();
+            add(L"Recover",origin->base+L"/drop.m4a");
+            add(L"Missing",(profile/L"absent.m4a").wstring());
+            add(L"Healthy",file);
+            add(L"Cooldown",origin->base+L"/cooldown.m4a");
+            add(L"Manual",file);
+            command+=L" --page queue --at 12.25";
+        }else{
+            add(L"A local song",file);
+            add(L"Blinding Lights",L"ytm:J7p4bzqLvCw",L"The Weeknd");
+            // More than the radio prefetch threshold. The original bug
+            // queued these unrelated local favourites after the seed.
+            for(int i=1;i<=12;++i)add(std::format(L"Nhạc cục bộ {:02}",i),file);
+            command+=L" --page liked";
+        }
+        store.playlist(L"",order,false,rows);
+        store.save({{L"autoplayRadio",likedRadio?L"1":L"0"},{L"syncSources",L"0"}});
+        command+=L" --size 1248x784 --dpi 96 --seconds 60";
+    }
+    else if(music)command+=L" --query \"Sơn Tùng M-TP\"";
+    else if(duet)command+=L" --size 1280x800 --dpi 96 --query \""+test::lyricRecording().title+L"\" --seconds 90";
+    else if(gestures){
+        Store store;store.open(profile);
+        std::vector<Track> library;
+        Ids order;
+        for(int i=1;i<=36;++i){
+            Track t;
+            t.title=std::format(L"Song {:02}",i);t.id=stableId(t.title);
+            t.path=(exeDir()/L"test-signals"/L"Pulse.m4a").wstring();
+            t.artist=i==1?L"An; Bình":i==2?L"Bình":L"Test";
+            t.album=L"Diagnostics";t.duration=83;t.plays=1;t.last=i;t.liked=true;
+            order.push_back(t.id);library.push_back(std::move(t));
+        }
+        store.playlist(L"",order,false,library);
+        for(int i=1;i<=12;++i)store.playlist(std::format(L"List {:02}",i),order);
+        store.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"}});
+        command+=compactGestures?L" --page library --size 620x565 --dpi 144 --track 1 --seconds 115":
+            L" --page library --size 1248x760 --dpi 96 --track 1 --seconds 115";
+    }
+    else if(signIn)command+=L" --size 620x565 --dpi 144 --seconds 110";
+    else if(recording){
+        // Simulate upgrading a profile with an old line-only LRCLIB entry.
+        auto t=test::lyricRecording();
+        Store store;
+        store.open(profile);
+        store.playlist(L"",{t.id},false,{t});
+        store.save({{L"autoplayRadio",L"0"}});
+        fs::create_directories(profile/L"cache");
+        if(!writeText(lyricPath(profile,t.id),L"[00:01]Old timing\n[00:59]Cached"))
+            throw std::runtime_error("Could not seed the lyric cache");
+        command+=L" --page library --size 1248x760 --dpi 96 --at 13 --seconds 85";
+    }
     else command+=L" \""+(exeDir()/L"test-signals").wstring()+L"\"";
     if(compact)command+=L" --size 620x565 --dpi 144 --page eq";
     STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_SHOWNOACTIVATE;
@@ -37,19 +111,24 @@ int wmain(int argc,wchar_t** argv)try{
     struct Close {HWND hwnd;~Close(){if(hwnd)PostMessageW(hwnd,WM_CLOSE,0,0);}}close{hwnd};
     ComPtr<IUIAutomation> uia;check(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&uia)));
     ComPtr<IUIAutomationElement> root;check(uia->ElementFromHandle(hwnd,&root));
+    if(!root)throw std::runtime_error("No UI Automation root for the app window");
     auto find=[&](const wchar_t* label){
         VARIANT v{};v.vt=VT_BSTR;v.bstrVal=SysAllocString(label);
         ComPtr<IUIAutomationCondition> cond;check(uia->CreatePropertyCondition(UIA_NamePropertyId,v,&cond));VariantClear(&v);
         ComPtr<IUIAutomationElement> elem;
-        for(int retry=0;retry<(signIn?385:music?125:40)&&!elem;retry++){
-            Sleep(65);check(root->FindFirst(TreeScope_Children,cond.Get(),&elem));
+        auto deadline=GetTickCount64()+(signIn?28000:music||duet?14000:5000);
+        while(!elem&&GetTickCount64()<deadline){
+            if(WaitForSingleObject(process,65)!=WAIT_TIMEOUT)
+                throw std::runtime_error("App exited while waiting for "+utf8(label));
+            check(root->FindFirst(TreeScope_Children,cond.Get(),&elem));
         }
         if(!elem){
             ComPtr<IUIAutomationCondition> any;check(uia->CreateTrueCondition(&any));
             ComPtr<IUIAutomationElementArray> nodes;check(root->FindAll(TreeScope_Children,any.Get(),&nodes));
-            int count{};nodes->get_Length(&count);
+            int count{};if(nodes)check(nodes->get_Length(&count));
             for(int i=0;i<count;++i){
-                ComPtr<IUIAutomationElement> item;nodes->GetElement(i,&item);
+                ComPtr<IUIAutomationElement> item;
+                if(FAILED(nodes->GetElement(i,&item))||!item)continue;
                 BSTR name{};if(SUCCEEDED(item->get_CurrentName(&name))&&name){printf("[%s]",utf8(name).c_str());SysFreeString(name);}
             }
             throw std::runtime_error("Missing control: "+utf8(label));
@@ -83,7 +162,7 @@ int wmain(int argc,wchar_t** argv)try{
         printf("%s: %.2f\n",utf8(label).c_str(),n);
         if(std::abs(value-n)>tolerance)throw std::runtime_error("Range value mismatch");
     };
-    auto drag=[&](const wchar_t* label,int dx,int dy,bool flick=false){
+    auto drag=[&](const wchar_t* label,int dx,int dy,bool flick=false,int reverseY=0){
         // Only address the test process. A system cursor or foreground
         // window isn't needed to exercise capture, release and hit testing.
         Sleep(435);
@@ -91,7 +170,7 @@ int wmain(int argc,wchar_t** argv)try{
         check(find(label)->get_CurrentBoundingRectangle(&rect));
         POINT start{(rect.left+rect.right)/2,(rect.top+rect.bottom)/2};
         ScreenToClient(hwnd,&start);
-        int dpi=compact?144:GetDpiForWindow(hwnd);
+        int dpi=compact||compactGestures?144:gestures||duet?96:GetDpiForWindow(hwnd);
         auto move=[&](UINT msg,int step){
             int x=start.x+MulDiv(dx*step,dpi,96*18);
             int y=start.y+MulDiv(dy*step,dpi,96*18);
@@ -100,12 +179,457 @@ int wmain(int argc,wchar_t** argv)try{
         };
         move(WM_LBUTTONDOWN,0);
         for(int i=1;i<=18;i++){Sleep(flick?7:13);move(WM_MOUSEMOVE,i);}
+        if(reverseY){
+            start.x+=MulDiv(dx,dpi,96);start.y+=MulDiv(dy,dpi,96);
+            dx=0;dy=reverseY;
+            for(int i=1;i<=18;i++){Sleep(13);move(WM_MOUSEMOVE,i);}
+        }
         if(!flick)Sleep(108);
         move(WM_LBUTTONUP,18);
         printf("Dragged %s from (%ld,%ld) by (%d, %d) at %d DPI\n",utf8(label).c_str(),start.x,start.y,dx,dy,dpi);
         Sleep(240);
     };
-    if(compact){
+    if(recovery){
+        auto until=[&](auto test,const char* error,int timeout=6000){
+            auto limit=GetTickCount64()+timeout;
+            while(!test()){
+                if(GetTickCount64()>limit)throw std::runtime_error(error);
+                Sleep(30);
+            }
+        };
+        invoke(L"Play");
+        until([&]{return origin->dropRequests>=5;},"Player never reopened the interrupted stream");
+        auto seek=find(L"Seek");
+        ComPtr<IUIAutomationRangeValuePattern> timeline;
+        check(seek->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&timeline)));
+        double at=0;
+        until([&]{check(timeline->get_CurrentValue(&at));return at>12.52;},"Retry lost the playback position",3500);
+        printf("Recovered after four 503 responses at %.2f seconds\n",at);
+        origin->interruptMid=true;
+        double high=at;
+        until([&]{
+            check(timeline->get_CurrentValue(&at));
+            if(at+1.<high)throw std::runtime_error("Decoder restarted the song after an interrupted range");
+            high=std::max(at,high);
+            return origin->midRequests>=5;
+        },"Player never recovered after a mid-song failure",18000);
+        auto resumed=at;
+        until([&]{check(timeline->get_CurrentValue(&at));return at>=resumed+.45;},
+              "Playback clock stuck after reconnect",3500);
+        printf("Mid-song interruption recovered at %.2f seconds and continued to %.2f seconds\n",resumed,at);
+        invoke(L"Next song");find(L"Healthy");find(L"Pause");
+        invoke(L"Next song");
+        until([&]{return origin->cooldownRequests==1;},"Missing first rate limit");
+        invoke(L"Pause");Sleep(1250);find(L"Play");
+        if(origin->cooldownRequests!=1)throw std::runtime_error("Retry overrode Pause");
+        invoke(L"Play");
+        until([&]{return origin->cooldownRequests==2;},"Missing second rate limit");
+        invoke(L"Next song");Sleep(1250);find(L"Manual");find(L"Pause");
+        if(origin->cooldownRequests!=2)throw std::runtime_error("Stale retry overrode Next");
+        invoke(L"Cooldown · Test");
+        until([&]{return origin->cooldownRequests==3;},"Missing final rate limit");
+        auto limited=GetTickCount64();
+        // Run the retry with the rendering path suspended.
+        SendMessageW(hwnd,WM_SYSCOMMAND,SC_MINIMIZE,0);
+        if(!IsIconic(hwnd))throw std::runtime_error("Could not minimize test window");
+        until([&]{return origin->cooldownRequests>=4;},"Retry did not run while minimized");
+        if(GetTickCount64()-limited<650)throw std::runtime_error("Did not respect Retry-After");
+        Sleep(850);
+        puts("Skipped a missing track, honored Pause and Next, and resumed while minimized");
+    }else if(likedRadio){
+        find(L"Blinding Lights · The Weeknd");invoke(L"Play all");
+        invoke(L"Expand Up next");find(L"Queue, Blinding Lights · The Weeknd");
+        find(L"Queue, Nhạc cục bộ 01 · Test");
+        invoke(L"Blinding Lights · The Weeknd");
+        auto id=stableId(L"ytm:J7p4bzqLvCw");
+        Store reader;reader.open(profile);
+        Library state;
+        auto limit=GetTickCount64()+20000;
+        do{
+            Sleep(125);state=reader.read();
+            if(state.queue.size()>5&&state.queue.front()==id)break;
+        }while(GetTickCount64()<limit);
+        if(state.queue.size()<=5||state.queue.front()!=id||
+           std::unordered_set<Id>(state.queue.begin(),state.queue.end()).size()!=state.queue.size())
+            throw std::runtime_error("Liked did not start a fresh song radio");
+        Str first;
+        for(auto key:state.queue){
+            auto t=std::ranges::find(state.tracks,key,&Track::id);
+            if(t==state.tracks.end()||!t->music())throw std::runtime_error("Local favourites leaked into song radio");
+            if(key==state.queue[1])first=L"Queue, "+t->title+L" · "+t->artist;
+        }
+        find(L"Collapse Up next");expectHidden(L"Seek");
+        expectHidden(L"Queue, Nhạc cục bộ 01 · Test");
+        invoke(first.c_str());find(L"Collapse Up next");expectHidden(L"Seek");
+        printf("Liked single pick received %zu distinct station entries instead of local list order\n",state.queue.size()-1);
+    }else if(duet){
+        auto song=test::lyricRecording().title+L" · Song";
+        auto status=[&](const wchar_t* label,View wanted){
+            auto el=find(label);
+            BSTR value{};check(el->get_CurrentItemStatus(&value));
+            Str actual=value?value:L"";SysFreeString(value);
+            if(actual!=wanted)throw std::runtime_error("Wrong selection, expected "+utf8(wanted)+", got "+utf8(actual));
+        };
+        for(auto artist:{L"Changg",L"marzuz"}){
+            find(song.c_str());Sleep(650);
+            RECT r{};check(find(song.c_str())->get_CurrentBoundingRectangle(&r));
+            POINT p{(r.left+r.right)/2,(r.top+r.bottom)/2};ScreenToClient(hwnd,&p);
+            PostMessageW(hwnd,WM_RBUTTONUP,0,MAKELPARAM(p.x,p.y));
+            invoke(L"View artist");find(L"marzuz");find(L"Changg");invoke(artist);
+            find(L"Shuffle");status(L"Open in YouTube Music",artist);
+            printf("Selected the artist page for %s through the duet picker.\n",utf8(artist).c_str());
+            invoke(L"Back");
+        }
+        find(song.c_str());
+        drag(song.c_str(),-184,2);status(L"Search filter, Songs",L"Selected");
+        drag(L"Search filter, Songs",190,2);status(L"Search filter, All",L"Selected");
+        drag(L"Search in YouTube Music",-190,2);status(L"Search in Library",L"Selected");
+        drag(L"Search in Library",190,2);status(L"Search in YouTube Music",L"Selected");
+        find(song.c_str());
+        puts("Search filter and source swipe passed without starting playback.");
+    }else if(gestures){
+        auto bounds=[&](const wchar_t* label){
+            RECT r{};check(find(label)->get_CurrentBoundingRectangle(&r));
+            return r;
+        };
+        auto point=[&](const wchar_t* label){
+            auto r=bounds(label);
+            POINT p{(r.left+r.right)/2,(r.top+r.bottom)/2};ScreenToClient(hwnd,&p);
+            return p;
+        };
+        auto mouse=[&](UINT msg,POINT p){
+            if(!PostMessageW(hwnd,msg,msg==WM_LBUTTONDOWN?MK_LBUTTON:0,MAKELPARAM(p.x,p.y)))
+                throw std::runtime_error("Could not post pointer event");
+        };
+        auto click=[&](const wchar_t* label){
+            auto p=point(label);mouse(WM_MOUSEMOVE,p);
+            mouse(WM_LBUTTONDOWN,p);mouse(WM_LBUTTONUP,p);Sleep(430);
+        };
+        auto position=[&]{
+            auto element=find(L"Scroll");ComPtr<IUIAutomationRangeValuePattern> slider;
+            check(element->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&slider)));
+            double y=-1;check(slider->get_CurrentValue(&y));return y;
+        };
+        auto escape=[&]{PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);Sleep(510);};
+        auto tabTo=[&](const wchar_t* label){
+            PostMessageW(hwnd,WM_KEYDOWN,VK_TAB,1);
+            auto element=find(label);
+            for(int i=0;i<20;++i){
+                BOOL focused=FALSE;
+                check(element->get_CurrentHasKeyboardFocus(&focused));
+                if(focused)return;
+                Sleep(25);
+            }
+            throw std::runtime_error("Keyboard focus escaped the lifted preview");
+        };
+        find(L"Song 02 · Bình");Sleep(650);
+        auto selectedRail=[&](const wchar_t* label){
+            auto el=find(label);
+            for(int i=0;i<20;i++){
+                BSTR value{};check(el->get_CurrentItemStatus(&value));
+                bool on=value&&View(value)==L"Selected";SysFreeString(value);
+                if(on)return;
+                Sleep(35);
+            }
+            throw std::runtime_error("Rail did not follow pointer to "+utf8(label));
+        };
+        const auto library=point(L"Library"),liked=point(L"Liked"),history=point(L"History");
+        const auto equalizer=point(L"Equalizer"),playlists=point(L"Playlists");
+        const auto explore=point(L"Explore"),home=point(L"Home");
+        slider(L"Scroll",246);
+        auto checkRailRestored=[&]{
+            selectedRail(L"Library");find(L"Songs");
+            if(std::abs(position()-246)>1)throw std::runtime_error("Rail lost the live scroll position");
+            find(L"Play");
+        };
+        auto scrub=[&](POINT p,const wchar_t* name){
+            mouse(WM_MOUSEMOVE,p);selectedRail(name);
+            expectHidden(L"Show curve");expectHidden(L"Song 02 · Bình");
+        };
+        mouse(WM_LBUTTONDOWN,library);
+        scrub(liked,L"Liked");scrub(playlists,L"Playlists");scrub(history,L"History");
+        scrub(explore,L"Explore");scrub(home,L"Home");scrub(library,L"Library");
+        mouse(WM_LBUTTONUP,library);Sleep(510);checkRailRestored();
+        mouse(WM_LBUTTONDOWN,library);scrub(history,L"History");
+        mouse(WM_LBUTTONUP,{history.x+266,history.y});Sleep(520);checkRailRestored();
+        mouse(WM_LBUTTONDOWN,library);scrub(playlists,L"Playlists");
+        PostMessageW(hwnd,WM_CANCELMODE,0,0);Sleep(520);checkRailRestored();
+        mouse(WM_LBUTTONDOWN,library);scrub(explore,L"Explore");escape();checkRailRestored();
+        mouse(WM_LBUTTONDOWN,liked);scrub(equalizer,L"Equalizer");
+        scrub(history,L"History");scrub(equalizer,L"Equalizer");
+        mouse(WM_LBUTTONUP,equalizer);find(L"Show curve");Sleep(450);
+        invoke(L"Back");Sleep(470);checkRailRestored();
+        click(L"Library");Sleep(500);
+        if(position()>.6)throw std::runtime_error("Tap on the current rail icon failed to return to top");
+        puts("Rail follows, reverses, cancels and restores scroll with a single Back entry.");
+        auto sideways=[&](const wchar_t* label,int delta,int events){
+            auto p=point(label);ClientToScreen(hwnd,&p);
+            for(int i=0;i<events;i++){
+                PostMessageW(hwnd,WM_MOUSEHWHEEL,MAKEWPARAM(0,delta),MAKELPARAM(p.x,p.y));
+                Sleep(27);
+            }
+            Sleep(510);
+        };
+        sideways(L"Song 02 · Bình",35,13);find(L"Diagnostics");expectHidden(L"An");
+        sideways(L"Diagnostics",-120,1);find(L"Song 02 · Bình");
+        auto source=bounds(L"Song 02 · Bình");
+        auto hold=point(L"Song 02 · Bình");
+        mouse(WM_LBUTTONDOWN,hold);Sleep(275);expectHidden(L"Preview, Song 02");
+        find(L"Preview, Song 02");Sleep(495);
+        auto expanded=bounds(L"Preview, Song 02");
+        expectHidden(L"Song 02 · Bình");
+        if((expanded.bottom-expanded.top)<2*(source.bottom-source.top)||
+           std::abs(expanded.top-source.top)+std::abs(expanded.left-source.left)<30||
+           (expanded.right-expanded.left)<=(source.right-source.left))
+            throw std::runtime_error("Long press did not enlarge and move the original item");
+        auto actions=bounds(L"Add to playlist");
+        if(actions.top<=expanded.bottom)throw std::runtime_error("Lifted controls covered the preview");
+        mouse(WM_LBUTTONUP,hold);Sleep(780);
+        auto restored=bounds(L"Song 02 · Bình");
+        if(!EqualRect(&source,&restored))throw std::runtime_error("Long press did not restore original slot");
+        expectHidden(L"Preview, Song 02");find(L"Play");
+        mouse(WM_LBUTTONDOWN,hold);find(L"Preview, Song 02");Sleep(475);
+        auto more=point(L"More options");mouse(WM_MOUSEMOVE,more);Sleep(110);mouse(WM_LBUTTONUP,more);
+        find(L"Track details");escape();find(L"Play");
+        if(compactGestures){
+            click(L"Add music");find(L"Choose songs or a playlist");find(L"Open a YouTube Music link");escape();
+            drag(L"Song 02 · Bình",-180,4);find(L"Diagnostics");Sleep(435);
+            auto before=bounds(L"Diagnostics");
+            mouse(WM_MOUSEMOVE,point(L"Diagnostics"));find(L"Preview, Diagnostics");Sleep(510);
+            auto after=bounds(L"Preview, Diagnostics");auto below=bounds(L"Shuffle");
+            if(after.right-after.left<=before.right-before.left||after.bottom>=below.top)
+                throw std::runtime_error("The album did not expand above its menu at 150% scaling");
+            escape();find(L"Diagnostics");
+            restored=bounds(L"Diagnostics");
+            if(!EqualRect(&before,&restored))
+                throw std::runtime_error("Album did not return to the same position");
+            puts("Compact at 150%: tab gestures, native long press, song and album reflow, original slot and actions passed.");
+        }else{
+        drag(L"Song 03 · Test",5,-162);auto distance=position();
+        if(distance<145||distance>190)throw std::runtime_error("Direct page drag was ignored or coasted after hold");
+        find(L"Play");find(L"An; Bình");
+        invoke(L"Library");Sleep(490);
+        drag(L"Song 02 · Bình",-224,11);find(L"Diagnostics");find(L"Play");
+        drag(L"Diagnostics",-208,2);find(L"Bình");find(L"An");
+        invoke(L"Songs");Sleep(540);
+        auto p=point(L"Song 02 · Bình");
+        mouse(WM_MOUSEMOVE,p);Sleep(290);expectHidden(L"Preview, Song 02");
+        auto photo=point(L"Preview, Song 02");
+        auto choice=point(L"Add to playlist");
+        if(photo.y>=choice.y)throw std::runtime_error("Preview options were not placed below the content");
+        mouse(WM_MOUSEMOVE,choice);Sleep(350);click(L"Add to playlist");
+        find(L"New playlist");find(L"List 02");
+        drag(L"List 02",0,-153);find(L"List 09");escape();
+        auto adjacent=point(L"Song 05 · Test");
+        adjacent.x=132;
+        mouse(WM_MOUSEMOVE,point(L"Song 03 · Test"));find(L"Preview, Song 03");Sleep(390);
+        mouse(WM_MOUSEMOVE,adjacent);find(L"Preview, Song 05");
+        expectHidden(L"Preview, Song 03");
+        mouse(WM_MOUSEMOVE,{20,25});Sleep(805);expectHidden(L"Preview, Song 05");
+        find(L"Play");find(L"An; Bình");
+        mouse(WM_MOUSEMOVE,point(L"Song 02 · Bình"));find(L"Preview, Song 02");Sleep(490);
+        tabTo(L"Preview, Song 02");tabTo(L"Play next");tabTo(L"Add to playlist");
+        tabTo(L"More options");tabTo(L"Preview, Song 02");
+        escape();find(L"Song 02 · Bình");
+        mouse(WM_MOUSEMOVE,point(L"Song 03 · Test"));find(L"Preview, Song 03");Sleep(490);
+        auto wheelPoint=point(L"Preview, Song 03");ClientToScreen(hwnd,&wheelPoint);
+        PostMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),MAKELPARAM(wheelPoint.x,wheelPoint.y));
+        Sleep(570);expectHidden(L"Preview, Song 03");
+        if(position()<20)throw std::runtime_error("The hover preview swallowed the first wheel stroke");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_HOME,1);Sleep(555);
+        mouse(WM_LBUTTONDOWN,hold);find(L"Preview, Song 02");Sleep(390);
+        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);Sleep(100);
+        mouse(WM_LBUTTONUP,hold);Sleep(470);find(L"Song 02 · Bình");find(L"Play");
+        expectHidden(L"Preview, Song 02");
+        puts("Preview focus cycle, Escape during hold and first wheel stroke passed.");
+        auto sort=point(L"Sort");click(L"Sort");auto dismiss=point(L"Dismiss");
+        if(std::abs(sort.x-dismiss.x)>220||std::abs(sort.y-dismiss.y)>132)
+            throw std::runtime_error("Sort menu no longer attached to its trigger");
+        escape();
+        click(L"An; Bình");find(L"An");click(L"Bình");find(L"Back");
+        find(L"Song 01 · An; Bình");find(L"Song 02 · Bình");expectHidden(L"Song 03 · Test");
+        drag(L"Back",229,2);find(L"Folders");
+        invoke(L"Control center");invoke(L"Settings");find(L"Reduce motion");
+        drag(L"Back",217,1);find(L"Close control center");
+        invoke(L"Settings");invoke(L"Reduce motion");
+        drag(L"Back",213,0);find(L"Close control center");invoke(L"Settings");invoke(L"Reduce motion");
+        invoke(L"Back");invoke(L"Close control center");Sleep(495);
+        drag(L"Expand artwork",1,-287);find(L"Collapse Up next");expectHidden(L"Seek");
+        auto firstY=point(L"Queue, Song 05 · Test").y;
+        drag(L"Queue, Song 04 · Test",1,74,false,-199);find(L"Queue, Song 05 · Test");
+        if(firstY-point(L"Queue, Song 05 · Test").y<110)throw std::runtime_error("Reversed swipe did not return to the queue");
+        drag(L"Queue, Song 05 · Test",0,390);find(L"Expand Up next");find(L"Seek");
+        drag(L"Expand artwork",-207,7);find(L"Bình");find(L"Play");
+        drag(L"Expand artwork",210,0);find(L"An; Bình");
+        drag(L"Expand artwork",2,194);find(L"Open player");
+        drag(L"Open player",0,-161);find(L"Expand artwork");
+        invoke(L"Lyrics");find(L"Play on cover");
+        drag(L"Play on cover",1,-319);find(L"Collapse Up next");expectHidden(L"Seek");
+        drag(L"Collapse Up next",1,321);find(L"Hide cover lyrics");
+        drag(L"Play on cover",1,188);find(L"Expand artwork");find(L"Play");
+        puts("Page drag, tab swipes, artist selection, preview, menus, Settings Back, queue handoff and cover swipes passed.");
+        }
+    }else if(recording){
+        invoke(L"Lyrics");
+        auto cover=find(L"Play on cover");
+        auto fixture=test::lyricRecording();
+        auto path=profile/L"cache"/L"vocal-SDNEti5YyJU.sse";
+        Lyrics lyrics;
+        for(int i=0;i<350&&lyrics.lines.empty();++i){
+            if(fs::is_regular_file(path))lyrics=parseLyricStream(utf8(readText(path,4*1024*1024)),fixture);
+            Sleep(60);
+        }
+        if(lyrics.lines.size()!=33||!lyrics.wordTimed()||lyrics.source!=L"Better Lyrics")
+            throw std::runtime_error("The shipped player did not upgrade the old lyric cache");
+        auto verify=[&](int line){
+            for(int i=0;i<80;++i){
+                BSTR text{};
+                check(cover->get_CurrentItemStatus(&text));
+                Str actual=text?text:L"";SysFreeString(text);
+                if(line<0?actual.empty():actual.substr(0,actual.find(L'\n'))==lyrics.lines[line].text)return;
+                Sleep(20);
+            }
+            throw std::runtime_error("The visible line did not match the ytm-rs recording at the seek target");
+        };
+        verify(0);
+        find(L"Volume");invoke(L"Lyric effects and sync");
+        slider(L"Seek",12.81);verify(-1);invoke(L"Add 50 ms");verify(0);
+        invoke(L"Reset lyric sync");verify(-1);
+        slider(L"Seek",14.72);verify(0);
+        slider(L"Seek",14.79);verify(1);
+        slider(L"Seek",159.2);verify(28);
+        slider(L"Seek",168.72);verify(29);
+        slider(L"Seek",168.78);verify(30);
+        slider(L"Seek",190.50);verify(32);
+        slider(L"Seek",192.45);verify(-1);
+        slider(L"Seek",13.0);verify(0);
+        invoke(L"Close lyric tools");invoke(L"Hide cover lyrics");
+        find(L"Lyrics");
+        puts("SDNEti5YyJU in the app: cached line-only upgrade, lead, held line, duet, overlap, outro and backward seek passed.");
+    }else if(stage){
+        invoke(L"Library");invoke(L"Albums");invoke(L"Diagnostics");invoke(L"Play all");
+        invoke(L"Pause");Sleep(480);
+        RECT initial{};GetWindowRect(hwnd,&initial);
+        auto originalStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        MONITORINFO monitor{sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&monitor);
+        auto fullscreen=[&]{
+            RECT actual{},client{};
+            GetWindowRect(hwnd,&actual);
+            GetClientRect(hwnd,&client);
+            MapWindowPoints(hwnd,nullptr,reinterpret_cast<POINT*>(&client),2);
+            if(!EqualRect(&actual,&monitor.rcMonitor)||!EqualRect(&client,&actual)||
+               (GetWindowLongPtrW(hwnd,GWL_STYLE)&(WS_CAPTION|WS_THICKFRAME)))
+                throw std::runtime_error("Title bar, frame or work-area insets in full screen");
+            for(auto name:{L"Search music",L"Add music",L"Open navigation drawer",L"Minimize",L"Maximize",L"Close"})
+                expectHidden(name);
+            auto top=MAKELPARAM(actual.left+75,actual.top+8);
+            if(SendMessageW(hwnd,WM_NCHITTEST,0,top)!=HTCLIENT)
+                throw std::runtime_error("Top of the lyric surface still behaves as a title bar");
+        };
+        auto restored=[&]{
+            find(L"Search music");
+            RECT actual{};GetWindowRect(hwnd,&actual);
+            if(!EqualRect(&actual,&initial)||GetWindowLongPtrW(hwnd,GWL_STYLE)!=originalStyle)
+                throw std::runtime_error("Player did not restore placement and style");
+        };
+        auto fullWindow=[&]{
+            RECT actual{},client{};GetWindowRect(hwnd,&actual);GetClientRect(hwnd,&client);
+            MapWindowPoints(hwnd,nullptr,reinterpret_cast<POINT*>(&client),2);
+            if(!EqualRect(&actual,&initial)||!EqualRect(&client,&actual)||GetWindowLongPtrW(hwnd,GWL_STYLE)!=originalStyle)
+                throw std::runtime_error("Lyrics changed the window bounds, frame or placement");
+            for(auto name:{L"Search music",L"Add music",L"Open navigation drawer",L"Minimize",L"Maximize",L"Close"})
+                expectHidden(name);
+            auto top=MAKELPARAM(actual.left+75,actual.top+int(GetDpiForWindow(hwnd)*.18));
+            auto edge=MAKELPARAM(actual.right-2,actual.top+120);
+            if(SendMessageW(hwnd,WM_NCHITTEST,0,top)!=HTCAPTION||SendMessageW(hwnd,WM_NCHITTEST,0,edge)!=HTRIGHT)
+                throw std::runtime_error("Window cannot be dragged or resized in lyrics");
+        };
+        // Open directly from the side player, without expanding or F11.
+        invoke(L"Lyrics");find(L"Hide cover lyrics");Sleep(620);fullWindow();
+        // The owner can still resize a lyrics window. Closing the overlay
+        // must keep that new placement, including when the layout flips.
+        auto saved=initial;
+        auto resize=[&](int width,int height){
+            if(!SetWindowPos(hwnd,nullptr,0,0,width,height,SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER))
+                throw std::runtime_error("Could not resize lyrics window");
+            Sleep(415);GetWindowRect(hwnd,&initial);
+        };
+        auto dpi=GetDpiForWindow(hwnd);
+        resize(MulDiv(650,dpi,96),MulDiv(884,dpi,96));
+        if(initial.right-initial.left>=initial.bottom-initial.top)
+            throw std::runtime_error("Lyrics did not adopt the portrait shape");
+        fullWindow();find(L"Volume");find(L"Hide cover lyrics");
+        invoke(L"Hide cover lyrics");Sleep(620);restored();
+        resize(saved.right-saved.left,saved.bottom-saved.top);
+        invoke(L"Lyrics");find(L"Hide cover lyrics");Sleep(620);fullWindow();
+        invoke(L"Hide cover lyrics");Sleep(620);restored();find(L"Expand artwork");
+        PostMessageW(hwnd,WM_KEYDOWN,'L',1);
+        find(L"Hide cover lyrics");Sleep(640);fullWindow();
+        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);
+        Sleep(580);restored();find(L"Expand artwork");
+        invoke(L"Expand artwork");Sleep(600);
+        invoke(L"Lyrics");find(L"Hide cover lyrics");fullWindow();
+        invoke(L"Hide cover lyrics");Sleep(580);restored();find(L"Collapse player");
+        invoke(L"Full screen");find(L"Exit full screen");fullscreen();
+        invoke(L"Lyrics");find(L"Hide cover lyrics");find(L"Lyric effects and sync");fullscreen();
+        invoke(L"Hide cover lyrics");Sleep(630);find(L"Lyrics");fullscreen();
+        invoke(L"Lyrics");find(L"Hide cover lyrics");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_F11,1);Sleep(570);
+        find(L"Hide cover lyrics");fullWindow();
+        invoke(L"Lyric effects and sync");find(L"Close lyric tools");Sleep(400);
+        invoke(L"Next lyric font");invoke(L"Previous lyric font");
+        invoke(L"Center");invoke(L"Previous effect group");find(L"None");
+        invoke(L"Next effect group");find(L"Center");invoke(L"Reset effects");
+        // Cross the vocal cue by changing only the offset while paused,
+        // then let the real muted WASAPI clock carry it into a long rest.
+        auto cover=find(L"Play on cover");
+        auto status=[&]{
+            BSTR text{};check(cover->get_CurrentItemStatus(&text));
+            Str value=text?text:L"";SysFreeString(text);return value;
+        };
+        auto caption=[&](View wanted){
+            for(int i=0;i<110;++i){
+                if(status()==wanted)return;
+                Sleep(20);
+            }
+            throw std::runtime_error("Cover line did not follow the playback clock");
+        };
+        constexpr View marker=L"Second marker\nMốc thứ hai";
+        slider(L"Seek",21.825);caption(L"");
+        invoke(L"Add 50 ms");caption(marker);
+        invoke(L"Subtract 50 ms");caption(L"");
+        invoke(L"Add 50 ms");caption(marker);
+        invoke(L"Reset lyric sync");caption(L"");invoke(L"Close lyric tools");
+        slider(L"Seek",21.45);
+        auto seek=find(L"Seek");
+        ComPtr<IUIAutomationRangeValuePattern> timeline;
+        check(seek->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&timeline)));
+        if(!timeline)throw std::runtime_error("Missing playback clock");
+        invoke(L"Play");
+        auto idle=GetTickCount64()+3800;
+        caption(marker);double start{},end{};check(timeline->get_CurrentValue(&start));
+        caption(L"");check(timeline->get_CurrentValue(&end));
+        printf("Live lyric cue %.3f s, cleared at %.3f s, expected 21.850 and 23.250 s with 150 ms lead and 50 ms exit\n",start,end);
+        if(start<21.835||start>22.00||end<23.235||end>23.4)
+            throw std::runtime_error("Cover line and audio time disagree");
+        auto elapsed=GetTickCount64();
+        if(idle>elapsed)Sleep(DWORD(idle-elapsed));
+        caption(L"");
+        expectHidden(L"Seek");expectHidden(L"Volume");expectHidden(L"Lyric effects and sync");
+        PostMessageW(hwnd,WM_MOUSEMOVE,0,MAKELPARAM(381,205));
+        find(L"Seek");find(L"Volume");invoke(L"Pause");
+        invoke(L"Expand Up next");Sleep(590);expectHidden(L"Seek");
+        invoke(L"Queue, Sweep · Test");Sleep(400);find(L"Collapse Up next");expectHidden(L"Seek");
+        // Closing a tray that was open past the idle timeout should still
+        // reveal the transport for the selected track.
+        Sleep(3100);expectHidden(L"Seek");find(L"Collapse Up next");
+        invoke(L"Collapse Up next");Sleep(610);find(L"Seek");find(L"Hide cover lyrics");
+        fullWindow();PostMessageW(hwnd,WM_KEYDOWN,'L',1);Sleep(560);
+        find(L"Full screen");restored();expectHidden(L"Hide cover lyrics");
+        find(L"Lyrics");invoke(L"Collapse player");
+        puts("Full window, frame unchanged, F11 independent, idle fade, live lyric timing and queue passed.");
+    }else if(compact){
         auto fieldWidth=[&](){
             RECT r{};
             check(find(L"Search music")->get_CurrentBoundingRectangle(&r));
@@ -218,7 +742,10 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Shuffle");invoke(L"Shuffle");invoke(L"Repeat off");find(L"Repeat all");
         puts("Live catalog UI and queue actions passed. Playback is tested independently.");
     }else{
-    invoke(L"Library");invoke(L"Albums");invoke(L"Diagnostics");invoke(L"Play all");
+    invoke(L"Library");invoke(L"Albums");invoke(L"Diagnostics");
+    // The album may already be open when the next scan batch arrives.
+    // Check the collection itself as well as the queue built from it.
+    find(L"Pulse · Test");find(L"Sweep · Test");invoke(L"Play all");
     drag(L"Expand Up next",0,-396);find(L"Collapse Up next");expectHidden(L"Seek");
     invoke(L"Queue, Sweep · Test");Sleep(420);find(L"Collapse Up next");expectHidden(L"Seek");
     invoke(L"Queue, Pulse · Test");Sleep(420);find(L"Collapse Up next");expectHidden(L"Seek");
@@ -226,7 +753,8 @@ int wmain(int argc,wchar_t** argv)try{
     find(L"Volume");expectHidden(L"Volume panel");expectHidden(L"Open equalizer");expectHidden(L"Unmute");
     slider(L"Volume",.64);slider(L"Volume",.04);slider(L"Volume",0);
     find(L"Pause");slider(L"Seek",24);invoke(L"Pause");invoke(L"Next song");
-    invoke(L"Lyrics");find(L"Add 50 ms");invoke(L"Add 50 ms");invoke(L"Subtract 50 ms");
+    invoke(L"Lyrics");invoke(L"Lyric effects and sync");invoke(L"Lyrics list");
+    find(L"Add 50 ms");invoke(L"Add 50 ms");invoke(L"Subtract 50 ms");
     invoke(L"Equalizer");invoke(L"Jazz");invoke(L"Show curve");slider(L"1k Hz",-3);
     invoke(L"Show bands");slider(L"Bass boost",4);invoke(L"Disable Bass boost");
     invoke(L"Enable Bass boost");slider(L"Crossfade",5);invoke(L"Reset");
@@ -251,7 +779,17 @@ int wmain(int argc,wchar_t** argv)try{
     auto editor=FindWindowExW(hwnd,nullptr,L"RICHEDIT50W",nullptr);
     if(!editor)throw std::runtime_error("Native text services missing");
     PostMessageW(editor,WM_KEYDOWN,VK_RETURN,1);
-    find(L"Pulse · Test");invoke(L"Clear search");
+    find(L"Pulse · Test");
+    invoke(L"Search in Library");find(L"Sort");find(L"Pulse · Test");find(L"Song options");
+    invoke(L"Clear search");
+    for(wchar_t ch:View(L"Sweep"))PostMessageW(hwnd,WM_CHAR,ch,0);
+    find(L"Sweep");
+    editor=FindWindowExW(hwnd,nullptr,L"RICHEDIT50W",nullptr);
+    if(!editor)throw std::runtime_error("Library search text service missing");
+    PostMessageW(editor,WM_KEYDOWN,VK_RETURN,1);
+    find(L"Sweep · Test");find(L"Sort");
+    invoke(L"Search in YouTube Music");find(L"Search filter, All");find(L"Sweep · Test");
+    invoke(L"Clear search");
     invoke(L"Dismiss search");
     invoke(L"Home");invoke(L"Minimize player");Sleep(620);invoke(L"Open player");Sleep(650);
     invoke(L"Expand artwork");Sleep(600);invoke(L"Collapse player");Sleep(600);
@@ -260,6 +798,16 @@ int wmain(int argc,wchar_t** argv)try{
     PostMessageW(hwnd,WM_CLOSE,0,0);close.hwnd=nullptr;
     if(WaitForSingleObject(process,6500)!=WAIT_OBJECT_0)throw std::runtime_error("Close timed out");
     DWORD code=1;GetExitCodeProcess(process,&code);
+    if(recovery){
+        Store reader;reader.open(profile);
+        auto state=reader.read();
+        if(state.settings.at(L"cursor")!=L"3"||_wtoi(state.settings.at(L"position").c_str())<200)
+            throw std::runtime_error("Minimized playback failed to advance the audio clock");
+        for(auto& track:state.tracks){
+            unsigned want=track.title==L"Missing"?0:1;
+            if(track.plays!=want)throw std::runtime_error("Unexpected play count for "+utf8(track.title));
+        }
+    }
     // WebView2 shuts its separate runtime processes down asynchronously.
     // Retry cleanup of the isolated profile after the host window exits.
     std::error_code error;

@@ -75,6 +75,7 @@ pub fn payload(op: u32, key: &str, params: &str, token: &str) -> anyhow::Result<
                     json!({ "playlistId": mix, "params": "wAEB", "enablePersistentPlaylistPanel": true, "isAudioOnly": true })
                 }
                 None => json!({
+                    "videoId": video_id,
                     "playlistId": format!("RDAMVM{video_id}"),
                     "params": "wAEB8gECeAE%3D",
                     "enablePersistentPlaylistPanel": true,

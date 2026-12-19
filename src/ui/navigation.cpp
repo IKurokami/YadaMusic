@@ -194,7 +194,8 @@ void App::slidePages(){
     auto pane=[&](bool next,float dx){
         Rect box=r.inset(18*sine).move(dx,6*sine);
         canvas.mask(box,radius);
-        if(next&&recent&&source)canvas.drawPreview(box,source);
+        if(next&&recent&&!source)canvas.box(box,radius,theme.surface);
+        else if(next&&recent)canvas.drawPreview(box,source);
         else canvas.drawPage(box,held?next:!next);
         canvas.unmask();
     };
@@ -265,8 +266,7 @@ void App::drawDrawer(){
     auto brand=brandRect();
     Rect surface=pages.sheet={12,76,std::lerp(brand.w,width,travel),std::lerp(3.f,height,travel)};
     canvas.box({0,71,full.w,full.h-71},0,Color::rgb(0x070812).alpha((dark?.24f:.16f)*t));
-    Lens pane{radius,.48f,0,0,mx,my,brand,42*t,Lens::Material::Drawer};
-    canvas.glass(surface,theme.surface.alpha(.54f),pane);
+    canvas.panelGlass(surface,radius,theme,mx,my,1,brand,42*t);
     drawBrand();
     auto size=visible.size();
     scope=26;
@@ -314,7 +314,7 @@ void App::drawDrawer(){
             Rect r{x+cells[col].start,y+row*(ch+3),cells[col].size,ch};
             auto b=r.center(r.w*(.58f+.42f*a),r.h*(.68f+.32f*a)).move(
                 (x-r.x+12)*(1-a)*.46f,-(24+row*21)*(1-a));
-            n.bounds=b.intersect(hitClip);
+            n.unclipped=b;n.bounds=b.intersect(hitClip);
             if(a<.55f)n.bounds={};
             if(a<=.001f)continue;
             float h=n.hover.unit(),p=n.press.unit();
@@ -349,6 +349,7 @@ void App::drawDrawer(){
         auto [action,icon,label]=libraryLinks[j];
         auto a=phase(6.5f+j);
         Rect r{x+drift(6.5f+j),y+j*rh-19*(1-a),w,rh-3};
+        auto linkMotion=motion(r,a,0,flow::Axis::None);
         bool selected=dest.page==Page(action.arg);
         auto& n=node(action,r,label,selected);
         if(a<.5f)n.bounds={};

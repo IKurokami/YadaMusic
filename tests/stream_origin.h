@@ -70,8 +70,16 @@ class StreamOrigin {
         }
         if(path=="/expired"){error(403);return;}
         if(path=="/busy"){error(429);return;}
+        // Exhaust one entire transfer window, then allow the app's new
+        // decoder to resume at the requested time.
+        if(path=="/drop.m4a"&&dropRequests.fetch_add(1)<4){error(503);return;}
+        if(path=="/cooldown.m4a"&&cooldownRequests.fetch_add(1)<3){
+            write(sock,"HTTP/1.1 429 Busy\r\nRetry-After: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+            return;
+        }
         if(path=="/transient"&&!temporary.exchange(true)){error(503);return;}
-        bool first=path=="/audio.m4a",second=path=="/next.m4a";
+        bool first=path=="/audio.m4a"||path=="/temporary.m4a"||path=="/drop.m4a"||path=="/cooldown.m4a";
+        bool second=path=="/next.m4a";
         auto& payload=first?one:second?two:sample;
         auto mime=first||second?"audio/mp4":"application/octet-stream";
         size_t a=0,b=payload.size()-1;
@@ -84,6 +92,16 @@ class StreamOrigin {
             if(marker==std::string::npos||marker>=line||!number(input.substr(start,marker-start),a)||
                !number(input.substr(marker+1,line-marker-1),b)||a>b||a>=payload.size()){error(416);return;}
             b=std::min(b,payload.size()-1);
+        }
+        // Keep the third range pending until playback has actually started.
+        // Prefetch depth should not decide when the expiry test runs.
+        if(path=="/drop.m4a"&&a==320*1024){
+            for(int i=0;i<500&&!stop.stop_requested()&&!interruptMid;++i)Sleep(10);
+            if(interruptMid&&midRequests.fetch_add(1)<4){error(503);return;}
+        }
+        if(path=="/temporary.m4a"&&a>=320*1024){
+            for(int i=0;i<300&&!stop.stop_requested()&&!expired;++i)Sleep(10);
+            if(expired){error(403);return;}
         }
         auto head=std::string(range?"HTTP/1.1 206 Partial Content\r\n":"HTTP/1.1 200 OK\r\n");
         if(range)head+=std::format("Content-Range: bytes {}-{}/{}\r\n",a+(path=="/bad"?5:0),b,payload.size());
@@ -99,6 +117,9 @@ class StreamOrigin {
     }catch(...){}
 public:
     pm::Str base;
+    std::atomic<bool> expired{};
+    std::atomic<unsigned> dropRequests{},midRequests{},cooldownRequests{};
+    std::atomic<bool> interruptMid{};
     std::atomic<uint64_t> audioBytes{},nextBytes{};
     auto firstSize()const{return one.size();}
     auto nextSize()const{return two.size();}

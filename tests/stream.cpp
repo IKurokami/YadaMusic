@@ -120,7 +120,72 @@ int wmain(int argc,wchar_t** argv)try{
         }
         VERIFY(deniedStats->requests==1&&deniedStats->retries==0);
         printf("Three opens of denied lease made just one HTTP request\n");
-        origin->audioBytes=0;
+        // A service may supply another playable lease after expiry. Seek
+        // and initial prime must recover at the requested media time.
+        std::atomic<unsigned> resolves{},invalidated{};
+        std::atomic<double> resumed{};
+        Source resume{90,{},0,[&](std::stop_token){
+            ++resolves;
+            StreamLease result{base+(invalidated?L"/audio.m4a":L"/expired"),L"mp4",origin->firstSize(),now()+60};
+            result.onRefused=[&]{++invalidated;};
+            return result;
+        }};
+        Audio audio(nullptr);audio.volume=0;
+        audio.load(resume,{},22.45);
+        for(int i=0;i<400&&audio.position<22.60&&SUCCEEDED(audio.error);++i)Sleep(10);
+        printf("Replacement lease at %.3f s, %u resolves, %u invalidations\n",
+               audio.position.load(),resolves.load(),invalidated.load());
+        VERIFY(audio.position>=22.60&&audio.position<23.5&&SUCCEEDED(audio.error));
+        VERIFY(resolves==2&&invalidated==1);
+        // Never repeat a normal denial. Repeated expiry is bounded too.
+        for(bool renewable:{false,true}){
+            resolves=invalidated=0;
+            audio.load({91,{},0,[&,renewable](std::stop_token){
+                ++resolves;
+                StreamLease result{base+L"/expired",L"mp4",origin->firstSize(),now()+60};
+                if(renewable)result.onRefused=[&]{++invalidated;};
+                return result;
+            }});
+            for(int i=0;i<300&&SUCCEEDED(audio.error);++i)Sleep(10);
+            VERIFY(audio.error==E_ACCESSDENIED&&resolves==(renewable?2u:1u));
+            VERIFY(invalidated==(renewable?2u:0u));
+        }
+        // Expiry while a verse is playing must keep the audible stream and
+        // clock moving together while a slow provider replaces the lease.
+        resolves=invalidated=0;
+        auto misses=audio.underruns.load();
+        Source phrase{92,{},0,[&](std::stop_token stop){
+            ++resolves;
+            if(invalidated){
+                for(int i=0;i<85&&!stop.stop_requested();++i)Sleep(10);
+                resumed=audio.position.load();
+            }
+            StreamLease s{base+(invalidated?L"/audio.m4a":L"/temporary.m4a"),L"mp4",origin->firstSize(),now()+60};
+            s.onRefused=[&]{++invalidated;};
+            return s;
+        }};
+        audio.load(phrase);
+        for(int i=0;i<300&&audio.position<.65&&SUCCEEDED(audio.error);++i)Sleep(10);
+        VERIFY(audio.position>=.65);
+        origin->expired=true;
+        auto timeout=now()+15.;
+        while(now()<timeout&&(!resumed||audio.position<resumed+2.6)&&SUCCEEDED(audio.error))Sleep(10);
+        printf("Mid-song replacement at %.3f s, now %.3f s, underruns %u\n",
+               resumed.load(),audio.position.load(),audio.underruns.load()-misses);
+        VERIFY(resolves==2&&invalidated==1&&resumed>.65&&audio.position>=resumed+2.6);
+        VERIFY(audio.underruns==misses&&audio.playing&&SUCCEEDED(audio.error));
+        // A full reserve and a stopped output must not block a different
+        // queue selection or leak the old song's queued samples into it.
+        audio.pause(true);
+        Sleep(150);
+        auto switched=now();
+        audio.load({93,base+L"/next.m4a"}, {}, 1.25);
+        for(int i=0;i<200&&audio.position<1.38&&SUCCEEDED(audio.error);++i)Sleep(10);
+        printf("Paused stream switch: %.1f ms to first audio, now %.3f s\n",audio.firstAudioMs.load(),audio.position.load());
+        VERIFY(audio.current==93&&audio.position>=1.38&&audio.position<2&&audio.firstAudioMs>0);
+        VERIFY(audio.playing&&SUCCEEDED(audio.error)&&now()-switched<1.5);
+        audio.close();
+        origin->audioBytes=0;origin->nextBytes=0;
     }
     std::stop_source stop;
     auto cancelled=std::async(std::launch::async,[&]{
@@ -130,6 +195,7 @@ int wmain(int argc,wchar_t** argv)try{
     Sleep(160);auto time=now();stop.request_stop();VERIFY(cancelled.get());VERIFY(now()-time<.45);
     printf("cancel %.2f ms\n",(now()-time)*1000);
     {
+        std::atomic<bool> opened{},pending{},abandoned{};
         Audio engine(nullptr);engine.volume=0;
         Source track{42,base+L"/audio.m4a"};
         auto begin=now();
@@ -162,6 +228,67 @@ int wmain(int argc,wchar_t** argv)try{
                 engine.position.load(),engine.prepared.load(),engine.transitions.load(),engine.underruns.load()-underruns);
             VERIFY(engine.current==43&&engine.position>.2&&engine.prepared==1&&engine.transitions==1);
             VERIFY(engine.underruns==underruns&&SUCCEEDED(engine.error)&&engine.playing);
+            // Seeking into the final second can let the decoder reach EOF
+            // before a valid next stream has finished opening. A late start
+            // is allowed here, dropping the queued song is not.
+            Source late{44,{},0,[&](std::stop_token token){
+                for(int i=0;i<120&&!token.stop_requested();++i)Sleep(10);
+                if(token.stop_requested())throw MediaError{E_ABORT};
+                opened=true;
+                return StreamLease{base+L"/next.m4a",L"mp4",origin->nextSize(),now()+60};
+            }};
+            engine.load(first,late,duration-.85);
+            for(int i=0;i<480&&engine.playing&&SUCCEEDED(engine.error)&&(engine.current!=44||engine.position<.25);++i)Sleep(10);
+            printf("Late queue handoff id %llu, %.2f s, opened %d, prepared %u, transitions %u\n",
+                   engine.current.load(),engine.position.load(),int(opened.load()),engine.prepared.load(),engine.transitions.load());
+            VERIFY(opened&&engine.current==44&&engine.position>=.2&&engine.position<2);
+            VERIFY(engine.prepared==2&&engine.transitions==2&&SUCCEEDED(engine.error)&&engine.playing);
+            // Editing the open queue while the producer is waiting at EOF
+            // must wake it, cancel the superseded track and play the new one.
+            Source removed{45,{},0,[&](std::stop_token token)->StreamLease{
+                pending=true;
+                for(int i=0;i<500&&!token.stop_requested();++i)Sleep(10);
+                abandoned=token.stop_requested();
+                throw MediaError{E_ABORT};
+            }};
+            engine.load(first,removed,duration-.8);
+            for(int i=0;i<300&&(!pending||engine.position<duration-.19);++i)Sleep(10);
+            VERIFY(pending&&!abandoned&&engine.current==42);
+            engine.setNext(42,second);
+            for(int i=0;i<300&&engine.playing&&(engine.current!=43||engine.position<.25);++i)Sleep(10);
+            VERIFY(abandoned&&engine.current==43&&engine.position>.2&&engine.position<2);
+            VERIFY(engine.prepared==3&&engine.transitions==3&&SUCCEEDED(engine.error)&&engine.playing);
+            // An interrupted prefetch must still hand off exactly once,
+            // even without a window to handle a natural EOF message.
+            std::atomic<int> fetches{};
+            Source delayed{46,{},0,[&](std::stop_token token)->StreamLease{
+                if(++fetches==1)throw MediaError{HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED)};
+                return second.resolve(token);
+            }};
+            engine.load(first,delayed,duration-1.6);
+            for(int i=0;i<500&&engine.playing&&(engine.current!=46||engine.position<.25);++i)Sleep(10);
+            VERIFY(fetches==2&&engine.current==46&&engine.position>.2&&engine.position<2);
+            VERIFY(engine.prepared==4&&engine.transitions==4&&SUCCEEDED(engine.error)&&engine.playing);
+            // Replacing an entry during the delay cancels the retry.
+            fetches=0;
+            engine.load(first,delayed,duration-1.6);
+            for(int i=0;i<250&&engine.playing&&!fetches;++i)Sleep(10);
+            VERIFY(fetches==1);
+            engine.setNext(42,second);
+            for(int i=0;i<500&&engine.playing&&(engine.current!=43||engine.position<.25);++i)Sleep(10);
+            VERIFY(fetches==1&&engine.current==43&&engine.position>.2&&engine.position<2);
+            VERIFY(engine.prepared==5&&engine.transitions==5&&SUCCEEDED(engine.error)&&engine.playing);
+            // Never retry a refusal in the background or replace the song
+            // currently being heard with a prefetch error.
+            fetches=0;
+            Source rejected{47,{},0,[&](std::stop_token)->StreamLease{
+                ++fetches;throw MediaError{E_ACCESSDENIED};
+            }};
+            engine.load(first,rejected,duration-1.2);
+            for(int i=0;i<400&&engine.playing;++i)Sleep(10);
+            VERIFY(fetches==1&&engine.current==42&&!engine.playing&&SUCCEEDED(engine.error));
+            VERIFY(engine.prepared==5&&engine.transitions==5);
+            puts("Prefetch retry, queue replacement and terminal refusal passed");
         }
         engine.close();
     }

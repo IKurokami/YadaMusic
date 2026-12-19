@@ -63,8 +63,17 @@ static Str property(IPropertyStore* store,const PROPERTYKEY& key){
     if(!store)return {};
     PROPVARIANT v{};Str result;
     if(SUCCEEDED(store->GetValue(key,&v))){
-        PWSTR s=nullptr;
-        if(SUCCEEDED(PropVariantToStringAlloc(v,&s))&&s){result=trim(s);CoTaskMemFree(s);}
+        if(key==PKEY_Music_Artist&&v.vt==(VT_VECTOR|VT_LPWSTR)){
+            for(ULONG i=0;i<v.calpwstr.cElems&&i<48;++i){
+                auto s=v.calpwstr.pElems[i];if(!s)continue;
+                auto name=trim(s);if(name.empty())continue;
+                if(!result.empty())result+=L"; ";
+                result+=name;
+            }
+        }else{
+            PWSTR s=nullptr;
+            if(SUCCEEDED(PropVariantToStringAlloc(v,&s))&&s){result=trim(s);CoTaskMemFree(s);}
+        }
         PropVariantClear(&v);
     }
     return result;

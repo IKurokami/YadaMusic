@@ -50,6 +50,8 @@ struct Audio {
     std::atomic<unsigned> prepared{},transitions{};
     std::atomic<double> firstAudioMs{},transitionGapMs{-1};
     std::atomic<HRESULT> error{};
+    static constexpr HRESULT outputError=HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
+    std::atomic<double> retryAt{};
     explicit Audio(HWND wnd):window(wnd){}
     ~Audio();
     void load(Source first,Source next={},double from=0,bool start=true);
@@ -87,6 +89,6 @@ private:
     void decode();
     struct Endpoint;
     void render();
-    void report(HRESULT hr,unsigned serial,Str message={});
+    void report(HRESULT hr,unsigned serial,Str message={},double resumeAt=0);
 };
 }

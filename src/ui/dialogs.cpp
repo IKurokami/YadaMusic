@@ -1,22 +1,32 @@
 #include "ui/app.h"
+#include "ui/popover.h"
 namespace pm {
 void App::overlay(){
+    menuList={};
     bool exit=dialog==Dialog::None;
     auto showing=exit?dismissing:dialog;
     auto priorCount=visible.size();
+    if(dialogAnchor){
+        for(auto n:visible)if(n->key==dialogAnchor&&n->bounds.w>0&&n->bounds.h>0){
+            dialogSource=n->bounds;break;
+        }
+    }
     if(!exit)blockBelow();
     else scope=22;
-    float w=std::min(450.f,canvas.w()-46.f);
+    float w=std::min(422.f,canvas.w()-32.f);
     auto t=song(chosen);
     int rows=0;Str headline;
     float height=0;
     switch(showing){
     case Dialog::Add:headline=L"Add music";rows=3;break;
-    case Dialog::More:headline=t?t->title:L"Song options";rows=t&&t->music()?9:8;break;
+    case Dialog::More:
+        headline=t?t->title:L"Song options";
+        rows=t&&t->music()?7+!t->album.empty()+!t->artist.empty():8;break;
     case Dialog::OnlineList:headline=pendingCommand.action==yt::Action::RenamePlaylist?L"Rename YouTube playlist":L"New private YouTube playlist";height=226;break;
     case Dialog::OnlineRemove:headline=L"Remove from YouTube playlist?";height=220;break;
     case Dialog::NewList:headline=L"New playlist";height=226;break;
     case Dialog::AddTo:headline=L"Add to playlist";rows=1+std::min(6,int(lists.size()));break;
+    case Dialog::Artists:headline=L"Choose artist";rows=std::min(6,int(artistChoices.size()));break;
     case Dialog::Remove:headline=L"Remove song?";height=221;break;
     case Dialog::DeleteList:headline=L"Delete playlist?";height=218;break;
     case Dialog::ConfirmClear:headline=L"Clear history?";height=218;break;
@@ -28,23 +38,27 @@ void App::overlay(){
     case Dialog::Source:headline=L"Add from a link";height=270;break;
     default:return;
     }
-    if(rows)height=92+rows*49.f;
+    if(rows){
+        height=92+rows*49.f;
+        w=std::min(w,showing==Dialog::More||showing==Dialog::AddTo||showing==Dialog::Add?352.f:320.f);
+    }
     height=std::min(height,canvas.h()-24);
     Rect full{0,0,canvas.w(),canvas.h()};
     float u=sheet.unit();
-    auto origin=(dialogSource.w>0?dialogSource:full.move(0,full.h*.17f)).center(88,48);
-    auto destRect=full.center(w,height);
-    auto shell=mix(origin,destRect,1-(1-u)*(1-u));
-    auto r=shell.center(w,height).move(0,(1-sheet.get())*26);
+    if(rows)w=popover::menuWidth(full,dialogSource,w,height);
+    auto target=popover::place(full,dialogSource,w,height);
+    auto origin=dialogSource.w>0?dialogSource.center(std::min(92.f,dialogSource.w),std::min(48.f,dialogSource.h)):
+        target.box.center(88,48);
+    auto shell=mix(origin,target.box,1-(1-u)*(1-u));
+    auto r=shell.center(w,height).move(0,(1-sheet.get())*14);
     if(!exit)popup=shell;
-    canvas.box(full,0,Color::rgb(0x0a1122).alpha(.37f*u));
-    auto radius=24+8*u;
-    if(u>.005f)canvas.glass(shell,theme.surface.alpha(.54f),{radius,.12f,0,0,mx,my});
+    auto radius=std::min({18+10*u,shell.w*.5f,shell.h*.5f});
+    popover::surface(canvas,theme,target,shell,radius,u,mx,my);
     hitClip=shell;
     canvas.mask(shell,radius,std::clamp((u-.19f)*1.68f,0.f,1.f));
     Rect body=r.inset(22);
     float x=body.x,y=body.y,wide=body.w;
-    canvas.text(headline,{x+5,y,wide-49,38},23,theme.ink,710);
+    canvas.text(headline,{x+5,y,wide-49,38},w<380?20.f:23.f,theme.ink,710);
     button(A::Cancel,{body.r()-38,y-1,39,39},ic::close,L"Dismiss",theme.low,theme.sub,21);
     y+=54;
     std::array<Part,9> choices{};
@@ -53,12 +67,12 @@ void App::overlay(){
     auto flush=[&]{
         if(!count)return;
         float extent=float(count)*47-2;
-        connected({x,y,wide,extent},std::span(choices).first(count),true,15);
+        connected({x,y,wide,extent},std::span(choices).first(count),true,15,u);
         y+=extent+8;count=0;
     };
     auto option=[&](Action a,wchar_t glyph,View label,bool on=false,bool red=false){
         captions[count]=label;
-        choices[count]={a,glyph,captions[count],on,red?Tone::Danger:Tone::Surface,true};
+        choices[count]={a,glyph,captions[count],on,red?Tone::Danger:Tone::Glass,true};
         ++count;
     };
     auto ok=[&](Action a,View text,bool destructive=false){
@@ -111,20 +125,26 @@ void App::overlay(){
         canvas.text(L"Paste a YouTube Music song, playlist, album or artist link.",{x,y,wide,52},15,theme.sub,500,Left,0,true);
         editField({x,y+58,wide,50},input,A::Field,typing);
         ok(A::StreamPlay,L"Open");break;
-    case Dialog::AddTo:{
-        option(A::NewList,ic::add,L"New playlist");
-        flush();
-        int total=int(lists.size());
+    case Dialog::Artists:case Dialog::AddTo:{
+        bool artists=showing==Dialog::Artists;
+        if(!artists){option(A::NewList,ic::add,L"New playlist");flush();}
+        int total=int(artists?artistChoices.size():lists.size());
         if(total==0)break;
         Rect area{x,y,wide,std::min(6,total)*47.f};
+        menuList=area.intersect(popup);
         menuScroll.bounds(std::max(0,total-6)*47.,area.h,reduce);
         int start=std::max(0,int(menuScroll.get()/47)-1);
-        canvas.clip(area);hitClip=area;translate(0,-menuScroll.get());
+        canvas.clip(area);hitClip=area.intersect(shell);translate(0,-menuScroll.get());
         y+=start*47.f;
-        auto it=std::next(lists.begin(),std::min(start,total));
-        for(int i=start;i<std::min(total,start+9);i++,it++)option({A::SaveList,Id(i)},ic::queue_music,it->first);
-        flush();translate();canvas.unclip();hitClip={0,0,canvas.w(),canvas.h()};
-        if(total>6)canvas.box({body.r()+5,area.y+std::max(0.f,menuScroll.get())*6.f/total,4,area.h*6.f/total},2,theme.muted);
+        if(artists){
+            for(int i=start;i<std::min(total,start+9);i++)
+                option({A::ChooseArtist,chosen,i},ic::artist,artistChoices[i].name);
+        }else{
+            auto it=std::next(lists.begin(),std::min(start,total));
+            for(int i=start;i<std::min(total,start+9);i++,it++)option({A::SaveList,Id(i)},ic::queue_music,it->first);
+        }
+        flush();translate();canvas.unclip();hitClip=shell;
+        if(total>6)canvas.box({body.r()+5,area.y+std::clamp(menuScroll.get(),0.f,float(menuScroll.maximum()))*6.f/total,4,area.h*6.f/total},2,theme.muted);
     }break;
     case Dialog::Sort:{
         View names[]={L"Title",L"Artist",L"Album",L"Duration",L"Most played"};
@@ -162,7 +182,10 @@ void App::overlay(){
         canvas.text(t->music()?t->album:t->online()?L"Protected HTTPS link · "+t->artist:t->path,{x,y+27,wide,50},13,theme.sub,450,Left,0,true);
         if(t->music()){
             if(account.canEdit()){
-                bool liked=dest.music&&dest.music->query.page==yt::Page::Likes;
+                bool liked=dest.music&&!dest.music->local&&dest.music->query.page==yt::Page::Likes&&
+                    std::ranges::any_of(dest.music->result.rows,[&](const auto& row){
+                        return row.track()&&row.id==View(t->path).substr(4);
+                    });
                 pill({A::MusicRate,chosen,int(liked)},{x,body.b()-43,wide*.5f-5,43},ic::favorite,liked?L"Unlike online":L"Like online",theme.tint,theme.onTint);
                 pill({A::MusicAdd,chosen},{x+wide*.5f+5,body.b()-43,wide*.5f-5,43},ic::playlist_add,L"Online playlist",theme.tint,theme.onTint);
             }else{
@@ -181,5 +204,6 @@ void App::overlay(){
     flush();canvas.unmask();
     hitClip=full;
     if(exit)visible.resize(priorCount);
+    else if(u<.36f)visible.clear();
 }
 }

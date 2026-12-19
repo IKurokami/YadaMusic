@@ -25,8 +25,9 @@ StreamLease StreamResolver::get(Stop stop){
         last=std::move(selected);
         return last;
     }catch(const MediaError& e){
-        if(e.code!=E_ABORT&&!stop.stop_requested()){
-            session=epoch;retryAfter=now()+30;unavailable=e;
+        if(!stop.stop_requested()&&(e.code==E_ACCESSDENIED||e.code==HRESULT_FROM_WIN32(ERROR_RETRY)||
+                                   e.code==MF_E_UNSUPPORTED_BYTESTREAM_TYPE)){
+            session=epoch;retryAfter=e.retryAt>0?e.retryAt:now()+30;unavailable=e;
         }
         throw;
     }catch(const std::exception& e){

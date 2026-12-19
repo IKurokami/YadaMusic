@@ -10,6 +10,7 @@ enum class Layout { Spotlight, Chart, Folders, Cinema, Portraits, Mosaic, Albums
 // collection on one account and a set of tracks on another.
 Layout layoutFor(const yt::Result& result,size_t index){
     const auto& shelf=result.shelves[index];
+    if(shelf.first>=result.rows.size())return Layout::Chart;
     int videos=0,lists=0,artists=0,albums=0;
     auto n=int(std::min(shelf.count,result.rows.size()-shelf.first));
     for(int i=0;i<n;++i){
@@ -49,22 +50,24 @@ float App::homeSection(float x,float y,float w,size_t section){
         }
     }
     float gap=12,unit=std::clamp(w*.092f,65.f,80.f);
-    int cols=std::clamp(int((w+gap)/220),2,5);
+    // A short personalized collection should use the whole row. Determine
+    // the number of occupied slots before sizing the art and its hit area.
+    int cols=std::min(total,std::clamp(int((w+gap)/220),2,5));
     int limit=0;
     float height=0;
     bool narrow=w<570;
     switch(kind){
     case Layout::Chart:
-        cols=w>=910?3:w>=555?2:1;
+        cols=std::min(total,w>=910?3:w>=555?2:1);
         limit=std::min(total,cols*(cols==1?5:4));
         height=((limit+cols-1)/cols)*unit-5;break;
     case Layout::Folders:
-        limit=std::min(total,cols);
+        limit=cols;
         height=std::clamp(w/cols*.97f,206.f,290.f);break;
     case Layout::Albums:case Layout::Portraits:
-        cols=std::clamp(int(w/169),2,6);
-        limit=std::min(total,cols);
-        height=std::min(226.f,(w+gap)/cols-gap)+62;break;
+        cols=std::min(total,std::clamp(int(w/169),2,6));
+        limit=cols;
+        height=std::min(cols<=4?264.f:226.f,(w+gap)/cols-gap)+62;break;
     case Layout::Spotlight:
         limit=std::min(total,5);
         height=(limit-1)*unit-5;
@@ -82,10 +85,13 @@ float App::homeSection(float x,float y,float w,size_t section){
     if(screen({x,y,w,bottom-y}).b()<scroller.y||screen({x,y,w,1}).y>scroller.b())return bottom;
     View name=local?L"Quick picks":View(group->title);
     bool more=limit<total||(group&&group->more.valid());
-    canvas.text(name,{x+1,y,w-(more?129:0),40},narrow?22.f:25.f,theme.ink,730,Left,0,false,-.42f);
-    if(more){
-        Action show=local?Action{A::AllPicks}:Action{A::MusicShelf,section};
-        pill(show,{x+w-117,y+1,117,37},ic::arrow_forward,L"View all",theme.high,theme.ink,false,13.5f);
+    {
+        auto headingMotion=motion({x,y,w,40});
+        canvas.text(name,{x+1,y,w-(more?129:0),40},narrow?22.f:25.f,theme.ink,730,Left,0,false,-.42f);
+        if(more){
+            Action show=local?Action{A::AllPicks}:Action{A::MusicShelf,section};
+            pill(show,{x+w-117,y+1,117,37},ic::arrow_forward,L"View all",theme.high,theme.ink,false,13.5f);
+        }
     }
     y+=50;
     for(int i=0;i<limit;++i){
@@ -131,8 +137,10 @@ float App::homeSection(float x,float y,float w,size_t section){
         if(screen(r).b()<scroller.y||screen(r).y>scroller.b())continue;
         float enter=reduce||!local?0.f:1-arrival.get();
         r=r.move(enter*(r.cx()-x-w*.5f)*.21f,enter*(15+7*i));
+        auto cardMotion=motion(r);
         Action act{local?A::Quick:A::MusicRow,id,slot};
         auto& card=node(act,r,local?Str(label):Str(label)+L" · "+Str(catalogKind(e->kind)),selected);
+        LiftOrigin origin(*this,card);
         auto h=card.hover.unit(),p=card.press.unit();
         auto b=r.inset(1.7f*p);
         auto color=i%3==0?theme.tint:i%3==1?theme.alt:mix(theme.high,theme.accent,.16f);
@@ -200,8 +208,12 @@ float App::homeSection(float x,float y,float w,size_t section){
             }
             state(card,art,20,theme.ink,false);
             auto align=kind==Layout::Portraits?Mid:Left;
-            canvas.text(label,{b.x+3,art.b()+6,b.w-6,24},16,theme.ink,680,align);
-            canvas.text(byline,{b.x+3,art.b()+31,b.w-6,21},13,theme.sub,510,align);
+            float start=kind==Layout::Portraits?b.x:art.x;
+            Rect caption{start+3,art.b()+6,b.r()-start-6,24};
+            float measured=canvas.text(label,caption,16,theme.ink,680,align);
+            if(align==Mid&&measured<caption.w)caption=caption.center(measured,caption.h);
+            card.caption=screen(caption);card.captionSize=16*pose.scale;
+            canvas.text(byline,{start+3,art.b()+31,b.r()-start-6,21},13,theme.sub,510,align);
         }else if(kind==Layout::Spotlight){
             float radius=31+7*h;
             canvas.box(b,radius,theme.tint);canvas.mask(b,radius);

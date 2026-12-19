@@ -13,8 +13,12 @@ function(pixel_source name sha256 url)
         message(FATAL_ERROR "Unexpected checksum for ${dest}")
     endif()
     message(STATUS "Downloading ${name}")
+    set(download_timeout 240)
+    if(ARGC GREATER 3)
+        set(download_timeout "${ARGV3}")
+    endif()
     file(DOWNLOAD "${url}" "${dest}.part" EXPECTED_HASH "SHA256=${sha256}"
-         TLS_VERIFY ON TIMEOUT 240 INACTIVITY_TIMEOUT 50)
+         TLS_VERIFY ON TIMEOUT "${download_timeout}" INACTIVITY_TIMEOUT 50)
     file(RENAME "${dest}.part" "${dest}")
 endfunction()
 

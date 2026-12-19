@@ -15,6 +15,9 @@ static Config parse(){
         if(flag==L"--profile")cfg.root=fs::absolute(next());
         else if(flag==L"--snapshot"){cfg.snapshot=fs::absolute(next());cfg.preview=cfg.hidden=true;}
         else if(flag==L"--expanded")cfg.fullPlayer=true;
+        else if(flag==L"--cover-lyrics")cfg.fullPlayer=cfg.coverLyrics=true;
+        else if(flag==L"--lyric-style")cfg.motionStyle=std::clamp(_wtoi(next().c_str()),0,int(kinetic::styles)-1);
+        else if(flag==L"--lyric-tools")cfg.motionGroup=std::clamp(_wtoi(next().c_str()),0,int(kinetic::groups)-1);
         else if(flag==L"--up-next")cfg.showQueue=true;
         else if(flag==L"--scroll")cfg.previewScroll=std::clamp(float(_wtof(next().c_str())),0.f,100000.f);
         else if(flag==L"--report")cfg.report=fs::absolute(next());

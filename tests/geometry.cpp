@@ -1,10 +1,22 @@
 #include "canvas.h"
 #include "choreography.h"
+#include "ui/search_title.h"
+#include "ui/cover_frame.h"
 #include <cstdio>
 #include <cstdlib>
 using namespace pm;
 #define VERIFY(cond) do{ if(!(cond)){printf("Failed line %d: %s\n",__LINE__,#cond);return 1;} }while(false)
 int wmain(int argc,wchar_t** argv) try {
+    for(float aspect:{1.f,4.f/3,16.f/9,21.f/9}){
+        for(float h=620;h<=1800;h+=13){
+            Rect room{0,0,h*aspect,h};
+            auto photo=CoverFrame::fit(room,aspect);
+            VERIFY(std::abs(photo.w/photo.h-aspect)<.0001f);
+            VERIFY(photo.x>=CoverFrame::pad-.001f&&photo.r()<=room.r()-CoverFrame::shoulder+.001f);
+            VERIFY(photo.y-CoverFrame::pad<=CoverFrame::lipLimit(photo));
+            VERIFY(std::abs(photo.cy()-room.cy())<.001f);
+        }
+    }
     for(float width=620;width<=1600;width+=1){
         TitleBar toolbar{width};
         auto rest=toolbar.home(),notice=toolbar.expanded(false),focus=toolbar.expanded(true);
@@ -56,6 +68,17 @@ int wmain(int argc,wchar_t** argv) try {
     VERIFY(hwnd);
     {
         Canvas c;c.init(hwnd);c.resize(800,330,96);c.begin(t.bg);
+        auto shortTitle=SearchTitle::fit(c,L"marzuz",262,125,38);
+        VERIFY(shortTitle.size==38&&!shortTitle.wrap&&shortTitle.second==View::npos);
+        auto compact=SearchTitle::fit(c,L"Và Thế Giới Đã Mất Đi Một Người Cô Đơn",279,54,30);
+        VERIFY(compact.wrap&&compact.height<=54&&compact.size>=17);
+        for(View title:{L"春の空に浮かんだ小さな雲と街のあかり",L"مرحبًا أيها الصباح",L"Chờ ngày nắng lên 🌅"}){
+            auto measured=SearchTitle::fit(c,title,185,54,32);
+            VERIFY(measured.height>0&&measured.height<=54);
+        }
+        Str longTitle(185,L'W');
+        auto overflow=SearchTitle::fit(c,longTitle,190,54,32);
+        VERIFY(overflow.height<=54&&overflow.second>0&&overflow.second<longTitle.size());
         c.beginPage({20,10,200,70},t.tint);c.form({30,10,66,66},t.accent,Form::Cookie,.6f,42);
         c.endPage();c.turnPage();VERIFY(c.hasPrevious());
         auto preview=c.previewPage();VERIFY(preview&&preview->GetPixelSize().width==200);

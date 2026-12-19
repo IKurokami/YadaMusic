@@ -10,6 +10,7 @@ struct Request {
     std::string body;
     bool publicDisk=false;
     bool refresh=false;
+    MetadataCache::DiskUse diskUse=MetadataCache::DiskUse::Normal;
     Request(Endpoint,View key,View params={},View continuation={},bool disk=false,bool refresh=false);
 };
 struct Compatibility {
@@ -66,6 +67,9 @@ public:
 };
 
 namespace detail {
+struct UnknownCatalog final:std::runtime_error {
+    UnknownCatalog():std::runtime_error("YouTube Music returned an unrecognized page"){}
+};
 struct WatchTabs { Str lyrics,related; };
 WatchTabs watchTabs(Node);
 Str songCounterpart(Node,View videoId);

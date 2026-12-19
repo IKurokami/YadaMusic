@@ -84,7 +84,10 @@ struct Audio::Endpoint {
                 occurrence=b.occurrence;
                 a.transitionGapMs=1000.*missingFrames/rate;
                 ++a.transitions;
-                a.current=b.id;a.duration=b.length;
+                // Publish the new clock before the ID. Otherwise a reader that
+                // has already switched songs can see the previous song's outro.
+                a.position=std::max(0.,b.start-double(done)/rate);
+                a.duration=b.length;a.current=b.id;
                 if(a.window)PostMessageW(a.window,changed,serial,LPARAM(b.id));
             }
             missingFrames=0;
@@ -142,7 +145,7 @@ void Audio::render(){
             if(!playing)device.stop();
             if(device.running&&device.interrupted.exchange(false)){
                 device.close();
-                if(++recovery>2){report(E_FAIL,device.serial,L"Audio output disconnected");continue;}
+                if(++recovery>2){report(outputError,device.serial,L"Audio output disconnected");continue;}
             }
             if(device.running)continue;
             // Only touch the consumer cursor while the callback is stopped.
@@ -157,7 +160,7 @@ void Audio::render(){
             if(r==end||(end-r<5&&ring[(end-1)%capacity].count))continue;
             if(!device.start()){
                 if(++recovery<=2)SetEvent(control);
-                else report(E_FAIL,device.serial,L"Windows audio output is unavailable");
+                else report(outputError,device.serial,L"Windows audio output is unavailable");
             }
         }
     }

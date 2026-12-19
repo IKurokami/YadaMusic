@@ -29,13 +29,16 @@ void App::buildStation(){
     if(dest.page!=Page::Tuner||tunerArtists.empty())return;
     std::vector<Ids> chosenGroups;
     Ids other,station;
+    std::unordered_set<Id> selected,included;
     for(auto& group:groups){
         if(std::ranges::find(tunerArtists,group.title)!=tunerArtists.end()){
             auto& pool=chosenGroups.emplace_back(group.ids);
+            selected.insert(pool.begin(),pool.end());
             std::shuffle(pool.begin(),pool.end(),rng);
         }else other.insert(other.end(),group.ids.begin(),group.ids.end());
     }
     if(chosenGroups.empty())return;
+    std::erase_if(other,[&](Id id){return selected.contains(id)||!included.insert(id).second;});
     std::shuffle(other.begin(),other.end(),rng);
     std::shuffle(chosenGroups.begin(),chosenGroups.end(),rng);
     // Rotate through the selected artists, then widen the selection only
@@ -43,7 +46,9 @@ void App::buildStation(){
     while(!chosenGroups.empty()&&station.size()<60){
         for(auto& group:chosenGroups){
             if(group.empty()||station.size()>=60)continue;
-            station.push_back(group.back());group.pop_back();
+            auto id=group.back();group.pop_back();
+            if(!included.insert(id).second)continue;
+            station.push_back(id);
             int extra=variety==2?2:variety==1?1:0;
             while(extra--&&!other.empty()&&station.size()<60){
                 station.push_back(other.back());other.pop_back();
@@ -113,6 +118,7 @@ void App::tuner(){
     for(int i=first;i<end;++i){
         auto& group=groups[i];
         auto cell=Rect{x+(i%cols)*slot,y+i/cols*rh,slot-gap,rh-8};
+        auto artistMotion=motion(cell);
         bool on=std::ranges::find(tunerArtists,group.title)!=tunerArtists.end();
         auto& n=node({A::TunerArtist,Id(i)},cell,L"Radio artist, "+group.title,on);
         float f=n.select.unit(),p=n.press.unit(),h=n.hover.unit();
@@ -151,6 +157,7 @@ float App::discoveryLinks(float x,float y,float w){
         auto [action,label,icon]=links[i];
         auto enter=entryProgress(i*1.9f);
         auto b=Rect{x+slot*(i%cols),y+(h+10)*(i/cols)+20*(1-enter),slot-10,h};
+        auto linkMotion=motion(b,enter);
         auto& n=node(action,b,label);
         followPointer(n,b);
         auto ink=i==0?theme.onAlt:i==1?theme.onTint:i==2?theme.onAccent:theme.ink;
@@ -162,7 +169,7 @@ float App::discoveryLinks(float x,float y,float w){
         float d=stack?49.f:h*.53f;
         auto center=Rect{face.x+14,face.y+(stack?(h-d)*.5f:12),d,d}.move(-2*n.tiltX.get(),-3*n.tiltY.get());
         float angle=-24+31*hover-17*p-82*(1-enter);
-        auto deco=face.center(h*1.22f,h*1.22f).move(face.w*.41f+9*n.tiltX.get(),-h*.34f+7*n.tiltY.get());
+        auto deco=face.center(h*1.22f,h*1.22f).move(face.w*.41f+9*n.tiltX.get(),-h*.34f+7*n.tiltY.get()+pose.artY*h*.12f);
         canvas.form(deco,ink.alpha(.085f),forms[(i+2)%6],.7f+.3f*hover,47+hover*60);
         canvas.form(center,ink.alpha(.17f),forms[i],enter*(.65f+.35f*hover),angle);
         canvas.rotatingIcon(icon,center,stack?24.f:30.f,ink,-8+13*hover,true);
@@ -179,21 +186,26 @@ float App::speedDialView(float x,float y,float w){
     int count=std::min(int(speedDial.size()),cols*2);
     float slot=(w+9)/cols;
     if(screen({x,y,w,196}).b()<scroller.y||y-scroll.get()>scroller.b())return y+68+((count+cols-1)/cols)*72;
-    canvas.text(L"Speed dial",{x+1,y,w-64,40},24,theme.ink,710,Left,0,false,-.36f);
-    button({A::Nav,Id(Page::History)},{x+w-53,y,53,38},ic::history,L"Listening history",theme.low,theme.ink,20);
+    {
+        auto labelMotion=motion({x,y,w,40});
+        canvas.text(L"Speed dial",{x+1,y,w-64,40},24,theme.ink,710,Left,0,false,-.36f);
+        button({A::Nav,Id(Page::History)},{x+w-53,y,53,38},ic::history,L"Listening history",theme.low,theme.ink,20);
+    }
     y+=50;
     for(int i=0;i<count;++i){
         auto id=speedDial[i];
         auto track=song(id);if(!track)continue;
         auto r=Rect{x+(i%cols)*slot,y+(i/cols)*72,slot-9,64};
+        auto tileMotion=motion(r);
         auto& n=node({A::SpeedDial,id,i},r,track->description,id==current);
+        LiftOrigin origin(*this,n);
         auto b=r.inset(1.5f*n.press.unit());
         float h=n.hover.unit(),radius=18+9*h;
         canvas.box(b,radius,mix(theme.low,theme.tint,n.color.unit()));
         state(n,b,radius,theme.ink);
         Rect photo{b.x+7,b.cy()-25,50,50};
         albumCard(n,id,{},photo,13+10*h,0);
-        canvas.text(track->title,{b.x+68,b.cy()-23,b.w-80,24},15,theme.ink,665);
+        titleLine(n,track->title,{b.x+68,b.cy()-23,b.w-80,24},15,theme.ink,665);
         canvas.text(track->artist,{b.x+68,b.cy()+2,b.w-80,20},13,theme.sub,520);
         if(h>.01f||id==current){
             float a=id==current?1:h;
@@ -215,7 +227,7 @@ void App::moodArt(Control& n,Rect r,View name,int variant,bool compact,float par
     canvas.box(r,0,bg);
     float d=compact?r.h*.85f:r.h*.7f;
     Rect stamp{r.r()-d*.81f,r.y-7,d,d};
-    stamp=stamp.move(px*6+parallax*17,py*8);
+    stamp=stamp.move(px*6+parallax*17,py*8+pose.artY*d*.19f);
     if(compact)stamp.y=r.cy()-d*.5f;
     float angle=variant*43.f+24+h*44-p*42;
     canvas.form(stamp.inset(-18),ink.alpha(.08f),forms[(variant+3)%6],.84f+.16f*h,-angle*.6f);
@@ -237,8 +249,10 @@ float App::moodsGrid(float x,float y,float w,size_t start,size_t count){
         auto slot=int(start)+i;
         auto& entry=entries[slot];
         Rect tile{x+dx*(i%columns),y+dy*(i/columns),dx-11,dy-10};
+        auto tileMotion=motion(tile);
         auto id=stableId((entry.track()?L"ytm:":L"ytart:")+entry.id);
         auto& n=node({A::MusicRow,id,slot},tile,entry.title);
+        LiftOrigin origin(*this,n);
         float h=n.hover.unit(),p=n.press.unit();
         auto b=tile.inset(2*p);
         float rad=24+8*h-9*p;
@@ -247,6 +261,20 @@ float App::moodsGrid(float x,float y,float w,size_t start,size_t count){
         canvas.unmask();state(n,b,rad,theme.ink);
     }
     return y+((int(count)+columns-1)/columns)*dy;
+}
+void App::likedArtwork(Rect art,float radius,float hover){
+    // Liked Music has no stable album cover. Keep the same emblem when
+    // lifting its tile into a preview, in both light and dark palettes.
+    float side=std::min(art.w,art.h);
+    float u=reduce?0:std::clamp(hover,0.f,1.f);
+    canvas.mask(art,radius);
+    canvas.box(art,0,theme.tint);
+    auto stamp=art.center(side*.77f,side*.77f);
+    canvas.form(stamp.move(-side*.41f,side*.36f),theme.alt.alpha(.68f),shape::Form::SoftSquare,1,20-12*u);
+    canvas.form(stamp.move(side*.34f,-side*.4f),theme.accent.alpha(.24f),shape::Form::Clover,1,-15+22*u);
+    canvas.form(stamp.inset(-side*.025f*u),theme.accent,shape::Form::Cookie,.88f+.12f*u,-12+32*u);
+    canvas.rotatingIcon(ic::favorite,stamp.move(0,side*.013f),side*(.44f+.03f*u),theme.onAccent,-7+7*u,true);
+    canvas.unmask();
 }
 float App::releaseGrid(float x,float y,float w,size_t start,size_t count){
     auto& entries=dest.music->result.rows;
@@ -259,15 +287,19 @@ float App::releaseGrid(float x,float y,float w,size_t start,size_t count){
         int slot=int(start)+i;
         auto& entry=entries[slot];
         Rect tile{x+dx*(i%columns),y+dy*(i/columns),width,height};
-        float drift=std::clamp((screen(tile).cy()-scroller.cy())/scroller.h,-1.f,1.f);
+        auto tileMotion=motion({tile.x,tile.y,width,height+53});
         auto id=stableId((entry.track()?L"ytm:":L"ytart:")+entry.id);
         bool selected=entry.track()&&current==id;
         auto& n=node({A::MusicRow,id,slot},{tile.x,tile.y,width,height+53},
             entry.title+L" · "+Str(catalogKind(entry.kind)),selected);
+        LiftOrigin origin(*this,n);
         float h=n.hover.unit(),p=n.press.unit();
         auto art=tile.inset(3*p);
         float radius=std::min(height*.42f,21+11*h-7*p);
-        albumCard(n,id,entry.image,art,radius,drift,true);
+        if(entry.kind==yt::Kind::Playlist&&entry.id==L"LM"){
+            n.artwork=screen(art).intersect(hitClip);
+            likedArtwork(art,radius,h);
+        }else albumCard(n,id,entry.image,art,radius,0,true);
         state(n,art,radius,theme.ink);
         if(entry.track()&&(h>.002f||selected)){
             float d=36+7*h-3*p;
@@ -295,8 +327,10 @@ float App::detailHero(float x,float y,float w,View caption,View subtitle,View im
     auto r=Rect{x,y,w,height};
     if(screen(r).b()<scroller.y||screen(r).y>scroller.b())return y+height+14;
     bool artistPage=source.kind==yt::Kind::Channel;
+    auto heroMotion=motion(r);
     auto& n=node({A::MusicOfficial,0,-1},r,L"Open in YouTube Music");
     n.disabled=!source.valid();
+    n.status=caption;
     followPointer(n,r);
     auto bg=artistPage?theme.alt:theme.tint;
     auto ink=artistPage?theme.onAlt:theme.onTint;

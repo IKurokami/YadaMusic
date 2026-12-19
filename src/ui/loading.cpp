@@ -168,13 +168,40 @@ float App::loadingResults(float x,float y,float w){
         if(!more&&screen({x,y,w,1}).y<scroller.b())y=loadingShelf(x,y,w,false);
         return y;
     }
-    if(p==P::Releases||p==P::Moods){
-        placeholder({Placeholder::Heading,{},{},{x,y+11,std::min(185.f,w*.46f),18}});
-        y+=48;
+    if(!more&&p==P::Search&&dest.music->query.filter==yt::Filter::All){
+        SearchLead lead(w);
+        Rect r{x,y,lead.width,lead.height};
+        auto d=lead.diameter();
+        placeholder({Placeholder::Promo,r,{r.r()-d-19,r.cy()-d*.5f,d,d},
+            {x+23,r.cy()-30,r.w*.37f,22},{x+23,r.cy()+10,r.w*.26f,13}});
+        auto left=lead.split?r.r()+15:x,top=lead.split?y:r.b()+12;
+        auto width=x+w-left;
+        for(int i=0;i<4;++i){
+            placeholder({Placeholder::Row,{left,top,width,63},{left+11,top+9,45,45},
+                {left+68,top+13,width*.43f,14},{left+68,top+38,width*.27f,10}});
+            top+=68;
+        }
+        y=top+14;
+        placeholder({Placeholder::Heading,{},{},{x,y+10,135,17}});
+        y+=47;
+        int cols=std::clamp(int((w+15)/180),w<333?1:2,7);
+        auto step=(w+15)/cols,side=(step-15)*.875f;
+        for(int j=0;j<cols;++j){
+            Rect item{x+j*step,y,side,side};
+            placeholder({Placeholder::Card,item,item,{item.x,item.b()+12,side*.7f,13},{item.x,item.b()+36,side*.49f,11}});
+        }
+        return y+side+76;
+    }
+    bool playlistGrid=p==P::MyPlaylists&&!dest.music->addSong;
+    if(p==P::Releases||p==P::Moods||playlistGrid){
+        if(!playlistGrid){
+            placeholder({Placeholder::Heading,{},{},{x,y+11,std::min(185.f,w*.46f),18}});
+            y+=48;
+        }
         bool mood=p==P::Moods;
-        int cols=std::clamp(int(w/(mood?222.f:248.f)),2,mood?6:5);
+        int cols=playlistGrid?std::clamp(int(w/184.f),2,7):std::clamp(int(w/(mood?222.f:248.f)),2,mood?6:5);
         float gap=mood?11.f:14.f,dx=(w+gap)/cols;
-        float h=mood?87.f:(dx-gap)*9/16,dy=h+(mood?10:72);
+        float h=mood?87.f:playlistGrid?dx-gap:(dx-gap)*9/16,dy=h+(mood?10:72);
         int rows=more?1:std::min(6,int(scroller.h/dy)+1);
         for(int i=0;i<rows*cols;++i){
             Rect tile{x+(i%cols)*dx,y+(i/cols)*dy,dx-gap,h};
@@ -190,6 +217,7 @@ float App::loadingResults(float x,float y,float w){
         placeholder({Placeholder::Heading,{},{},{x,y+10,152,17}});
         y+=46;x+=49;w-=49;
     }
+    if(p==P::Likes&&!more)y+=54;
     int rows=more?2:std::clamp(int(scroller.h/68)+1,3,14);
     for(int i=0;i<rows;++i){
         auto r=Rect{x,y,w,63};
@@ -210,6 +238,10 @@ void App::endResults(){
         if(n->bounds.w<8||n->bounds.h<8)continue;
         switch(n->action.type){
         case A::MusicRow:
+            if(dest.page==Page::Search&&dest.music&&!loading.firstRow&&!dest.music->search.featured.empty()
+                &&size_t(n->action.slot)==dest.music->search.featured.front()){
+                promos.push_back(n);break;
+            }
             if(n->action.slot>=0&&size_t(n->action.slot)>=loading.firstRow)songs.push_back(n);
             break;
         case A::Daily:case A::Mix:promos.push_back(n);break;

@@ -11,6 +11,7 @@ struct Entry {
     int seconds{};
     bool editable{};
     Str album,albumId,params,subtitle;
+    ArtistCredits credits;
     bool track()const{return kind==Kind::Song||kind==Kind::Video;}
     bool valid()const;
     bool same(const Entry& b)const{return (kind==b.kind||(track()&&b.track()))&&id==b.id&&params==b.params;}

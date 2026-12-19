@@ -4,13 +4,21 @@
 namespace pm {
 void App::openMusic(yt::Query q,Id addSong){
     hide();
+    if(!addSong&&q.page==yt::Page::Details&&q.source.kind==yt::Kind::Playlist&&q.source.id==L"LM"&&account.signedIn())
+        q={yt::Page::Likes};
+    auto target=q.page==yt::Page::Discover?Page::Home:Page::Music;
+    if(!addSong&&q.page==yt::Page::Likes)target=Page::Liked;
+    if(!addSong&&q.page==yt::Page::MyPlaylists)target=Page::Playlists;
     auto page=std::make_shared<CatalogPage>();
     page->query=std::move(q);page->addSong=addSong;
-    open({page->query.page==yt::Page::Discover?Page::Home:Page::Music,Tab::Songs,page->query.source.title,{},false,std::move(page)});
+    open({target,Tab::Songs,page->query.source.title,{},false,std::move(page)});
 }
 void App::loadMusic(bool append,bool refresh){
+    auto section=accountSection(dest.page);
+    if(section&&!account.signedIn()&&!accountBusy){dest.music.reset();return;}
     if(!dest.music){
         dest.music=std::make_shared<CatalogPage>();
+        if(section)dest.music->query.page=*section;
         if(dest.page==Page::Music)dest.music->query.page=yt::Page::Explore;
         if(dest.page==Page::Search){
             dest.music->query={yt::Page::Search,dest.title};
@@ -19,12 +27,14 @@ void App::loadMusic(bool append,bool refresh){
     }
     auto page=dest.music;
     if(page->local)return;
-    if(accountBusy&&dest.page==Page::Home&&!page->received){page->busy=true;return;}
+    if(accountBusy&&(dest.page==Page::Home||section)&&!page->received){page->busy=true;return;}
     if(append&&(page->busy||page->result.more.empty()))return;
     if(!append)loading={};
     if(refresh)noArt.clear();
     auto q=page->query;
-    q.refresh=refresh;
+    // A new visit reflects likes and playlist changes from another device.
+    // A source toggle or Back can still reuse the page already on screen.
+    q.refresh=refresh||(!append&&(q.page==yt::Page::Likes||q.page==yt::Page::MyPlaylists));
     if(q.page==yt::Page::Search&&q.text.empty())return;
     if(append){q.token=page->result.more;q.filter=page->result.appliedFilter.value_or(q.filter);}
     pageRequest.request_stop();pageRequest=std::stop_source{};
@@ -60,6 +70,14 @@ void App::loadMusic(bool append,bool refresh){
             auto& old=page->result;
             constexpr size_t maxEntries=2500;
             auto count=old.rows.size();
+            if(page->query.page==yt::Page::Likes||page->query.page==yt::Page::MyPlaylists){
+                // Library continuations can overlap when the order changes.
+                // Keep actual playlist contents ordered, including repeats.
+                std::unordered_set<Str> known;
+                for(auto& row:old.rows)known.insert(row.id);
+                std::erase_if(result.rows,[&](const auto& row){return !known.insert(row.id).second;});
+                result.shelves.clear();
+            }
             // Remember only successful continuations. An interrupted read or
             // explicit retry can use the same cursor again.
             page->completed.insert(old.more);
@@ -101,43 +119,35 @@ void App::suggestMusic(){
 }
 void App::lookupMusicLyrics(const Track& track){
     lyricRequest.request_stop();lyricRequest=std::stop_source{};
-    textWaiting=true;
-    lyricWorker.enqueue([this,t=track,extra=syncSources,token=lyricRequest.get_token()]()mutable{
+    textWaiting=true;lyricsNeedLength=lookup=false;
+    const bool cachedTimed=lyrics.refreshTiming&&lyrics.timed;
+    lyrics.refreshTiming=false;
+    lyricWorker.enqueue([this,t=track,extra=syncSources,cachedTimed,limit=cacheMb-cacheMb/2,token=lyricRequest.get_token()]()mutable{
         if(token.stop_requested())return;
         Lyrics result;Str error;
-        try{
-            result=parseLyrics(provider->lyrics(t.path.substr(4),token));
-            result.source=L"YouTube Music";
-        }catch(const std::exception& e){error=wide(e.what());}
-        catch(...){error=L"Unable to read YouTube Music lyrics";}
-        if(extra&&!result.timed&&!token.stop_requested()){
-            if(!result.lines.empty())post([this,token,plain=result,id=t.id]()mutable{
-                if(!token.stop_requested()&&current==id&&lyrics.lines.empty())lyrics=std::move(plain);
-            });
+        // Do not start singing with a line-only response and change clocks
+        // in the middle of a word when another service finishes later.
+        if(extra){
+            if(t.duration<=0&&audio->current==t.id)t.duration=audio->duration.load();
+            result=syncedLyrics(t,token,cfg.root,size_t(std::max(0,limit)));
+        }
+        if(!result.timed&&!token.stop_requested()){
             try{
-                auto synced=unisonLyrics(t,token);
-                if(synced.timed)result=std::move(synced);
-            }catch(...){/* A missing provider must not discard the original lines. */}
-            if(!result.timed&&!token.stop_requested()){
-                try{
-                    // Home cards often omit duration. Playback may have
-                    // reported it while the first two requests were running.
-                    if(t.duration<=0&&audio->current==t.id)t.duration=audio->duration.load();
-                    auto synced=parseLyrics(findLyrics(t,token));
-                    if(synced.timed||result.lines.empty()){
-                        synced.source=L"LRCLIB";
-                        result=std::move(synced);
-                    }
-                }catch(...){/* Plain lyrics are still useful. */}
-            }
+                auto original=parseLyrics(provider->lyrics(t.path.substr(4),token));
+                original.source=L"YouTube Music";
+                if(lyricRank(original)<lyricRank(result))result=std::move(original);
+            }catch(const std::exception& e){error=wide(e.what());}
+            catch(...){error=L"Unable to read YouTube Music lyrics";}
         }
         if(token.stop_requested())return;
-        post([this,id=t.id,token,result=std::move(result),error=std::move(error)]()mutable{
+        bool needLength=extra&&!cachedTimed&&!result.timed&&t.duration<=0;
+        post([this,id=t.id,token,needLength,cachedTimed,result=std::move(result),error=std::move(error)]()mutable{
             if(token.stop_requested()||current!=id)return;
             textWaiting=false;
-            if(lyrics.timed||(!lyrics.lines.empty()&&!result.timed))return;
-            lyrics=std::move(result);lyricIndex=-1;freeScrollUntil=0;
-            if(lyrics.lines.empty()&&!error.empty()&&dest.page==Page::Lyrics)messageError(std::move(error));
+            lyricsNeedLength=needLength;
+            if(needLength&&active()&&active()->duration>0){lookupMusicLyrics(*active());return;}
+            if(lyrics.lines.empty()||(result.timed&&(cachedTimed||!lyrics.timed||result.wordTimed())))setLyrics(std::move(result));
+            if(lyrics.lines.empty()&&!error.empty()&&(coverLyrics||dest.page==Page::Lyrics))messageError(std::move(error));
         });
     },true);
 }
@@ -147,7 +157,7 @@ void App::musicCover(Id id,View url,Rect r,float radius,bool full,bool browse){
     int size=artworkSize(std::max(r.w,r.h)*scale,full);
     if(canvas.imageSize(key)>=size&&drawArt(key,r,radius))return;
     if(!full&&drawArt(id|0x8000000000000000ull,r,radius))return;
-    if(!url.empty()&&!pending.contains(key)&&!noArt.contains(key)&&pending.size()<32){
+    if(!previewScope&&!url.empty()&&!pending.contains(key)&&!noArt.contains(key)&&pending.size()<32){
         pending.insert(key);
         auto token=browse?pageRequest.get_token():operations.get_token();
         artworkWorkers[id%artworkWorkers.size()].enqueue([this,key,id,url=Str(url),token,size]{
@@ -179,8 +189,20 @@ Id App::rememberMusic(const yt::Entry& entry){
     auto assign=[&](Str& field,const Str& value){
         if(!value.empty()&&field!=value){field=value;updated=true;}
     };
-    assign(t.title,entry.title);assign(t.artist,entry.artist);assign(t.album,entry.album);
-    assign(t.albumId,entry.albumId);assign(t.artistId,entry.channel);assign(t.image,entry.image);
+    assign(t.title,entry.title);assign(t.album,entry.album);
+    // A compact radio or history row often mentions just the main artist.
+    // Keep richer credits already loaded from Search or the album.
+    if(!entry.credits.empty()&&(entry.credits.size()>=t.credits.size()||t.artist==entry.artist)){
+        if(t.credits!=entry.credits){
+            t.credits=entry.credits;t.artistId=entry.credits.front().channel;updated=true;
+        }
+        assign(t.artist,entry.artist);
+    }else if(t.credits.empty()||(!entry.artist.empty()&&t.artistId.empty()&&t.credits.size()<=1)){
+        if(!entry.artist.empty()&&t.artist!=entry.artist)t.credits.clear();
+        assign(t.artist,entry.artist);
+        if(!entry.channel.empty()&&t.artistId!=entry.channel){assign(t.artistId,entry.channel);t.credits.clear();}
+    }
+    assign(t.albumId,entry.albumId);assign(t.image,entry.image);
     if(!t.duration&&entry.seconds){t.duration=entry.seconds;updated=true;}
     if(updated){t.prepare();dirtyMusic.insert(id);}
     return id;
@@ -218,11 +240,13 @@ void App::playMusic(size_t index,StartMode mode,bool toggle){
     if(index>=rows.size())return;
     auto selected=rows[index];
     if(!selected.track()||!selected.valid())return;
-    if(auto t=active();toggle&&!random&&t&&t->music()&&t->path.substr(4)==selected.id&&readyToPlay){play();return;}
+    if(auto t=active();toggle&&!random&&t&&t->music()&&t->path.substr(4)==selected.id&&(readyToPlay||playing)){play();return;}
     size_t first=0,end=rows.size();
     bool station=page->query.page==yt::Page::Radio||page->query.source.kind==yt::Kind::Radio;
-    bool collection=page->query.source.kind==yt::Kind::Playlist||page->query.source.kind==yt::Kind::Album;
-    if(!station&&!collection&&mode==StartMode::Single&&autoplayRadio){
+    bool collection=(page->query.source.kind==yt::Kind::Playlist&&page->query.source.id!=L"LM")||
+                    page->query.source.kind==yt::Kind::Album;
+    bool singleStation=!station&&!collection&&mode==StartMode::Single&&autoplayRadio;
+    if(singleStation){
         first=index;end=index+1;
     }else if(mode==StartMode::Single&&page->query.page!=yt::Page::Search&&!station&&!collection){
         for(auto& shelf:page->result.shelves)if(index>=shelf.first&&index<shelf.first+shelf.count){
@@ -238,11 +262,12 @@ void App::playMusic(size_t index,StartMode mode,bool toggle){
     if(auto node=byKey(focus);node&&node->action.type==A::MusicRow){
         auto b=node->bounds;setFlight(ids[at],node->artwork.w>0?node->artwork:Rect{b.x+9,b.cy()-22,44,44});
     }
+    if(singleStation){startRadio(ids[at]);return;}
     start(std::move(ids),at,random);
     if(station){
         radio=page->query;radio->token=page->result.more;
         radioChips=page->result.chips;
-    }else if(mode==StartMode::Single&&first==index&&end==index+1&&!collection)extendRadio(-1,true);
+    }
 }
 void App::cancelRadio(){
     radioRequest.request_stop();radio.reset();extendingRadio=automaticQueue=false;

@@ -58,7 +58,14 @@ Bytes exchange(Context* c,Bytes url,Bytes headers,Bytes body)noexcept try{
     auto response=sendRequest({target,header,body.view(),Compatibility::responseLimit,isPost},counts,c->stop);
     if(!response)throw std::runtime_error(message(response.error()));
     if(c->api&&!response->setCookies.empty())c->api->session.updateWebCookies(response->setCookies);
-    if(response->status!=200)throw MediaError{E_ACCESSDENIED,std::format(L"YouTube player returned HTTP {}",response->status)};
+    if(response->status!=200){
+        auto status=response->status;
+        auto message=std::format(L"YouTube player returned HTTP {}",status);
+        if(status==429||((status==503||status==408)&&response->retrySeconds>0))
+            throw MediaError{HRESULT_FROM_WIN32(ERROR_RETRY),message,false,now()+(response->retrySeconds>0?response->retrySeconds:60)};
+        if(status>=500||status==408)throw MediaError{HRESULT_FROM_WIN32(ERROR_CONNECTION_ABORTED),message};
+        throw MediaError{E_ACCESSDENIED,message};
+    }
     c->reply=std::move(response->body);
     return bytes(c->reply);
 }catch(...){c->failure=std::current_exception();return {};}
@@ -103,6 +110,9 @@ void receive(Context* c,Bytes value,uint64_t size,uint64_t ms,uint64_t ttl,uint6
     lease.seconds=ms<=604800000?ms/1000.:0;lease.bitrate=unsigned(rate);
     c->itag=tag;
     if(std::isfinite(db))lease.gainDb=std::clamp(-db,-24.f,12.f);
+    // A failed optional request must not mask a subsequent complete stream.
+    // The resolver still validates the origin, expiry and format below.
+    c->failure={};
 }catch(...){c->failure=std::current_exception();}
 
 void measure(Context* c,uint64_t count,uint64_t direct,uint64_t cipher,uint64_t ads)noexcept{

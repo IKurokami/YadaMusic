@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/popover.h"
 
 namespace pm {
 namespace {
@@ -13,6 +14,8 @@ float App::entryProgress(float order)const{
     return range(pageEntry,delay,.58f+delay);
 }
 void App::pageMotion(bool back){
+    sidebar={};
+    pagePull.jump(0);
     pageEntry=reduce||backPreview?1.f:0.f;
     returningPage=back;
     auto from=back&&backPreview?backDrag.unit():0.f;
@@ -51,6 +54,10 @@ void App::pageLayer(){
     canvas.mask(r,34);
     if((pages.swapping||pages.quick.unit()<1)&&!reduce)slidePages();
     else if(shade.entering&&canvas.hasPrevious())canvas.drawPage(r,true);
+    else if(pagePull.x!=0&&!reduce){
+        canvas.box(r,34,theme.high);
+        canvas.drawPage(r.move(pagePull.get(),0));
+    }
     else if(shade.returning||reduce||(!backPreview&&nav.unit()>=.99999f)||(!canvas.hasPrevious()&&!thumbnail))
         canvas.drawPage(r);
     else{
@@ -160,9 +167,9 @@ void App::controlCenter(){
     scope=24;
     if(t<.003f)return;
     canvas.box({0,0,canvas.w(),canvas.h()},0,Color::rgb(0x080911).alpha((dark?.22f:.16f)*t));
-    for(int i=4;i>0;--i)canvas.box(r.inset(-2.f*i).move(0,i*2.f),32+2.f*i,Color::rgb(0x080911).alpha(.018f*t));
+    popover::shadow(canvas,r,32,t);
     float radius=std::lerp(22.f,36.f,t);
-    canvas.glass(r,theme.surface.alpha(.49f),{radius,.08f,0,0,mx,my});
+    canvas.panelGlass(r,radius,theme,mx,my);
     if(r.w<230||r.h<110)return;
     canvas.mask(r,radius,range(t,.08f,.62f));hitClip=r;
     float x=r.x+20,y=r.b()-h+17,inner=r.w-40;
@@ -186,6 +193,7 @@ void App::controlCenter(){
         float width=(inner-8)*.5f;
         float rowY=y+(i/2)*72;
         Rect b{x+(i%2)*(width+8),rowY-(1-stage)*(29+i*2.f),width,65};
+        auto tileMotion=motion(b,stage,float(i%4),flow::Axis::None);
         auto& n=node(action,b,label,on);n.disabled=disabled;
         auto pressedAmount=n.press.unit(),u=n.select.unit();
         auto ink=mix(theme.ink,theme.onTint,n.color.unit());
@@ -210,24 +218,38 @@ void App::controlCenter(){
     y+=219;
     y-=(1-shade.rows[3].get())*41;
     Rect volumeRow{x,y,inner,50};
-    canvas.box(volumeRow,25,theme.high.alpha(.72f));
-    button(A::Mute,{x+4,y+4,42,42},muted?ic::volume_off:ic::volume_up,muted?L"Unmute":L"Mute",theme.surface,theme.ink,22);
-    slider(A::Volume,{x+57,y+5,inner-116,40},L"Volume",muted?0:volume,0,1,theme.accent,theme.muted);
-    canvas.text(std::to_wstring(muted?0:int(std::round(volume*100)))+L"%",{x+inner-56,y,42,50},14,theme.ink,640,Mid);
+    {
+        auto volumeMotion=motion(volumeRow,shade.rows[3].unit(),1,flow::Axis::None);
+        auto& control=node(A::Volume,volumeRow,L"Volume");
+        control.range=control.hideTooltip=true;control.value=muted?0:volume;
+        control.track=screen({x+45,y,inner-58,50});
+        float u=keyboard&&focus==control.key?1.f:std::max(control.hover.unit(),control.press.unit());
+        float thickness=std::lerp(6.f,18.f,u);
+        canvas.box(volumeRow,25,theme.high.alpha(.72f));
+        canvas.icon(control.value?ic::volume_up:ic::volume_off,{x+7,y,36,50},21,theme.ink);
+        Rect track{x+49,volumeRow.cy()-thickness*.5f,inner-66,thickness};
+        canvas.mask(track,thickness*.5f);
+        canvas.box(track,0,theme.muted);
+        canvas.box({track.x,track.y,track.w*float(control.value),track.h},0,theme.accent);
+        canvas.unmask();
+    }
     y+=62;
     Rect mediaRect{x,y,inner,80};
-    canvas.box(mediaRect,26,theme.player.alpha(.80f));
-    auto artwork=Rect{x+11,y+11,58,58};
-    if(auto track=active()){
-        cover(current,artwork,17);
-        canvas.text(track->title,{x+81,y+14,inner-244,28},17,theme.onTint,710);
-        canvas.text(track->artist,{x+81,y+41,inner-244,22},14,theme.onTint.alpha(.94f),550);
-        transport({mediaRect.r()-156,y+17,144,46});
-    }else{
-        canvas.form(artwork,theme.tint,shape::Form::Cookie,1,-12);
-        canvas.icon(ic::headphones,artwork,29,theme.onTint,true);
-        canvas.text(L"Ready to listen",{x+82,y,inner-226,80},18,theme.onTint,710);
-        pill(A::Import,{mediaRect.r()-146,y+18,133,44},ic::add,L"Add music",theme.accent,theme.onAccent);
+    {
+        auto mediaMotion=motion(mediaRect,shade.rows[3].unit(),2,flow::Axis::None);
+        canvas.box(mediaRect,26,theme.player.alpha(.80f));
+        auto artwork=Rect{x+11,y+11,58,58};
+        if(auto track=active()){
+            cover(current,artwork,17);
+            canvas.text(track->title,{x+81,y+14,inner-244,28},17,theme.onTint,710);
+            canvas.text(track->artist,{x+81,y+41,inner-244,22},14,theme.onTint.alpha(.94f),550);
+            transport({mediaRect.r()-156,y+17,144,46});
+        }else{
+            canvas.form(artwork,theme.tint,shape::Form::Cookie,1,-12);
+            canvas.icon(ic::headphones,artwork,29,theme.onTint,true);
+            canvas.text(L"Ready to listen",{x+82,y,inner-226,80},18,theme.onTint,710);
+            pill(A::Import,{mediaRect.r()-146,y+18,133,44},ic::add,L"Add music",theme.accent,theme.onAccent);
+        }
     }
     shade.grip={r.cx()-59,r.b()-39,118,38};
     auto& handle=node(A::CloseControls,shade.grip,L"Collapse control center");

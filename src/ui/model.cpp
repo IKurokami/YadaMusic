@@ -64,6 +64,17 @@ void App::hydrate(Library lib){
     quality=yt::Quality(std::clamp(num(L"musicQuality",0),0,2));
     autoplayRadio=num(L"autoplayRadio",1)!=0;
     syncSources=num(L"syncSources",1)!=0;
+    stage.style=kinetic::Style(std::clamp(num(L"lyricMotion",0),0,int(kinetic::styles)-1));
+    stage.font=std::clamp(num(L"lyricFont",0),0,lyricFontCount-1);
+    if(auto it=settings.find(L"lyricCaption");it!=settings.end())stage.caption=it->second;
+    // Keep pins stable when a new effect is inserted in a future catalog.
+    for(int i:kinetic::textGroups){
+        auto saved=settings.find(std::format(L"lyricPart{}",i));
+        if(saved==settings.end()||saved->second.empty())continue;
+        auto parts=kinetic::lyricParts(i);
+        auto found=std::ranges::find(parts,saved->second,&kinetic::Part::key);
+        if(found!=parts.end())stage.pins[i]=unsigned(found-parts.begin())+1;
+    }
     onlineSuggestions=num(L"onlineSuggestions",1)!=0;
     files.enqueue([this,n=cacheMb]{provider->cacheLimit(n/2);});
     if(num(L"restoreAccount",0))accountAction({yt::Action::Restore});
@@ -114,7 +125,7 @@ void App::hydrate(Library lib){
     }
     if(!cfg.searchText.empty())query=cfg.searchText;
     if(dest.page==Page::Search){island.submitted=query;dest.title=query;}
-    if(dest.page==Page::Home||dest.page==Page::Music||dest.page==Page::Search)loadMusic();
+    if(dest.page==Page::Home||dest.page==Page::Music||dest.page==Page::Search||accountSection(dest.page))loadMusic();
     if(dest.page==Page::Accounts&&!accountBusy)accountAction({yt::Action::Restore});
     if(cfg.focusSearch)action(A::Search);
     if(cfg.hidden&&cfg.hoverX>=0){mx=float(cfg.hoverX);my=float(cfg.hoverY);islandPointer(mx,my);}
@@ -122,6 +133,13 @@ void App::hydrate(Library lib){
     if(cfg.preview&&current){
         expanded=cfg.fullPlayer||(cfg.showQueue&&!panel.goal);
         expand.jump(expanded);
+        // Match the normal full-window layout without changing window styles.
+        coverLyrics=cfg.coverLyrics;stage.reveal.jump(coverLyrics);
+        if(coverLyrics)showStageControls();
+        if(cfg.motionStyle>=0)stage.style=kinetic::Style(cfg.motionStyle);
+        if(cfg.motionGroup>=0){
+            stage.tools=true;stage.group=kinetic::adjacentTextGroup(cfg.motionGroup,0);stage.panel.jump(1);
+        }
         if(cfg.showQueue)toggleUpNext(true);
     }
     arriveHome();
@@ -195,6 +213,14 @@ void App::persist(){
     set(L"repeat",playback.repeat);set(L"shuffle",playback.shuffled);set(L"theme",themeMode);set(L"dynamic",dynamic);
     set(L"musicQuality",int(quality));set(L"onlineSuggestions",onlineSuggestions);set(L"autoplayRadio",autoplayRadio);
     set(L"syncSources",syncSources);
+    set(L"lyricMotion",stage.style);
+    set(L"lyricFont",stage.font);
+    settings[L"lyricCaption"]=stage.caption;
+    for(int i=0;i<kinetic::groups;++i){
+        auto pin=stage.pins[i];
+        auto parts=kinetic::lyricParts(i);
+        settings[std::format(L"lyricPart{}",i)]=pin&&pin<=parts.size()?parts[pin-1].key:View{};
+    }
     if(!accountBusy)set(L"restoreAccount",account.signedIn());
     Str order;for(auto id:playback.original)order+=std::to_wstring(id)+L" ";
     settings[L"originalOrder"]=std::move(order);
@@ -224,11 +250,26 @@ void App::updateTheme(bool immediate){
     palette.jump(immediate||reduce?1:0);palette.to(1);if(immediate||reduce)theme=desired;request();
 }
 void App::rebuild(){
-    libraryDirty=false;items.clear();groups.clear();quick.clear();daily.clear();speedDial.clear();
-    island.dirty=true;
+    if(!previewScope){libraryDirty=false;island.dirty=true;}
+    items.clear();groups.clear();quick.clear();daily.clear();speedDial.clear();
     Str search=searchKey(island.submitted);
     bool groupBy=dest.page==Page::Library&&dest.tab!=Tab::Songs;
+    bool libraryGroup=dest.page==Page::Collection&&!dest.playlist&&dest.tab!=Tab::Songs;
+    auto groupTitle=[&](const Track& t)->Str{
+        switch(dest.tab){
+        case Tab::Albums:return t.album;
+        case Tab::Folders:return t.online()?L"Streams":fs::path(t.path).parent_path().wstring();
+        default:return t.genre;
+        }
+    };
     std::map<Str,Ids> grouped;
+    auto groupArtists=[&](const Track& t){
+        if(t.credits.empty()){grouped[t.artist].push_back(t.id);return;}
+        for(auto& credit:t.credits){
+            auto& members=grouped[credit.name];
+            if(members.empty()||members.back()!=t.id)members.push_back(t.id);
+        }
+    };
     auto append=[&](Id id){
         Track* t=song(id);if(!available(id))return;
         switch(dest.page){
@@ -240,23 +281,16 @@ void App::rebuild(){
         case Page::Duplicates:grouped[lower(t->title+L"\n"+t->artist)].push_back(id);return;
         default:break;
         }
-        if(groupBy){
-            Str name;
-            switch(dest.tab){
-            case Tab::Albums:name=t->album;break;
-            case Tab::Artists:name=t->artist;break;
-            case Tab::Folders:name=t->online()?L"Streams":fs::path(t->path).parent_path().wstring();break;
-            default:name=t->genre;break;
-            }
-            grouped[name].push_back(id);
-        }
+        if(groupBy&&dest.tab==Tab::Artists)groupArtists(*t);
+        else if(groupBy)grouped[groupTitle(*t)].push_back(id);
+        else if(libraryGroup&&!(dest.tab==Tab::Artists?t->hasArtist(dest.title):groupTitle(*t)==dest.title))return;
         items.push_back(id);
     };
     if(dest.page==Page::Tuner){
         auto& pool=dest.members.empty()?all:dest.members;
         std::unordered_set<Id> seen;
         for(auto id:pool)if(auto t=song(id);t&&!t->artist.empty()&&seen.insert(id).second){
-            grouped[t->artist].push_back(id);
+            groupArtists(*t);
             items.push_back(id);
         }
         for(auto& [artistName,songs]:grouped)groups.push_back({artistName,std::move(songs)});
@@ -268,7 +302,7 @@ void App::rebuild(){
         return;
     }else if(dest.page==Page::Daily&&!dest.members.empty()){
         for(auto id:dest.members)append(id);
-    }else if(dest.page==Page::Collection){
+    }else if(dest.page==Page::Collection&&!libraryGroup){
         const auto& members=dest.playlist?lists[dest.title]:dest.members;
         for(auto id:members)append(id);
     }else if(dest.page==Page::Queue)items=playback.queue;
@@ -305,7 +339,8 @@ void App::rebuild(){
         // recommendations as library tracks until they are played or liked.
         std::unordered_set<Id> seen(items.begin(),items.end());
         for(const auto& entry:dest.music->result.rows){
-            if(auto id=rememberMusic(entry);id&&seen.insert(id).second)items.push_back(id);
+            auto id=previewScope?stableId(L"ytm:"+entry.id):rememberMusic(entry);
+            if(id&&song(id)&&seen.insert(id).second)items.push_back(id);
             if(items.size()==32)break;
         }
     }
@@ -340,6 +375,7 @@ void App::rebuild(){
     }
 }
 void App::open(Destination next,bool returning,bool restore){
+    closePreview(true);
     cancelGesture();
     if(pages.landing()){pages.home.jump(1);pages.overview.jump(0);}
     reorder={};loading={};confirmSiteClear=false;
@@ -369,7 +405,7 @@ void App::open(Destination next,bool returning,bool restore){
     if(searchFocus&&dest.page!=Page::Search)dismissSearch();
     if(dest.page==Page::Search)island.submitted=query=dest.title;
     else island.title.flying=false;
-    if(dest.page==Page::Search||dest.page==Page::Music||dest.page==Page::Home){
+    if(dest.page==Page::Search||dest.page==Page::Music||dest.page==Page::Home||accountSection(dest.page)){
         if(!dest.music||!dest.music->received)loadMusic();
         else{
             pageRequest=std::stop_source{};
@@ -377,7 +413,7 @@ void App::open(Destination next,bool returning,bool restore){
         }
     }
     if(dest.page==Page::Accounts&&!accountBusy)accountAction({yt::Action::Restore});
-    if(dest.page==Page::Lyrics&&active()&&active()->music()&&lyrics.lines.empty()&&!textWaiting)lookupMusicLyrics(*active());
+    if(dest.page==Page::Lyrics&&active()&&active()->music()&&lyrics.needsLookup()&&!textWaiting)lookupMusicLyrics(*active());
     if(dest.page!=Page::Lyrics)island.lyric.flying=false;
     expanded=false;
     if(dest.page==Page::Home&&!returning&&!restore)arriveHome();
@@ -409,6 +445,9 @@ void App::back(){
     if(pages.recent){toggleOverview(false);return;}
     if(shade.active){toggleControls(false);return;}
     if(upNext.open){toggleUpNext(false);return;}
+    if(coverLyrics&&stage.tools){stage.tools=false;request();return;}
+    if(coverLyrics){toggleCoverLyrics();return;}
+    if(immersive){fullscreen(false);return;}
     if(expanded){expanded=false;request();return;}
     if(searchFocus||island.hover){dismissSearch();return;}
     if(backstack.empty()){if(dest.page!=Page::Home)go(Page::Home);return;}
