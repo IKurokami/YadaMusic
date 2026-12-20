@@ -51,6 +51,7 @@ struct Control {
     bool selected{},range{},vertical{},edit{},disabled{},connected{},dial{},hideTooltip{};
     Rect artwork{},track{},caption{};
     float captionSize{};
+    int captionWeight{};
     double value{},lo{},hi{1};
     Spring hover,press,select,color,tiltX,tiltY;
     double pulseEnd{};
@@ -118,6 +119,7 @@ protected:
     void pill(Action,Rect,wchar_t,View,Color,Color,bool selected=false,float font=14);
     void slider(Action,Rect,View,float value,float low,float high,Color color,Color rest,bool vertical=false);
     void paintStart();
+    void retain(Control& n){n.frame=frame;visible.push_back(&n);}
     void paintEnd();
     void blockBelow();
     Control* at(float x,float y);

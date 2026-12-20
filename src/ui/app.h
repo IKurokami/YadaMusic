@@ -4,6 +4,7 @@
 #include "ui/rail.h"
 #include "ui/native_edit.h"
 #include "ui/search_index.h"
+#include "ui/search_title.h"
 #include "choreography.h"
 #include "overview.h"
 #include "scroll.h"
@@ -146,7 +147,7 @@ class App final:public UI,private PageContent {
         bool open{},recenter{};
     } upNext;
     Spring volumeWidth,volumeFill;
-    void coverGlass(Rect cover,float radius,float open,bool onStage=false);
+    void coverGlass(Rect cover,float radius,float open,bool onStage=false,float visibility=1);
     void toggleUpNext(bool show);
     void queueSheet(Rect area,size_t firstControl);
     float queueFilters(float x,float y,float w);
@@ -239,7 +240,11 @@ class App final:public UI,private PageContent {
         double leave{};
         bool held{},moved{},round{},mosaic{};
         Spring open;
-        Rect source{},hero{},menu{};
+        Rect source{},hero{},menu{},image{};
+        float imageRadius{};
+        Control origin;
+        SearchTitle heading{};
+        float headingWidth{},headingRoom{},headingStretch=1;
         bool contains(float a,float b,float pad=0)const{
             return hero.inset(-pad).has(a,b)||(menu.w>0&&menu.inset(-pad).has(a,b));
         }
@@ -255,7 +260,7 @@ class App final:public UI,private PageContent {
     struct LiftOrigin {
         App* app{};
         size_t count{};
-        bool clipped{};
+        bool clipped{},masked{};
         LiftOrigin(App&,Control&);
         LiftOrigin(const LiftOrigin&)=delete;
         ~LiftOrigin();
@@ -266,6 +271,7 @@ class App final:public UI,private PageContent {
     void previewTimer();
     void closePreview(bool immediate=false);
     void previewAction(Action);
+    void previewArtwork(Control&,Rect,float radius);
     void drawPreview();
     Str loadError;
     Page beforeLyrics=Page::Home;
@@ -367,11 +373,33 @@ class App final:public UI,private PageContent {
         std::array<Spring,4> rows{};
         bool visible()const{return active||open.get()>.001f;}
     } shade;
+    struct RecentCard {
+        int index; // -1 is the live page. Closed slots keep only their outgoing artwork.
+        Spring dismiss;
+        bool closed=false,follow=false;
+        wchar_t icon{};
+        Str title;
+        ComPtr<ID2D1Bitmap1> preview;
+        float gap()const{return overview::smooth((dismiss.unit()-.21f)/.79f);}
+    };
     struct Navigation {
-        Spring drawer,overview,offset,trail,panY,quick{1},dismiss,home{1};
-        Rect sheet{},grip{},cards{};
-        std::vector<int> order;
-        int removing=-1,sign=1;
+        Spring drawer,overview,offset,trail,panY,quick{1},home{1};
+        Rect sheet{},grip{};
+        std::vector<RecentCard> order;
+        // Pointer actions keep a stable slot until the overview is rebuilt.
+        // Keyboard, wheel and focus use the compact order of surviving cards.
+        int rank(int i)const{
+            return int(std::count_if(order.begin(),order.begin()+i,[](auto& c){return !c.closed;}));
+        }
+        int count()const{return rank(int(order.size()));}
+        int slot(int position)const{
+            for(int i=0;i<int(order.size());++i)if(!order[i].closed&&position--==0)return i;
+            return -1;
+        }
+        bool canDismiss(int i)const{
+            return i>=0&&i<int(order.size())&&!order[i].closed&&order[i].index>=0;
+        }
+        int sign=1;
         float stride=1;
         double snapAt=0;
         bool menu=false,recent=false,swapping=false;
@@ -389,7 +417,7 @@ class App final:public UI,private PageContent {
     void toggleOverview(bool);
     void flickHome(double speed);
     void chooseRecent(int);
-    void forgetRecent(int);
+    void forgetRecent(int,double speed=0);
     void stepRecent(int);
     void quickSwitch(int direction,float start=0);
     void slidePages();
@@ -418,7 +446,7 @@ class App final:public UI,private PageContent {
         } type=Type::None,horizontal=Type::None,vertical=Type::None;
         bool active=false,interrupted=false;
         float x{},y{},lastX{},lastY{},initial{};
-        DWORD timestamp{};
+        DWORD started{},timestamp{};
         double velocity{};
         overview::Swipe across,lift;
         Action previous,next;
@@ -444,7 +472,7 @@ class App final:public UI,private PageContent {
     struct TabNeighbors {Action previous,next;};
     TabNeighbors tabGestures(Action target)const;
     gesture::WheelTabs wheelTabs;
-    void finishGesture(float dx,float dy);
+    void finishGesture(float dx,float dy,DWORD elapsed);
     struct SortDrag {
         int from=-1,to=-1,settling=-1;
         Id id{};

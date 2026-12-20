@@ -79,11 +79,12 @@ void App::toggleDrawer(bool show){
     pressed=focus=0;request();
 }
 void App::recentOrder(){
-    pages.order={-1};
+    pages.order.clear();
+    pages.order.push_back({-1});
     for(int i=int(backstack.size())-1;i>=0;--i){
         auto& entry=backstack[i];
-        if(std::ranges::none_of(pages.order,[&](int j){return samePage(entry,j<0?dest:backstack[j]);}))
-            pages.order.push_back(i);
+        if(std::ranges::none_of(pages.order,[&](auto& c){return samePage(entry,c.index<0?dest:backstack[c.index]);}))
+            pages.order.push_back({i});
     }
 }
 void App::toggleOverview(bool show){
@@ -95,10 +96,8 @@ void App::toggleOverview(bool show){
         if(pages.menu)toggleDrawer(false);
         dismissSearch();lostFocus();expanded=false;
         recentOrder();pages.offset.jump(0);pages.trail.jump(0);pages.panY.jump(0);
-        pages.removing=-1;pages.dismiss.jump(0);
     }else{
-        auto currentPage=std::ranges::find(pages.order,-1);
-        pages.offset.to(double(currentPage-pages.order.begin()));
+        pages.offset.to(0);
     }
     pages.recent=show;pages.overview.to(show?1:0);
     pressed=focus=0;request();
@@ -113,8 +112,8 @@ void App::flickHome(double speed){
         go(Page::Home);return;
     }
     if(backstack.size()>=20){
-        std::erase(pages.order,0);
-        for(auto& index:pages.order)if(index>0)--index;
+        std::erase_if(pages.order,[](auto& c){return c.index==0;});
+        for(auto& card:pages.order)if(card.index>0)--card.index;
     }
     go(Page::Home);
     nav.jump(1);arrival.jump(1);pageEntry=1;
@@ -127,7 +126,7 @@ void App::flickHome(double speed){
 void App::stepRecent(int delta){
     if(!pages.recent||pages.order.empty())return;
     pages.snapAt=0;
-    pages.offset.to(std::clamp(std::round(pages.offset.goal)+delta,0.,double(pages.order.size()-1)));
+    pages.offset.to(std::clamp(std::round(pages.offset.goal)+delta,0.,double(pages.count()-1)));
     request();
 }
 void App::switchDestination(size_t index){
@@ -138,15 +137,16 @@ void App::switchDestination(size_t index){
     nav.jump(1);pageEntry=1;
 }
 void App::chooseRecent(int i){
-    if(!pages.recent||i<0||i>=int(pages.order.size()))return;
-    int chosenIndex=pages.order[i];
+    if(!pages.recent||i<0||i>=int(pages.order.size())||pages.order[i].closed)return;
+    int chosenIndex=pages.order[i].index;
     if(chosenIndex>=int(backstack.size())){toggleOverview(false);return;}
-    pages.snapAt=0;pages.recent=false;pages.overview.to(0);pages.offset.to(i);
-    pages.removing=-1;pages.dismiss.jump(0);
+    pages.snapAt=0;pages.recent=false;pages.overview.to(0);pages.offset.to(pages.rank(i));
     if(chosenIndex>=0){
         // Leave the chosen card in place while it grows into the live pane.
         // Only the indices move when the former foreground page goes to the back.
-        for(int& index:pages.order){
+        for(auto& card:pages.order){
+            if(card.closed)continue;
+            auto& index=card.index;
             if(index<0)index=int(backstack.size())-1;
             else if(index==chosenIndex)index=-1;
             else if(index>chosenIndex)--index;
@@ -155,9 +155,33 @@ void App::chooseRecent(int i){
     }
     focus=pressed=0;request();
 }
-void App::forgetRecent(int i){
-    if(!pages.recent||i<0||i>=int(pages.order.size())||pages.order[i]<0)return;
-    pages.removing=i;pages.dismiss.to(1);request();
+void App::forgetRecent(int i,double speed){
+    if(!pages.recent||!pages.canDismiss(i))return;
+    auto& card=pages.order[i];
+    int k=card.index;
+    if(k>=int(backstack.size()))return;
+    int selected=int(std::round(pages.offset.goal));
+    int next=overview::remainingFocus(selected,pages.rank(i),pages.count());
+    card.follow=next<selected;
+    if(card.follow){--pages.offset.x;--pages.trail.x;}
+    pages.snapAt=0;pages.offset.to(next);
+
+    // Commit before another input can arrive. Only the visual slot survives
+    // release, so neither a second flick nor closing Recents can undo it.
+    auto closed=std::move(backstack[k]);
+    card.closed=true;card.dismiss.to(1);
+    if(card.dismiss.x<1){
+        auto [icon,titleText]=captionFor(closed);
+        card.icon=icon;card.title=titleText;card.preview=std::move(closed.preview);
+        card.dismiss.v=std::clamp(speed,0.,12.);
+    }
+    // k is the most recent occurrence. Remove older duplicates as well.
+    for(int j=k;j>=0;--j)if(j==k||samePage(backstack[j],closed)){
+        backstack.erase(backstack.begin()+j);
+        for(auto& other:pages.order)if(!other.closed&&other.index>j)--other.index;
+    }
+    previewReady=false;
+    request();
 }
 void App::quickSwitch(int direction,float start){
     if(modal||drag.active)return;
@@ -227,19 +251,12 @@ void App::navigationMotion(){
     if(dragging!=T::Quick&&!tick(pages.quick,{320,.93},.0007)&&pages.swapping){
         pages.swapping=false;pages.quick.jump(1);
     }
-    if(dragging!=T::RemoveCard&&pages.removing>=0&&!tick(pages.dismiss,spatial,.002)){
-        int i=pages.removing;
-        if(pages.dismiss.goal==1&&pages.recent&&i<int(pages.order.size())){
-            int k=pages.order[i];
-            if(k>=0&&k<int(backstack.size())){
-                auto closed=backstack[k];
-                std::erase_if(backstack,[&](const auto& d){return samePage(d,closed);});
-                previewReady=false;
-                int next=overview::remainingFocus(int(std::round(pages.offset.goal)),i,int(pages.order.size()));
-                recentOrder();pages.offset.jump(next);pages.trail.jump(next);
-            }
+    for(auto& card:pages.order){
+        if(!card.dismiss.active())continue;
+        tick(card.dismiss,spatial,.002);
+        if(card.closed&&card.dismiss.x>=1){
+            card.dismiss.jump(1);card.preview.Reset();card.title.clear();
         }
-        pages.removing=-1;pages.dismiss.jump(0);
     }
 }
 void App::navigationLayers(){
@@ -385,18 +402,20 @@ void App::drawOverview(){
     auto r=mainRect;
     float scaleFactor=std::min({.92f,full.w*.69f/r.w,(full.h-230)/r.h});
     Rect target=full.center(r.w*scaleFactor,r.h*scaleFactor).move(0,11);
-    pages.cards=target;
-    int count=int(pages.order.size());
+    int count=pages.count();
     float stride=pages.stride=target.w*.91f+13;
     float focusIndex=pages.offset.get(),lag=reduce?0.f:focusIndex-pages.trail.get();
-    float closingGap=pages.removing<0?0.f:overview::smooth((pages.dismiss.unit()-.21f)/.79f);
-    if(closingGap>0){
-        int to=overview::remainingFocus(int(std::round(pages.offset.goal)),pages.removing,count);
-        focusIndex=std::lerp(focusIndex,float(to),closingGap);
+    // Each slot closes its own gap. A committed removal has already shifted
+    // the logical offset, so add back only the part still visible on screen.
+    float extent=0,shift=0;
+    for(auto& card:pages.order){
+        extent+=1-card.gap();
+        if(card.follow)shift+=float(card.closed)-card.gap();
     }
+    focusIndex+=shift;
     if(!pages.recent){
-        auto live=std::ranges::find(pages.order,-1);
-        if(live!=pages.order.end())focusIndex=std::lerp(float(live-pages.order.begin()),focusIndex,overview::smooth(t));
+        auto live=std::ranges::find(pages.order,-1,&RecentCard::index);
+        if(live!=pages.order.end())focusIndex=std::lerp(float(pages.rank(int(live-pages.order.begin()))),focusIndex,overview::smooth(t));
     }
     // Use a separate, opaque backdrop at rest. The live page is painted
     // exactly once, below, and the distant layer follows a slower spring.
@@ -405,7 +424,7 @@ void App::drawOverview(){
     auto floorColor=mix(theme.bg,theme.alt,.23f);
     canvas.gradient(full,0,sky.alpha(background),floorColor.alpha(background),true);
     auto hue=theme.accent;
-    float drift=pages.trail.get(),skyX=std::sin(drift*.67f)*full.w*.067f;
+    float drift=pages.trail.get()+shift,skyX=std::sin(drift*.67f)*full.w*.067f;
     auto light=full.center(full.w*1.26f,full.h*1.49f);
     canvas.glow(light.move(-full.w*.37f+skyX,-full.h*.41f+pages.panY.get()*.21f),hue.alpha((dark?.14f:.11f)*t));
     canvas.glow(light.move(full.w*.39f+skyX*.62f,full.h*.40f+pages.panY.get()*.34f),theme.alt.alpha(.34f*t));
@@ -423,17 +442,15 @@ void App::drawOverview(){
     }
     // A stable stack avoids swapping two overlapping cards at the midpoint
     // of a flick. Hit testing follows this same order from front to back.
-    auto draw=[&](int i){
-        if(i<0||i>=count)return;
-        auto index=pages.order[i];
-        if(index>=int(backstack.size()))return;
+    auto draw=[&](int i,float position){
+        auto& card=pages.order[i];
+        auto index=card.index;
+        float lift=card.dismiss.unit();
+        if(lift>=1||(!card.closed&&index>=int(backstack.size())))return;
         bool leaving=landing&&index<0;
-        const auto& page=index<0?(leaving&&!backstack.empty()?backstack.back():dest):backstack[index];
-        float position=i-(pages.removing>=0&&i>pages.removing?closingGap:0.f);
         float distance=focusIndex-position;
         auto pose=overview::pose(distance,lag,t);
         float depth=pose.depth;
-        float lift=pages.removing==i?pages.dismiss.unit():0;
         float dx=pose.x*std::lerp(full.w+64,stride,t);
         float dy=pose.y+pages.panY.get()*(1-depth*.75f)-lift*full.h*1.13f;
         auto frame=mix(r,target,leaving?pages.overview.unit():t).move(dx,dy);
@@ -444,15 +461,22 @@ void App::drawOverview(){
         float shrink=pose.scale-.11f*lift;
         frame=frame.center(frame.w*shrink,frame.h*shrink);
         if(frame.r()<-30||frame.x>full.w+30||frame.b()<0)return;
-        auto [icon,titleText]=captionFor(page);
+        float opacity=(index<0?1:overview::smooth(t))*(1-overview::smooth((lift-.45f)/.55f));
+        if(leaving)opacity*=1-overview::smooth((progress-.05f)/.82f);
+        if(opacity<=0)return;
+        PageLabel label{card.icon,card.title};
+        auto preview=card.preview.Get();
+        if(!card.closed){
+            const auto& page=index>=0?backstack[index]:leaving&&!backstack.empty()?backstack.back():dest;
+            label=captionFor(page);preview=page.preview.Get();
+        }
+        auto [icon,titleText]=label;
+        auto before=visible.size();
         auto& n=node({A::ChooseRecent,Id(i)},frame,L"Open "+Str(titleText),index<0);
         n.artwork=frame;
         followPointer(n,frame);
         auto face=frame.inset(t*(4*n.press.unit()-2*n.hover.unit()));
         float radius=std::min(std::lerp(34.f,29.f,t),face.h*.15f);
-        float opacity=(index<0?1:overview::smooth(t))*(1-overview::smooth((lift-.45f)/.55f));
-        if(leaving)opacity*=1-overview::smooth((progress-.05f)/.82f);
-        if(opacity<=0)return;
         auto shadow=Color::rgb(0x050716).alpha(opacity*t);
         canvas.glow({face.x-face.w*.12f,face.b()-75,face.w*1.24f,155},shadow.alpha(.21f));
         for(int k=9;k>0;--k)canvas.box(face.inset(-k*.94f).move(0,1.15f*k),radius+k,
@@ -468,7 +492,7 @@ void App::drawOverview(){
             marginX*std::clamp(pose.drift-.65f*pointer*n.tiltX.get(),-1.f,1.f),
             marginY*std::clamp(.56f*depth-.69f*pointer*n.tiltY.get(),-1.f,1.f));
         if(index<0)canvas.drawPage(content,leaving);
-        else if(page.preview)canvas.drawPreview(content,page.preview.Get());
+        else if(preview)canvas.drawPreview(content,preview);
         else{
             Rect mark=face.center(85,85);
             canvas.form(mark,theme.tint,shape::Form::Cookie,1,-20+20*t);
@@ -489,20 +513,24 @@ void App::drawOverview(){
                                L"Close "+Str(titleText),theme.surface,theme.sub,19);
             canvas.unmask();
         }
+        if(card.closed)visible.resize(before);
     };
-    int closest=std::clamp(int(std::round(focusIndex)),0,count-1);
-    for(int i=count-1;i>=0;--i)draw(i);
+    int closest=std::clamp(int(std::round(pages.offset.x)),0,count-1);
+    for(int i=int(pages.order.size())-1;i>=0;--i){
+        extent-=1-pages.order[i].gap();
+        draw(i,extent);
+    }
     if(header>0){
         canvas.mask(full,0,header);
         auto strip=full.center(std::min(334.f,full.w-90),54).move(0,full.h*.5f-49+(1-header)*37);
         if(count>1){
             connected(strip,{
                 {{A::RecentStep,0,1},ic::chevron_left,L"Older page",false,Tone::Surface,false,1,closest==count-1},
-                {{A::ChooseRecent,Id(closest),1},ic::open_in_full,L"Open page",false,Tone::Filled,true,2.8f},
+                {{A::ChooseRecent,Id(pages.slot(closest)),1},ic::open_in_full,L"Open page",false,Tone::Filled,true,2.8f},
                 {{A::RecentStep,0,-1},ic::chevron_right,L"Newer page",false,Tone::Surface,false,1,closest==0}
             });
             for(int i=0;i<count;i++){
-                float d=std::clamp(1-std::abs(focusIndex-i),0.f,1.f);
+                float d=std::clamp(1-std::abs(pages.offset.get()-i),0.f,1.f);
                 float cx=full.cx()+((count-1)*.5f-i)*13;
                 canvas.box({cx-2.4f-d*2,strip.y-19,4.8f+d*4,5},3,mix(theme.muted,hue,d));
             }

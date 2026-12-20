@@ -64,7 +64,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     albumCard(n,id,{},thumb,thumbRadius,0);
     if(selected&&playing){
         canvas.box(thumb,thumbRadius,Color::rgb(0).alpha(.48f));
-        if(recordFrame&&meterBounds.w==0){
+        if(recordFrame&&meterBounds.w==0&&n.key!=peek.key){
             meterBounds=screen(thumb);meterClip=scroller;
         }else for(int i=0;i<4;++i){
             float d=reduce?10+i*2:float(13+6*std::sin(clock*10+i*2.2));

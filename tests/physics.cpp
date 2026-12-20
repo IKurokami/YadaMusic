@@ -160,6 +160,63 @@ void inputSurfaces(){
     printf("Axis lock, interrupted flings and %u anchored popup placements passed.\n",cases);
 }
 void liftPaths(){
+    // The last visible preview frames must coincide with the real control,
+    // including its parallax crop and text, however far it travelled.
+    Rect card{122,610,698,63},thumb{131,619.5f,44,44},caption{190,618.5f,285,24};
+    auto target=lift::layout({0,0,1248,760},card,thumb,3,false);
+    auto image=thumb.inset(-3).move(1.5f,-2);
+    for(int i=0;i<=1000;++i){
+        float t=lift::detached*(i/1000.f);
+        lift::Motion motion(card,t);
+        VERIFY(motion.reflow==0);
+        for(auto box:{card,thumb,image,caption}){
+            auto moved=motion.move(box,target.hero);
+            VERIFY(moved.x==box.x&&moved.y==box.y+motion.dy&&moved.w==box.w&&moved.h==box.h);
+        }
+        VERIFY(motion.compact()>=0&&motion.compact()<=1);
+        VERIFY(motion.compact()==1||motion.artwork==1);
+        if(t<=lift::atRest)VERIFY(motion.dy==0);
+        if(t<=lift::docked)VERIFY(motion.artwork==0&&motion.compact()==1&&motion.dy==0);
+    }
+    constexpr float delta=.0001f;
+    auto joined=lift::Motion(card,lift::detached);
+    auto after=lift::Motion(card,lift::detached+delta);
+    VERIFY(joined.alpha==1&&joined.compact()==0);
+    VERIFY(after.reflow/delta<.004f);
+    for(int hz:{30,60,90,120,144,240}){
+        Spring open;
+        for(double goal:{1.,0.}){
+            open.to(goal);
+            int overlap=0;
+            for(int i=0;i<hz&&open.active();++i){
+                double before=open.x;
+                lift::advance(open,1./hz,false);
+                VERIFY(open.x>=0&&open.x<=1&&std::abs(open.x-before)<7./hz);
+                VERIFY(goal?open.x>before:open.x<before);
+                lift::Motion motion(card,open.unit()),prior(card,float(before));
+                VERIFY(goal?motion.reflow>=prior.reflow:motion.reflow<=prior.reflow);
+                VERIFY(goal?motion.compact()<=prior.compact():motion.compact()>=prior.compact());
+                if(motion.artwork>0&&motion.compact()>0)++overlap;
+                auto line=motion.move({24,10,90,24},{230,370,310,42});
+                auto pose=lift::linePose(line,42,std::lerp(.45f,1.f,motion.reflow));
+                auto mapped=pose.map({0,0,310,42});
+                VERIFY(mapped.x==line.x&&std::abs(mapped.cy()-line.cy())<.0001f);
+            }
+            if(!goal)VERIFY(overlap>=hz/10);
+            VERIFY(!open.active()&&open.x==goal);
+        }
+        // Releasing partway through the lift preserves the current pose
+        // and velocity. Even a stalled frame cannot skip to the endpoint.
+        open.to(1);
+        lift::advance(open,.2,false);
+        VERIFY(open.x>0&&open.x<.11);
+        auto x=open.x,v=open.v;
+        open.to(0);
+        VERIFY(open.x==x&&open.v==v);
+        for(int i=0;i<hz;++i)lift::advance(open,1./hz,false);
+        VERIFY(!open.active()&&open.x==0);
+        open.to(1);VERIFY(!lift::advance(open,1./hz,true)&&open.x==1);
+    }
     unsigned tested=0;
     for(auto view:{Rect{0,0,620,565},Rect{0,0,760,980},Rect{0,0,1248,760},Rect{0,0,1920,1080}}){
         for(int i=0;i<=16;++i)for(int j=0;j<=16;++j){
@@ -176,12 +233,13 @@ void liftPaths(){
                     VERIFY(m.text.w>120&&m.text.h>52&&m.text.r()<=h.r()&&m.text.b()<=h.b());
                     auto overlap=m.art.intersect(m.text);
                     VERIFY(overlap.w<=0||overlap.h<=0);
-                    auto start=lift::move(source,h,0),end=lift::move(source,h,1);
+                    auto start=lift::Motion(source,0).move(source,h),end=lift::Motion(source,1).move(source,h);
                     VERIFY(start.x==source.x&&start.y==source.y&&start.w==source.w&&start.h==source.h);
                     VERIFY(end.x==h.x&&end.y==h.y&&end.w==h.w&&end.h==h.h);
                     for(int k=0;k<=12;++k){
-                        auto plate=lift::move(source,h,k/12.f);
-                        auto glass=lift::envelope(m,plate,k/12.f);
+                        lift::Motion motion(source,k/12.f);
+                        auto plate=motion.move(source,h);
+                        auto glass=lift::envelope(m,plate,motion.reflow);
                         VERIFY(glass.x>=0&&glass.y>=0&&glass.r()<=view.r()+.01f&&glass.b()<=view.b()+.01f);
                         VERIFY(glass.x==plate.x&&glass.w==plate.w&&glass.y==plate.y&&glass.b()>=plate.b());
                     }
@@ -261,6 +319,14 @@ int main(){
         VERIFY(swipe.speed(origin+222,637)>0);
     }
     for(float h:{565.f,848.f,1440.f}){
+        VERIFY(overview::dismiss(56,0,h,0));
+        VERIFY(overview::dismiss(56,0,h,16));
+        VERIFY(overview::dismiss(72,1800,h,40));
+        VERIFY(overview::dismiss(h*.25f,0,h,450));
+        VERIFY(!overview::dismiss(14,2400,h,4));
+        VERIFY(!overview::dismiss(18,2200,h,8));
+        VERIFY(!overview::dismiss(64,0,h,140));
+        VERIFY(!overview::dismiss(84,-1200,h,100));
         float prior=0;
         for(int y=0;y<=int(h);++y){
             const float progress=overview::pull(float(y),h);

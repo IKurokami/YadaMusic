@@ -1,4 +1,5 @@
 #include "ui/windows.h.inl"
+#include "ui/lift.h"
 #include <numbers>
 namespace pm {
 void App::render(){
@@ -55,14 +56,36 @@ void App::render(){
     // Reuse the composed scene between events, redrawing just the wave and meter.
     // Animation, a new lyric, or a change to the visible controls invalidates it.
     bool launching=!reduce&&opening.unit()<.9995f;
-    bool stable=playing&&!reduce&&!moving&&!launching&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
-        &&!peek.key&&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
+    bool lifting=peek.key&&peek.open.active()&&lift::separation(peek.open.unit())==1&&
+        !loading.waiting&&loading.progress>=1&&(!dest.music||!dest.music->busy);
+    if(lifting){
+        // An active hover or tilt changes the live image crop. Replaying
+        // it frozen until the first landing frame makes the art jump.
+        auto n=byKey(peek.key);
+        lifting=n&&(n->hover.goal>0)==(hot==peek.key)&&!n->hover.active()&&
+            !n->tiltX.active()&&!n->tiltY.active()&&n->press.unit()==0;
+    }
+    bool stable=(peek.key?lifting:playing)&&!reduce&&!moving&&!launching&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
+        &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
     if(auto n=byKey(hot);n&&n->action.type==A::Seek)stable=false;
     if((dest.page==Page::Lyrics&&lyrics.timed&&!expanded)||coverLyrics||stage.reveal.active())stable=false;
-    bool reuse=stable&&!invalidated&&cachedFrame&&canvas.stored()&&cachedSecond==int(position);
+    bool reuse=stable&&!invalidated&&(lifting?peek.origin.key==peek.key:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);
     if(reuse){
         canvas.replay(true);
         animatedLayer();
+        if(lifting){
+            // Rebuild the foreground from the original node each time. The
+            // previous frame's enlarged bounds must never become its source.
+            for(auto n:accessible){
+                if(n->key==peek.key){
+                    tick(peek.origin.press,fast);
+                    *n=peek.origin;
+                }else if(n->action.type==A::Peek)continue;
+                retain(*n);
+            }
+            drawPreview();paintEnd();
+            if(automation)automation->sync(*this,scale);
+        }
     }else{
     recordFrame=stable;
     meterBounds=waveBounds=island.indicator=island.activeLyric={};
@@ -85,7 +108,16 @@ void App::render(){
     if(pages.visible())navigationLayers();
     if(shade.visible())controlCenter();
     if(shade.entering||shade.returning)settingsLayer();
-    if(peek.key)drawPreview();
+    if(peek.key){
+        peek.origin.key=0;
+        if(recordFrame){
+            auto found=std::ranges::find(visible,peek.key,&Control::key);
+            if(found!=visible.end())peek.origin=**found;
+            canvas.replay(false);animatedLayer();
+            recordFrame=false;
+        }
+        drawPreview();
+    }
     if(dialog!=Dialog::None||dismissing!=Dialog::None)overlay();
     if(!loaded||(launching&&opening.unit()<.75f))blockBelow();
     if(!loaded&&!loadError.empty()){
@@ -111,8 +143,9 @@ void App::render(){
     if(launching)launchLayer();
     else if(recordFrame){
         canvas.replay(false);animatedLayer();
-    }else if(!playing&&canvas.stored())canvas.clearScene();
+    }else if(!playing&&!peek.key&&canvas.stored())canvas.clearScene();
     }
+    moving|=peek.open.active();
     if(playing&&!reduce)moving=true;
     if(!island.presenting()&&island.delayedNotice>0&&!modal){dismissSearch();}
     bool onlinePending=(!expanded&&dest.music&&dest.music->busy)||extendingRadio||fetchingChips||
@@ -135,6 +168,7 @@ void App::render(){
     auto hr=canvas.end();
     if(FAILED(hr)){
         for(auto& d:backstack)d.preview.Reset();
+        for(auto& card:pages.order)card.preview.Reset();
         cancelGesture();sidebar={};
         canvas.recover();loadBrand();noArt.clear();request();return;
     }
@@ -228,7 +262,8 @@ void App::layout(){
                 if(dim>0)canvas.unmask();
             }
         }
-        bool pan=drag.type==Drag::Type::PanCards||pages.offset.active()||pages.trail.active()||pages.removing>=0;
+        bool pan=drag.type==Drag::Type::PanCards||drag.type==Drag::Type::RemoveCard||pages.offset.active()||
+            pages.trail.active()||(covered&&std::ranges::any_of(pages.order,[](auto& card){return card.dismiss.active();}));
         if(covered&&pages.recent&&pan&&canvas.hasPage(mainRect)&&!loading.waiting&&
            loading.progress>=1&&pending.empty()&&!flying&&pageEntry>=1&&!arrival.active())return;
         auto firstControl=visible.size();

@@ -208,6 +208,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             try{canvas.resize(LOWORD(l),HIWORD(l),96*scale);}
             catch(...){
                 for(auto& d:backstack)d.preview.Reset();
+                for(auto& card:pages.order)card.preview.Reset();
                 canvas.recover();loadBrand();
             }
             request();

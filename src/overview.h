@@ -61,4 +61,11 @@ inline Card pose(float distance,float lag,float progress){
 inline int remainingFocus(int selected,int removed,int count){
     return std::clamp(selected-int(removed<selected),0,std::max(0,count-2));
 }
+inline bool dismiss(float travel,double speed,float height,uint32_t elapsed){
+    // A coalesced down/move/up can share one timestamp. Require deliberate
+    // travel before trusting either that flick or a high velocity sample.
+    if(travel<28)return false;
+    if(speed==0&&elapsed<=32&&travel>=40)return true;
+    return travel+speed*.13>std::min(height*.19f,180.f);
+}
 }

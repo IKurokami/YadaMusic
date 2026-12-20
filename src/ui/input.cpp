@@ -159,8 +159,8 @@ void App::key(UINT vk,bool ctrl,bool shift){
     }
     if(pages.recent&&!drag.active){
         if(vk==VK_RIGHT||vk==VK_LEFT){stepRecent(vk==VK_LEFT?1:-1);focus=0;return;}
-        if(vk==VK_DELETE||vk==VK_UP){forgetRecent(int(std::round(pages.offset.goal)));return;}
-        if(vk==VK_RETURN&&(!focus||!keyboard)){chooseRecent(int(std::round(pages.offset.goal)));return;}
+        if(vk==VK_DELETE||vk==VK_UP){forgetRecent(pages.slot(int(std::round(pages.offset.goal))));return;}
+        if(vk==VK_RETURN&&(!focus||!keyboard)){chooseRecent(pages.slot(int(std::round(pages.offset.goal))));return;}
     }
     if(ctrl&&vk=='J'&&!modal&&!typing){toggleControls(!shade.active);return;}
     if(ctrl&&vk==VK_OEM_COMMA&&!modal&&!typing){if(shade.active)openPanelSettings();else go(Page::Settings);return;}

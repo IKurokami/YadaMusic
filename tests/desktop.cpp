@@ -372,6 +372,24 @@ int wmain(int argc,wchar_t** argv)try{
         };
         sideways(L"Song 02 · Bình",35,13);find(L"Diagnostics");expectHidden(L"An");
         sideways(L"Diagnostics",-120,1);find(L"Song 02 · Bình");
+        // Include two history entries for the same card. Dismiss both
+        // visible neighbours and leave before either animation can settle.
+        invoke(L"History");invoke(L"Equalizer");invoke(L"History");invoke(L"Library");Sleep(490);
+        invoke(L"Recent pages");invoke(L"Older page");Sleep(495);
+        auto recent=point(L"Open History"),older=point(L"Open Equalizer");
+        mouse(WM_LBUTTONDOWN,recent);mouse(WM_MOUSEMOVE,{recent.x,recent.y-110});
+        PostMessageW(hwnd,WM_CANCELMODE,0,0);Sleep(490);
+        find(L"Open History");
+        mouse(WM_LBUTTONDOWN,recent);
+        mouse(WM_LBUTTONUP,{recent.x,recent.y-72});
+        mouse(WM_LBUTTONDOWN,older);
+        mouse(WM_LBUTTONUP,{older.x,older.y-248});
+        escape();
+        invoke(L"Recent pages");Sleep(485);
+        find(L"Open Library");expectHidden(L"Older page");
+        expectHidden(L"Open History");expectHidden(L"Open Equalizer");
+        escape();find(L"Song 02 · Bình");
+        puts("Rapid dismissals survived immediate exit and reopening, including duplicate pages.");
         auto source=bounds(L"Song 02 · Bình");
         auto hold=point(L"Song 02 · Bình");
         mouse(WM_LBUTTONDOWN,hold);Sleep(275);expectHidden(L"Preview, Song 02");
@@ -388,6 +406,21 @@ int wmain(int argc,wchar_t** argv)try{
         auto restored=bounds(L"Song 02 · Bình");
         if(!EqualRect(&source,&restored))throw std::runtime_error("Long press did not restore original slot");
         expectHidden(L"Preview, Song 02");find(L"Play");
+        mouse(WM_LBUTTONDOWN,hold);find(L"Preview, Song 02");
+        mouse(WM_LBUTTONUP,hold);Sleep(680);
+        restored=bounds(L"Song 02 · Bình");
+        if(!EqualRect(&source,&restored))throw std::runtime_error("Interrupted preview moved the source row");
+        expectHidden(L"Preview, Song 02");find(L"Play");
+        auto coverName=compactGestures?L"Open player":L"Expand artwork";
+        auto coverBounds=bounds(coverName),volumeBounds=bounds(L"Volume");
+        auto coverPoint=point(coverName);
+        mouse(WM_LBUTTONDOWN,coverPoint);find(L"Preview, Song 01");Sleep(460);
+        expectHidden(L"Volume");
+        mouse(WM_LBUTTONUP,coverPoint);Sleep(540);
+        auto coverHome=bounds(coverName),volumeHome=bounds(L"Volume");
+        if(!EqualRect(&coverBounds,&coverHome)||!EqualRect(&volumeBounds,&volumeHome))
+            throw std::runtime_error("Cover preview did not restore the original artwork and fader");
+        expectHidden(L"Preview, Song 01");find(L"Play");
         mouse(WM_LBUTTONDOWN,hold);find(L"Preview, Song 02");Sleep(475);
         auto more=point(L"More options");mouse(WM_MOUSEMOVE,more);Sleep(110);mouse(WM_LBUTTONUP,more);
         find(L"Track details");escape();find(L"Play");
