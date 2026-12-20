@@ -6,6 +6,7 @@
 #include "ui/rail.h"
 #include "ui/lift.h"
 #include "ui/popover.h"
+#include "ui/row_motion.h"
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -296,6 +297,33 @@ void railMotion(){
     printf("Sidebar continuous travel, endpoints and release verified at %u samples.\n",samples);
 }
 int main(){
+    for(int hz:{30,60,120}){
+        RowMotion rows;rows.end=7;
+        rows.edit(4,1,false);
+        VERIFY(rows.raised==1&&rows.offset(1)==3&&rows.offset(2)==-1&&rows.offset(4)==-1);
+        VERIFY(rows.advance(1./hz,false));
+        auto offset=rows.offset(1);
+        VERIFY(0<offset&&offset<3&&rows.offset(2)>-1&&rows.offset(2)<0);
+        rows.edit(1,3,false);
+        VERIFY(std::abs(3+rows.offset(3)-(1+offset))<.00001f);
+        for(int i=0;i<2*hz;++i)rows.advance(1./hz,false);
+        VERIFY(rows.offsets.empty()&&rows.raised<0);
+        rows.edit(2,-1,false);
+        VERIFY(rows.offset(1)==0&&rows.offset(2)==1&&rows.offset(4)==1);
+        VERIFY(!rows.advance(1./hz,true)&&rows.offsets.empty());
+        rows.edit(-1,3,false);
+        VERIFY(rows.offset(3)==0&&rows.offset(4)==-1);
+        VERIFY(!rows.advance(1./hz,true));
+        rows.edit(5,0,true);
+        VERIFY(rows.offsets.empty()&&rows.raised<0);
+        rows.first=10;rows.end=14;
+        const uint64_t oldOrder[]={8,2,8,4},newOrder[]={2,8,4,8},removed[]={8,4,8};
+        rows.reflow(oldOrder,newOrder);
+        VERIFY(rows.offset(10)==1&&rows.offset(11)==-1&&rows.offset(12)==1&&rows.offset(13)==-1);
+        rows.reflow(newOrder,removed);
+        VERIFY(rows.offset(10)==0&&rows.offset(11)==2&&rows.offset(12)==0);
+        VERIFY(!rows.advance(1./hz,true));
+    }
     railMotion();
     inputSurfaces();
     liftPaths();

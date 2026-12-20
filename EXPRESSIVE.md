@@ -14,7 +14,11 @@ Với bài có nhiều người hát, bấm tên nghệ sĩ trong trình phát h
 
 Giữ chuột trái hoặc chạm giữ khoảng 0,55 giây trên bài hát, album, mục trong hàng đợi hoặc ảnh đang phát. Mục đó phóng lớn, đổi bố cục và hiện các thao tác ở dưới. Thả tại chỗ để đưa mục về vị trí cũ, hoặc kéo tới một thao tác rồi thả để chọn.
 
+Khi nhấn giữ ảnh trong **Now playing**, ảnh bìa mở rộng ra toàn cửa sổ như trong **Lyrics** và giữ nguyên tỉ lệ. Kéo đến **More options** hoặc **Add to playlist** rồi thả để mở menu ngay trên bản xem nhanh. Nhấn **Esc** hoặc bấm dấu **×** để quay lại từng lớp. Bấm mũi tên xuống để thu ảnh về vị trí cũ.
+
 Nếu dùng chuột, bạn cũng có thể dừng con trỏ trên mục khoảng 0,78 giây. Bấm vào nút muốn dùng hoặc nhấn **Tab** để chuyển giữa các nút và **Enter** để chọn. Nhấn **Esc**, đưa con trỏ ra ngoài hoặc cuộn để trở lại danh sách. Việc mở xem nhanh không tự phát nhạc.
+
+Các nút thay đổi theo mục bạn đang xem. Ảnh đang phát có **Lyrics**, album có **Play all** và **Shuffle**, còn bài trong mục yêu thích có **Unlike**. Trong **Queue** và **Up next**, **Play next** chuyển đúng lượt bài đã chọn đến sau bài đang phát. Nếu bài đó đã đứng ngay sau và còn bài khác phía dưới, bạn có thể chọn **Move to end**. Các hàng xung quanh trượt sang vị trí mới. Bật **Reduce motion** để chuyển ngay.
 
 Các bảng **Add music**, **Sort**, **Sleep timer** và tùy chọn bài hát mở gần nút vừa bấm. Các bảng này và **Control center** dùng kính trong. Viền kính khúc xạ hình ảnh phía sau, còn phần phẳng giữ nguyên màu và độ nét của nền. Khi bật chế độ tương phản cao của Windows, ứng dụng có thể thay kính bằng màu đặc để dễ đọc.
 

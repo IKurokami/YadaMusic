@@ -15,7 +15,7 @@ ScrollMotion* App::gestureSurface(Drag::Type type){
     using T=Drag::Type;
     switch(type){
     case T::PageScroll:return &scroll;
-    case T::MenuScroll:return &menuScroll;
+    case T::MenuScroll:return modal?&menuScroll():nullptr;
     case T::QueueList:return &upNext.list;
     case T::QueueChips:return &upNext.filters;
     case T::EffectsList:return &stage.scroll;
@@ -66,9 +66,14 @@ bool App::gestureStart(float x,float y){
     auto n=at(x,y);
     auto target=n?n->action:Action{};
     auto type=target.type;
-    if(type==A::Peek)return false;
-    if(peek.shown()&&peek.contains(x,y))return true;
-    closePreview(true);
+    if(!modal){
+        if(type==A::Peek)return false;
+        if(peek.shown()&&peek.contains(x,y)){
+            if(peek.coverStage&&!peek.menu.has(x,y))closePreview();
+            return true;
+        }
+        closePreview(true);
+    }
     const float edge=touching?42.f:32.f;
     const rail::Track track(canvas.w(),canvas.h());
     const bool inPlayer=current&&playerRect.has(x,y);
@@ -77,7 +82,7 @@ bool App::gestureStart(float x,float y){
     // Resolve the topmost layer before looking at rectangles belonging to
     // the page. Sliders, text selection and reorder handles are exclusive.
     if(modal){
-        if(!menuList.has(x,y)||menuScroll.maximum()<=0)return false;
+        if(!menuList.has(x,y)||menuScroll().maximum()<=0)return false;
         vertical=T::MenuScroll;
     }else if(pages.menu){
         if(!pages.sheet.has(x,y)&&!brandRect().has(x,y)){toggleDrawer(false);return true;}
@@ -272,7 +277,7 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         default:break;
         }
         drag.active=true;pressed=focus=hot=0;
-        closePreview(true);
+        if(!modal)closePreview(true);
     }
     // WM_POINTER and mouse timestamps describe input, even if several events
     // reach the render thread together. Use the last movement for hold decay.
@@ -438,7 +443,7 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
     // Hover is passive. A wheel stroke over the lifted item should dismiss
     // it and scroll immediately, without discarding the first detent.
     if(peek.held)return;
-    closePreview();
+    if(!modal)closePreview();
     if(pages.recent){
         if(!fine)stepRecent(delta<0?1:-1);
         else{
@@ -479,7 +484,7 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
     }
     ScrollMotion* owner=nullptr;
     if(modal){
-        if(menuList.has(mx,my)&&!horizontalAxis)owner=&menuScroll;
+        if(menuList.has(mx,my)&&!horizontalAxis)owner=&menuScroll();
     }else if(coverLyrics&&stage.tools&&!upNext.open&&stage.list.has(mx,my)){
         if(!horizontalAxis)owner=&stage.scroll;
     }else if(upNext.chips.has(mx,my)&&upNext.filters.maximum()>0&&(horizontalAxis||!fine)){
@@ -517,10 +522,10 @@ void App::dragThumb(int message,float y){
     request();
 }
 void App::cancelContact(){
-    closePreview(true);
+    if(!modal)closePreview(true);
     cancelGesture();
     if(scroll.held())scroll.release(1);
-    if(menuScroll.held())menuScroll.release(1);
+    if(modal&&menuScroll().held())menuScroll().release(1);
     touchId=0;touching=false;pressed=0;scrub=-1;textDragging=false;
     if(GetCapture()==hwnd)ReleaseCapture();
     request();
@@ -536,7 +541,7 @@ void App::touchInput(UINT message,WPARAM w,LPARAM l){
     DWORD timestamp=GetPointerInfo(id,&pi)?pi.dwTime:DWORD(GetMessageTime());
     bool down=message==WM_POINTERDOWN,end=message==WM_POINTERUP;
     if(down){
-        if(modal&&!popup.has(x,y)){hide();return;}
+        if(modal&&!popup.has(x,y)){hide(true);return;}
         inputStamp=now();touchId=id;touching=true;
     }
     UINT msg=down?WM_LBUTTONDOWN:end?WM_LBUTTONUP:WM_MOUSEMOVE;

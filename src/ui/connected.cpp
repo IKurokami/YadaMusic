@@ -27,7 +27,8 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
             cell.leading=cell.trailing=round*std::clamp(amount-.3f*press+.06f*hover,.36f,1.f);
         }
         Rect b=vertical?Rect{group.x,group.y+cell.start,group.w,cell.size}:Rect{group.x+cell.start,group.y,cell.size,group.h};
-        auto cellMotion=motion(b,opening,float(i),flow::Axis::Y,!vertical);
+        bool preview=p.action.type==A::Peek;
+        auto cellMotion=motion(b,opening,float(i),vertical?flow::Axis::Y:flow::Axis::None,!vertical&&!preview);
         n.zoom=pose.scale;n.unclipped=screen(b);n.bounds=n.unclipped.intersect(hitClip);
         if(n.bounds.h<=0||n.bounds.w<=0)continue;
         Color bg=theme.low,ink=theme.ink,selected=theme.accent,onSelected=theme.onAccent;

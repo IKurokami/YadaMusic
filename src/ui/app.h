@@ -2,6 +2,7 @@
 #include "ui/ui.h"
 #include "ui/gesture.h"
 #include "ui/rail.h"
+#include "ui/row_motion.h"
 #include "ui/native_edit.h"
 #include "ui/search_index.h"
 #include "ui/search_title.h"
@@ -92,6 +93,10 @@ struct Accessibility;
 struct PageContent {
     Destination dest{Page::Home,Tab::Songs,{},{},false};
     Ids items,quick,daily,speedDial;
+    // Per page so painting an adjacent rail destination cannot redirect
+    // a transfer on the active page.
+    struct RankedCard {int slot=-1;MovingRect position;};
+    std::unordered_map<Id,RankedCard> pickCards,dialCards;
     std::vector<Group> groups;
     double collectionSeconds=0;
     Carousel picks;
@@ -224,9 +229,20 @@ class App final:public UI,private PageContent {
     Id flying=0;
     std::mt19937 rng{unsigned(GetTickCount64())};
     std::vector<Destination> backstack;
-    Dialog dialog=Dialog::None,dismissing=Dialog::None;
-    Rect dialogSource{};
-    int dialogAnchor{};
+    struct DialogLayer {
+        Dialog kind;
+        Rect source;
+        int anchor;
+        bool keyboard;
+        Action subject;
+        Spring reveal;
+        ScrollMotion scroll;
+    };
+    // Layers above the active depth are folding back into their triggers.
+    std::vector<DialogLayer> dialogs;
+    size_t dialogDepth{};
+    Dialog dialog()const{return dialogDepth?dialogs[dialogDepth-1].kind:Dialog::None;}
+    ScrollMotion& menuScroll(){return dialogs[dialogDepth-1].scroll;}
     // Pointer dwell may already belong to the next item while the previous
     // preview is animating out. Their lifetimes are independent.
     struct Dwell {
@@ -239,7 +255,11 @@ class App final:public UI,private PageContent {
         int key{};
         float x{},y{};
         double leave{};
-        bool held{},moved{},round{},mosaic{};
+        bool held{},moved{},round{},mosaic{},coverStage{},tray{},retarget{},removed{},cached{};
+        std::array<Part,3> choices{};
+        int count{};
+        View primary{};
+        Action command(A type)const{return {A::Peek,Id(key),int(type)};}
         Spring open;
         Rect source{},hero{},menu{},image{};
         float imageRadius{};
@@ -272,7 +292,10 @@ class App final:public UI,private PageContent {
     void previewTimer();
     void closePreview(bool immediate=false);
     void previewAction(Action);
+    void previewChoices(Preview&);
     void previewArtwork(Control&,Rect,float radius);
+    void previewActions(Rect,bool vertical,float progress);
+    void previewDock(Rect window,float progress);
     void drawPreview();
     Str loadError;
     Page beforeLyrics=Page::Home;
@@ -354,6 +377,7 @@ class App final:public UI,private PageContent {
     void stageAction(Action);
     Rect stagePlacement(Rect);
     void stagePlayer(Rect r,Rect cover,float radius,size_t firstControl,Control& artwork);
+    void stageDock(Rect dock);
     void stageTransport(Rect dock);
     void stageText(Rect cover,Control& artwork);
     void stageOptions(Rect);
@@ -362,7 +386,7 @@ class App final:public UI,private PageContent {
     double freeScrollUntil=0;
     Theme previous{},desired{};
     uint32_t seed=0x5268bd;
-    Spring palette{1},morph,panel{1},expand,flight{1},sheet,lyricFocus,amplitude,nowArt{1},marker;
+    Spring palette{1},morph,panel{1},expand,flight{1},lyricFocus,amplitude,nowArt{1},marker;
     Spring opening,backDrag,markerMorph,markerAngle;
     bool returningPage=false,backPreview=false,previewReady=false;
     Spring artSwipe;
@@ -435,6 +459,7 @@ class App final:public UI,private PageContent {
     void openTuner();
     void buildStation();
     float discoveryLinks(float x,float y,float w);
+    flow::Pose rankedCard(Rect,Id,int slot,bool dial);
     float speedDialView(float x,float y,float w);
     float moodsGrid(float x,float y,float w,size_t first,size_t count);
     float releaseGrid(float x,float y,float w,size_t first,size_t count);
@@ -482,13 +507,14 @@ class App final:public UI,private PageContent {
         Spring lift;
         std::unordered_map<int,Spring> neighbors;
     } reorder;
+    RowMotion pageRows,trayRows;
+    void queueEdit(int from,int to,int oldCursor);
     struct EqualizerMotion {
         std::array<Spring,10> bands{};
         Spring power,graph,bass,fade;
         bool curve=false;
         int lastBass=5,lastFade=4;
     } eq;
-    ScrollMotion menuScroll;
     UINT wheelLines=3,wheelChars=3;
     float thumbOffset=0;
     UINT touchId{};
@@ -517,8 +543,8 @@ class App final:public UI,private PageContent {
     void open(Destination,bool back=false,bool restore=false);
     void go(Page);
     void back();
-    void show(Dialog);
-    void hide();
+    void show(Dialog,Control* previewButton=nullptr);
+    void hide(bool backOneLevel=false);
     void importDialog(bool folder,bool lyric=false);
     void exportDialog();
     Str& field();
@@ -606,11 +632,10 @@ class App final:public UI,private PageContent {
     bool drawArt(size_t,Rect,float);
     void substituteArt(Id,Rect,float);
     void uploadArt(size_t,const Pixels&,int requested);
-    void overlay();
+    void overlay(DialogLayer&,size_t level);
     void streamLink();
     void openMusicSite(Str url);
     std::stop_source operations;
-    int menuOffset=0;
     void editField(Rect,View,Action,bool selected);
     void addBookmark();
     void validateScenario();

@@ -196,6 +196,7 @@ float App::speedDialView(float x,float y,float w){
         auto id=speedDial[i];
         auto track=song(id);if(!track)continue;
         auto r=Rect{x+(i%cols)*slot,y+(i/cols)*72,slot-9,64};
+        ItemScope rank(*this,rankedCard(r,id,i,true));
         auto tileMotion=motion(r);
         auto& n=node({A::SpeedDial,id,i},r,track->description,id==current);
         LiftOrigin origin(*this,n);

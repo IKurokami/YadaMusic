@@ -457,28 +457,67 @@ int wmain(int argc,wchar_t** argv)try{
         auto coverName=compactGestures?L"Open player":L"Expand artwork";
         auto coverBounds=bounds(coverName),volumeBounds=bounds(L"Volume");
         auto coverPoint=point(coverName);
-        mouse(WM_LBUTTONDOWN,coverPoint);find(L"Preview, Song 01");Sleep(460);
+        mouse(WM_LBUTTONDOWN,coverPoint);find(L"Preview, Song 01");Sleep(680);
+        auto largeArt=bounds(L"Preview, Song 01");
+        RECT client{};GetClientRect(hwnd,&client);
+        if(largeArt.bottom-largeArt.top<client.bottom*.94||
+           std::abs((largeArt.right-largeArt.left)-(largeArt.bottom-largeArt.top))>3)
+            throw std::runtime_error("Held cover did not fill the window at its own aspect ratio");
+        find(L"Close preview");find(L"Lyrics");expectHidden(L"Play next");expectHidden(L"Library");
         expectHidden(L"Volume");
         mouse(WM_LBUTTONUP,coverPoint);Sleep(540);
         auto coverHome=bounds(coverName),volumeHome=bounds(L"Volume");
         if(!EqualRect(&coverBounds,&coverHome)||!EqualRect(&volumeBounds,&volumeHome))
             throw std::runtime_error("Cover preview did not restore the original artwork and fader");
         expectHidden(L"Preview, Song 01");find(L"Play");
+        // Open a child by sliding from the expanded artwork. Back out
+        // through two more menus without landing or starting playback.
+        invoke(coverName);Sleep(480);
+        mouse(WM_LBUTTONDOWN,point(L"Exit full player"));find(L"Preview, Song 01");Sleep(710);
+        auto fullArt=bounds(L"Preview, Song 01");
+        auto options=point(L"More options");
+        mouse(WM_MOUSEMOVE,options);Sleep(110);mouse(WM_LBUTTONUP,options);
+        find(L"Track details");expectHidden(L"Close preview");Sleep(390);
+        find(L"Sleep timer");find(L"Unlike");expectHidden(L"Play next");
+        click(L"Sleep timer");find(L"10 minutes");escape();find(L"Track details");
+        click(L"Add to playlist");find(L"New playlist");expectHidden(L"Track details");
+        click(L"New playlist");find(L"Create");expectHidden(L"List 02");
+        escape();find(L"List 02");click(L"Dismiss");find(L"Track details");
+        escape();find(L"Close preview");find(L"Play");
+        auto returnedArt=bounds(L"Preview, Song 01");
+        if(!EqualRect(&fullArt,&returnedArt)||!EqualRect(&largeArt,&fullArt))
+            throw std::runtime_error("Cover preview changed size across player modes or nested menus");
+        click(L"Close preview");find(L"Exit full player");invoke(L"Collapse player");Sleep(520);
+        find(coverName);find(L"Play");
+        puts("Window-sized cover and layered More, Add to playlist and New playlist passed.");
         mouse(WM_LBUTTONDOWN,hold);find(L"Preview, Song 02");Sleep(475);
         auto more=point(L"More options");mouse(WM_MOUSEMOVE,more);Sleep(110);mouse(WM_LBUTTONUP,more);
-        find(L"Track details");escape();find(L"Play");
+        find(L"Track details");escape();find(L"Preview, Song 02");escape();find(L"Play");
         if(compactGestures){
             click(L"Add music");find(L"Choose songs or a playlist");find(L"Open a YouTube Music link");escape();
             drag(L"Song 02 · Bình",-180,4);find(L"Diagnostics");Sleep(435);
             auto before=bounds(L"Diagnostics");
             mouse(WM_MOUSEMOVE,point(L"Diagnostics"));find(L"Preview, Diagnostics");Sleep(510);
             auto after=bounds(L"Preview, Diagnostics");auto below=bounds(L"Shuffle");
+            find(L"Open album");find(L"Play all");expectHidden(L"Play next");
             if(after.right-after.left<=before.right-before.left||after.bottom>=below.top)
                 throw std::runtime_error("The album did not expand above its menu at 150% scaling");
             escape();find(L"Diagnostics");
             restored=bounds(L"Diagnostics");
             if(!EqualRect(&before,&restored))
                 throw std::runtime_error("Album did not return to the same position");
+            click(L"Artists");Sleep(300);
+            mouse(WM_MOUSEMOVE,point(L"Bình"));find(L"Preview, Bình");Sleep(410);
+            find(L"View artist");find(L"Play all");escape();
+            click(L"Playlists");Sleep(420);
+            mouse(WM_MOUSEMOVE,point(L"List 01"));find(L"Preview, List 01");Sleep(420);
+            click(L"Open playlist");find(L"Add songs");Sleep(370);
+            mouse(WM_MOUSEMOVE,point(L"Song 02 · Bình"));find(L"Preview, Song 02");Sleep(420);
+            find(L"Add to queue");expectHidden(L"Add to playlist");escape();
+            click(L"Liked");Sleep(420);
+            mouse(WM_MOUSEMOVE,point(L"Song 02 · Bình"));find(L"Preview, Song 02");Sleep(420);
+            find(L"Unlike");find(L"Play next");expectHidden(L"Add to playlist");escape();
+            find(L"Play");
             puts("Compact at 150%: tab gestures, native long press, song and album reflow, original slot and actions passed.");
         }else{
         drag(L"Song 03 · Test",5,-162);auto distance=position();
@@ -495,7 +534,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(photo.y>=choice.y)throw std::runtime_error("Preview options were not placed below the content");
         mouse(WM_MOUSEMOVE,choice);Sleep(350);click(L"Add to playlist");
         find(L"New playlist");find(L"List 02");
-        drag(L"List 02",0,-153);find(L"List 09");escape();
+        drag(L"List 02",0,-153);find(L"List 09");escape();find(L"Preview, Song 02");escape();
         auto adjacent=point(L"Song 05 · Test");
         adjacent.x=132;
         mouse(WM_MOUSEMOVE,point(L"Song 03 · Test"));find(L"Preview, Song 03");Sleep(390);
@@ -505,7 +544,9 @@ int wmain(int argc,wchar_t** argv)try{
         find(L"Play");find(L"An; Bình");
         mouse(WM_MOUSEMOVE,point(L"Song 02 · Bình"));find(L"Preview, Song 02");Sleep(490);
         tabTo(L"Preview, Song 02");tabTo(L"Play next");tabTo(L"Add to playlist");
-        tabTo(L"More options");tabTo(L"Preview, Song 02");
+        tabTo(L"More options");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_RETURN,1);find(L"Track details");escape();
+        find(L"Preview, Song 02");tabTo(L"Preview, Song 02");
         escape();find(L"Song 02 · Bình");
         mouse(WM_MOUSEMOVE,point(L"Song 03 · Test"));find(L"Preview, Song 03");Sleep(490);
         auto wheelPoint=point(L"Preview, Song 03");ClientToScreen(hwnd,&wheelPoint);
@@ -547,6 +588,30 @@ int wmain(int argc,wchar_t** argv)try{
         drag(L"Play on cover",1,-319);find(L"Collapse Up next");expectHidden(L"Seek");
         drag(L"Collapse Up next",1,321);find(L"Hide cover lyrics");
         drag(L"Play on cover",1,188);find(L"Expand artwork");find(L"Play");
+        // A hold can transfer directly to the identically sized lyric stage.
+        mouse(WM_LBUTTONDOWN,point(L"Expand artwork"));find(L"Close preview");Sleep(450);
+        auto lyricButton=point(L"Lyrics");
+        mouse(WM_MOUSEMOVE,lyricButton);mouse(WM_LBUTTONUP,lyricButton);
+        find(L"Play on cover");expectHidden(L"Close preview");escape();find(L"Expand artwork");
+        click(L"Expand Up next");find(L"Queue, Song 05 · Test");
+        auto firstSlot=point(L"Queue, Song 02 · Bình");
+        mouse(WM_MOUSEMOVE,point(L"Queue, Song 05 · Test"));find(L"Preview, Song 05");Sleep(440);
+        find(L"Remove from queue");click(L"Play next");
+        if(std::abs(point(L"Queue, Song 05 · Test").y-firstSlot.y)>4||
+           point(L"Queue, Song 02 · Bình").y<firstSlot.y+45)
+            throw std::runtime_error("Up next did not move the chosen occurrence and its neighbors");
+        mouse(WM_MOUSEMOVE,point(L"Queue, Song 05 · Test"));find(L"Preview, Song 05");Sleep(420);
+        find(L"Move to end");expectHidden(L"Play next");escape();
+        click(L"Collapse Up next");click(L"Play queue");find(L"Save as playlist");Sleep(350);
+        auto oldSlot=point(L"Song 05 · Test");
+        mouse(WM_MOUSEMOVE,point(L"Song 04 · Test"));find(L"Preview, Song 04");Sleep(440);
+        click(L"More options");find(L"Remove from queue");click(L"Play next");Sleep(320);
+        if(std::abs(point(L"Song 04 · Test").y-oldSlot.y)>4||
+           point(L"Song 05 · Test").y<oldSlot.y+50||
+           point(L"Song 06 · Test").y>oldSlot.y+4*68+4)
+            throw std::runtime_error("Queue submenu did not move the chosen song in place");
+        find(L"Play");
+        puts("Contextual actions, cover to lyrics, Up next and Queue menus passed.");
         puts("Page drag, tab swipes, artist selection, preview, menus, Settings Back, queue handoff and cover swipes passed.");
         }
     }else if(recording){

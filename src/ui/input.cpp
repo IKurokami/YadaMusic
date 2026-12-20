@@ -55,12 +55,12 @@ void App::exportDialog(){
 }
 Str& App::field(){
     if(searchFocus)return query;
-    if(dialog==Dialog::Edit)return editIndex==0?title:editIndex==1?artist:album;
+    if(dialog()==Dialog::Edit)return editIndex==0?title:editIndex==1?artist:album;
     return input;
 }
 void App::focusField(bool selectAll){
     if(!typing&&!searchFocus)return;
-    const int id=searchFocus?1:10+int(dialog)*4+editIndex;
+    const int id=searchFocus?1:10+int(dialog())*4+editIndex;
     editor.changed=[this]{textChanged();};
     if(!editor.bound())textOffset=0;
     editor.bind(hwnd,id,field(),selectAll);
@@ -123,7 +123,7 @@ void App::editField(Rect r,View value,Action a,bool selected){
 }
 void App::key(UINT vk,bool ctrl,bool shift){
     if(editor.composing())return;
-    if(peek.shown()){
+    if(!modal&&peek.shown()){
         if(vk==VK_SHIFT||vk==VK_CONTROL||vk==VK_MENU)return;
         if(vk==VK_ESCAPE){
             if(keyboard)focusControl(peek.key);
@@ -139,7 +139,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
             }
         }
     }
-    closePreview();
+    if(!modal)closePreview();
     if(drag.type==Drag::Type::Rail||drag.type==Drag::Type::Shade){
         if(vk==VK_ESCAPE)cancelGesture();
         return;
@@ -148,7 +148,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
         action(A::Fullscreen);return;
     }
     if(vk==VK_ESCAPE){
-        if(!immersive&&!coverLyrics&&!filter.empty()&&dest.page==Page::Library&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active)action(A::ClearFilter);
+        if(!modal&&!immersive&&!coverLyrics&&!filter.empty()&&dest.page==Page::Library&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active)action(A::ClearFilter);
         else back();return;
     }
     if(!loaded)return;
@@ -183,10 +183,10 @@ void App::key(UINT vk,bool ctrl,bool shift){
             if(searchFocus){
                 if(island.choice>=0)chooseSuggestion(island.choice);else submitSearch(query);
             }
-            else if(dialog==Dialog::Edit)action(A::SaveEdit);
-            else if(dialog==Dialog::NewList)action(A::Commit);
-            else if(dialog==Dialog::OnlineList)action(A::MusicCommit);
-            else if(dialog==Dialog::Source)action(A::StreamPlay);
+            else if(dialog()==Dialog::Edit)action(A::SaveEdit);
+            else if(dialog()==Dialog::NewList)action(A::Commit);
+            else if(dialog()==Dialog::OnlineList)action(A::MusicCommit);
+            else if(dialog()==Dialog::Source)action(A::StreamPlay);
         }
         request();return;
     }
@@ -194,12 +194,8 @@ void App::key(UINT vk,bool ctrl,bool shift){
         if(n->action.type==A::Reorder&&(vk==VK_UP||vk==VK_DOWN)){
             int from=n->action.slot,target=from+(vk==VK_UP?-1:1);
             if(target>=0&&target<int(items.size())){
-                auto id=n->action.arg;
+                reorder.id=n->action.arg;
                 orderRows(from,target);
-                reorder.settling=target;reorder.lift.jump(1);reorder.lift.to(0);
-                reorder.neighbors[target].jump((from-target)*68.f);
-                reorder.neighbors[from].jump((target-from)*68.f);
-                reorder.id=id;
                 if(target*68<scroll.get())setScroll(target*68,false);
                 else if(target*68+63>scroll.get()+scroller.h)setScroll(target*68+64-scroller.h,false);
             }

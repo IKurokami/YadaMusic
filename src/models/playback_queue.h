@@ -124,5 +124,10 @@ struct PlaybackQueue {
         cursor=movedIndex(cursor,from,to);
         return true;
     }
+    std::optional<size_t> nextPosition(size_t from)const{
+        if(from>=queue.size()||cursor>=queue.size()||from==cursor)return {};
+        // Removing a history entry also shifts the playing occurrence.
+        return from<cursor?cursor:cursor+1;
+    }
 };
 }

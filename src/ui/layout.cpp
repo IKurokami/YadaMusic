@@ -48,15 +48,17 @@ void App::render(){
     if(dest.page==Page::Home)moving|=picks.advance(clock);
     if(dest.music)for(auto& row:dest.music->shelves)moving|=row.advance(clock);
     controlMotion();reorderMotion();
-    if(modal)moving|=menuScroll.advanceTo(clock);
-    islandMotion();tick(nowArt,{305,.89});tick(artSwipe,spatial);tick(sheet,spatial);
-    if(!sheet.active()||shade.active||searchFocus)dismissing=Dialog::None;
+    if(modal)moving|=menuScroll().advanceTo(clock);
+    islandMotion();tick(nowArt,{305,.89});tick(artSwipe,spatial);
+    for(auto& layer:dialogs)tick(layer.reveal,spatial);
+    while(dialogs.size()>dialogDepth&&(!dialogs.back().reveal.active()||shade.active||searchFocus))
+        dialogs.pop_back();
     tick(tabArrival,{355,.88});
     if(!nowArt.active())previousCover=0;
     // Reuse the composed scene between events, redrawing just the wave and meter.
     // Animation, a new lyric, or a change to the visible controls invalidates it.
     bool launching=!reduce&&opening.unit()<.9995f;
-    bool lifting=peek.key&&peek.open.active()&&lift::separation(peek.open.unit())==1&&
+    bool lifting=peek.key&&!peek.removed&&!peek.retarget&&peek.open.active()&&lift::separation(peek.open.unit())==1&&
         !loading.waiting&&loading.progress>=1&&(!dest.music||!dest.music->busy);
     if(lifting){
         // An active hover or tilt changes the live image crop. Replaying
@@ -69,7 +71,7 @@ void App::render(){
         &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
     if(auto n=byKey(hot);n&&n->action.type==A::Seek)stable=false;
     if((dest.page==Page::Lyrics&&lyrics.timed&&!expanded)||coverLyrics||stage.reveal.active())stable=false;
-    bool reuse=stable&&!invalidated&&(lifting?peek.origin.key==peek.key:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);
+    bool reuse=stable&&!invalidated&&(lifting?peek.cached:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);
     if(launching&&!loaded&&loadError.empty()){
         // The launch mark fully covers the scene until hydration starts the reveal.
         cachedFrame=recordFrame=false;
@@ -119,16 +121,16 @@ void App::render(){
     if(shade.visible())controlCenter();
     if(shade.entering||shade.returning)settingsLayer();
     if(peek.key){
-        peek.origin.key=0;
+        peek.cached=false;
         if(recordFrame){
             auto found=std::ranges::find(visible,peek.key,&Control::key);
-            if(found!=visible.end())peek.origin=**found;
+            if(found!=visible.end()){peek.origin=**found;peek.cached=true;}
             canvas.replay(false);animatedLayer();
             recordFrame=false;
         }
         drawPreview();
     }
-    if(dialog!=Dialog::None||dismissing!=Dialog::None)overlay();
+    for(size_t i=0;i<dialogs.size();++i)overlay(dialogs[i],i);
     if(!loaded||(launching&&opening.unit()<.75f))blockBelow();
     if(!loaded&&!loadError.empty()){
         Rect full{0,0,canvas.w(),canvas.h()};

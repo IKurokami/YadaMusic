@@ -1,18 +1,23 @@
 #include "ui/app.h"
 #include "ui/popover.h"
 namespace pm {
-void App::overlay(){
-    menuList={};
-    bool exit=dialog==Dialog::None;
-    auto showing=exit?dismissing:dialog;
+void App::overlay(DialogLayer& layer,size_t level){
+    bool exit=level>=dialogDepth;
+    bool active=level+1==dialogDepth;
+    auto showing=layer.kind;
+    auto& dialogSource=layer.source;
+    auto& sheet=layer.reveal;
+    auto& listScroll=layer.scroll;
     auto priorCount=visible.size();
-    if(dialogAnchor){
-        for(auto n:visible)if(n->key==dialogAnchor&&n->bounds.w>0&&n->bounds.h>0){
+    if(layer.anchor){
+        for(auto n:visible)if(n->key==layer.anchor&&n->bounds.w>0&&n->bounds.h>0){
             dialogSource=n->bounds;break;
         }
     }
+    // Resolve the parent button before replacing its hit targets. Each
+    // level keeps its own control identities as children open and close.
     if(!exit)blockBelow();
-    else scope=22;
+    scope=40+int(level);
     float w=std::min(422.f,canvas.w()-32.f);
     auto t=song(chosen);
     int rows=0;Str headline;
@@ -43,33 +48,48 @@ void App::overlay(){
         height=92+rows*49.f;
         w=std::min(w,showing==Dialog::More||showing==Dialog::AddTo||showing==Dialog::Add?352.f:320.f);
     }
+    // Keep the cover actions visible. When the preferred menu would run
+    // into the dock, tighten its margins first and keep 40-DIP buttons.
+    bool fromCover=level==0&&peek.coverStage&&rows;
+    bool tight=fromCover&&height>peek.menu.y-22;
+    float pitch=tight?42.f:47.f;
+    if(tight)height=70+rows*pitch;
     height=std::min(height,canvas.h()-24);
     Rect full{0,0,canvas.w(),canvas.h()};
     float u=sheet.unit();
-    if(rows)w=popover::menuWidth(full,dialogSource,w,height);
-    auto target=popover::place(full,dialogSource,w,height);
+    auto anchor=dialogSource;
+    if(fromCover){
+        float top=std::min(anchor.y,std::max(peek.menu.y,height+22));
+        anchor.h=anchor.b()-top;
+        anchor.y=top;
+    }
+    if(rows)w=popover::menuWidth(full,anchor,w,height);
+    auto target=popover::place(full,anchor,w,height,level>0);
     auto origin=dialogSource.w>0?dialogSource.center(std::min(92.f,dialogSource.w),std::min(48.f,dialogSource.h)):
         target.box.center(88,48);
     auto shell=mix(origin,target.box,1-(1-u)*(1-u));
     auto r=shell.center(w,height).move(0,(1-sheet.get())*14);
-    if(!exit)popup=shell;
+    if(active){popup=shell;menuList={};}
     auto radius=std::min({18+10*u,shell.w*.5f,shell.h*.5f});
     popover::surface(canvas,theme,target,shell,radius,u,mx,my);
     hitClip=shell;
     canvas.mask(shell,radius,std::clamp((u-.19f)*1.68f,0.f,1.f));
-    Rect body=r.inset(22);
+    // A child can sit over bright cover art or another set of labels.
+    // Tint only its interior to keep the glass edge and button link clear.
+    if(peek.key||level)canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.72f));
+    Rect body=r.inset(tight?12.f:22.f);
     float x=body.x,y=body.y,wide=body.w;
     canvas.text(headline,{x+5,y,wide-49,38},w<380?20.f:23.f,theme.ink,710);
     button(A::Cancel,{body.r()-38,y-1,39,39},ic::close,L"Dismiss",theme.low,theme.sub,21);
-    y+=54;
+    y+=tight?44:54;
     std::array<Part,9> choices{};
     std::array<Str,9> captions{};
     size_t count=0;
     auto flush=[&]{
         if(!count)return;
-        float extent=float(count)*47-2;
+        float extent=float(count)*pitch-2;
         connected({x,y,wide,extent},std::span(choices).first(count),true,15,u);
-        y+=extent+8;count=0;
+        y+=extent+(tight?4:8);count=0;
     };
     auto option=[&](Action a,wchar_t glyph,View label,bool on=false,bool red=false){
         captions[count]=label;
@@ -79,6 +99,27 @@ void App::overlay(){
     auto ok=[&](Action a,View text,bool destructive=false){
         pill(A::Cancel,{body.r()-225,body.b()-44,94,44},0,L"Cancel",theme.low,theme.sub);
         pill(a,{body.r()-121,body.b()-44,121,44},0,text,destructive?theme.red:theme.accent,destructive?theme.surface:theme.onAccent);
+    };
+    auto songOptions=[&]{
+        auto item=layer.subject;
+        auto like=[&]{option({A::Like,chosen},ic::favorite,t->liked?L"Unlike":L"Like");};
+        if(item.type==A::Expand){
+            like();
+            option(A::Timer,stopAt?ic::bedtime:ic::timer,L"Sleep timer");
+        }else if(item.type==A::Jump){
+            auto slot=size_t(item.slot);
+            if(slot!=playback.cursor&&slot!=playback.cursor+1)
+                option({A::AddNext,item.arg,item.slot},ic::queue_play_next,L"Play next");
+            else if(slot!=playback.cursor&&slot+1<playback.queue.size())
+                option({A::Append,item.arg,item.slot},ic::queue_music,L"Move to end");
+            else like();
+            option({A::RemoveQueue,item.arg,item.slot},ic::playlist_remove,L"Remove from queue");
+        }else{
+            option(A::AddNext,ic::queue_play_next,L"Play next");
+            option(A::Append,ic::queue_music,L"Add to queue");
+        }
+        option(A::AddTo,ic::playlist_add,t->music()?L"Add to local playlist":L"Add to playlist");
+        flush();
     };
     switch(showing){
     case Dialog::Add:
@@ -91,26 +132,21 @@ void App::overlay(){
             option({A::MusicRadio,chosen},ic::radio,L"Song radio");
             option({A::MusicRelated,chosen},ic::library_music,L"Related music");
             flush();
-            option(A::AddNext,ic::queue_play_next,L"Play next");
-            option(A::Append,ic::queue_music,L"Add to queue");
-            option(A::AddTo,ic::playlist_add,L"Add to local playlist");
-            flush();
+            songOptions();
             if(!t->album.empty())option({A::OpenAlbum,chosen},ic::album,L"View album");
             if(!t->artist.empty())option({A::OpenArtist,chosen},ic::person,L"View artist");
             option(A::Details,ic::info,L"Track details and library");
             break;
         }
-        option(A::AddNext,ic::queue_play_next,L"Play next");
-        option(A::Append,ic::queue_music,L"Add to queue");
-        option(A::AddTo,ic::playlist_add,L"Add to playlist");
-        flush();
+        songOptions();
         option({A::OpenAlbum,chosen},ic::album,L"View album");
         option({A::OpenArtist,chosen},ic::person,L"View artist");
         flush();
         option(A::Edit,ic::edit,L"Edit library details");
         option(A::Details,ic::info,L"Track details");
         flush();
-        if(dest.playlist)option(A::RemoveFromList,ic::playlist_remove,L"Remove from playlist",false,true);
+        if(dest.playlist&&layer.subject.type!=A::Expand&&layer.subject.type!=A::Jump)
+            option(A::RemoveFromList,ic::playlist_remove,L"Remove from playlist",false,true);
         else option(A::Remove,ic::delete_,L"Remove from library",false,true);
     }break;
     case Dialog::OnlineList:
@@ -138,12 +174,12 @@ void App::overlay(){
         if(!artists){option(A::NewList,ic::add,L"New playlist");flush();}
         int total=int(artists?artistChoices.size():lists.size());
         if(total==0)break;
-        Rect area{x,y,wide,std::min(6,total)*47.f};
-        menuList=area.intersect(popup);
-        menuScroll.bounds(std::max(0,total-6)*47.,area.h,reduce);
-        int start=std::max(0,int(menuScroll.get()/47)-1);
-        canvas.clip(area);hitClip=area.intersect(shell);translate(0,-menuScroll.get());
-        y+=start*47.f;
+        Rect area{x,y,wide,std::min(6,total)*pitch};
+        if(active)menuList=area.intersect(popup);
+        listScroll.bounds(std::max(0,total-6)*pitch,area.h,reduce);
+        int start=std::max(0,int(listScroll.get()/pitch)-1);
+        canvas.clip(area);hitClip=area.intersect(shell);translate(0,-listScroll.get());
+        y+=start*pitch;
         if(artists){
             for(int i=start;i<std::min(total,start+9);i++)
                 option({A::ChooseArtist,chosen,i},ic::artist,artistChoices[i].name);
@@ -152,7 +188,7 @@ void App::overlay(){
             for(int i=start;i<std::min(total,start+9);i++,it++)option({A::SaveList,Id(i)},ic::queue_music,it->first);
         }
         flush();translate();canvas.unclip();hitClip=shell;
-        if(total>6)canvas.box({body.r()+5,area.y+std::clamp(menuScroll.get(),0.f,float(menuScroll.maximum()))*6.f/total,4,area.h*6.f/total},2,theme.muted);
+        if(total>6)canvas.box({body.r()+5,area.y+std::clamp(listScroll.get(),0.f,float(listScroll.maximum()))*6.f/total,4,area.h*6.f/total},2,theme.muted);
     }break;
     case Dialog::Sort:{
         View names[]={L"Title",L"Artist",L"Album",L"Duration",L"Most played"};
