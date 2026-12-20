@@ -242,8 +242,8 @@ void App::pulseSetup(Rect r){
         nextX=metadata(ic::schedule,timeText(pulse.analysis.duration),nextX);
         if(nextX+124<x+titleWidth)
             nextX=metadata(ic::adjust,std::format(L"{} targets",map.notes.size()),nextX);
-        if(fx.speed.ratio()!=1&&nextX+88<x+titleWidth)
-            metadata(ic::speed,std::format(L"{:.2f}×",fx.speed.ratio()),nextX);
+        if(resolveSpeed(fx.speed,mixState).ratio()!=1&&nextX+88<x+titleWidth)
+            metadata(ic::speed,std::format(L"{:.2f}×",resolveSpeed(fx.speed,mixState).ratio()),nextX);
     }
 
     Rect strip{x,bottom-stripH,std::min(titleWidth,compact?368.f:462.f),stripH};

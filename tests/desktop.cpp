@@ -247,8 +247,7 @@ int wmain(int argc,wchar_t** argv)try{
         Sleep(240);invoke(L"Use by default for this song");invoke(L"Save");Sleep(380);
         invoke(L"Reset");find(L"Play");
         if(read(L"Speed")!=100||read(L"Reverb")!=0)throw std::runtime_error("Reset failed");
-    }
-    if(pulse){
+    }else if(pulse){
         invoke(L"Pulse · Play with Z / X  (Ctrl + G)");
         expectHidden(L"Seek");
         slider(L"Difficulty",55);

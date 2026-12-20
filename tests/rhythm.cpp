@@ -211,8 +211,9 @@ int main(int argc,char** argv){
     require(generate(input,{40,0,100,0}).doubles>20,"double bias");
     require(generate(input,{40,0,0,100}).holds>20,"sustained bias");
     skills(input);
-    for(int level=0;level<=100;level+=5)for(double speed:{1.,1.5}){
+    for(int level=0;level<=100;level+=5)for(double speed:{.7,.85,1.,1.5}){
         auto first=generate(input,{level},speed),second=generate(input,{level},speed);
+        require(first.speed==speed,"chart must follow remix speed");
         playable(first);
         require(!first.notes.empty()&&first.notes.size()==second.notes.size()&&
                 first.notes.back().head.x==second.notes.back().head.x,"repeatability");

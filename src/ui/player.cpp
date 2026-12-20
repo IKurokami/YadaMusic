@@ -264,7 +264,7 @@ void App::adjust(Action a,double value,bool final){
         int v=int(std::round(value));
         if(field==v)return;
         field=v;
-        if(a.arg!=4)pulse.chart=pm::rhythm::generate(pulse.analysis,opt,fx.speed.ratio());
+        if(a.arg!=4)pulse.chart=pm::rhythm::generate(pulse.analysis,opt,resolveSpeed(fx.speed,mixState).ratio());
         break;
     }
     case A::Seek:scrub=value;if(final)seek(value);break;

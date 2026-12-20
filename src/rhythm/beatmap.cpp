@@ -135,7 +135,7 @@ Point place(const Chart& chart,Point from,float& angle,float travel,double time,
 
 Chart generate(const Analysis& input,Options options,double speed){
     Chart chart;
-    chart.speed=speed=std::clamp(speed,1.,1.5);
+    chart.speed=speed=std::clamp(speed,.7,1.5);
     const double d=std::clamp(options.difficulty,0,100)*.01;
     auto bias=[&](Skill skill){return std::clamp(options.weights[skill],0,100)*.02-1;};
     chart.radius=float(48-20*d);

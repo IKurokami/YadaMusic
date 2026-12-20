@@ -144,7 +144,7 @@ void App::openPulse(){
             pulse.analyzing=false;
             pulse.error=std::move(error);
             pulse.analysis=std::move(result);
-            pulse.chart=pm::rhythm::generate(pulse.analysis,pulse.options,fx.speed.ratio());
+            pulse.chart=pm::rhythm::generate(pulse.analysis,pulse.options,resolveSpeed(fx.speed,mixState).ratio());
         });
     });
     cachedFrame=false;
@@ -239,7 +239,7 @@ void App::pulseAction(Action a){
             break;
         }
         pulse.options={};pulse.offset=0;
-        pulse.chart=pm::rhythm::generate(pulse.analysis,pulse.options,fx.speed.ratio());
+        pulse.chart=pm::rhythm::generate(pulse.analysis,pulse.options,resolveSpeed(fx.speed,mixState).ratio());
         break;
     case A::PulseStart:
         if(pulse.analyzing||!active())return;

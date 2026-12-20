@@ -1,6 +1,10 @@
 # Pixel Music changelog
 
-## Unreleased
+## v0.1 RC4 · December 21, 2026
+
+- **Full and Lite** both support synchronized lyrics and word highlighting. Full adds animated effects, dedicated fonts and Furifont readings.
+- **Pulse** turns a track into a rhythm game. Press Ctrl + G, choose a difficulty and play with the mouse and Z / X. Exiting restores your playback position.
+- **Liquid Glass** now has a blur slider in Appearance. The Pixel Music menu also has an updated layout.
 
 - Added Pixel Remix with seven real-time presets, pitch control, cover gestures, Compare, Reset and Undo.
 - Added local My Versions, song defaults and session drafts. Each side of a crossfade has its own speed, filters and delay history.

@@ -2,14 +2,16 @@
   <img src="assets/Brand.png" width="76" alt="">
   <h1>Pixel Music</h1>
   <p>Play your local library and YouTube Music in one Windows app.</p>
-  <p><strong><a href="https://github.com/IKurokami/pixel-music-windows/releases/download/v0.1-rc.3/Pixel_v0.1_RC3_Portable.zip">Download Pixel Music v0.1 RC3 for Windows x64</a></strong><br>
-  Release candidate · Portable ZIP · No installation required</p>
-  <p><a href="https://github.com/IKurokami/pixel-music-windows/releases/tag/v0.1-rc.3">What's new in RC3?</a> · <a href="https://github.com/IKurokami/pixel-music-windows/releases">All releases</a></p>
+  <p><strong><a href="https://github.com/IKurokami/pixel-music-windows/releases/download/v0.1-rc.4/PixelMusic-Full.zip">Download RC4 Full</a> &middot; <a href="https://github.com/IKurokami/pixel-music-windows/releases/download/v0.1-rc.4/PixelMusic-Lite.zip">Download RC4 Lite</a></strong><br>
+  Windows x64 &middot; Release candidate · Portable ZIP · No installation required</p>
+  <p><a href="https://github.com/IKurokami/pixel-music-windows/releases/tag/v0.1-rc.4">What's new in RC4?</a> · <a href="https://github.com/IKurokami/pixel-music-windows/releases">All releases</a></p>
 </div>
 
 ![Pixel Music playing A Walk by Tycho alongside the 10-band equalizer](media/player.jpg)
 
 ## Get started
+
+Choose **Full** for animated lyrics and dedicated fonts or **Lite** for synchronized lyrics with standard fonts.
 
 Extract the entire ZIP and run **PixelMusic.exe**. Choose **Add music** to import local tracks or open **Home** to browse YouTube Music. You can listen as a guest or sign in for personalized recommendations.
 
