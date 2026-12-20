@@ -53,7 +53,8 @@ void Store::open(const fs::path& dir){
         CREATE TABLE IF NOT EXISTS lists(name TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS entries(name TEXT,slot INTEGER,id INTEGER,PRIMARY KEY(name,slot));
         CREATE INDEX IF NOT EXISTS by_song ON entries(id);
-        CREATE INDEX IF NOT EXISTS by_last ON songs(last);)");
+        CREATE INDEX IF NOT EXISTS by_last ON songs(last);
+        CREATE INDEX IF NOT EXISTS legacy_samples ON songs(sample) WHERE sample>=0;)");
     // Upgrade old libraries without affecting any imported files.
     BatchWrite tx(sql);
     exec(R"(DELETE FROM entries WHERE id IN (SELECT id FROM songs WHERE sample>=0);
@@ -64,6 +65,9 @@ void Store::open(const fs::path& dir){
 }
 Library Store::read(){
     Library result;
+    // Avoid relocating every Track as the library grows during startup.
+    Query count(sql,"SELECT count(*) FROM songs");
+    if(count.step())result.tracks.reserve(size_t(count.num(0)));
     std::unordered_map<Id,ArtistCredits> credits;
     Query namesBySong(sql,"SELECT id,name,channel FROM music_artists ORDER BY id,slot");
     while(namesBySong.step()){

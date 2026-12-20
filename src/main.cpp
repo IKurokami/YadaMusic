@@ -142,6 +142,11 @@ void App::fullscreen(bool enable){
 }
 LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     switch(msg){
+    case WM_SYSCOMMAND:
+        // Bare Alt after a wheel gesture would enter the modal menu loop.
+        // Keep explicit system commands, including Alt+Space and Alt+F4.
+        if((w&0xfff0)==SC_KEYMENU&&l==0)return 0;
+        break;
     case WM_NCCALCSIZE:
         if(w){
             if(!immersive&&IsZoomed(hwnd)){

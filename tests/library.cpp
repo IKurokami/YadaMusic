@@ -1,4 +1,5 @@
 #include "online.h"
+#include "models/home_picks.h"
 #include "vault.h"
 #include "art.h"
 #include "audio/decoder.h"
@@ -7,6 +8,35 @@
 using namespace pm;
 #define VERIFY(cond) do{if(!(cond)){printf("Failure at line %d: %s\n",__LINE__,#cond);return 1;}}while(false)
 int wmain()try{
+    {
+        Track sample;
+        sample.title=L"ABC";sample.artist=L"Artist";sample.album=L"Album";
+        sample.prepare();
+        VERIFY(sample.folded==L"abc\nartist\nalbum");
+        sample.title=L"Điện";sample.prepare();
+        VERIFY(sample.folded==L"dien\nartist\nalbum"&&sample.description==L"Điện · Artist");
+        std::vector<Track> songs(1500);
+        HomePicks picks;
+        Ids dial,quick,expectedDial,expectedQuick;
+        for(size_t i=0;i<songs.size();++i){
+            auto& t=songs[i];
+            t.id=i;t.liked=i%3==1;t.last=i%7;t.plays=unsigned(i%16);
+            picks.add(t);
+            if(t.liked||t.last||t.plays)expectedDial.push_back(i);
+            expectedQuick.push_back(i);
+        }
+        picks.collect(dial,quick);
+        std::stable_sort(expectedDial.begin(),expectedDial.end(),[&](Id a,Id b){
+            auto& x=songs[a];auto& y=songs[b];
+            if(x.last!=y.last)return x.last>y.last;
+            if(x.liked!=y.liked)return x.liked;
+            return x.plays>y.plays;
+        });
+        auto rank=[&](Id i){return 4u*songs[i].liked+std::min(songs[i].plays,10u);};
+        std::stable_sort(expectedQuick.begin(),expectedQuick.end(),[&](Id a,Id b){return rank(a)>rank(b);});
+        expectedDial.resize(8);expectedQuick.resize(48);
+        VERIFY(dial==expectedDial&&quick==expectedQuick);
+    }
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));check(MFStartup(MF_VERSION));
     const auto dir=exeDir()/std::format(L"test-{}-{}",GetCurrentProcessId(),GetTickCount64());
     fs::create_directories(dir);

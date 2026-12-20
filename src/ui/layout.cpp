@@ -70,7 +70,16 @@ void App::render(){
     if(auto n=byKey(hot);n&&n->action.type==A::Seek)stable=false;
     if((dest.page==Page::Lyrics&&lyrics.timed&&!expanded)||coverLyrics||stage.reveal.active())stable=false;
     bool reuse=stable&&!invalidated&&(lifting?peek.origin.key==peek.key:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);
-    if(reuse){
+    if(launching&&!loaded&&loadError.empty()){
+        // The launch mark fully covers the scene until hydration starts the reveal.
+        cachedFrame=recordFrame=false;
+        canvas.begin(theme.bg,false);
+        blockBelow();
+        paintEnd();
+        launchLayer();
+        // Brand and library workers post a redraw when their data arrives.
+        moving=false;
+    }else if(reuse){
         canvas.replay(true);
         animatedLayer();
         if(lifting){
