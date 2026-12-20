@@ -29,6 +29,7 @@ Select a thumbnail to watch a silent screen recording.
 
 ## While listening
 
+- **Pulse rhythm game** — Choose a song, then press **Ctrl + G** or select **Z X** in Now playing. [How to play and tune a map](PULSE.md)
 - **Sound** — Choose a preset, adjust ten EQ bands, boost the bass or set the crossfade between songs.
 - **Playback speed** — Open Equalizer and choose **Speed Up** to keep the original pitch or **Nightcore** to raise it. Use **−** and **+** to adjust the speed from 1.05× to 1.50×. Select **Normal** to return to 1×.
 - **Queue** — Press and hold a track, drag to **Play next** and release. Press and hold the cover in **Now playing** for a full-window preview.

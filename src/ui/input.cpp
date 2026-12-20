@@ -153,6 +153,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
     }
     if(!loaded)return;
     if(ctrl&&!modal&&!typing&&!searchFocus&&!drag.active){
+        if(vk=='G'&&!pages.active()&&!shade.active){openPulse();return;}
         if(vk=='D'){toggleDrawer(!pages.menu);return;}
         if(vk=='M'){toggleOverview(!pages.recent);return;}
         if(vk==VK_TAB){quickSwitch(shift?-1:1);return;}

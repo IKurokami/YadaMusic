@@ -77,7 +77,7 @@ void App::beginResults(){
 void App::paintPlaceholder(const Placeholder& item,size_t order,float settle,Id image){
     float fade=1-ease((settle-.08f)/.84f);
     if(fade<=0)return;
-    auto pulse=beat(loading.sample,order,reduce);
+    auto wave=beat(loading.sample,order,reduce);
     auto r=item.surface;
     auto f=item.photo;
     Color background=order%3==1?theme.alt:theme.tint;
@@ -87,30 +87,30 @@ void App::paintPlaceholder(const Placeholder& item,size_t order,float settle,Id 
     bool heading=item.kind==Placeholder::Heading;
     if(!heading){
         auto surface=feature?mix(theme.low,background,.72f):row?theme.low:mix(theme.low,background,.42f);
-        float radius=std::min(r.h*.5f,(row?18.f:27.f)+(row?5.f:20.f)*pulse.morph*(1-settle));
+        float radius=std::min(r.h*.5f,(row?18.f:27.f)+(row?5.f:20.f)*wave.morph*(1-settle));
         canvas.box(r,radius,surface.alpha(fade));
         float d=std::min(f.w,f.h);
-        float amount=pulse.morph*(1-settle)+settle;
-        float angle=pulse.angle+settle*(90.f*std::ceil((pulse.angle+16.f)/90.f)-pulse.angle);
+        float amount=wave.morph*(1-settle)+settle;
+        float angle=wave.angle+settle*(90.f*std::ceil((wave.angle+16.f)/90.f)-wave.angle);
         float extent=std::lerp(row?.96f:feature?.91f:.57f,1.05f,settle);
-        auto stamp=f.center(d*extent,d*extent).move(.088f*d*pulse.x*(1-settle),.063f*d*pulse.y*(1-settle));
+        auto stamp=f.center(d*extent,d*extent).move(.088f*d*wave.x*(1-settle),.063f*d*wave.y*(1-settle));
         if(!row&&d>44){
             canvas.mask(r,radius);
             auto shadow=stamp.inset(-.21f*d).move(.25f*d,-.11f*d);
-            canvas.form(shadow,strong.alpha(.078f*fade),shape::Form::Clover,.92f-.47f*pulse.morph,-angle*.5f);
+            canvas.form(shadow,strong.alpha(.078f*fade),shape::Form::Clover,.92f-.47f*wave.morph,-angle*.5f);
             auto satellite=stamp.center(.32f*d,.32f*d).move(-.27f*d,.25f*d);
-            canvas.form(satellite,strong.alpha(.15f*fade),shape::Form::SoftSquare,1-pulse.morph,-angle*.5f+40);
-            canvas.form(stamp,strong.alpha((.32f+.06f*pulse.y)*fade),pulse.form,amount,angle);
+            canvas.form(satellite,strong.alpha(.15f*fade),shape::Form::SoftSquare,1-wave.morph,-angle*.5f+40);
+            canvas.form(stamp,strong.alpha((.32f+.06f*wave.y)*fade),wave.form,amount,angle);
             canvas.circle(stamp.cx()+d*.32f,stamp.cy()-.31f*d,.042f*d,strong.alpha(.31f*fade));
             // A cached cover appears inside the moving outline first. Its
             // crop converges on the live image, already drawn underneath.
             if(image&&settle>.025f&&canvas.imageSize(image)){
-                canvas.maskForm(stamp,pulse.form,amount,angle);
+                canvas.maskForm(stamp,wave.form,amount,angle);
                 canvas.image(image,f.inset(-.075f*d*(1-settle)),0,ease(settle*2.4f)*fade);
                 canvas.unmask();
             }
             canvas.unmask();
-        }else canvas.form(stamp,strong.alpha(.27f*fade),pulse.form,amount,angle);
+        }else canvas.form(stamp,strong.alpha(.27f*fade),wave.form,amount,angle);
     }
     auto line=[&](Rect text,float phase,float opacity){
         if(text.w<=0||text.h<=0)return;
@@ -119,8 +119,8 @@ void App::paintPlaceholder(const Placeholder& item,size_t order,float settle,Id 
         text.y+=shift*1.75f;
         canvas.box(text,text.h*.5f,mix(theme.sub,strong,.33f).alpha(opacity*fade));
     };
-    line(item.title,pulse.x,feature?.23f:.19f);
-    line(item.byline,pulse.y,.116f);
+    line(item.title,wave.x,feature?.23f:.19f);
+    line(item.byline,wave.y,.116f);
 }
 void App::placeholder(Placeholder item){
     auto bounds=screen(item.kind==Placeholder::Heading?item.title:item.surface);

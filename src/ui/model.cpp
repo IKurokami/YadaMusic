@@ -58,6 +58,14 @@ void App::hydrate(Library lib){
     auto num=[&](Str name,int fallback){
         auto it=settings.find(name);return it==settings.end()?fallback:_wtoi(it->second.c_str());
     };
+    pulse.options.difficulty=std::clamp(num(L"pulseDifficulty",40),0,100);
+    pulse.options.singles=std::clamp(num(L"pulseSingles",65),0,100);
+    pulse.options.doubles=std::clamp(num(L"pulseDoubles",30),0,100);
+    pulse.options.holds=std::clamp(num(L"pulseHolds",25),0,100);
+    pulse.offset=std::clamp(num(L"pulseOffset",0),-200,200);
+    pulse.dim=std::clamp(num(L"pulseDim",58),0,100);
+    for(int i=0;i<pm::rhythm::SkillCount;++i)
+        pulse.options.weights[i]=std::clamp(num(std::format(L"pulseWeight{}",i),50),0,100);
     volume=std::clamp(num(L"volume",68)*.01f,0.f,1.f);muted=cfg.muted||num(L"muted",0);
     playback.repeat=std::clamp(num(L"repeat",0),0,2);playback.shuffled=num(L"shuffle",0)!=0;
     dynamic=num(L"dynamic",1)!=0;themeMode=cfg.dark?2:cfg.light?1:std::clamp(num(L"theme",0),0,2);
@@ -219,6 +227,12 @@ void App::saveQueue(bool keepRadio){
 void App::persist(){
     if(!loaded||cfg.preview)return;
     auto set=[&](Str key,int val){settings[key]=std::to_wstring(val);};
+    set(L"pulseDifficulty",pulse.options.difficulty);
+    set(L"pulseSingles",pulse.options.singles);set(L"pulseDoubles",pulse.options.doubles);
+    set(L"pulseHolds",pulse.options.holds);set(L"pulseOffset",pulse.offset);
+    set(L"pulseDim",pulse.dim);
+    for(int i=0;i<pm::rhythm::SkillCount;++i)
+        set(std::format(L"pulseWeight{}",i),pulse.options.weights[i]);
     set(L"volume",int(std::round(volume*100)));set(L"muted",muted);
     set(L"repeat",playback.repeat);set(L"shuffle",playback.shuffled);set(L"theme",themeMode);set(L"dynamic",dynamic);
     set(L"musicQuality",int(quality));set(L"onlineSuggestions",onlineSuggestions);set(L"autoplayRadio",autoplayRadio);

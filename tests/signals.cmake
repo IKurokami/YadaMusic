@@ -11,3 +11,7 @@ foreach(track Sweep Pulse)
         COMMAND_ERROR_IS_FATAL ANY)
     file(WRITE "${OUT}/${track}.lrc" "[00:00.00]Start\n[00:22.00]<00:22.00>Second <00:22.65>marker<00:23.35>\n[00:22.00]Mốc thứ hai\n[01:10.00]End\n")
 endforeach()
+# Keep the short rhythm fixture outside the two-track playback library.
+execute_process(COMMAND "${FFMPEG}" -loglevel error -nostdin -y -f lavfi
+    -i "aevalsrc=0.3*sin(2*PI*220*t)*exp(-18*mod(t\\,0.5)):s=48000:d=6"
+    -ac 2 -c:a pcm_s16le "${OUT}-rhythm.wav" COMMAND_ERROR_IS_FATAL ANY)

@@ -12,6 +12,7 @@
 #include "art.h"
 #include "online.h"
 #include "kinetic/renderer.h"
+#include "rhythm/session.h"
 #include "models/playback_queue.h"
 #include "models/playback_recovery.h"
 #include "innertube/youtube.h"
@@ -330,6 +331,51 @@ class App final:public UI,private PageContent {
     Spring artArc;
     std::array<Spring,10> arrivals{};
     Spring rhythm;
+    enum class Phase {Off,Setup,CountIn,Running,Paused,Results};
+    struct Pulse {
+        Phase phase=Phase::Off;
+        bool active()const{return phase!=Phase::Off;}
+        bool live()const{return phase==Phase::CountIn||phase==Phase::Running;}
+        Worker worker;
+        std::stop_source request;
+        Id track{};
+        bool resumeMusic{},analyzing{},prepared{};
+        int progress{},offset{},tab{},dim=58;
+        enum class Scene {Twilight,Artwork,File};
+        static constexpr size_t twilight=0x8000000000000000ull;
+        static constexpr size_t custom=0xffffffffffffffffull;
+        Scene scene=Scene::Twilight;
+        bool automatic{},readingImage{};
+        Str imageFile,imageError;
+        unsigned imageRequest{};
+        uint32_t imageSeed{},paletteSeed{};
+        bool night{};
+        Theme colors;
+        Spring reveal,page,shade,art;
+        Str error;
+        double countdown{};
+        pm::rhythm::Analysis analysis;
+        pm::rhythm::Options options;
+        pm::rhythm::Chart chart;
+        pm::rhythm::Session session;
+    } pulse;
+    void openPulse();
+    void leavePulse(bool restore=true);
+    void pulseAction(Action);
+    void pulseKey(UINT,bool,bool);
+    void pausePulse();
+    void endPulse(bool failed);
+    void drawPulse();
+    void pulseImage(Str file);
+    void pulseBackground(Rect);
+    void pulseSlider(Action,Rect,View,int,Color,bool wide=false);
+    void pulseScene(Rect);
+    void pulseSummary(Rect);
+    void pulseSetup(Rect);
+    void pulseField(Rect);
+    double pulseTime()const;
+    Rect pulseBounds()const;
+    pm::rhythm::Point pulsePointer()const;
     bool inSearch=false;
     int oldLine=-1;
     

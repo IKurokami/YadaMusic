@@ -126,6 +126,13 @@ static ComPtr<IWICBitmapFrameDecode> open(IWICImagingFactory* wic,const fs::path
     if(FAILED(wic->CreateDecoderFromFilename(file.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder)))return {};
     ComPtr<IWICBitmapFrameDecode> frame;check(decoder->GetFrame(0,&frame));return frame;
 }
+Pixels artworkFile(const fs::path& path,int size)try{
+    if(size<=0||size>2048)return {};
+    ComPtr<IWICImagingFactory> wic;
+    check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)));
+    if(auto frame=open(wic.Get(),path))return convert(wic.Get(),frame.Get(),size);
+    return {};
+}catch(...){return {};}
 static Pixels embeddedCover(IWICImagingFactory* wic,const Str& path,int size)try{
     // Ask the media property handler for the stored image before using the
     // Shell's thumbnail cache, which often contains only a small preview.

@@ -40,6 +40,8 @@ set_source_files_properties(third_party/ape/MACLib/NNFilterAVX512.cpp PROPERTIES
 add_library(models STATIC src/models/track.cpp src/models/shuffle.cpp)
 target_include_directories(models PUBLIC src)
 target_link_libraries(models PUBLIC normaliz)
+add_library(rhythm STATIC src/rhythm/analysis.cpp src/rhythm/beatmap.cpp src/rhythm/profile.cpp src/rhythm/session.cpp)
+target_include_directories(rhythm PUBLIC src)
 add_library(transport STATIC src/http.cpp src/vault.cpp)
 target_link_libraries(transport PUBLIC models winhttp crypt32)
 add_library(playback STATIC src/audio/audio.cpp src/audio/output.cpp src/audio/decoder.cpp src/audio/speed.cpp src/audio/ffmpeg_reader.cpp src/audio/pcm_stream.cpp src/audio/stream.cpp)
@@ -56,6 +58,9 @@ add_library(library STATIC src/library.cpp src/store.cpp src/art.cpp src/lyrics.
 target_link_libraries(library PUBLIC innertube)
 target_link_libraries(library PUBLIC graphics playback propsys shell32 winsqlite3 windowsapp winhttp normaliz crypt32 shlwapi xmllite ws2_32 bcrypt)
 enable_testing()
+add_executable(rhythm_test tests/rhythm.cpp)
+target_link_libraries(rhythm_test PRIVATE rhythm)
+add_test(NAME rhythm COMMAND rhythm_test)
 add_test(NAME rust_policy COMMAND "${CMAKE_COMMAND}" -E env "RUSTFLAGS=-C target-feature=+crt-static"
     "CARGO_TARGET_DIR=${CMAKE_BINARY_DIR}/cargo" "${CARGO_EXECUTABLE}"
     test --locked --release --manifest-path "${CMAKE_SOURCE_DIR}/backend/Cargo.toml")
@@ -107,7 +112,7 @@ file(GLOB lyric_assets CONFIGURE_DEPENDS assets/lyrics/*.ttf)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS assets/FurifontSansVF.ttf ${lyric_assets})
 file(COPY assets DESTINATION ${CMAKE_BINARY_DIR})
 install(DIRECTORY assets licenses DESTINATION .)
-install(FILES LICENSE LYRICS.md EXPRESSIVE.md CHANGELOG.md DESTINATION .)
+install(FILES LICENSE LYRICS.md EXPRESSIVE.md PULSE.md CHANGELOG.md DESTINATION .)
 include(cmake/WebView2.cmake)
 add_executable(site_test tests/site.cpp)
 target_link_libraries(site_test PRIVATE music_site)
@@ -143,15 +148,15 @@ add_test(NAME kinetic_lyrics_mix COMMAND kinetic_test --lyrics-only --mixed)
 set_tests_properties(kinetic_catalog kinetic_vietnamese kinetic_combinations kinetic_fullscreen
     kinetic_lyrics_only kinetic_lyrics_vietnamese kinetic_lyrics_mix PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE)
 add_library(desktop STATIC src/ui/ui.cpp src/ui/connected.cpp src/ui/gestures.cpp src/ui/rail.cpp src/ui/model.cpp src/ui/layout.cpp src/ui/player.cpp src/ui/actions.cpp src/ui/transport.cpp
-    src/ui/lyric_stage.cpp src/ui/preview.cpp
+    src/ui/lyric_stage.cpp src/ui/preview.cpp src/ui/pulse.cpp src/ui/pulse_view.cpp
     src/ui/surfaces.cpp src/ui/home.cpp src/ui/home_sections.cpp src/ui/equalizer.cpp src/ui/reorder.cpp src/ui/up_next.cpp
     src/ui/navigation.cpp src/ui/discovery.cpp src/ui/loading.cpp
     src/ui/music.cpp src/ui/music_actions.cpp src/ui/music_views.cpp src/ui/search.cpp src/ui/accounts.cpp
     src/ui/browse.cpp src/ui/views.cpp src/ui/settings.cpp src/ui/dialogs.cpp src/ui/input.cpp src/ui/island.cpp src/ui/native_edit.cpp src/ui/media.cpp src/ui/accessibility.cpp)
 target_precompile_headers(desktop PRIVATE src/ui/app.h)
-target_link_libraries(desktop PUBLIC library kinetic music_site dwmapi uiautomationcore oleaut32 advapi32 imm32 comctl32 uuid gdi32)
+target_link_libraries(desktop PUBLIC library kinetic rhythm music_site dwmapi uiautomationcore oleaut32 advapi32 imm32 comctl32 uuid gdi32)
 set_property(SOURCE src/PixelMusic.rc PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/PixelMusic.ico")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS assets/Brand.png assets/PixelMusic.ico)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS assets/Brand.png assets/PixelMusic.ico assets/PulseTwilight.png)
 add_executable(PixelMusic WIN32 src/main.cpp src/entry.cpp src/PixelMusic.rc src/app.manifest)
 target_link_libraries(PixelMusic PRIVATE desktop wtsapi32)
 set_target_properties(PixelMusic PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${PIXEL_OUTPUT_DIR}")
@@ -163,6 +168,8 @@ target_link_libraries(desktop_test PRIVATE library uiautomationcore oleaut32 ole
 option(PIXEL_INTERACTIVE_TESTS "Run UI Automation with an interactive desktop" OFF)
 if(PIXEL_INTERACTIVE_TESTS)
     add_test(NAME desktop COMMAND desktop_test $<TARGET_FILE:PixelMusic>)
+    add_test(NAME pulse_playback COMMAND desktop_test $<TARGET_FILE:PixelMusic> --pulse)
+    set_tests_properties(pulse_playback PROPERTIES TIMEOUT 95 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
     add_test(NAME desktop_accounts COMMAND desktop_test $<TARGET_FILE:PixelMusic> --accounts)
     set_tests_properties(desktop_accounts PROPERTIES TIMEOUT 65 RUN_SERIAL TRUE)
     add_test(NAME playback_recovery COMMAND desktop_test $<TARGET_FILE:PixelMusic> --recovery)
