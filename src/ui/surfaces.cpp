@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/control_center.h"
 #include "ui/popover.h"
 
 namespace pm {
@@ -108,10 +109,11 @@ void App::toggleControls(bool show){
         shade.entering=shade.returning=false;
     }
     shade.active=show;shade.open.to(show?1:0);
-    focus=pressed=0;request();
+    focus=!show&&keyboard?shade.triggerKey:0;
+    pressed=0;request();
 }
 void App::openPanelSettings(){
-    shade.origin=shade.settings;
+    shade.origin=shade.settings.w?shade.settings:controls::settings(controls::destination(canvas.w(),canvas.h()));
     toggleControls(false);
     if(dest.page==Page::Settings){setScroll(0);return;}
     go(Page::Settings);
@@ -122,12 +124,13 @@ void App::openPanelSettings(){
     }
 }
 void App::controlMotion(){
-    if(drag.type!=Drag::Type::Shade||!drag.active)tick(shade.open,{285,.72},.001);
-    float t=shade.open.unit();
-    for(int i=0;i<4;i++){
-        auto& row=shade.rows[i];
-        row.to(range(t,.055f*i,.67f+.09f*i));
-        tick(row,{640,.69},.001);
+    bool held=drag.type==Drag::Type::Shade||
+        (drag.type==Drag::Type::Pending&&drag.vertical==Drag::Type::Shade);
+    if(!held){
+        // Keep the spring's momentum on reversal. Stop at the pill on
+        // dismissal so a fast fling cannot bounce the glass back on screen.
+        tick(shade.open,shade.active?Token{220,.76}:Token{360,.85},.001);
+        if(!shade.active&&shade.open.x<=0)shade.open.jump(0);
     }
     shade.gear.to(shade.entering?1:0);tick(shade.gear,spatial);
     if(shade.entering||shade.returning){
@@ -140,6 +143,7 @@ void App::controlMotion(){
 }
 void App::settingsLayer(){
     float t=shade.launch.unit();
+    if(shade.returning)shade.origin=controls::settings(controls::destination(canvas.w(),canvas.h()));
     auto r=mix(shade.origin,mainRect,t);
     float s=range(t,.12f,.88f);
     auto radius=std::lerp(23.f,34.f,t);
@@ -148,52 +152,91 @@ void App::settingsLayer(){
     if(s<1)canvas.rotatingIcon(ic::settings,r,25+28*t,theme.onAccent.alpha(1-s),180*shade.gear.unit(),true);
     if(shade.entering&&t<.82f)blockBelow();
 }
+void App::controlTrigger(Control& n){
+    shade.triggerKey=n.key;
+    n.hideTooltip=shade.visible();
+    float t=shade.open.unit();
+    float extra=(shade.trigger.w-44)/20;
+    float press=n.press.unit(),turn=range(t,.04f,.92f);
+    auto b=shade.trigger.inset(1.7f*press+3*turn);
+    float radius=b.h*.5f-9*press;
+    auto ink=mix(theme.onTint,theme.onAccent,range(turn,.36f,.50f));
+    canvas.box(b,radius,mix(theme.tint,theme.accent,turn));
+    state(n,b,radius,ink);
+    canvas.rotatingIcon(ic::tune,b.move(-7*extra,0),22,ink,8*n.hover.get()-16*press+90*turn,true);
+    if(extra>0)canvas.rotatingIcon(ic::expand_more,b.move(14,0),17,ink.alpha(extra),180*turn);
+}
 void App::controlCenter(){
     float t=shade.open.unit();
-    float w=std::min(516.f,canvas.w()-32);
-    float h=std::min(497.f,canvas.h()-82);
-    float top=67.f;
-    auto expandedRect=Rect{canvas.w()-w-18,top,w,h};
-    // A single surface leaves the trigger, stretches with the pull and
-    // rebounds just past its resting height. Rows catch up independently.
-    Rect base=mix(shade.trigger,expandedRect,range(t,0,.85f));
-    base.y-=(1-t)*std::min(h*.49f,192.f);
-    base.y+=std::max(0.f,shade.open.get()-1)*46;
-    base.h+=std::max(0.f,shade.open.get()-1)*96;
-    auto r=shade.surface=base;
-    bool interactive=shade.active&&!shade.entering;
-    if(interactive)blockBelow();
+    if(shade.active)blockBelow();
+    // Paint the same toolbar control above the lens, preserving its key,
+    // press feedback and hit area while the rest of the page is inert.
+    scope=0;
+    auto below=visible.size();
+    auto trigger=shade.trigger.w?&node(A::Controls,shade.trigger,L"Control center",shade.active):nullptr;
+    if(pages.active()||searchFocus)visible.resize(below);
+    Rect source=trigger?shade.trigger.inset(1.7f*trigger->press.unit()):
+        Rect{TitleBar{canvas.w()}.right()-44,16,44,44};
+    auto target=controls::destination(canvas.w(),canvas.h());
+    auto r=shade.surface=controls::surface(source,target,shade.open.get());
+    shade.grip=shade.settings={};
+    float radius=std::min(r.h*.5f,std::lerp(source.h*.5f,36.f,t));
+    canvas.box({0,0,canvas.w(),canvas.h()},0,Color::rgb(0x080911).alpha((dark?.22f:.16f)*t));
+    popover::shadow(canvas,r,radius,t);
+    if(canvas.solidMaterials&&trigger)
+        canvas.box({source.cx()-10,source.cy(),20,r.y-source.cy()+10},8,theme.surface);
+    // Only the silhouette changes. Keep the original clear glass at every
+    // point on the path and tuck its upper rim under the trigger.
+    float join=range(t,0,.18f);
+    auto anchor=source.inset(6*join);
+    if(t>0)canvas.panelGlass(r,radius,theme,mx,my,1,trigger?anchor:Rect{},36*join);
+    if(trigger)controlTrigger(*trigger);
+    if(t<=.12f)return;
     auto priorCount=visible.size();
     scope=24;
-    if(t<.003f)return;
-    canvas.box({0,0,canvas.w(),canvas.h()},0,Color::rgb(0x080911).alpha((dark?.22f:.16f)*t));
-    popover::shadow(canvas,r,32,t);
-    float radius=std::lerp(22.f,36.f,t);
-    canvas.panelGlass(r,radius,theme,mx,my);
-    if(r.w<230||r.h<110)return;
-    canvas.mask(r,radius,range(t,.08f,.62f));hitClip=r;
-    float x=r.x+20,y=r.b()-h+17,inner=r.w-40;
-    float drift=1-shade.rows[0].get();
-    auto titleY=y-18*drift;
-    auto titleColor=theme.ink;
-    canvas.text(L"Control center",{x+6,titleY,inner-114,44},25,titleColor,750);
-    auto gearButton=Rect{x+inner-97,titleY,46,46};
+    canvas.mask(r,radius,range(t,.12f,.32f));
+    // Lay out once at full width. Text, artwork and hit targets all use
+    // the same transform, even during a resize or a reversed pull.
+    hitClip={r.x,r.y,r.w,r.h-32};
+    canvas.clip(hitClip);
+    {
+        float k=r.w/target.w;
+        ItemScope zoom(*this,{r.x-target.x*k,r.y-target.y*k,k});
+        controlContent(target,t);
+    }
+    canvas.unclip();
+    hitClip=r;
+    shade.grip={r.cx()-59,r.b()-39,118,38};
+    auto& handle=node(A::CloseControls,shade.grip,L"Collapse control center");
+    float gripWidth=std::lerp(23.f,54.f,t)+9*handle.hover.unit();
+    canvas.box(shade.grip.center(gripWidth,5),3,theme.sub.alpha(.62f));
+    canvas.unmask();hitClip={0,0,canvas.w(),canvas.h()};
+    if(!shade.active||shade.returning||t<.90f)visible.resize(priorCount);
+}
+void App::controlContent(Rect target,float t){
+    float x=target.x+20,y=target.y+17,inner=target.w-40;
+    canvas.text(L"Control center",{x+6,y,inner-114,44},25,theme.ink,750);
+    auto gearButton=controls::settings(target);
     if(!shade.entering&&!shade.returning){
-        shade.settings=gearButton;
+        shade.settings=screen(gearButton);
         auto& n=node(A::PanelSettings,gearButton,L"Settings");
         float u=n.hover.get(),p=n.press.unit();
         canvas.form(gearButton.inset(1.5f*p),theme.accent,shape::Form::Cookie,1-.72f*p,-15+52*u);
         canvas.rotatingIcon(ic::settings,gearButton,24-2*p,theme.onAccent,65*u+29*p,true);
         if(keyboard&&focus==n.key)canvas.box(gearButton.inset(-2),25,theme.accent,2);
     }
-    button(A::CloseControls,{x+inner-44,titleY+1,44,44},ic::close,L"Close control center",theme.high,theme.ink);
+    button(A::CloseControls,{x+inner-44,y+1,44,44},ic::close,L"Close control center",theme.high,theme.ink);
     y+=61;
     auto tile=[&](int i,Action action,wchar_t icon,View label,View value,bool on,bool disabled=false){
-        auto stage=shade.rows[1+i/4].get();
+        // The column nearest the trigger leads each pair.
+        float stage=controls::reveal(t,.21f+.115f*(i/2)+.045f*(1-i%2));
+        if(stage<=0)return;
         float width=(inner-8)*.5f;
         float rowY=y+(i/2)*72;
-        Rect b{x+(i%2)*(width+8),rowY-(1-stage)*(29+i*2.f),width,65};
-        auto tileMotion=motion(b,stage,float(i%4),flow::Axis::None);
+        Rect b{x+(i%2)*(width+8),rowY,width,65};
+        b=b.move((1-stage)*(i%2?-6.f:34.f),-32*(1-stage));
+        if(stage<1)canvas.mask({},0,stage);
+        auto tileMotion=motion(b,stage,0,flow::Axis::None);
         auto& n=node(action,b,label,on);n.disabled=disabled;
         auto pressedAmount=n.press.unit(),u=n.select.unit();
         auto ink=mix(theme.ink,theme.onTint,n.color.unit());
@@ -207,6 +250,7 @@ void App::controlCenter(){
         canvas.rotatingIcon(icon,mark,21,mix(theme.sub,theme.onAccent,n.color.unit()).alpha(disabled?.5f:1.f),-18*pressedAmount,on);
         canvas.text(label,{b.x+60,b.cy()-23,b.w-74,24},15,ink,680);
         canvas.text(value,{b.x+60,b.cy()+1,b.w-74,20},12.5f,ink.alpha(.91f),550);
+        if(stage<1)canvas.unmask();
     };
     tile(0,A::CycleTheme,dark?ic::dark_mode:ic::light_mode,L"Dark theme",dark?L"On":L"Off",dark);
     tile(1,A::Dynamic,ic::palette,L"Album colours",dynamic?L"Dynamic":L"Default",dynamic);
@@ -215,28 +259,34 @@ void App::controlCenter(){
     tile(4,A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled?L"On":L"Off",playback.shuffled,!current);
     tile(5,A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,L"Repeat",
         playback.repeat==2?L"One song":playback.repeat?L"All songs":L"Off",playback.repeat!=0,!current);
+    float volumeStage=controls::reveal(t,.57f);
+    if(volumeStage<=0)return;
     y+=219;
-    y-=(1-shade.rows[3].get())*41;
-    Rect volumeRow{x,y,inner,50};
+    Rect volumeRow{x,y-29*(1-volumeStage),inner,50};
+    if(volumeStage<1)canvas.mask({},0,volumeStage);
     {
-        auto volumeMotion=motion(volumeRow,shade.rows[3].unit(),1,flow::Axis::None);
+        auto volumeMotion=motion(volumeRow,volumeStage,0,flow::Axis::None);
         auto& control=node(A::Volume,volumeRow,L"Volume");
         control.range=control.hideTooltip=true;control.value=muted?0:volume;
-        control.track=screen({x+45,y,inner-58,50});
+        control.track=screen({x+45,volumeRow.y,inner-58,50});
         float u=keyboard&&focus==control.key?1.f:std::max(control.hover.unit(),control.press.unit());
         float thickness=std::lerp(6.f,18.f,u);
         canvas.box(volumeRow,25,theme.high.alpha(.72f));
-        canvas.icon(control.value?ic::volume_up:ic::volume_off,{x+7,y,36,50},21,theme.ink);
+        canvas.icon(control.value?ic::volume_up:ic::volume_off,{x+7,volumeRow.y,36,50},21,theme.ink);
         Rect track{x+49,volumeRow.cy()-thickness*.5f,inner-66,thickness};
         canvas.mask(track,thickness*.5f);
         canvas.box(track,0,theme.muted);
         canvas.box({track.x,track.y,track.w*float(control.value),track.h},0,theme.accent);
         canvas.unmask();
     }
-    y+=62;
+    if(volumeStage<1)canvas.unmask();
+    float mediaStage=range(t,.78f,.98f);
+    if(mediaStage<=0)return;
+    y+=62-37*(1-mediaStage);
     Rect mediaRect{x,y,inner,80};
+    if(mediaStage<1)canvas.mask({},0,mediaStage);
     {
-        auto mediaMotion=motion(mediaRect,shade.rows[3].unit(),2,flow::Axis::None);
+        auto mediaMotion=motion(mediaRect,mediaStage,0,flow::Axis::None);
         canvas.box(mediaRect,26,theme.player.alpha(.80f));
         auto artwork=Rect{x+11,y+11,58,58};
         if(auto track=active()){
@@ -251,10 +301,6 @@ void App::controlCenter(){
             pill(A::Import,{mediaRect.r()-146,y+18,133,44},ic::add,L"Add music",theme.accent,theme.onAccent);
         }
     }
-    shade.grip={r.cx()-59,r.b()-39,118,38};
-    auto& handle=node(A::CloseControls,shade.grip,L"Collapse control center");
-    canvas.box(shade.grip.center(54+9*handle.hover.unit(),5),3,theme.sub.alpha(.62f));
-    canvas.unmask();hitClip={0,0,canvas.w(),canvas.h()};
-    if(!interactive)visible.resize(priorCount);
+    if(mediaStage<1)canvas.unmask();
 }
 }

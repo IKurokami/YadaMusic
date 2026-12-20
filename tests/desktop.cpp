@@ -323,6 +323,37 @@ int wmain(int argc,wchar_t** argv)try{
             throw std::runtime_error("Keyboard focus escaped the lifted preview");
         };
         find(L"Song 02 · Bình");Sleep(650);
+        {
+            auto trigger=bounds(L"Control center");
+            auto anchor=point(L"Control center");
+            auto pull=[&](POINT p,int distance){
+                p.y+=MulDiv(distance,compactGestures?144:96,96);
+                mouse(WM_MOUSEMOVE,p);Sleep(120);
+                return p;
+            };
+            // Cancel a nearly complete pull. Restore the starting state,
+            // even when the pointer has crossed the release threshold.
+            mouse(WM_LBUTTONDOWN,anchor);
+            auto end=pull(anchor,385);
+            expectHidden(L"Library");
+            escape();mouse(WM_LBUTTONUP,end);
+            find(L"Library");expectHidden(L"Close control center");
+            click(L"Control center");find(L"Collapse control center");
+            auto live=bounds(L"Control center");
+            if(!EqualRect(&trigger,&live))throw std::runtime_error("Control center lost its toolbar anchor");
+            auto grip=point(L"Collapse control center");
+            mouse(WM_LBUTTONDOWN,grip);
+            end=pull(grip,-365);
+            PostMessageW(hwnd,WM_CANCELMODE,0,0);Sleep(450);mouse(WM_LBUTTONUP,end);
+            find(L"Close control center");expectHidden(L"Library");
+            // Reverse the closing spring from the same button.
+            mouse(WM_LBUTTONDOWN,anchor);mouse(WM_LBUTTONUP,anchor);Sleep(70);
+            click(L"Control center");find(L"Close control center");
+            drag(L"Collapse control center",0,-340,false,290);
+            find(L"Close control center");
+            click(L"Control center");find(L"Library");expectHidden(L"Close control center");
+            puts("Control center anchor, pull cancellation, retarget and reverse drag passed.");
+        }
         auto selectedRail=[&](const wchar_t* label){
             auto el=find(label);
             for(int i=0;i<20;i++){

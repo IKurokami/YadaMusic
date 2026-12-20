@@ -43,13 +43,13 @@ void GlassPipeline::reserve(ID3D11Device* d,UINT x,UINT y){
     capacityX=desc.Width;capacityY=desc.Height;
     copy=std::move(replacement);input=std::move(view);
 }
-// All floating panels use the original Control center's clear lens.
-// Fade the completed optical result, not the tint or the underlying scene.
+// Zero tint selects clear optics. Keep the theme RGB for the solid
+// high-contrast fallback. Opacity only fades the optical effect.
 void Canvas::panelGlass(Rect r,float radius,const Theme& theme,float x,float y,float opacity,Rect anchor,float join){
     if(opacity<=0)return;
     Lens pane{radius,.08f,0,0,x,y,anchor,join};
     pane.opacity=std::min(opacity,1.f);
-    glass(r,theme.surface.alpha(.49f),pane);
+    glass(r,theme.surface.alpha(0),pane);
 }
 // Finish the D2D batch before interop. Call outside of a clip/layer. No Map of a
 // rendered image, pipeline query, CPU blur or runtime shader compilation.

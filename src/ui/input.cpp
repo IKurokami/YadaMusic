@@ -140,7 +140,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
         }
     }
     closePreview();
-    if(drag.type==Drag::Type::Rail){
+    if(drag.type==Drag::Type::Rail||drag.type==Drag::Type::Shade){
         if(vk==VK_ESCAPE)cancelGesture();
         return;
     }

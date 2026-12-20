@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/control_center.h"
 #include <windowsx.h>
 namespace pm {
 void App::scrollSettings(){
@@ -89,8 +90,12 @@ bool App::gestureStart(float x,float y){
         }else if(!n){toggleOverview(false);return true;}
         else return false;
     }else if(shade.active){
-        if(!shade.surface.has(x,y)){toggleControls(false);return true;}
+        if(type!=A::Controls&&!shade.surface.has(x,y)){toggleControls(false);return true;}
         if(!n||shade.grip.has(x,y)||type==A::Controls)vertical=T::Shade;
+    }else if(shade.visible()&&!shade.entering&&shade.surface.has(x,y)&&type!=A::Controls){
+        // Catch the panel on the way back without clicking through it.
+        vertical=T::Shade;
+        drag.interrupted=true;
     }else if(searchFocus||textDragging||(n&&(n->range||n->edit)))return false;
     else if(type==A::Overview){
         horizontal=vertical=T::Indicator;
@@ -171,7 +176,7 @@ void App::cancelGesture(){
         case T::Rail:finishRail(false);break;
         case T::Reorder:finishOrder(false);break;
         case T::Back:backDrag.to(0);break;
-        case T::Shade:toggleControls(last.initial>.5f);break;
+        case T::Shade:toggleControls(last.shadeWasOpen);break;
         case T::Artwork:artSwipe.to(0);break;
         case T::Drawer:toggleDrawer(last.initial>.5f);break;
         case T::QueueSheet:toggleUpNext(upNext.open);break;
@@ -252,7 +257,10 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
             pages.swapping=true;pages.sign=dx>0?1:-1;pages.quick.jump(0);break;
         case T::PanCards:drag.initial=pages.offset.get();break;
         case T::RemoveCard:pages.removing=drag.slot;pages.dismiss.jump(0);break;
-        case T::Shade:drag.initial=shade.open.unit();toggleControls(true);break;
+        case T::Shade:
+            drag.shadeWasOpen=shade.active;
+            drag.initial=shade.open.unit();
+            toggleControls(true);break;
         case T::Player:drag.initial=expanded||panel.unit()>.5f?1.f:0.f;break;
         case T::PageScroll:breakFollow();break;
         default:break;
@@ -309,7 +317,12 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
     }
     case T::RemoveCard:pages.dismiss.jump(std::clamp(-dy/canvas.h(),0.f,1.f));break;
     case T::Reorder:dragOrder(y);break;
-    case T::Shade:shade.open.jump(std::clamp(drag.initial+dy/310.f,0.f,1.f));break;
+    case T::Shade:{
+        float travel=controls::travel(shade.trigger,canvas.w(),canvas.h());
+        float pull=drag.initial+dy/travel;
+        shade.open.jump(std::clamp(pull,0.f,reduce?1.f:1.15f));
+        break;
+    }
     case T::Back:
         if(backPreview)backDrag.jump(std::clamp(dx/mainRect.w,0.f,1.f));
         else if(!reduce&&!expanded&&!upNext.open)pagePull.jump(gesture::resistance(std::max(0.f,dx)));
@@ -367,9 +380,14 @@ void App::finishGesture(float dx,float dy){
         else pages.dismiss.to(0);
         break;
     case T::Reorder:finishOrder(scroller.inset(-38).has(last.lastX,last.lastY));break;
-    case T::Shade:
-        toggleControls(shade.open.x+last.velocity*.00026>.41);
-        shade.open.v=last.velocity/310;break;
+    case T::Shade:{
+        float travel=controls::travel(shade.trigger,canvas.w(),canvas.h());
+        double speed=std::clamp(last.velocity/travel,-5.,5.);
+        double projected=shade.open.unit()+speed*.10;
+        toggleControls(projected>(last.shadeWasOpen?.58:.42));
+        shade.open.v=speed;
+        break;
+    }
     case T::Back:
         if(gesture::commit(dx,last.velocity,mainRect.w)){
             bool interactive=backPreview;

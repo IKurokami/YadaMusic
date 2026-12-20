@@ -1,5 +1,6 @@
 #include "canvas.h"
 #include "choreography.h"
+#include "ui/control_center.h"
 #include "ui/search_title.h"
 #include "ui/cover_frame.h"
 #include <cstdio>
@@ -7,6 +8,25 @@
 using namespace pm;
 #define VERIFY(cond) do{ if(!(cond)){printf("Failed line %d: %s\n",__LINE__,#cond);return 1;} }while(false)
 int wmain(int argc,wchar_t** argv) try {
+    for(float width:{620.f,785.f,1440.f})for(float height:{565.f,900.f})
+    for(float button:{44.f,54.f,64.f}){
+        Rect from{TitleBar{width}.right()-button,16,button,44};
+        auto to=controls::destination(width,height);
+        auto r=controls::surface(from,to,0);
+        VERIFY(r.x==from.x&&r.y==from.y&&r.w==from.w&&r.h==from.h);
+        for(int i=1;i<=100;i++){
+            float t=i/100.f;
+            auto next=controls::surface(from,to,t);
+            VERIFY(next.x<=r.x&&next.r()>=r.r()-.001f&&next.y>=r.y&&next.h>=r.h);
+            VERIFY(next.y<=from.b()+7&&next.x<=from.cx()&&next.r()>=from.cx());
+            if(next.y<from.b())VERIFY(next.x>=from.x-9);
+            VERIFY(std::abs(next.b()-std::lerp(from.b(),to.b(),t))<.001f);
+            r=next;
+        }
+        VERIFY(r.x==to.x&&r.y==to.y&&r.w==to.w&&r.h==to.h);
+        auto stretch=controls::surface(from,to,1.4f);
+        VERIFY(stretch.y==to.y&&stretch.b()>to.b()&&stretch.b()<height);
+    }
     for(float aspect:{1.f,4.f/3,16.f/9,21.f/9}){
         for(float h=620;h<=1800;h+=13){
             Rect room{0,0,h*aspect,h};

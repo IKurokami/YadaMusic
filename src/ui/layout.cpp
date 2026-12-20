@@ -68,6 +68,7 @@ void App::render(){
     meterBounds=waveBounds=island.indicator=island.activeLyric={};
     canvas.begin(theme.bg,recordFrame||launching);
     bool cursorWasIdle=stage.controls.unit()<.01f;
+    shade.trigger={};
     layout();
     if(!immersive&&!coverLyrics&&(!stage.reveal.active()||island.presenting())&&!pages.covered()){
         drawIsland();
@@ -324,8 +325,8 @@ void App::chrome(){
     const float space=toolbar.right()-search.r();
     const float extra=std::clamp((space-110)/24,0.f,1.f);
     const float controlsWidth=44+20*extra;
-    shade.trigger={toolbar.right()-controlsWidth,16,controlsWidth,44};
-    float addEnd=shade.trigger.x-9;
+    Rect trigger{toolbar.right()-controlsWidth,16,controlsWidth,44};
+    float addEnd=trigger.x-9;
     float addWidth=std::min(toolbar.addLabel()?133.f:44.f,addEnd-search.r()-7);
     if(addWidth>=40){
         Rect add{addEnd-addWidth,16,addWidth,44};
@@ -338,12 +339,8 @@ void App::chrome(){
         state(n,r,22,theme.onTint);
     }
     if(space>=48){
-        auto& controls=node(A::Controls,shade.trigger,L"Control center",shade.active);
-        auto b=shade.trigger.inset(1.7f*controls.press.unit());
-        float angle=controls.hover.get()*8-controls.press.get()*16+shade.open.unit()*90;
-        canvas.box(b,22-10*controls.press.unit(),theme.tint);state(controls,b,22,theme.onTint);
-        canvas.rotatingIcon(ic::tune,b.move(-7*extra,0),22,theme.onTint,angle,true);
-        if(extra>0)canvas.icon(shade.active?ic::expand_less:ic::expand_more,b.move(14,0),17,theme.onTint.alpha(extra));
+        shade.trigger=trigger;
+        if(!shade.visible())controlTrigger(node(A::Controls,trigger,L"Control center"));
     }
     button(A::Minimize,{w-139,13,42,44},ic::remove,L"Minimize",{},theme.ink,19);
     button(A::Maximize,{w-95,13,42,44},IsZoomed(hwnd)?ic::filter_none:ic::crop_square,IsZoomed(hwnd)?L"Restore":L"Maximize",{},theme.ink,17);
