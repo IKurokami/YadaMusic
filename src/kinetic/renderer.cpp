@@ -86,12 +86,11 @@ V joinedLine(Painter& paint,Surface& surface,const Frame& frame,float w,float h,
     float out=exit<=0?0.f:unit(float((frame.time-frame.duration+exit)/exit));
     float lift=std::pow(1-in,3.f),fade=out*out;
     auto area=Rect{0,0,w,h}.center(w*.83f,h*.76f).move(0,h*.045f*(lift-fade));
-    int face=frame.font>=2?FirstLyricFace+frame.font-2:frame.font==1?FuriganaFace:0;
     auto size=std::min(w*.137f,h*.19f);
     IDWriteTextLayout* layout{};
     DWRITE_TEXT_METRICS metrics{};
     for(int j=0;j<=18;++j){
-        layout=paint.canvas.typeset(frame.text,area.w,area.h,size,740,Mid,face,true);
+        layout=paint.canvas.typeset(frame.text,area.w,area.h,size,740,Mid,paint.lineFace,true);
         check(layout->GetMetrics(&metrics));
         if(metrics.width<=area.w&&metrics.height<=area.h*.9f)break;
         size*=.91f;
@@ -204,7 +203,7 @@ void Painter::bind(){
     });
 }
 Surface& Painter::render(const Frame& frame){
-    line=&frame;
+    setLine(frame);
     lyricCursor=0;
     root.at(L"lang"_k)=language(frame);
     auto& surface=newSurface(width,height);

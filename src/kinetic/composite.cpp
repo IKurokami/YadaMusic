@@ -136,7 +136,7 @@ Surface& Painter::compose(Surface& raw,const Frame& frame){
         prev.progress=double(prev.text.size());
         prev.arrangement=frame.previousArrangement;
         prev.index=std::max(0,frame.index-1);
-        auto& before=render(prev);line=&frame;
+        auto& before=render(prev);setLine(frame);
         auto& target=newSurface(width,height);
         target.resize();
         V def=root[registry(Transition)][V(transition)];

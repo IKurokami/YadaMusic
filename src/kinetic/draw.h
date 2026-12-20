@@ -131,6 +131,11 @@ struct Painter {
     Canvas& canvas;
     Resources& resources;
     const Frame* line{};
+    int lineFace{};
+    void setLine(const Frame& frame){
+        line=&frame;
+        lineFace=canvas.lyricFace(frame.text,frame.language,frame.font,frame.japanese);
+    }
     bool lyricsOnly{};
     Surface* lettering{};
     struct LetterShadow {

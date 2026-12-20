@@ -123,12 +123,16 @@ struct Glyph {
         if(stroke){
             ctx.at(L"globalAlpha"_k)=alpha;
             auto col=c[L"color"_k]?c[L"color"_k]:it[L"strokeColor"_k]?it[L"strokeColor"_k]:color;
+            // The outline may be the only ink left when the layout's paper
+            // is removed. Use the same contrast correction as solid text.
+            if(painter.lyricsOnly&&!solid&&recipe==L"outline")col=color;
             ctx.at(L"strokeStyle"_k)=col;
             float thickness=std::max(.4f,value(it,L"stroke"_k)*unitScale);
             ctx.at(L"lineWidth"_k)=(it[L"stroke"_k]?thickness:2.f)/std::sqrt(std::abs(sx*sy));
             ctx.at(L"lineJoin"_k)=L"round"_v;
             ctx.at(L"dashes"_k)=dashed?list({std::max(.01f,320*num(dash)),320}):it[L"strokeDash"_k];
             surface.shape(path.Get(),true);
+            if(painter.lyricsOnly&&!solid)sweep(amount);
         }
         if(solid&&under){fill(style,amount);sweep(amount);}
         surface.layer->unwind(depth);

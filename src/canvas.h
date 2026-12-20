@@ -105,8 +105,9 @@ private:
     ComPtr<IDWriteFactory5> dw;
     ComPtr<IDWriteFontCollection1> fonts;
     ComPtr<IDWriteInlineObject> ellipsis;
-    Str family=L"Google Sans Flex",furigana;
+    Str family=googleSansFamily,furigana;
     std::array<Str,std::size(lyricFonts)> lyricFamilies;
+    std::array<ComPtr<IDWriteFont>,lyricFontCount> lyricCoverage;
     Cache<ComPtr<IDWriteTextLayout>> layouts{540};
     Cache<ComPtr<IDWriteTextFormat>> formats{90};
     Cache<ComPtr<ID2D1Geometry>> paths{190};
@@ -132,6 +133,7 @@ public:
     bool hasLyricFont(int selection)const{
         return selection==1?!furigana.empty():selection>=2&&selection<lyricFontCount&&!lyricFamilies[selection-2].empty();
     }
+    int lyricFace(View text,View language,int selection,bool japanese);
     float w()const{return width*96.f/dpi;}
     float h()const{return height*96.f/dpi;}
     HANDLE waitable()const{return latency.h;}

@@ -21,6 +21,8 @@ inline constexpr LyricFont lyricFonts[]{
 };
 inline constexpr int FuriganaFace=3,FirstLyricFace=6;
 inline constexpr int lyricFontCount=int(std::size(lyricFonts))+2;
+inline constexpr int VietnameseFace=FirstLyricFace+int(std::size(lyricFonts));
+inline constexpr auto googleSansFamily=L"Google Sans Flex";
 inline constexpr int romajiFont=lyricFontCount-1;
 static_assert(lyricFonts[romajiFont-2].role==L"romaji");
 inline constexpr bool isReadingFace(int face){return face==FuriganaFace||face==FirstLyricFace+romajiFont-2;}
