@@ -9,15 +9,52 @@ void App::preferences(){
     canvas.form(paletteGroup.center(31,31),theme.alt,shape::Form::SoftSquare,1,-19-palette.get()*34);
     canvas.form(paletteGroup.center(32,32).move(30,0),theme.tint,shape::Form::Clover,1,28*palette.get());
     beginScroll(y);
+    // Keep account actions and the motion switch in reach above the mini-player.
+    const bool compact=scroller.h<440;
+    {
+        auto who=account.signedIn()?&account.channels[account.active]:nullptr;
+        bool expired=!who&&account.active>=0;
+        Rect card{x,y,w,compact?110.f:133.f};
+        if(screen(card).b()>scroller.y){
+            auto accountMotion=motion(card,entryProgress(0));
+            canvas.gradient(card,26,theme.tint,mix(theme.tint,theme.alt,.18f));
+            float d=compact?38.f:48.f;
+            Rect avatar{x+16,y+(compact?10.f:14.f),d,d};
+            if(who)profileAvatar(avatar,who->picture,who->name);
+            else{
+                canvas.form(avatar,theme.accent,shape::Form::Cookie,entryProgress(0),-12);
+                canvas.icon(ic::person,avatar,d*.59f,theme.onAccent,true);
+            }
+            auto left=avatar.r()+13;
+            canvas.text(L"YouTube Music",{left,avatar.cy()-24,card.r()-left-16,26},
+                compact?17.f:19.f,theme.onTint,720);
+            View status=accountBusy?L"Updating account…":expired?L"Sign in again to refresh your Home feed":
+                who?View(who->name):L"Guest · Sign in for personalised recommendations";
+            canvas.text(status,{left,avatar.cy()+1,card.r()-left-16,22},13.5f,theme.onTint.alpha(.88f),540);
+            Rect actions{x+12,card.b()-(compact?52.f:59.f),w-24,compact?42.f:46.f};
+            Part manage{{A::Nav,Id(Page::Accounts)},ic::account_circle,
+                account.channels.size()>(who?1u:0u)?L"Switch account":L"Manage accounts",false,Tone::Surface,true};
+            if(who)connected(actions,{
+                {A::MusicWebSignIn,ic::add,L"Add account",false,Tone::Filled,true,1,accountBusy},
+                manage,
+                {{A::MusicAccount,Id(yt::Action::SignOut)},ic::logout,L"Sign out",false,Tone::Danger,true,.8f,accountBusy}
+            });
+            else connected(actions,{
+                {A::MusicWebSignIn,ic::login,L"Sign in to YouTube Music",false,Tone::Filled,true,1.3f,accountBusy},
+                manage
+            });
+        }
+        y+=card.h+(compact?8:16);
+    }
     auto label=[&](View text){
         auto titleMotion=motion({x,y,w,31});
-        canvas.text(text,{x+4,y,w,31},19,theme.ink,710);y+=40;
+        canvas.text(text,{x+4,y,w,31},19,theme.ink,710);y+=compact?34:40;
     };
     int line=0;
     auto row=[&](Action a,wchar_t ico,View name,bool isSwitch=false,bool value=false){
         int index=line++;
         float u=entryProgress(float(index)+3);
-        Rect r{x,y+(1-u)*24,w,61};y+=65;
+        Rect r{x,y+(1-u)*24,w,compact?49.f:61.f};y+=r.h+4;
         if(screen(r).b()<scroller.y||screen(r).y>scroller.b())return;
         auto settingMotion=motion(r,u);
         auto& n=node(a,r,name,value);
@@ -26,7 +63,8 @@ void App::preferences(){
         auto b=r.inset(p*1.5f);
         float radius=20-6*p+6*h;
         canvas.box(b,radius,mix(theme.low,theme.tint,.21f*n.color.unit()));
-        auto mark=Rect{r.x+13,r.y+10,41,41};
+        float d=compact?34.f:41.f;
+        auto mark=Rect{r.x+33.5f-d*.5f,r.cy()-d*.5f,d,d};
         bool alt=index%3==1;
         auto form=index%3==0?shape::Form::Cookie:alt?shape::Form::SoftSquare:shape::Form::Fan;
         canvas.form(mark,alt?theme.alt:theme.tint,form,(.98f-.6f*p)*u,-12+25*h+16*n.select.unit()-63*(1-u));
@@ -36,10 +74,25 @@ void App::preferences(){
         else canvas.icon(ic::chevron_right,{r.r()-56+3*h,r.y,42,r.h},23,theme.sub);
         state(n,b,radius,theme.ink);
     };
+    auto level=[&](Action a,View name,View description,float value,float maximum,View unit){
+        Rect r{x,y,w,48};y+=52;
+        if(screen(r).intersect(scroller).h<=0)return;
+        auto levelMotion=motion(r);
+        canvas.box(r,18,theme.low);
+        canvas.text(name,{x+17,r.y,116,r.h},15,theme.ink,620);
+        slider(a,{x+140,r.y,w-243,r.h},description,value,0,maximum,theme.accent,theme.muted);
+        canvas.text(value?std::format(L"{} {}",int(value),unit):Str(L"Off"),
+            {r.r()-92,r.y,75,r.h},14,theme.sub,610,Right);
+    };
     label(L"Appearance");
     constexpr View titles[]={L"System",L"Light",L"Dark"};
     constexpr wchar_t icons[]={ic::brightness_auto,ic::light_mode,ic::dark_mode};
-    for(int i=0;i<3;i++){
+    if(compact)connected({x,y,w,42},{
+        {{A::CycleTheme,1},icons[0],titles[0],themeMode==0,Tone::Surface,true},
+        {{A::CycleTheme,2},icons[1],titles[1],themeMode==1,Tone::Surface,true},
+        {{A::CycleTheme,3},icons[2],titles[2],themeMode==2,Tone::Surface,true}
+    });
+    else for(int i=0;i<3;i++){
         float width=(w-16)/3;
         Rect b{x+i*(width+8),y+16*(1-entryProgress(float(i))),width,104};
         auto themeMotion=motion(b,entryProgress(float(i)));
@@ -63,24 +116,39 @@ void App::preferences(){
         if(u>.01f)canvas.icon(ic::check,caption.move(-30,0),17,theme.onTint.alpha(u),true);
         state(n,b,radius,theme.ink);
     }
-    y+=114;
+    y+=compact?48:114;
     row(A::Dynamic,ic::palette,L"Use colours from album art",true,dynamic);
     row(A::Reduced,ic::speed,systemReduced?L"Reduced motion by Windows":L"Reduce motion",true,reduce);
-    y+=18;label(L"Music");
+    row(A::CompactHome,ic::view_list,L"Compact sections on your personalised Home",true,compactHome);
+    y+=18;label(L"YouTube Music streaming quality");
+    connected({x,y,w,45},{
+        {{A::MusicQuality,0},0,L"Automatic",quality==yt::Quality::Automatic},
+        {{A::MusicQuality,1},0,L"Data saver",quality==yt::Quality::Economy},
+        {{A::MusicQuality,2},0,L"High",quality==yt::Quality::High}
+    });y+=53;
+    row(A::AutoplayRadio,ic::radio,L"Start song radio and autoplay related music",true,autoplayRadio);
+    y+=18;label(L"Sound and playback");
+    row(A::Normalize,ic::graphic_eq,L"Normalise volume with ReplayGain",true,fx.normalize);
+    level(A::Bass,L"Bass boost",L"Bass boost in dB",fx.bass,12,L"dB");
+    level(A::Fade,L"Crossfade",L"Crossfade in seconds",float(fx.fade),15,L"s");
     row({A::Nav,Id(Page::Equalizer)},ic::equalizer,L"Equalizer and transitions");
+    row(A::Timer,ic::timer,stopAt?L"Change or cancel sleep timer":L"Sleep timer");
+    y+=18;label(L"Search and lyrics");
+    row(A::OnlineSuggestions,ic::manage_search,L"YouTube Music typing suggestions",true,onlineSuggestions);
+    row(A::SyncSources,ic::lyrics,L"Sync with Better Lyrics, Unison and LRCLIB",true,syncSources);
+    y+=18;label(L"Music library");
+    row(A::Import,ic::library_add,L"Add music from files, folders or links");
+    row({A::MusicWeb,0},ic::download,L"Downloads in YouTube Music");
     row({A::Nav,Id(Page::Bookmarks)},ic::bookmark,L"Audio bookmarks");
     row({A::Nav,Id(Page::Stats)},ic::bar_chart,L"Listening stats");
     row({A::Nav,Id(Page::Duplicates)},ic::library_music,L"Find duplicate songs");
-    row({A::Nav,Id(Page::Accounts)},ic::account_circle,L"YouTube Music and accounts");
-    row(A::AutoplayRadio,ic::radio,L"Start song radio and autoplay related music",true,autoplayRadio);
-    row(A::SyncSources,ic::lyrics,L"Sync with Better Lyrics, Unison and LRCLIB",true,syncSources);
-    row(A::OnlineSuggestions,ic::manage_search,L"YouTube Music typing suggestions",true,onlineSuggestions);
-    row({A::MusicWeb,0},ic::download,L"Downloads in YouTube Music");
-    y+=18;label(L"Storage");
-    canvas.text(L"Online cache",{x,y,125,42},15,theme.ink);
-    slider(A::Cache,{x+124,y,w-209,42},L"Cache limit in MB",float(cacheMb),0,256,theme.accent,theme.high);
-    canvas.text(std::format(L"{} MB",cacheMb),{x+w-80,y,80,42},14,theme.sub,580,Right);y+=53;
+    y+=18;label(L"Privacy and storage");
+    row(A::SaveSearches,ic::manage_search,L"Save new searches on this device",true,saveSearches);
+    row(A::ForgetSearch,ic::manage_search,L"Clear recent searches on this device");
+    row(A::ClearHistory,ic::history,L"Clear listening history on this device");
+    level(A::Cache,L"Online cache",L"Cache limit in MB",float(cacheMb),256,L"MB");
     row(A::ClearCache,ic::cleaning_services,L"Clear cached lyrics, pages and artwork");
+    y+=18;label(L"Help");
     row(A::About,ic::info,L"About Pixel Music and shortcuts");
     endScroll(y);
 }

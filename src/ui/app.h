@@ -23,7 +23,7 @@ constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
     return {};
 }
-enum class Dialog {None,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,About,Edit,ConfirmClear,Source,OnlineList,OnlineRemove};
+enum class Dialog {None,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,About,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut};
 enum class Tab {Songs,Albums,Artists,Folders,Genres};
 struct Group {Str title;Ids ids;};
 struct Carousel {
@@ -122,7 +122,7 @@ class App final:public UI,private PageContent {
     std::unique_ptr<MusicSite> site;
     MusicSite& musicSite();
     enum class WebState {Closed,Opening,Ready,Failed} webState=WebState::Closed;
-    Str websitePhoto,websiteError;
+    Str websiteError;
     bool confirmSiteClear=false;
     std::unique_ptr<Accessibility> automation;
     Store store;
@@ -157,6 +157,7 @@ class App final:public UI,private PageContent {
     std::unordered_map<Id,ResolveStream> locations;
     std::unordered_set<Id> musicRecords,dirtyMusic;
     bool accountBusy{},recordPlay{},onlineSuggestions=true;
+    bool compactHome{},saveSearches=true;
     double searchMs{};
     Str playbackProblem;
     PlaybackRecovery recovery;
@@ -563,6 +564,7 @@ class App final:public UI,private PageContent {
     float shelf(float x,float y,float w,View title,int section=-2);
     void albumCard(Control&,Id,View url,Rect,float radius,float drift,bool online=false);
     float homeTop(float x,float y,float w);
+    float localHome(float x,float y,float w);
     float homeSection(float x,float y,float w,size_t section);
     float mixTiles(float x,float y,float w);
     Rect presentedPage()const;

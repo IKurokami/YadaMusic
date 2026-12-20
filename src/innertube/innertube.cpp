@@ -24,18 +24,23 @@ Str field(std::string_view text,std::string_view marker){
     auto end=rest.find('"');
     return end<=2048?wide(rest.substr(0,end)):Str{};
 }
-bool isLoggedOut(const Json& v){
-    auto st=sub(sub(v,"responseContext"),"serviceTrackingParams");
-    if(!st||!st->is_array())return false;
+}
+bool detail::isLoggedOut(Node response){
+    auto context=sub(response,"responseContext");
+    if(flag(sub(context,"mainAppWebResponseContext"),"loggedOut")||flag(context,"loggedOut"))return true;
+    // serviceTrackingParams is an array, not an object.
+    auto st=array(context,"serviceTrackingParams");
+    if(!st)return false;
     for(const auto& s:*st){
         auto params=array(s,"params");
         if(!params)continue;
         for(const auto& p:*params){
-            if(str(p,"key")==L"logged_in"&&str(p,"value")==L"0")return true;
+            if(str(p,"key")!=L"logged_in")continue;
+            auto value=member(p,"value");
+            if(value&&(*value=="0"||*value==0||*value==false||*value=="false"))return true;
         }
     }
     return false;
-}
 }
 View Compatibility::endpoint(Endpoint endpoint){
     switch(endpoint){
@@ -86,7 +91,13 @@ Str SessionManager::clientVersion(Stop stop,Counters& counters){
             throw ServiceError("The service did not allow this music session. Try again later");
         }
     };
-    auto page=sendRequest({Compatibility::origin,L"Cookie: SOCS=CAISAiAD\r\n",{},4*1024*1024},counters,stop);
+    const auto previous=epoch();
+    auto web=webSession();
+    auto headers=web.active()?L"Cookie: "+wide(web.cookie)+L"\r\n":Str(L"Cookie: SOCS=CAISAiAD\r\n");
+    auto page=sendRequest({Compatibility::origin,headers,{},4*1024*1024},counters,stop);
+    SecureZeroMemory(headers.data(),headers.size()*sizeof(wchar_t));
+    if(previous!=epoch())throw ServiceError("Account changed. Refresh this page");
+    if(web.active()&&page&&page->status==401)throw ServiceError("Please sign in to YouTube Music again");
     allowed(page);
     Str current,id,gl;
     if(page&&page->status==200){
@@ -95,7 +106,18 @@ Str SessionManager::clientVersion(Stop stop,Counters& counters){
         if(current.empty())current=field(body,"\"INNERTUBE_CONTEXT_CLIENT_VERSION\":\"");
         gl=field(body,"\"INNERTUBE_CONTEXT_GL\":\"");
         id=field(body,"\"VISITOR_DATA\":\"");
-        if(current.empty()||id.empty()){
+        if(web.active()){
+            // Refresh old single-session profiles with the same account and
+            // locale metadata that a new sign-in would receive.
+            auto raw=rust::sessionFromHtml(web.cookie,body,page->setCookies);
+            auto config=readDocument(raw);
+            SecureZeroMemory(raw.data(),raw.size());
+            if(!config)throw ServiceError("Please sign in to YouTube Music again");
+            std::scoped_lock lock(mutex);
+            if(previous!=epoch()||!auth)throw ServiceError("Account changed. Refresh this page");
+            auth->updateWebContext(*config);
+            auth->updateWebCookies(page->setCookies);
+        }else if(current.empty()||id.empty()){
             auto config=sendRequest({L"https://music.youtube.com/sw.js_data",L"Cookie: SOCS=CAISAiAD\r\n",{},256*1024},counters,stop);
             allowed(config);
             if(config&&config->status==200){
@@ -113,8 +135,9 @@ Str SessionManager::clientVersion(Stop stop,Counters& counters){
         }
     }
     checkStop(stop);
-    rememberVisitor(id);
+    if(!web.active())rememberVisitor(id);
     std::scoped_lock lock(visitorMutex);
+    if(previous!=epoch())throw ServiceError("Account changed. Refresh this page");
     checkVersion=now()+60;
     if(current.size()>=12&&current.size()<32&&current.starts_with(L"1.")&&
        current.find_first_not_of(L"0123456789.")==Str::npos){
@@ -139,8 +162,9 @@ Str SessionManager::apply(const Command& cmd,Stop stop){
     auto st=auth->status();
     selected=st.signedIn();
     webSignedIn=st.webSignedIn();
+    lastRotate=0;
     ++generation;
-    {std::scoped_lock guard(visitorMutex);visitor.clear();checkVersion=0;}
+    {std::scoped_lock guard(visitorMutex);visitor.clear();region.clear();checkVersion=deniedUntil=0;}
     return result;
 }
 Grant SessionManager::grant(Stop stop){
@@ -157,18 +181,22 @@ WebSession SessionManager::webSession()const{
     std::scoped_lock lock(mutex);
     return auth?auth->webSession():WebSession{};
 }
-void SessionManager::updateWebCookies(std::string_view setCookies){
+void SessionManager::setWebIdentity(View name,View picture,uint64_t previous){
+    std::scoped_lock lock(mutex);
+    if(previous==epoch()&&auth)auth->setWebIdentity(name,picture);
+}
+void SessionManager::updateWebCookies(std::string_view setCookies,uint64_t previous){
     if(!webSignedIn.load()||setCookies.empty())return;
     std::scoped_lock lock(mutex);
-    if(auth)auth->updateWebCookies(setCookies);
+    if(previous==epoch()&&auth)auth->updateWebCookies(setCookies);
 }
-bool SessionManager::rotateWebCookies(Stop stop,Counters& counters){
+bool SessionManager::rotateWebCookies(Stop stop,Counters& counters,uint64_t previous){
     std::string cookie;
     {
         std::scoped_lock lock(mutex);
-        if(!auth||!auth->hasWebSession())return false;
+        if(previous!=epoch()||!auth||!auth->hasWebSession())return false;
         double t=now();
-        if(t-lastRotate<60.0)return true;
+        if(lastRotate&&t-lastRotate<60.0)return true;
         lastRotate=t;
         cookie=auth->webSession().cookie;
     }
@@ -178,8 +206,8 @@ bool SessionManager::rotateWebCookies(Stop stop,Counters& counters){
     auto r=sendRequest({L"https://accounts.youtube.com/RotateCookies",hdr,R"([000,"-0000000000000000000"])",256*1024,true},counters,stop);
     SecureZeroMemory(hdr.data(),hdr.size()*sizeof(wchar_t));
     if(!r||r->status!=200)return false;
-    if(!r->setCookies.empty())updateWebCookies(r->setCookies);
-    return true;
+    if(!r->setCookies.empty())updateWebCookies(r->setCookies,previous);
+    return previous==epoch();
 }
 void SessionManager::rememberVisitor(View id){
     if(id.empty()||id.size()>2048||!std::ranges::all_of(id,[](wchar_t c){return c>32&&c<127;}))return;
@@ -191,18 +219,19 @@ Str SessionManager::visitorId(){
     if(now()>=validUntil)visitor.clear();
     return visitor;
 }
-InnerTubeClient::VerifiedResponse InnerTubeClient::perform(View endpointName,const std::string& rawBody,bool publicDisk,uint64_t epoch,Stop stop){
+InnerTubeClient::VerifiedResponse InnerTubeClient::perform(View endpointName,const std::string& rawBody,bool publicDisk,bool signedWeb,uint64_t epoch,Stop stop){
     auto version=session.clientVersion(stop,counters);
     auto web=session.webSession();
-    auto visitor=(web.active()&&!web.visitorData.empty())?web.visitorData:session.visitorId();
+    auto visitor=signedWeb?web.visitorData:session.visitorId();
+    auto country=web.region.empty()?session.country():web.region;
     bool rotated=false;
     for(int attempt=0;;++attempt){
         checkStop(stop);
-        if(session.epoch()!=epoch)throw ServiceError("Account changed. Refresh this page");
         if(retryAt>now())throw ServiceError("YouTube Music is busy. Try again later");
         if(attempt){++counters.retries;delay(stop,350<<(attempt-1));}
-        auto prepared=rust::prepare(endpointName,version,visitor,session.country(),rawBody,
-            web.cookie,web.sessionIndex,web.pageId);
+        if(session.epoch()!=epoch||web.active()!=signedWeb)throw ServiceError("Account changed. Refresh this page");
+        auto prepared=rust::prepare(endpointName,version,visitor,country,rawBody,
+            web.cookie,web.sessionIndex,web.pageId,web.language);
         auto response=sendRequest({prepared.url,prepared.headers,prepared.body,Compatibility::responseLimit,true},counters,stop);
         SecureZeroMemory(prepared.headers.data(),prepared.headers.size()*sizeof(wchar_t));
         if(!response){
@@ -210,8 +239,9 @@ InnerTubeClient::VerifiedResponse InnerTubeClient::perform(View endpointName,con
             throw ServiceError(message(response.error()));
         }
         checkStop(stop);
-        if(web.active()&&!response->setCookies.empty()){
-            session.updateWebCookies(response->setCookies);
+        if(session.epoch()!=epoch)throw ServiceError("Account changed. Refresh this page");
+        if(signedWeb&&!response->setCookies.empty()){
+            session.updateWebCookies(response->setCookies,epoch);
             web=session.webSession();
         }
         const auto status=response->status;
@@ -224,22 +254,21 @@ InnerTubeClient::VerifiedResponse InnerTubeClient::perform(View endpointName,con
         if((status==408||status==500||status==502||status==503||status==504)&&attempt<2)continue;
         // ytm-rs: YouTube Music intermittently refuses (403) a request and accepts the retry moments later.
         if(status==403&&attempt<3)continue;
-        if(status==401&&web.active()&&!rotated){
-            rotated=true;
-            if(session.rotateWebCookies(stop,counters)){web=session.webSession();continue;}
-        }
-        if(status==401)throw ServiceError("This request requires a valid sign-in");
         if(status==403)throw ServiceError("YouTube Music denied access to this operation");
         if(status==404)throw ServiceError("This music page is unavailable");
-        if(status!=200)throw ServiceError(std::format("YouTube Music returned HTTP {}",status));
-        auto data=parse(bytes);
-        if(sub(data,"error"))throw ServiceError("YouTube Music rejected the request");
-        if(web.active()&&isLoggedOut(data)&&!rotated){
-            rotated=true;
-            if(session.rotateWebCookies(stop,counters)){web=session.webSession();continue;}
+        if(status!=200&&status!=401)throw ServiceError(std::format("YouTube Music returned HTTP {}",status));
+        auto data=status==200?parse(bytes):Json{};
+        // Home can return a valid guest catalog with HTTP 200. It must never
+        // enter the signed-in cache, even if renewal fails or already ran.
+        if(status==401||(signedWeb&&detail::isLoggedOut(data))){
+            if(signedWeb&&!rotated&&session.rotateWebCookies(stop,counters,epoch)){
+                rotated=true;web=session.webSession();continue;
+            }
+            throw ServiceError("Please sign in to YouTube Music again");
         }
+        if(sub(data,"error"))throw ServiceError("YouTube Music rejected the request");
         if(session.epoch()!=epoch)throw ServiceError("Account changed. Refresh this page");
-        session.rememberVisitor(str(sub(data,"responseContext"),"visitorData"));
+        if(!signedWeb)session.rememberVisitor(str(sub(data,"responseContext"),"visitorData"));
         if(publicDisk&&!web.active()){
             for(auto key:{"responseContext","trackingParams"})data.erase(key);
             bytes=data.dump();
@@ -257,7 +286,7 @@ Json InnerTubeClient::call(const Request& req,Stop stop){
     int ttl=req.endpoint==Endpoint::Suggestions?25:req.endpoint==Endpoint::Browse?600:req.endpoint==Endpoint::Search?120:60;
     std::optional<Json> fresh;
     auto bytes=cache.obtain(std::move(key),ttl,disk,stop,[&]{
-        auto verified=perform(endpointName,req.body,disk,epoch,stop);
+        auto verified=perform(endpointName,req.body,disk,signedWeb,epoch,stop);
         fresh.emplace(std::move(verified.data));
         return std::move(verified.bytes);
     },req.refresh,req.diskUse);
@@ -267,8 +296,8 @@ Json InnerTubeClient::call(const Request& req,Stop stop){
 }
 Json InnerTubeClient::callSignedIn(View endpointName,const Json& body,Stop stop){
     checkStop(stop);
-    if(!session.hasWebSession())throw ServiceError("Sign in to YouTube Music first");
     auto epoch=session.epoch();
-    return perform(endpointName,body.dump(),false,epoch,stop).data;
+    if(!session.hasWebSession())throw ServiceError("Sign in to YouTube Music first");
+    return perform(endpointName,body.dump(),false,true,epoch,stop).data;
 }
 }

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/music_site.h"
-#include "models/profile_photo.h"
 #include <WebView2.h>
 #include <wrl/event.h>
 #include <wrl/implements.h>
@@ -16,7 +15,7 @@ namespace {
 constexpr auto cls=L"PixelMusic.YouTubeMusic";
 constexpr UINT closeLater=WM_APP+60;
 constexpr WORD backId=100,browserId=101,refreshId=102;
-constexpr UINT_PTR waitId=1,photoId=2;
+constexpr UINT_PTR waitId=1;
 constexpr auto loginStartUrl=L"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
 // Disable DeviceBoundSessions so Google issues portable session cookies instead of
 // binding __Secure-1PSIDRTS to the WebView2 profile key (mirrors ytm-rs proxy.rs).
@@ -65,10 +64,9 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
     HWND owner{},window{},back{},browser{},refresh{};
     fs::path folder;
     Notify notify;
-    Str startUrl,problem,hostname;
-    bool clearing{},visible{},signingIn{},signedDone{},dark{},shown{},waiting{},photoPending{};
+    Str startUrl,problem,hostname,profileName;
+    bool clearing{},visible{},signingIn{},signedDone{},dark{},shown{},waiting{};
     UINT64 navigation{};
-    unsigned photoTries{};
     unsigned generation{};
     ComPtr<ICoreWebView2Controller> controller;
     ComPtr<ICoreWebView2> web;
@@ -107,7 +105,7 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
     }
     void failure(View detail=L"Couldn’t open YouTube Music. Try again or use your browser."){
         if(window){
-            KillTimer(window,waitId);KillTimer(window,photoId);
+            KillTimer(window,waitId);
             waiting=shown=false;problem=detail;
             if(controller)controller->put_IsVisible(FALSE);
             status();
@@ -177,15 +175,27 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
         if(controller&&bounds.right>0&&bounds.bottom>bounds.top)controller->put_Bounds(bounds);
         if(!shown)InvalidateRect(window,nullptr,FALSE);
     }
+    void discardProfile(){
+        if(!web||!profileName.starts_with(L"pm_"))return;
+        ComPtr<ICoreWebView2_13> v;
+        ComPtr<ICoreWebView2Profile> profile;
+        ComPtr<ICoreWebView2Profile8> deletable;
+        if(SUCCEEDED(web.As(&v))&&SUCCEEDED(v->get_Profile(&profile))&&SUCCEEDED(profile.As(&deletable))&&
+           SUCCEEDED(deletable->Delete()))return;
+        ComPtr<ICoreWebView2_2> browser2;
+        ComPtr<ICoreWebView2CookieManager> cookies;
+        if(SUCCEEDED(web.As(&browser2))&&SUCCEEDED(browser2->get_CookieManager(&cookies)))cookies->DeleteAllCookies();
+    }
     void release(){
         ++generation;
-        KillTimer(window,waitId);KillTimer(window,photoId);
+        KillTimer(window,waitId);
+        if(signingIn&&!signedDone)discardProfile();
         if(controller)controller->Close();
         web.Reset();controller.Reset();
         window=back=browser=refresh=nullptr;
         startUrl.clear();hostname.clear();problem.clear();
-        clearing=signingIn=signedDone=visible=shown=waiting=photoPending=false;
-        navigation=0;photoTries=0;
+        clearing=signingIn=signedDone=visible=shown=waiting=false;
+        navigation=0;
         send(Event::Closed);
     }
     static LRESULT CALLBACK proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l){
@@ -206,7 +216,6 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
             break;
         case WM_TIMER:
             if(w==waitId&&self->waiting)self->failure(L"The page took too long to load. Try again or open it in your browser.");
-            if(w==photoId)self->readPhoto();
             return 0;
         case WM_SIZE:self->size();return 0;
         case WM_MOVE:if(self->controller)self->controller->NotifyParentWindowPositionChanged();break;
@@ -225,8 +234,9 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
                 }else if(!self->problem.empty()){
                     auto url=self->startUrl;
                     bool login=self->signingIn,show=self->visible;
+                    self->signingIn=false; // Retry in the same profile.
                     DestroyWindow(hwnd);
-                    self->begin(std::move(url),false,show,login);
+                    self->begin(std::move(url),false,show,login,self->profileName);
                 }
                 return 0;
             }
@@ -258,6 +268,7 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
                 if(auto s=weak.lock();s&&id==s->generation){
                     if(FAILED(result))s->failure(L"clearing website data",result);
                     else{
+                        s->discardProfile();
                         s->send(Event::Cleared);
                         if(s->window)PostMessageW(s->window,closeLater,id,0);
                     }
@@ -265,44 +276,6 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
                 return S_OK;
             });
         if(auto code=clearable->ClearBrowsingDataAll(completed.Get());FAILED(code))failure(L"clearing website data",code);
-    }
-    void watchPhoto(){
-        if(!visible||!shown||hostname!=L"music.youtube.com"||!problem.empty())return;
-        photoTries=0;SetTimer(window,photoId,850,nullptr);
-    }
-    void readPhoto(){
-        if(!web||!shown||hostname!=L"music.youtube.com"||photoTries>=9){
-            KillTimer(window,photoId);return;
-        }
-        if(photoPending)return;
-        static constexpr auto photo=LR"js((() => {
-            if (location.origin !== 'https://music.youtube.com') return null;
-            const bar = document.querySelector('ytmusic-nav-bar');
-            if (!bar) return null;
-            const image = bar.querySelector('ytmusic-settings-button img, #avatar-btn img, button#avatar img');
-            if (image && image.naturalWidth && image.getClientRects().length) {
-                const link = image.currentSrc;
-                return link && link.length <= 2048 ? link : null;
-            }
-            return bar.querySelector('a[href*="/signin"]') ? '' : null;
-        })())js";
-        ++photoTries;photoPending=true;
-        auto callback=Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-            [weak=weak_from_this(),id=generation,nav=navigation](HRESULT hr,LPCWSTR result)->HRESULT{
-                auto s=weak.lock();
-                if(!s||id!=s->generation||nav!=s->navigation)return S_OK;
-                s->photoPending=false;
-                if(FAILED(hr)||!result||s->hostname!=L"music.youtube.com"||!s->shown)return S_OK;
-                View quoted(result);
-                if(quoted.size()<2||quoted.front()!=L'"'||quoted.back()!=L'"')return S_OK;
-                View url=quoted.substr(1,quoted.size()-2);
-                if(url.empty()||yt::profilePhotoUrl(url)){
-                    KillTimer(s->window,photoId);
-                    s->send(Event::Photo,url);
-                }
-                return S_OK;
-            });
-        if(FAILED(web->ExecuteScript(photo,callback.Get())))photoPending=false;
     }
     void checkLoginCookies(){
         if(!signingIn||signedDone||!web||hostname!=L"music.youtube.com")return;
@@ -376,7 +349,6 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
                     self->failure(L"This page must open in your browser.");
             }else{
                 args->get_NavigationId(&self->navigation);
-                KillTimer(self->window,photoId);self->photoPending=false;
                 self->hostname=origin(uri);
                 if(!self->shown)self->opening();
                 wchar_t title[128]{};
@@ -401,7 +373,7 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
                 [weak,id](ICoreWebView2*,ICoreWebView2DOMContentLoadedEventArgs* args)->HRESULT{
                     UINT64 nav{};
                     if(auto s=weak.lock();s&&s->generation==id&&SUCCEEDED(args->get_NavigationId(&nav))&&nav==s->navigation){
-                        s->reveal();s->watchPhoto();
+                        s->reveal();
                     }
                     return S_OK;
                 }).Get(),&token));
@@ -417,7 +389,7 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
           }).Get(),&token));
         check(web->add_HistoryChanged(Callback<ICoreWebView2HistoryChangedEventHandler>(
           [weak,id](ICoreWebView2*,IUnknown*)->HRESULT{
-              if(auto s=weak.lock();s&&id==s->generation){s->status();s->watchPhoto();s->checkLoginCookies();}
+              if(auto s=weak.lock();s&&id==s->generation){s->status();s->checkLoginCookies();}
               return S_OK;
           }).Get(),&token));
         check(web->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>(
@@ -431,7 +403,7 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
                 int code{};
                 if(SUCCEEDED(args->QueryInterface(IID_PPV_ARGS(&status))))status->get_HttpStatusCode(&code);
                 if(success&&(!code||(code>=200&&code<400))){
-                    s->reveal();s->watchPhoto();
+                    s->reveal();
                     LPWSTR current{};
                     if(SUCCEEDED(page->get_Source(&current))&&current){
                         if(s->shown&&MusicSite::allowed(current))s->send(Event::Ready,origin(current));
@@ -447,10 +419,11 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
         check(controller->put_IsVisible(FALSE));
         check(web->Navigate(startUrl.c_str()));
     }
-    void begin(Str target,bool clear,bool show,bool login){
+    void begin(Str target,bool clear,bool show,bool login,Str selectedProfile){
         if(!clear&&!MusicSite::allowed(target,true)){send(Event::Error,L"Invalid YouTube Music address");return;}
         if(clearing){send(Event::Error,L"Please wait for website data to clear");return;}
-        if(window&&(clear||visible!=show||!problem.empty()))DestroyWindow(window);
+        if(window&&(clear||visible!=show||!problem.empty()||selectedProfile!=profileName))DestroyWindow(window);
+        profileName=std::move(selectedProfile);
         startUrl=std::move(target);
         signingIn=login;
         signedDone=false;
@@ -501,7 +474,21 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
                 else try{s->created(controller);}catch(...){s->failure();}
                 return S_OK;
               });
-            if(auto code=env->CreateCoreWebView2Controller(self->window,created.Get());FAILED(code))self->failure(L"Couldn’t show YouTube Music",code);
+            // Only pre-migration accounts use the original default profile.
+            // Never fall back to that profile if creating an isolated one fails.
+            HRESULT code{};
+            if(self->profileName==L"web_sapisid"){
+                code=env->CreateCoreWebView2Controller(self->window,created.Get());
+            }else{
+                ComPtr<ICoreWebView2Environment10> profiles;
+                ComPtr<ICoreWebView2ControllerOptions> options;
+                code=env->QueryInterface(IID_PPV_ARGS(&profiles));
+                if(SUCCEEDED(code))code=profiles->CreateCoreWebView2ControllerOptions(&options);
+                if(SUCCEEDED(code))code=options->put_ProfileName(self->profileName.empty()?L"GuestMusic":self->profileName.c_str());
+                if(SUCCEEDED(code)&&self->profileName.empty())code=options->put_IsInPrivateModeEnabled(TRUE);
+                if(SUCCEEDED(code))code=profiles->CreateCoreWebView2ControllerWithOptions(self->window,options.Get(),created.Get());
+            }
+            if(FAILED(code))self->failure(L"Couldn’t open the YouTube Music profile",code);
             return S_OK;
           });
         auto options=Make<EnvironmentOptions>();
@@ -522,8 +509,16 @@ MusicSite::MusicSite(HWND owner,fs::path root,Notify notify):state(std::make_sha
     state->notify=std::move(notify);
 }
 MusicSite::~MusicSite(){state->notify={};close();}
-void MusicSite::show(Str url,bool visible){state->begin(std::move(url),false,visible,false);}
-void MusicSite::signIn(bool visible){state->begin(loginStartUrl,false,visible,true);}
+void MusicSite::show(Str url,bool visible,Str profile){state->begin(std::move(url),false,visible,false,std::move(profile));}
+void MusicSite::signIn(bool visible){
+    if(state->signingIn&&activate())return;
+    GUID guid{};
+    if(FAILED(CoCreateGuid(&guid))){state->failure(L"Couldn’t create a sign-in profile");return;}
+    wchar_t name[40]{};
+    StringFromGUID2(guid,name,40);
+    state->begin(loginStartUrl,false,visible,true,L"pm_"+Str(name+1,36));
+}
+const Str& MusicSite::profile()const{return state->profileName;}
 bool MusicSite::activate(){
     auto window=state->window;
     if(!window||state->clearing||!state->problem.empty())return false;
@@ -534,6 +529,7 @@ bool MusicSite::activate(){
     return true;
 }
 void MusicSite::setDark(bool dark){state->dark=dark;}
-void MusicSite::clear(){state->begin({},true,false,false);}
+bool MusicSite::clearing()const{return state->clearing;}
+void MusicSite::clear(Str profile){state->begin({},true,false,false,std::move(profile));}
 void MusicSite::close(){if(state->window)DestroyWindow(state->window);}
 }

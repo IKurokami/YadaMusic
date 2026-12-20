@@ -51,7 +51,8 @@ void App::loadingFrame(){
     auto& page=*dest.music;
     if(page.busy){
         loading.waiting=true;
-        loading.home=dest.page==Page::Home&&quick.empty()&&page.result.rows.empty();
+        // Only guest Home shows locally ranked picks before the online shelves.
+        loading.home=dest.page==Page::Home&&account.active<0&&!accountBusy&&quick.empty()&&page.result.rows.empty();
         loading.firstRow=page.result.rows.size();
         loading.progress=1;
         loading.shapes.clear();

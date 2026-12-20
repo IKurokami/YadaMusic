@@ -16,6 +16,15 @@ bool isPrivate(Page p){
     default:return false;
     }
 }
+void loadAccountHeader(InnerTubeClient& api,uint64_t epoch,Stop stop){
+    // The signed-in channel name and avatar are optional. A missing menu
+    // must not invalidate an otherwise successful sign-in or Home response.
+    try{
+        if(epoch!=api.session.epoch()||stop.stop_requested())return;
+        auto header=detail::accountHeader(api.callSignedIn(L"account/account_menu",Json::object(),stop));
+        if(!header.name.empty())api.session.setWebIdentity(header.name,header.picture,epoch);
+    }catch(const std::exception&){}
+}
 }
 Result SearchService::find(const Query& q,Stop stop){
     auto text=trim(q.text);
@@ -142,12 +151,24 @@ Result YouTubeMusic::get(const Query& q,Stop stop){
     if(q.page==Page::Details&&q.source.track())return RecommendationService{*api}.song(q,stop);
     if(q.page==Page::Radio||(q.page==Page::Details&&q.source.kind==Kind::Radio))return RecommendationService{*api}.next(q,stop);
     if(q.page==Page::Related)return RecommendationService{*api}.related(q,stop);
+    if(q.page!=Page::Discover)return BrowseService{*api}.get(q,stop);
     auto epoch=api->session.epoch();
-    auto result=BrowseService{*api}.get(q,stop);
-    if(q.page!=Page::Discover||!q.token.empty()||!api->session.status().signedIn()||api->session.hasWebSession())return result;
-    // Only merge after the public response has passed through the metadata cache.
-    // Never persist private shelves, nor let a late result follow an account switch.
+    auto state=api->session.status();
+    if(state.active<0||state.webSignedIn()){
+        auto home=q;
+        if(state.webSignedIn()&&q.token.empty())home.refresh=true;
+        auto result=BrowseService{*api}.get(home,stop);
+        if(state.webSignedIn()&&q.token.empty()&&state.channels[state.active].picture.empty())
+            loadAccountHeader(*api,epoch,stop);
+        if(stop.stop_requested()||epoch!=api->session.epoch())throw std::runtime_error("Account request cancelled");
+        return result;
+    }
+    // Legacy Google grants provide a library, but cannot request a signed-in
+    // Music Home. Do not append anonymous recommendations to that library.
+    if(!state.signedIn())throw std::runtime_error("Please sign in to YouTube Music again");
+    if(!q.token.empty())throw std::runtime_error("Account changed. Refresh this page");
     Result personal;
+    personal.notice=L"Sign in to YouTube Music for personalized recommendations";
     for(auto [page,title]:{std::pair{Page::Library,L"From your likes"},std::pair{Page::MyPlaylists,L"Your playlists"}}){
         try{
             auto rows=LibraryService{*api}.get({page},stop).rows;
@@ -156,19 +177,18 @@ Result YouTubeMusic::get(const Query& q,Stop stop){
             personal.shelves.push_back({title,personal.rows.size(),rows.size()});
             personal.rows.append_range(std::views::as_rvalue(rows));
         }catch(const std::exception& error){
-            result.notice=wide(error.what());break;
+            if(personal.rows.empty())throw;
+            personal.notice=wide(error.what());break;
         }
     }
     if(stop.stop_requested()||api->session.epoch()!=epoch)throw std::runtime_error("Account request cancelled");
-    if(!personal.rows.empty()){
-        for(auto& shelf:result.shelves)shelf.first+=personal.rows.size();
-        personal.shelves.append_range(std::views::as_rvalue(result.shelves));
-        personal.rows.append_range(std::views::as_rvalue(result.rows));
-        result.rows.swap(personal.rows);result.shelves.swap(personal.shelves);
-    }
-    return result;
+    return personal;
 }
-Str YouTubeMusic::apply(const Command& cmd,Stop stop){return LibraryService{*api}.apply(cmd,stop);}
+Str YouTubeMusic::apply(const Command& cmd,Stop stop){
+    auto message=LibraryService{*api}.apply(cmd,stop);
+    if(cmd.action==Action::WebSignIn)loadAccountHeader(*api,api->session.epoch(),stop);
+    return message;
+}
 Suggestions YouTubeMusic::suggestions(View q,Stop stop){return SearchService{*api}.suggest(q,stop);}
 Str YouTubeMusic::lyrics(View id,Stop stop){return RecommendationService{*api}.lyrics(id,stop);}
 ResolveStream YouTubeMusic::resolver(View id,Quality quality){

@@ -1,6 +1,7 @@
 // Offline invariants. No Google account or service connection is used here.
 // Live delivery and playback have separate opt-in tests in music_live.cpp.
 #include "innertube/innertube.h"
+#include "innertube/rust_backend.h"
 #include "models/profile_photo.h"
 #include "ui/search_index.h"
 #include "vault.h"
@@ -128,6 +129,107 @@ void login(){
     REQUIRE(state.channels.size()==2&&!state.signedIn());
     REQUIRE(state.channels[0].picture==L"https://lh3.googleusercontent.com/a/test=s96-c");
     REQUIRE(state.channels[1].picture.empty()&&provider->stats().requests==0);
+}
+void webAccounts(){
+    Profile temp;
+    constexpr View purpose=L"Pixel Music WebView2 session v1";
+    auto file=temp.folder/L"ytm-session.dat";
+    vault::save(file,R"({"cookie":"SAPISID=legacy","name":"Legacy","sessionIndex":1,"premium":true})",purpose);
+    {
+        AuthenticationService auth(temp.folder);
+        REQUIRE(auth.status().webSignedIn()&&auth.webSession().premium);
+        auth.updateWebContext(parse(R"({"account_id":"first","session_index":1,"language":"vi","region":"VN"})"));
+        rejected([&]{auth.updateWebContext(parse(R"({"account_id":"different"})"));});
+        auth.apply({Action::UsePublic},{});
+        REQUIRE(!auth.webSession().active()&&!auth.updateWebCookies("TEST=no; Domain=.youtube.com"));
+    }
+    auto saved=parse(vault::load(file,purpose));
+    REQUIRE(!saved.contains("active")&&saved["accounts"].size()==1);
+    REQUIRE(saved["accounts"][0]["accountId"]=="first");
+    saved["accounts"].push_back({{"profile","pm_second"},{"accountId","second"},{"name","Mai"},
+        {"visitorData","second-visitor"},{"pageId","second-page"},{"cookie","SAPISID=second"}});
+    vault::save(file,saved.dump(),purpose);
+    SessionManager manager(temp.folder);
+    manager.apply({Action::Restore},{});
+    REQUIRE(!manager.hasWebSession()&&manager.status().channels.size()==2);
+    manager.apply({Action::SelectChannel,{},L"web_sapisid"},{});
+    REQUIRE(manager.webSession().language==L"vi"&&manager.webSession().sessionIndex==1);
+    auto old=manager.epoch();
+    manager.apply({Action::SelectChannel,{},L"pm_second"},{});
+    REQUIRE(manager.status().active==1&&manager.webSession().visitorData==L"second-visitor");
+    manager.updateWebCookies("SAPISID=old; Domain=.youtube.com",old);
+    manager.setWebIdentity(L"Wrong user",{},old);
+    REQUIRE(manager.webSession().cookie=="SAPISID=second"&&manager.webSession().name==L"Mai");
+    manager.updateWebCookies("SAPISID=rotated; Domain=.youtube.com",manager.epoch());
+    REQUIRE(manager.webSession().cookie=="SAPISID=rotated");
+    rejected([&]{manager.apply({Action::SignOut,{},L"web_sapisid"},{});});
+    rejected([&]{manager.apply({Action::SelectChannel,{},L"missing"},{});});
+    SessionManager restart(temp.folder);
+    restart.apply({Action::Restore},{});
+    REQUIRE(restart.status().active==1&&restart.webSession().pageId=="second-page");
+    REQUIRE(restart.webSession().cookie=="SAPISID=rotated");
+    restart.apply({Action::SignOut,{},L"pm_second"},{});
+    REQUIRE(!restart.status().signedIn()&&restart.status().channels.size()==1);
+    AuthenticationService remaining(temp.folder);
+    REQUIRE(!remaining.hasWebSession());
+    remaining.apply({Action::SelectChannel,{},L"web_sapisid"},{});
+    REQUIRE(remaining.webSession().cookie=="SAPISID=legacy"&&remaining.webSession().region==L"VN");
+    remaining.apply({Action::SignOut},{});
+    REQUIRE(!fs::exists(file));
+}
+void personalHome(){
+    auto header=yt::detail::accountHeader(parse(R"({"actions":[{"openPopupAction":{"popup":{
+        "multiPageMenuRenderer":{"header":{"activeAccountHeaderRenderer":{
+            "accountName":{"runs":[{"text":"Mai"}]},
+            "accountPhoto":{"thumbnails":[{"url":"https://yt3.ggpht.com/image"},{"url":"https://example.invalid/a"}]}
+        }}}}}}]})"));
+    REQUIRE(header.name==L"Mai"&&header.picture==L"https://yt3.ggpht.com/image");
+    auto session=[](std::string_view config){
+        return parse(rust::sessionFromHtml("SAPISID=fixture",config,{}));
+    };
+    rejected([&]{session(R"({"LOGGED_IN":false,"USER_SESSION_ID":"stale"})");});
+    rejected([&]{session(R"({"loggedOut":true,"USER_SESSION_ID":"stale"})");});
+    rejected([&]{session(R"({"USER_SESSION_ID":""})");});
+    auto personal=session(R"({"USER_SESSION_ID":"owner","DATASYNC_ID":"owner||","SESSION_INDEX":"1"})");
+    REQUIRE(personal["account_id"]=="owner"&&personal["page_id"]==""&&personal["session_index"]==1);
+    auto channel=session(R"({"USER_SESSION_ID": "owner","datasyncId":"channel||owner","SESSION_INDEX": 2,
+        "ACCOUNT_NAME":"Mai \u0026 Lan","INNERTUBE_CONTEXT_HL":"vi","INNERTUBE_CONTEXT_GL":"VN"})");
+    REQUIRE(channel["account_id"]=="channel"&&channel["page_id"]=="channel"&&channel["session_index"]==2);
+    REQUIRE(channel["name"]=="Mai & Lan"&&channel["language"]=="vi"&&channel["region"]=="VN");
+    auto req=rust::prepare(L"browse",L"1.20261006.10.00",L"fixture",str(channel,"region"),
+        Request{Endpoint::Browse,Compatibility::page(Page::Discover)}.body,"SAPISID=fixture",2,"channel",str(channel,"language"));
+    auto body=parse(req.body);
+    REQUIRE(body["browseId"]=="FEmusic_home"&&body["context"]["client"]["hl"]=="vi"&&body["context"]["client"]["gl"]=="VN");
+    REQUIRE(req.headers.contains(L"X-Goog-AuthUser: 2")&&req.headers.contains(L"X-Goog-PageId: channel"));
+
+    auto data=parse(R"({
+      "responseContext":{"serviceTrackingParams":[{},{"params":[{"key":"logged_in","value":"0"}]}]},
+      "contents":{"sectionListRenderer":{"contents":[
+        {"musicCarouselShelfRenderer":{
+          "header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Nghe lại"}]}}},
+          "contents":[
+            {"musicTwoRowItemRenderer":{"videoId":"abcdefghijk","title":{"simpleText":"Song"},
+              "subtitle":{"runs":[{"text":"Bài hát"},{"text":" • "},{"text":"Mai"}]}}},
+            {"musicTwoRowItemRenderer":{"videoId":"abcdefghij2","title":{"simpleText":"Disliked"},
+              "menu":{"menuRenderer":{"topLevelButtons":[{"likeButtonRenderer":{"likeStatus":"DISLIKE"}}]}}}}
+          ]}},
+        {"musicShelfRenderer":{"title":{"simpleText":"For you"},"contents":[
+          {"musicResponsiveListItemRenderer":{"videoId":"abcdefghijk","title":{"simpleText":"Song"}}},
+          {"musicResponsiveListItemRenderer":{"videoId":"abcdefghij3","title":{"simpleText":"Other"}}}
+        ]}}
+      ]}}
+    })");
+    REQUIRE(yt::detail::isLoggedOut(data));
+    data["responseContext"]["serviceTrackingParams"][1]["params"][0]["value"]="1";
+    REQUIRE(!yt::detail::isLoggedOut(data));
+    REQUIRE(yt::detail::isLoggedOut(parse(R"({"responseContext":{"mainAppWebResponseContext":{"loggedOut":true}}})")));
+    auto home=yt::detail::catalog(data,{Page::Discover});
+    REQUIRE(home.rows.size()==3&&home.shelves.size()==2);
+    REQUIRE(home.shelves[0].title==L"Nghe lại"&&home.shelves[0].count==1&&home.rows[0].artist==L"Mai");
+    REQUIRE(home.shelves[1].first==1&&home.shelves[1].count==2&&home.rows[1].id==home.rows[0].id);
+    REQUIRE(!home.shelves[0].trackList&&home.shelves[1].trackList);
+    REQUIRE(home.rows[2].id==L"abcdefghij3");
+    REQUIRE(yt::detail::catalog(data,{Page::History}).rows.size()==4);
 }
 void collaborators(){
     auto data=parse(R"({
@@ -465,6 +567,8 @@ int main(){
     try{
         check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
         login();puts("Anonymous access, PKCE, consent gates and DPAPI lifecycle passed");
+        webAccounts();puts("Protected session migration, switching, stale updates and sign-out passed");
+        personalHome();puts("Account identity, signed-out detection and personalized Home shelves passed");
         metadata();puts("Catalog, continuation, lyrics and metadata parsing passed");
         collaborators();puts("Linked artists, guest IDs, duplicates, punctuation and legacy credits passed");
         searchGroups();puts("Search grouping, original row actions and responsive lead layout passed");

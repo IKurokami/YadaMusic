@@ -3,7 +3,7 @@
 namespace pm::yt::rust {
 struct Request { Str url,headers;std::string body; };
 Request prepare(View endpoint,View version,View visitor,View country,std::string_view body,
-                std::string_view cookie={},unsigned sessionIndex=0,std::string_view pageId={});
+                std::string_view cookie={},unsigned sessionIndex=0,std::string_view pageId={},View language={});
 Str param(unsigned index);
 enum ResolveFlags : unsigned {
     PreferHls = 1,

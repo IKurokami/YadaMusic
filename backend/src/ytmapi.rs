@@ -11,6 +11,7 @@ pub struct Web<'a> {
     pub version: &'a str,
     pub visitor_data: &'a str,
     pub country: &'a str,
+    pub language: &'a str,
     pub tz: (&'a str, i32),
 }
 
@@ -25,7 +26,11 @@ impl Web<'_> {
         page_id: &str,
     ) -> anyhow::Result<()> {
         let web = self;
-        let hl = "en";
+        let hl = if self.language.is_empty() {
+            "en"
+        } else {
+            self.language
+        };
         let gl = self.country;
         payload["context"] = json!({
             "client": {

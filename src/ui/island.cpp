@@ -119,10 +119,12 @@ void App::submitSearch(Str value,Rect origin){
     i.title.launch(origin,15,500);
     dismissSearch();
     i.submitted=query=value;
-    auto k=searchKey(value);
-    std::erase_if(i.history,[&](const Str& s){return searchKey(s)==k;});
-    i.history.insert(i.history.begin(),value);
-    if(i.history.size()>10)i.history.resize(10);
+    if(saveSearches){
+        auto k=searchKey(value);
+        std::erase_if(i.history,[&](const Str& s){return searchKey(s)==k;});
+        i.history.insert(i.history.begin(),value);
+        if(i.history.size()>10)i.history.resize(10);
+    }
     i.dirty=true;expanded=false;
     if(dest.page!=Page::Search)open({Page::Search,Tab::Songs,value,{},false});
     else{

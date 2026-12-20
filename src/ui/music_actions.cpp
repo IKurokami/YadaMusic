@@ -13,25 +13,46 @@ yt::Entry metadata(const Track* t){
 }
 void App::accountAction(yt::Command cmd){
     if(accountBusy)return;
+    if(site&&(cmd.action==yt::Action::SelectChannel||cmd.action==yt::Action::SignOut||cmd.action==yt::Action::UsePublic)){
+        if(site->clearing()){
+            if(cmd.action==yt::Action::SignOut){showToast(L"Please wait for website data to clear");return;}
+        }else site->close();
+    }
     accountBusy=true;accountRequest=std::stop_source{};
     auto token=accountRequest.get_token();
-    accountWorker.enqueue([this,cmd=std::move(cmd),token]{
+    accountWorker.enqueue([this,cmd=std::move(cmd),token]()mutable{
         Str message,error;
         try{message=provider->apply(cmd,token);}
         catch(const std::exception& e){error=wide(e.what());}
         catch(...){error=L"Account operation could not be completed";}
+        if(cmd.action==yt::Action::WebSignIn)SecureZeroMemory(cmd.value.data(),cmd.value.size()*sizeof(wchar_t));
         auto status=provider->status();
-        post([this,command=cmd.action,status=std::move(status),message=std::move(message),error=std::move(error)]()mutable{
+        post([this,command=cmd.action,profile=std::move(cmd.webProfile),status=std::move(status),message=std::move(message),error=std::move(error)]()mutable{
             using Op=yt::Action;
             accountBusy=false;
             auto uid=[](const yt::Status& a){return a.signedIn()?a.channels[a.active].id:Str{};};
             bool switched=uid(account)!=uid(status);
+            if(command==Op::WebSignIn||command==Op::SignOut){
+                // A failed new sign-in or a replaced session must not leave a
+                // second browser profile signed in. Other accounts stay intact.
+                if(command==Op::WebSignIn)websiteError=error;
+                auto removed=std::ranges::find_if(account.channels,[&](const auto& old){
+                    return old.web&&std::ranges::find(status.channels,old.id,&yt::Channel::id)==status.channels.end();
+                });
+                if(removed!=account.channels.end())musicSite().clear(removed->id);
+                else if(command==Op::WebSignIn&&!error.empty()&&!profile.empty())musicSite().clear(profile);
+            }
             account=std::move(status);
-            if(switched||command==Op::SignOut||command==Op::UsePublic){
+            if(switched||(error.empty()&&(command==Op::SignOut||command==Op::UsePublic||command==Op::WebSignIn))){
+                closePreview(true);
+                confirmSiteClear=false;
                 pageRequest.request_stop();cancelRadio();
                 locations.clear();remoteSuggestions={};suggestionRequest.request_stop();lyricRequest.request_stop();
                 textWaiting=lookup=lyricsNeedLength=false;island.dirty=true;
+                for(auto& d:backstack)d.preview.Reset();
                 std::erase_if(backstack,[](const auto& d){return bool(d.music);});
+                if(pages.inOverview())recentOrder();
+                for(auto& card:sidebar.cards)card.slot=-1;
                 if(active()&&active()->music()&&command!=Op::Restore){
                     cancelRecovery();audio->stop();playing=readyToPlay=recordPlay=false;mediaUpdate();
                     setLyrics({});playbackProblem.clear();
@@ -40,14 +61,16 @@ void App::accountAction(yt::Command cmd){
                     dest.music.reset();loading={};scroll.reset();libraryDirty=true;
                     loadMusic();
                 }else if(dest.music){
+                    if(dest.page!=Page::Search)dest.music->local=false;
+                    loading={};libraryDirty=true;
                     dest.music->result={};dest.music->query.token.clear();
                     dest.music->busy=dest.music->received=false;
                     dest.music->error.clear();dest.music->addSong=0;dest.music->index();
-                    if(dest.page==Page::Music){dest.page=Page::Home;dest.music->query={yt::Page::Discover};}
+                    if(dest.page==Page::Music&&command!=Op::Restore){dest.page=Page::Home;dest.music->query={yt::Page::Discover};}
                     loadMusic();
                 }
             }
-            else if((dest.page==Page::Home||accountSection(dest.page))&&dest.music&&dest.music->busy)loadMusic();
+            else if(dest.music&&dest.music->busy)loadMusic();
             if(!error.empty()){messageError(error);return;}
             if(!message.empty())showToast(message);
             if(command>=Op::RateLike){
@@ -79,7 +102,9 @@ void App::musicAction(Action a){
         else openMusic({P(a.arg)});
         break;
     case A::LibrarySource:case A::SearchSource:
-        if(page&&(a.type==A::LibrarySource?accountSection(dest.page)==page->query.page:page->query.page==P::Search)){
+        if(page&&(a.type==A::LibrarySource?
+            (accountSection(dest.page)==page->query.page||(dest.page==Page::Home&&account.signedIn()&&page->query.page==P::Discover)):
+            page->query.page==P::Search)){
             if(page->local==(a.arg!=0)){setScroll(0);break;}
             page->local=a.arg!=0;
             if(page->local){pageRequest.request_stop();page->busy=false;loading={};}
@@ -115,11 +140,17 @@ void App::musicAction(Action a){
     case A::MusicScroll:
         if(page&&a.arg<page->shelves.size())page->shelves[a.arg].step(a.slot);
         break;
-    case A::MusicSiteOpen:openMusicSite(L"https://music.youtube.com/");break;
+    case A::MusicSiteOpen:
+        if(!a.arg||!musicSite().activate())openMusicSite(L"https://music.youtube.com/");
+        break;
     case A::MusicSiteClear:confirmSiteClear=!confirmSiteClear;break;
-    case A::MusicClearConfirm:confirmSiteClear=false;musicSite().clear();break;
+    case A::MusicClearConfirm:
+        confirmSiteClear=false;
+        if(account.webSignedIn())accountAction({Op::SignOut,{},account.channels[account.active].id});
+        else musicSite().clear();
+        break;
     case A::MusicWebSignIn:
-        if(!musicSite().activate())musicSite().signIn(!cfg.hidden);
+        if(!accountBusy)musicSite().signIn(!cfg.hidden);
         break;
     case A::MusicBrowser:
         if(INT_PTR(ShellExecuteW(hwnd,L"open",L"https://music.youtube.com/signin?next=%2F",
@@ -174,6 +205,7 @@ void App::musicAction(Action a){
     case A::MusicQuality:
         quality=yt::Quality(a.arg);locations.clear();syncNext();
         if(active()&&active()->music()&&readyToPlay)seek(position);
+        persist();
         break;
     case A::AutoplayRadio:
         autoplayRadio=!autoplayRadio;
@@ -186,9 +218,17 @@ void App::musicAction(Action a){
         break;
     case A::AccountCancel:accountRequest.request_stop();break;
     case A::MusicAccount:{
+        if(accountBusy)break;
         yt::Command cmd{Op(a.arg)};
+        if(cmd.action==Op::SignOut){
+            if(account.active<0||size_t(account.active)>=account.channels.size())break;
+            auto& channel=account.channels[account.active];
+            pendingCommand={Op::SignOut,{},channel.id,channel.web?channel.id:Str{}};
+            pendingCommand.target.title=channel.name;
+            show(Dialog::SignOut);break;
+        }
         if(cmd.action==Op::SelectChannel){
-            if(a.slot<0||size_t(a.slot)>=account.channels.size())break;
+            if(a.slot<0||size_t(a.slot)>=account.channels.size()||a.slot==account.active)break;
             cmd.value=account.channels[a.slot].id;
         }
         accountAction(std::move(cmd));break;

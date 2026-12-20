@@ -25,9 +25,14 @@ void save(const fs::path& path,std::string_view bytes,View purpose){
     fs::create_directories(path.parent_path());
     auto temp=path;temp+=std::format(L".{}.{}.part",GetCurrentProcessId(),GetCurrentThreadId());
     std::ofstream out(temp,std::ios::binary);out.write(blob.data(),std::streamsize(blob.size()));out.close();
-    if(!out||!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
-        std::error_code ec;fs::remove(temp,ec);throw std::runtime_error("Could not save protected data");
+    // A scanner can briefly hold the previous file open after a session update.
+    if(out)for(int attempt=0;attempt<5;++attempt){
+        if(MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))return;
+        auto error=GetLastError();
+        if(attempt==4||(error!=ERROR_SHARING_VIOLATION&&error!=ERROR_LOCK_VIOLATION&&error!=ERROR_ACCESS_DENIED))break;
+        Sleep(10u<<attempt);
     }
+    std::error_code ec;fs::remove(temp,ec);throw std::runtime_error("Could not save protected data");
 }
 std::string load(const fs::path& path,View purpose){
     std::ifstream in(path,std::ios::binary|std::ios::ate);if(!in)return {};
