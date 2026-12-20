@@ -23,6 +23,7 @@ void App::render(){
     // seek. Otherwise follow the same smoothed media clock in every view.
     bool buffered=playing&&!cfg.preview&&audio->current==current&&audio->playing&&audio->firstAudioMs>0;
     auto underruns=audio->underruns.load();
+    if(playing&&mediaRate!=audio->playbackRate.load())mediaUpdate();
     lyricClock.tick(position,buffered&&lastUnderrun==underruns,clock,audio->playbackRate.load());
     lastUnderrun=underruns;
     morph.to(playing);amplitude.to(playing&&!reduce&&scrub<0);
@@ -69,6 +70,7 @@ void App::render(){
     }
     bool stable=(peek.key?lifting:playing)&&!reduce&&!moving&&!launching&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
         &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
+    if(dest.page==Page::Remix&&mixState.choice.enabled&&!expanded)stable=false;
     if(auto n=byKey(hot);n&&n->action.type==A::Seek)stable=false;
     if((dest.page==Page::Lyrics&&lyrics.timed&&!expanded)||coverLyrics||stage.reveal.active())stable=false;
     bool reuse=stable&&!invalidated&&(lifting?peek.cached:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);

@@ -5,7 +5,7 @@
 namespace pm {
 struct Element {
     int id{};Str label,status;Rect bounds;
-    bool range{},selected{},edit{},disabled{};
+    bool range{},selected{},edit{},disabled{},discrete{};
     double value{},lo{},hi{};
 };
 struct Accessibility::Data{
@@ -129,7 +129,7 @@ public:
     HRESULT STDMETHODCALLTYPE get_Minimum(double* p)override{Element e;if(!get(e))return UIA_E_ELEMENTNOTAVAILABLE;*p=e.lo;return S_OK;}
     HRESULT STDMETHODCALLTYPE get_Maximum(double* p)override{Element e;if(!get(e))return UIA_E_ELEMENTNOTAVAILABLE;*p=e.hi;return S_OK;}
     HRESULT STDMETHODCALLTYPE get_LargeChange(double* p)override{Element e;if(!get(e))return UIA_E_ELEMENTNOTAVAILABLE;*p=(e.hi-e.lo)/10;return S_OK;}
-    HRESULT STDMETHODCALLTYPE get_SmallChange(double* p)override{Element e;if(!get(e))return UIA_E_ELEMENTNOTAVAILABLE;*p=(e.hi-e.lo)/100;return S_OK;}
+    HRESULT STDMETHODCALLTYPE get_SmallChange(double* p)override{Element e;if(!get(e))return UIA_E_ELEMENTNOTAVAILABLE;*p=e.discrete?1:(e.hi-e.lo)/100;return S_OK;}
 };
 Accessibility::Accessibility(HWND hwnd):data(std::make_shared<Data>()){data->window=hwnd;}
 Accessibility::~Accessibility(){
@@ -157,7 +157,7 @@ void Accessibility::sync(const UI& ui,float scale){
             e.status=n->status;
             if(n->action.type==A::MusicFilter)e.label=L"Search filter, "+e.label;
             if(n->action.type==A::SearchSource)e.label=L"Search in "+e.label;
-            e.range=n->range;e.selected=n->selected;e.edit=n->edit;e.disabled=n->disabled;e.value=n->value;e.lo=n->lo;e.hi=n->hi;
+            e.discrete=n->action.type==A::MixValue;e.range=n->range;e.selected=n->selected;e.edit=n->edit;e.disabled=n->disabled;e.value=n->value;e.lo=n->lo;e.hi=n->hi;
         }
     }
     if(changed&&focus&&UiaClientsAreListening()){

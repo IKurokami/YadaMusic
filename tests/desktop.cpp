@@ -13,6 +13,7 @@ using namespace pm;
 int wmain(int argc,wchar_t** argv)try{
     if(argc<2||argc>3)return 2;
     setvbuf(stdout,nullptr,_IONBF,0);
+    bool remix=argc==3&&View(argv[2])==L"--remix";
     bool music=argc==3&&View(argv[2])==L"--music";
     bool duet=argc==3&&View(argv[2])==L"--duet";
     bool signIn=argc==3&&View(argv[2])==L"--sign-in-page";
@@ -63,7 +64,7 @@ int wmain(int argc,wchar_t** argv)try{
     }
     else if(music)command+=L" --query \"Sơn Tùng M-TP\"";
     else if(duet)command+=L" --size 1280x800 --dpi 96 --query \""+test::lyricRecording().title+L"\" --seconds 90";
-    else if(gestures){
+    else if(gestures||remix){
         Store store;store.open(profile);
         std::vector<Track> library;
         Ids order;
@@ -104,6 +105,7 @@ int wmain(int argc,wchar_t** argv)try{
         command+=L" --page library --size 1248x760 --dpi 96 --at 13 --seconds 85";
     }
     else command+=L" \""+(exeDir()/L"test-signals").wstring()+L"\"";
+    if(remix)command+=L" --page remix --size 1250x900 --track 1 --dpi 96";
     if(compact)command+=L" --size 620x565 --dpi 144 --page eq";
     STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_SHOWNOACTIVATE;
     PROCESS_INFORMATION pi{};
@@ -201,7 +203,41 @@ int wmain(int argc,wchar_t** argv)try{
         printf("Dragged %s from (%ld,%ld) by (%d, %d) at %d DPI\n",utf8(label).c_str(),start.x,start.y,dx,dy,dpi);
         Sleep(240);
     };
-    if(recovery){
+    if(remix){
+        invoke(L"Slowed + Reverb");find(L"Play");
+        auto read=[&](const wchar_t* label){
+            ComPtr<IUIAutomationRangeValuePattern> p;
+            check(find(label)->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&p)));
+            double result=0;check(p->get_CurrentValue(&result));return result;
+        };
+        if(read(L"Speed")!=85||read(L"Reverb")!=25)throw std::runtime_error("Preset missing");
+        drag(L"Drag horizontally for speed, vertically for reverb",-36,-30);
+        if(read(L"Speed")>=85||read(L"Reverb")<=25)throw std::runtime_error("Diagonal drag failed");
+        slider(L"Speed",82);slider(L"Reverb",32);
+        RECT cover{};check(find(L"Drag horizontally for speed, vertically for reverb")->get_CurrentBoundingRectangle(&cover));
+        POINT pt{(cover.left+cover.right)/2,(cover.top+cover.bottom)/2};ScreenToClient(hwnd,&pt);
+        for(bool escape:{true,false}){
+            PostMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(pt.x,pt.y));
+            PostMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(pt.x+50,pt.y+20));Sleep(160);
+            if(read(L"Speed")<=82)throw std::runtime_error("Drag did not start");
+            PostMessageW(hwnd,escape?WM_KEYDOWN:WM_CAPTURECHANGED,escape?VK_ESCAPE:0,0);Sleep(200);
+            if(read(L"Speed")!=82||read(L"Reverb")!=32)throw std::runtime_error("Drag cancellation lost draft");
+        }
+        auto compare=find(L"Compare");check(compare->SetFocus());
+        PostMessageW(hwnd,WM_KEYDOWN,VK_SPACE,1);Sleep(250);
+        auto comparing=[&]{
+            BSTR status{};check(compare->get_CurrentItemStatus(&status));
+            bool on=status&&View(status)==L"Selected";SysFreeString(status);return on;
+        };
+        if(!comparing())throw std::runtime_error("Compare did not start");
+        PostMessageW(hwnd,WM_KILLFOCUS,0,0);Sleep(250);
+        if(comparing()||read(L"Speed")!=82)throw std::runtime_error("Compare did not restore draft");
+        invoke(L"Save as");find(L"Version name");
+        for(auto ch:View(L"Sau nửa đêm"))PostMessageW(hwnd,WM_CHAR,ch,0);
+        Sleep(240);invoke(L"Use by default for this song");invoke(L"Save");Sleep(380);
+        invoke(L"Reset");find(L"Play");
+        if(read(L"Speed")!=100||read(L"Reverb")!=0)throw std::runtime_error("Reset failed");
+    }else if(recovery){
         auto until=[&](auto test,const char* error,int timeout=6000){
             auto limit=GetTickCount64()+timeout;
             while(!test()){
@@ -976,6 +1012,13 @@ int wmain(int argc,wchar_t** argv)try{
     PostMessageW(hwnd,WM_CLOSE,0,0);close.hwnd=nullptr;
     if(WaitForSingleObject(process,6500)!=WAIT_OBJECT_0)throw std::runtime_error("Close timed out");
     DWORD code=1;GetExitCodeProcess(process,&code);
+    if(remix){
+        Store reader;reader.open(profile);
+        auto state=reader.read();
+        if(state.versions.size()!=1||!state.versions.front().pinned||state.versions.front().name!=L"Sau nửa đêm"||
+           state.versions.front().params.speed!=82||state.versions.front().params.wet!=32)
+            throw std::runtime_error("Version did not survive restart");
+    }
     if(recovery){
         Store reader;reader.open(profile);
         auto state=reader.read();

@@ -3,6 +3,8 @@
 #include "innertube/youtube.h"
 #include <winsqlite/winsqlite3.h>
 #include <sstream>
+#include <icu.h>
+#pragma comment(lib,"icu.lib")
 namespace pm {
 namespace {
 void sqlCheck(sqlite3* db,int code){
@@ -45,6 +47,11 @@ void Store::open(const fs::path& dir){
             id INTEGER PRIMARY KEY,path TEXT,title TEXT,artist TEXT,album TEXT,genre TEXT,
             format TEXT,duration REAL,hz INTEGER,bits INTEGER,mtime INTEGER,last INTEGER,plays INTEGER,
             liked INTEGER,sample INTEGER,gain REAL,offset INTEGER);
+        CREATE TABLE IF NOT EXISTS remix_versions(
+            version_id INTEGER PRIMARY KEY AUTOINCREMENT,track_id INTEGER NOT NULL,name TEXT NOT NULL,
+            name_key TEXT NOT NULL,schema_version INTEGER NOT NULL,params TEXT NOT NULL,
+            created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,UNIQUE(track_id,name_key));
+        CREATE TABLE IF NOT EXISTS remix_defaults(track_id INTEGER PRIMARY KEY,version_id INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS prefs(k TEXT PRIMARY KEY,v TEXT);
         CREATE TABLE IF NOT EXISTS music_meta(
             id INTEGER PRIMARY KEY,image TEXT,artist TEXT,album TEXT);
@@ -63,8 +70,113 @@ void Store::open(const fs::path& dir){
         DELETE FROM songs WHERE sample>=0;)");
     tx.commit();
 }
+namespace {
+Str cleanName(View v){
+    while(!v.empty()&&u_isUWhiteSpace(v.front()))v.remove_prefix(1);
+    while(!v.empty()&&u_isUWhiteSpace(v.back()))v.remove_suffix(1);
+    return Str(v);
+}
+Str versionKey(View name){
+    auto s=cleanName(name);
+    if(s.empty())return {};
+    auto count=NormalizeString(NormalizationC,s.data(),int(s.size()),nullptr,0);
+    if(count<=0)return {};
+    Str normalized(count,0);
+    count=NormalizeString(NormalizationC,s.data(),int(s.size()),normalized.data(),count);
+    if(count<=0)return {};
+    normalized.resize(count);return lower(normalized);
+}
+Str encode(const RemixParams& p){
+    std::wostringstream out;out.imbue(std::locale::classic());
+    out<<1<<L' '<<p.preset<<L' '<<p.speed<<L' '<<p.keep<<L' '<<p.custom<<L' '<<p.wet<<L' '<<p.decay
+       <<L' '<<p.reverbOff<<L' '<<p.orbit<<L' '<<p.depth<<L' '<<p.hz
+       <<L' '<<p.water<<L' '<<p.vintage<<L' '<<p.karaoke<<L' '<<p.overrideBass
+       <<L' '<<p.cutoff<<L' '<<p.drive<<L' '<<p.noise<<L' '<<p.strength<<L' '<<p.bass;
+    return out.str();
+}
+bool decode(const Str& payload,RemixParams& p){
+    std::wistringstream in(payload);in.imbue(std::locale::classic());
+    int schema;
+    if(!(in>>schema>>p.preset>>p.speed>>p.keep>>p.custom>>p.wet>>p.decay>>p.reverbOff>>p.orbit>>p.depth>>p.hz
+        >>p.water>>p.vintage>>p.karaoke>>p.overrideBass>>p.cutoff>>p.drive>>p.noise>>p.strength>>p.bass))return false;
+    return schema==1&&p.preset>=0&&p.preset<=7&&p.speed>=70&&p.speed<=150&&p.wet>=0&&p.wet<=60&&
+        p.decay>=3&&p.decay<=60&&p.depth>=0&&p.depth<=100&&p.hz>=3&&p.hz<=30&&
+        p.cutoff>=300&&p.cutoff<=5000&&p.drive>=0&&p.drive<=100&&p.noise>=-61&&p.noise<=-36&&
+        p.strength>=0&&p.strength<=100&&p.bass>=0&&p.bass<=12&&encode(p)==payload;
+}
+}
+Str versionError(View name,Id track,Id except,const Versions& rows){
+    for(auto ch:name)if(u_iscntrl(ch))return L"Remove control characters";
+    auto s=cleanName(name),key=versionKey(s);
+    if(key.empty())return L"Enter a name";
+    UErrorCode error=U_ZERO_ERROR;
+    std::unique_ptr<UBreakIterator,decltype(&ubrk_close)> chars(
+        ubrk_open(UBRK_CHARACTER,"",reinterpret_cast<const UChar*>(s.data()),int(s.size()),&error),ubrk_close);
+    if(U_FAILURE(error))return L"Invalid name";
+    int count=0;
+    while(ubrk_next(chars.get())!=UBRK_DONE)if(++count>60)return L"Use 60 characters or fewer";
+    for(auto& v:rows)if(v.track==track&&v.id!=except&&versionKey(v.name)==key)return L"Name already used for this song";
+    return {};
+}
+Versions Store::versions(bool& invalid){
+    Versions rows;
+    Query q(sql,"SELECT v.version_id,v.track_id,name,params,created_at,updated_at,d.version_id,schema_version "
+        "FROM remix_versions v LEFT JOIN remix_defaults d ON v.track_id=d.track_id AND v.version_id=d.version_id "
+        "ORDER BY updated_at DESC,v.version_id DESC");
+    while(q.step()){
+        Version v{Id(q.num(0)),Id(q.num(1)),q.text(2),{},q.num(4),q.num(5),q.num(6)!=0};
+        auto data=q.text(3);
+        if(q.num(7)!=1||sqlite3_column_type(q.st,7)!=SQLITE_INTEGER||sqlite3_column_type(q.st,3)!=SQLITE_TEXT||
+           sqlite3_column_bytes16(q.st,3)!=int(data.size()*2)||!decode(data,v.params)){
+            invalid=true;continue;
+        }
+        rows.push_back(std::move(v));
+    }
+    return rows;
+}
+Version Store::change(VersionOp op,Version v){
+    BatchWrite tx(sql);
+    auto require=[](bool ok){if(!ok)throw std::runtime_error("Invalid remix version");};
+    require(v.track&&versionError(v.name,v.track,v.id,{}).empty());
+    v.name=cleanName(v.name);
+    auto data=encode(v.params);RemixParams checkParams;
+    require(decode(data,checkParams));
+    auto stamp=std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    if(op==VersionOp::Save||op==VersionOp::Duplicate||op==VersionOp::Restore){
+        Query q(sql,"INSERT INTO remix_versions(track_id,name,name_key,schema_version,params,created_at,updated_at) "
+            "VALUES(?,?,?,1,?,?,?)");
+        if(op!=VersionOp::Restore)v.created=v.updated=stamp;
+        q.bind(1,v.track);q.bind(2,v.name);q.bind(3,versionKey(v.name));q.bind(4,data);
+        q.bind(5,v.created);q.bind(6,v.updated);q.run();
+        v.id=sqlite3_last_insert_rowid(sql);
+    }else{
+        Query owner(sql,"SELECT 1 FROM remix_versions WHERE track_id=? AND version_id=? AND schema_version=1");
+        owner.bind(1,v.track);owner.bind(2,v.id);require(owner.step());
+        if(op==VersionOp::Delete){
+            Query q(sql,"DELETE FROM remix_versions WHERE track_id=? AND version_id=?");
+            q.bind(1,v.track);q.bind(2,v.id);q.run();
+        }else if(op==VersionOp::Rename||op==VersionOp::Update){
+            Query q(sql,op==VersionOp::Rename?
+                "UPDATE remix_versions SET name=?3,name_key=?4,updated_at=?5 WHERE version_id=?1 AND track_id=?2":
+                "UPDATE remix_versions SET params=?3,updated_at=?5 WHERE version_id=?1 AND track_id=?2");
+            q.bind(1,v.id);q.bind(2,v.track);q.bind(3,op==VersionOp::Rename?v.name:data);
+            if(op==VersionOp::Rename)q.bind(4,versionKey(v.name));
+            q.bind(5,v.updated=stamp);q.run();
+        }
+    }
+    if(op==VersionOp::Delete||(op==VersionOp::Pin&&!v.pinned)){
+        Query q(sql,"DELETE FROM remix_defaults WHERE track_id=? AND version_id=?");
+        q.bind(1,v.track);q.bind(2,v.id);q.run();
+    }else if(v.pinned&&(op==VersionOp::Pin||op==VersionOp::Save||op==VersionOp::Restore)){
+        Query q(sql,op==VersionOp::Restore?"INSERT OR IGNORE INTO remix_defaults VALUES(?,?)":
+            "INSERT OR REPLACE INTO remix_defaults VALUES(?,?)");
+        q.bind(1,v.track);q.bind(2,v.id);q.run();
+    }
+    tx.commit();return v;
+}
 Library Store::read(){
-    Library result;
+    Library result;result.versions=versions(result.invalidMix);
     // Avoid relocating every Track as the library grows during startup.
     Query count(sql,"SELECT count(*) FROM songs");
     if(count.step())result.tracks.reserve(size_t(count.num(0)));

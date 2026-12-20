@@ -13,6 +13,18 @@
 
 Extract the entire ZIP and run **PixelMusic.exe**. Choose **Add music** to import local tracks or open **Home** to browse YouTube Music. You can listen as a guest or sign in for personalized recommendations.
 
+## Pixel Remix (source build)
+
+Open **Remix** in Now playing, Song options or Equalizer. Pick Slowed + Reverb, Nightcore, 8D Audio, Underwater, Vintage, Karaoke or Bass Boost. Drag the cover horizontally for speed and vertically for reverb. Hold **Compare** to hear the original at the current position. **Original** restores the global speed and bass settings. **Reset** starts at 1×.
+
+**Save as** adds a local version for this song. Choose **Use by default for this song** to apply it on future plays. Unsaved drafts stay in memory until exit. Direct links without a stable song ID are preview-only. Playback effects never modify the source or export audio. Karaoke attenuates centered stereo content and may reduce instruments.
+
+Under **Settings → Sound and playback**, set a nonzero Crossfade duration and choose **Beat mix** to try matching tempos. Classic is the default. Repeat-one, insufficient PCM, uncertain timing, a tempo gap over 4% or too little overlap use Classic. Online playback can reuse beat data from an earlier listen in the same session.
+
+### Checking a Windows x64 build
+
+Run `tools\build.cmd` from the repository root with the MSVC x64 toolchain, Windows SDK, Rust, FFmpeg and the native build dependencies available. Run `ctest --test-dir out -C Release --output-on-failure` to repeat the offline suite. For a muted playback run, use `out\audio_test.exe --soak "path-to-song.mp3" 605 7`. Omit the final 7 for the baseline. Use a song at least 30 seconds long. The reported p95 measures the time from a speed update to seeing the changed rate at the WASAPI callback, excluding speaker latency.
+
 ## See Pixel Music in action
 
 Select a thumbnail to watch a silent screen recording.

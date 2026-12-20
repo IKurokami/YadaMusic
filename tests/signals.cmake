@@ -11,3 +11,11 @@ foreach(track Sweep Pulse)
         COMMAND_ERROR_IS_FATAL ANY)
     file(WRITE "${OUT}/${track}.lrc" "[00:00.00]Start\n[00:22.00]<00:22.00>Second <00:22.65>marker<00:23.35>\n[00:22.00]Mốc thứ hai\n[01:10.00]End\n")
 endforeach()
+
+# Keep click tracks outside the folder scanned by library fixtures.
+file(MAKE_DIRECTORY "${OUT}-beats")
+foreach(bpm 120 122 140)
+    execute_process(COMMAND "${FFMPEG}" -loglevel error -nostdin -y -f lavfi
+        -i "aevalsrc=0.4*lt(mod(t+60/${bpm}-0.1\\,60/${bpm})\\,0.008)*sin(2*PI*1200*t):s=48000:d=16"
+        -ac 2 -c:a pcm_s16le "${OUT}-beats/${bpm}.wav" COMMAND_ERROR_IS_FATAL ANY)
+endforeach()

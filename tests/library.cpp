@@ -5,6 +5,7 @@
 #include "audio/decoder.h"
 #include <cstdio>
 #include <fstream>
+#include <winsqlite/winsqlite3.h>
 using namespace pm;
 #define VERIFY(cond) do{if(!(cond)){printf("Failure at line %d: %s\n",__LINE__,#cond);return 1;}}while(false)
 int wmain()try{
@@ -114,8 +115,8 @@ int wmain()try{
     auto manual=readLyrics(cloudTrack,dir);
     VERIFY(!manual.needsLookup()&&manual.lines.front().text==L"My edit");
     fs::remove(imported);fs::remove(dir/L"Nhạc.ttml");
-    auto saved=readLyrics(cloudTrack,dir);
-    VERIFY(saved.timed&&saved.needsLookup()&&saved.lines.front().text==L"Old line");
+    auto savedLyrics=readLyrics(cloudTrack,dir);
+    VERIFY(savedLyrics.timed&&savedLyrics.needsLookup()&&savedLyrics.lines.front().text==L"Old line");
     writeText(cache,L"Cached plain text");
     auto plain=readLyrics(cloudTrack,dir);
     VERIFY(!plain.timed&&plain.needsLookup()&&plain.lines.size()==1);
@@ -228,6 +229,23 @@ int wmain()try{
     {
         Store db;db.open(dir);
         VERIFY(db.read().tracks.empty());
+        Version item{0,~Id(10),L"  Sau nửa đêm  ",presetParams(1),0,0,true};
+        auto saved=db.change(VersionOp::Save,item);
+        VERIFY(saved.name==L"Sau nửa đêm"&&db.read().versions.front().pinned);
+        item.name=L"SAU NỬA ĐÊM";
+        bool rejected=false;
+        try{db.change(VersionOp::Save,item);}catch(...){rejected=true;}
+        VERIFY(rejected&&db.read().versions.size()==1);
+        auto other=item;other.track=12;other.pinned=false;
+        db.change(VersionOp::Save,other);
+        other.id=saved.id;other.pinned=true;
+        rejected=false;try{db.change(VersionOp::Pin,other);}catch(...){rejected=true;}
+        VERIFY(rejected);
+        saved.params=presetParams(3);db.change(VersionOp::Update,saved);
+        db.change(VersionOp::Delete,saved);
+        VERIFY(db.read().versions.size()==1);
+        db.change(VersionOp::Restore,saved);
+        VERIFY(versionError(Str(61,L'a'),12,0,{}).size());
         db.scan({dir/L"Chill.m3u8"},[](Batch){},[]{return false;});
         auto r=db.read();VERIFY(r.tracks.size()==1);VERIFY(r.lists[L"Chill"].size()==2);
         auto t=r.tracks.back();printf("Imported %s, %s, %.2fs\n",utf8(t.title).c_str(),utf8(t.artist).c_str(),t.duration);
@@ -236,6 +254,8 @@ int wmain()try{
     }
     {
         Store db;db.open(dir);auto r=db.read();VERIFY(r.queue.size()==2&&r.settings[L"test"]==L"Nhạc");
+        VERIFY(r.versions.size()==2);
+        VERIFY(std::ranges::any_of(r.versions,[](auto& v){return v.pinned&&v.params.orbit;}));
         VERIFY(r.tracks.back().liked&&r.tracks.back().plays==24);db.remove(r.tracks.back().id);
         VERIFY(db.read().queue.size()==1);
         Track t;
@@ -286,6 +306,19 @@ int wmain()try{
         db.playlist(L"Keep",{},true);
         after=db.read();VERIFY(find(after,d.id)==after.tracks.end());
         VERIFY(find(after,e.id)!=after.tracks.end());
+    }
+    {
+        Store db;db.open(dir);
+        sqlite3* handle=nullptr;
+        VERIFY(sqlite3_open16((dir/L"library.db").c_str(),&handle)==SQLITE_OK);
+        VERIFY(sqlite3_exec(handle,"UPDATE remix_versions SET params='NaN' WHERE track_id=12;"
+            "CREATE TRIGGER denied BEFORE INSERT ON remix_defaults BEGIN SELECT RAISE(ABORT,'read only'); END;",
+            nullptr,nullptr,nullptr)==SQLITE_OK);
+        auto before=db.read();VERIFY(before.invalidMix&&before.versions.size()==1);
+        bool rejected=false;
+        try{db.change(VersionOp::Save,{0,99,L"Rollback",{},0,0,true});}catch(...){rejected=true;}
+        VERIFY(rejected&&db.read().versions.size()==1);
+        sqlite3_close(handle);
     }
     fs::remove_all(dir);
     MFShutdown();CoUninitialize();return 0;

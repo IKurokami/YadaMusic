@@ -1,5 +1,6 @@
 #pragma once
 #include "models/track.h"
+#include "audio/remix.h"
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -28,18 +29,28 @@ struct StreamLease {
     bool isHls()const{return !segments.empty();}
 };
 using ResolveStream=std::function<StreamLease(std::stop_token)>;
-struct Source {Id id{};Str path;float gainDb{};ResolveStream resolve;};
+struct Source {Id id{};Str path;float gainDb{};ResolveStream resolve;RemixSnapshot remix;int64_t modified{};bool repeatOne{};};
 enum class SpeedMode { Normal, Nightcore, SpeedUp };
 struct PlaybackSpeed {
     SpeedMode mode=SpeedMode::Normal;
     static constexpr int minimum=105,maximum=150,step=5;
     int percent=125;
-    double ratio()const{return mode==SpeedMode::Normal?1.:std::clamp(percent,minimum,maximum)*.01;}
+    bool wide{};
+    double tempo=1;
+    double base()const{return mode==SpeedMode::Normal?1.:std::clamp(percent,wide?70:minimum,maximum)*.01;}
+    double ratio()const{return base()*tempo;}
     bool operator==(const PlaybackSpeed&)const=default;
 };
+inline PlaybackSpeed resolveSpeed(PlaybackSpeed general,const RemixSnapshot& mix){
+    if(!mix.choice.enabled||mix.compare)return general;
+    auto p=mix.resolve();
+    if(p.speed==100)return {};
+    return {p.keep?SpeedMode::SpeedUp:SpeedMode::Nightcore,p.speed,true};
+}
 struct Effects {
     bool enabled=false,normalize=false;
     int fade=0;
+    bool beatMix{};
     float bass=0;
     std::array<float,10> bands{};
     PlaybackSpeed speed;
@@ -50,6 +61,9 @@ AudioInfo probe(const Str& path);
 struct Audio {
     static constexpr UINT changed=WM_APP+10,finished=WM_APP+11,failed=WM_APP+12,ready=WM_APP+13,started=WM_APP+14;
     static constexpr int rate=48000;
+    std::atomic<int> transition{};
+    std::atomic<bool> monoMix{};
+    std::atomic<float> orbitPan{};
     std::atomic<float> volume{.7f},rms{};
     std::atomic<bool> playing{};
     std::atomic<double> duration{},position{},playbackRate{1};
@@ -66,6 +80,10 @@ struct Audio {
     void load(Source first,Source next={},double from=0,bool start=true);
     void pause(bool paused);
     void update(Effects value);
+    void remix(RemixSnapshot value){
+        std::scoped_lock lock(mutex);snapshot=value;++fxVersion;SetEvent(space);
+    }
+    RemixSnapshot promoted(){std::scoped_lock lock(mutex);return incoming;}
     void setNext(Id after,Source next);
     void stop();
     void close();
@@ -78,7 +96,9 @@ private:
         unsigned serial,count,occurrence;
         Id id;
         double start,length,speed;
-        bool processed;
+        bool processed,mono;
+        float pan;
+        int transition;
     };
     std::unique_ptr<Block[]> ring;
     std::atomic<unsigned> read{},write{};
@@ -90,6 +110,7 @@ private:
     Id queuedAfter{};
     double initial{};
     Effects effects;
+    RemixSnapshot snapshot,incoming;
     std::atomic<unsigned> fxVersion{},nextVersion{};
     std::atomic<bool> quit{};
     Handle work{CreateEventW(nullptr,FALSE,FALSE,nullptr)};

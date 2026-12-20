@@ -3,6 +3,7 @@
 #include "audio/speed.h"
 #include "models/playback_queue.h"
 #include <cstdio>
+#include <psapi.h>
 #include <All.h>
 #include <MACLib.h>
 using namespace pm;
@@ -11,6 +12,62 @@ int wmain(int argc,wchar_t** argv) try {
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));check(MFStartup(MF_VERSION));
     auto dir=exeDir()/L"test-signals";
     Source a{10,(dir/L"Sweep.m4a").wstring()},b{11,(dir/L"Pulse.m4a").wstring()};
+    // Manual endurance run. Output is muted at the player, never globally.
+    if(argc>=4&&View(argv[1])==L"--soak"){
+        Audio engine(nullptr);engine.volume=0;
+        Source song{1,argv[2]};song.remix={1,1};
+        auto seconds=_wtoi(argv[3]);
+        auto length=probe(song.path).duration;
+        VERIFY(length>4);
+        Effects effects;effects.fade=1;engine.update(effects);
+        auto source=[&](int n){
+            auto s=song;s.id=s.remix.track=s.remix.token=n;
+            return s;
+        };
+        int index=1,step=0;
+        int presets=argc>4?_wtoi(argv[4]):0;
+        VERIFY(presets>=0&&presets<=7);
+        std::array<double,151> sent{};
+        int heard=100;
+        engine.load(source(1),source(2),std::max(0.,length-30));
+        std::vector<double> delays;
+        double begin=now(),report=begin,next=begin+1;
+        while(now()-begin<seconds){
+            VERIFY(SUCCEEDED(engine.error));
+            if(engine.current!=Id(index)){
+                index=int(engine.current.load());sent.fill(0);heard=100;
+                engine.setNext(index,source(index+1));
+            }
+            if(now()>=report){
+                PROCESS_MEMORY_COUNTERS mem{};
+                K32GetProcessMemoryInfo(GetCurrentProcess(),&mem,sizeof(mem));
+                printf("%.1fs track %d frames %lld underruns %u working MB %.1f\n",
+                    now()-begin,index,engine.frames.load(),engine.underruns.load(),mem.WorkingSetSize/1048576.);
+                fflush(stdout);report+=30;
+            }
+            // Sample the consumer independently of the producer. Coalesced
+            // updates are counted as sent but have no audible block to time.
+            int percent=int(std::round(engine.playbackRate*100));
+            if(percent!=heard&&percent>=70&&percent<=150){
+                if(sent[percent])delays.push_back(1000*(now()-sent[percent]));
+                sent[percent]=0;heard=percent;
+            }
+            if(presets&&now()>=next){
+                auto state=source(index).remix;
+                auto p=presetParams(1+step/50%presets);
+                p.speed=76+step%52;p.wet=step%55;
+                state.choice={p,true};
+                sent[p.speed]=now();engine.remix(state);
+                next=now()+(++step%50==0?2.:.016);
+            }
+            Sleep(5);
+        }
+        printf("Sent %d updates\n",step);
+        std::sort(delays.begin(),delays.end());
+        printf("frames %lld underruns %u changes %zu p95 %.2f ms\n",engine.frames.load(),engine.underruns.load(),
+            delays.size(),delays.empty()?0.:delays[size_t(.95*delays.size())]);
+        return engine.frames<seconds*47000LL;
+    }
     if(argc>=2)a.path=argv[1];
     if(argc==3){
         VERIFY(CompressFileW(argv[1],argv[2])==0);
@@ -58,6 +115,23 @@ int wmain(int argc,wchar_t** argv) try {
                 if(samples[2*i]<0&&samples[2*i+2]>=0)++cycles;
             printf("Effect %d: %d Hz, %u frames\n",int(mode),cycles*2,n);
             VERIFY(std::abs(cycles*2-(mode==SpeedMode::Nightcore?550:440))<=4);
+        }
+        for(int percent:{70,80,100,125,150})for(bool keep:{false,true}){
+            PlaybackReader reader(b,60);
+            PlaybackSpeed speed=resolveSpeed({},RemixSnapshot{11,1,{{0,percent,0,18,keep},true}});
+            unsigned frames=0,cycles=0;float last=0;
+            std::array<float,2048> pcm;
+            while(reader.frame()<70*rate){
+                auto n=reader.pull(pcm.data(),1024,speed);VERIFY(n);
+                for(unsigned j=0;j<n;j++){
+                    cycles+=last<0&&pcm[j*2]>=0;last=pcm[j*2];
+                }
+                frames+=n;
+            }
+            double hz=double(cycles)*rate/frames;
+            printf("Remix %d keep %d %.2f Hz %.3f s\n",percent,keep,hz,double(frames)/rate);
+            VERIFY(std::abs(hz/(keep?440:440*speed.ratio())-1)<.02);
+            VERIFY(std::abs(frames*speed.ratio()/rate-10)<.1);
         }
         PlaybackReader changes(b,from);
         std::array<float,2048> buffer;
@@ -140,6 +214,39 @@ int wmain(int argc,wchar_t** argv) try {
         printf("Mid-fade speed change: next at %.3f s\n",engine.position.load());
         VERIFY(engine.current==b.id&&engine.playbackRate==1.);
         VERIFY(engine.position>4.35&&engine.position<4.8);
+        a.remix={a.id,31,{presetParams(1),true}};a.remix.choice.params.speed=80;
+        b.remix={b.id,32,{presetParams(2),true}};
+        fx.fade=1;engine.update(fx);
+        engine.load(a,b,dur-1.35);
+        for(int i=0;i<180&&engine.current==a.id;i++)Sleep(20);
+        VERIFY(engine.current==b.id&&engine.playbackRate==1.25&&engine.position>1.15);
+        VERIFY(engine.promoted().token==32);
+        auto clicks=exeDir()/L"test-signals-beats";
+        Source tick{101,(clicks/L"120.wav").wstring()},tock{102,(clicks/L"122.wav").wstring()};
+        {
+            // Detect four actual transients after SoundTouch, in wall time.
+            PlaybackReader stretched(tock);
+            std::vector<float> pcm(6*Audio::rate);
+            PlaybackSpeed tempo;tempo.tempo=120./122;
+            VERIFY(stretched.pull(pcm.data(),3*Audio::rate,tempo)==3*Audio::rate);
+            for(int i=0;i<4;i++){
+                auto expected=int((.1/tempo.tempo+i*.5)*Audio::rate);
+                int distance=Audio::rate;
+                for(int j=expected-3000;j<=expected+3000;j++)
+                    if(std::abs(pcm[2*j])>.12f){distance=std::abs(j-expected);break;}
+                printf("Click %d error %.2f ms\n",i,distance/48.);
+                VERIFY(distance<=1920);
+            }
+        }
+        fx.fade=4;fx.beatMix=true;engine.update(fx);
+        engine.load(tick,tock,10);
+        bool matched=false;
+        for(int i=0;i<500&&engine.current==101;i++){
+            matched|=engine.transition==2;Sleep(20);
+        }
+        VERIFY(matched&&engine.current==102&&engine.position>3.3&&engine.playbackRate<1.);
+        for(int i=0;i<160&&engine.playbackRate!=1.;i++)Sleep(20);
+        VERIFY(engine.playbackRate==1.);
         engine.stop();engine.close();
     }
     MFShutdown();CoUninitialize();return 0;

@@ -1,5 +1,7 @@
 #pragma once
 #include "audio/decoder.h"
+#include "audio/dsp.h"
+#include "audio/beat.h"
 
 namespace soundtouch { class SoundTouch; }
 namespace pm {
@@ -12,9 +14,13 @@ class PlaybackReader final : public Reader {
     PlaybackSpeed speed;
     double fraction{};
     bool started{},eof{};
+    unsigned decoded(float* dest,unsigned frames);
     unsigned render(float* dest,unsigned frames);
     void configure(PlaybackSpeed value);
 public:
+    RemixProcessor remix;
+    bool observe{};
+    Onsets head,tailBeats;
     PlaybackReader(Source src,double from=0,std::stop_token token={});
     ~PlaybackReader();
     double frame()const{return double(cursor)-lookahead.size()/2+fraction;}

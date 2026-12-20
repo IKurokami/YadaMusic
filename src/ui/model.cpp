@@ -54,6 +54,8 @@ void App::load(){
 Track* App::song(Id id){auto i=tracks.find(id);return i==tracks.end()?nullptr:&i->second;}
 bool App::available(Id id){return tracks.contains(id);}
 void App::hydrate(Library lib){
+    versions=std::move(lib.versions);
+    if(lib.invalidMix)messageError(L"Some remix versions are damaged or need a newer app");
     settings=std::move(lib.settings);
     auto num=[&](Str name,int fallback){
         auto it=settings.find(name);return it==settings.end()?fallback:_wtoi(it->second.c_str());
@@ -85,6 +87,7 @@ void App::hydrate(Library lib){
     accountAction({yt::Action::Restore});
     mini=num(L"mini",0)!=0;sort=std::clamp(num(L"sort",0),0,4);descending=num(L"descending",0)!=0;
     fx.enabled=num(L"eq",0)!=0;fx.bass=float(std::clamp(num(L"bass",0),0,12));
+    fx.beatMix=num(L"beatMix",0)!=0;
     fx.normalize=num(L"normalize",0)!=0;fx.fade=std::clamp(num(L"fade",0),0,15);preset=std::clamp(num(L"preset",0),-1,7);
     fx.speed.mode=SpeedMode(std::clamp(num(L"speedMode",0),0,int(SpeedMode::SpeedUp)));
     fx.speed.percent=std::clamp(num(L"speedPercent",125),PlaybackSpeed::minimum,PlaybackSpeed::maximum);
@@ -122,7 +125,7 @@ void App::hydrate(Library lib){
     if(!playback.queue.empty()){
         playback.cursor=std::min(playback.queue.size()-1,size_t(std::max(0,num(L"cursor",0))));
         if(cfg.startTrack>=0&&size_t(cfg.startTrack)<playback.queue.size())playback.cursor=cfg.startTrack;
-        current=playback.queue[playback.cursor];length=active()->duration;
+        current=playback.queue[playback.cursor];mixState=initialMix(current);length=active()->duration;
         position=std::clamp(cfg.startPosition>0?cfg.startPosition:num(L"position",0)*.001,0.,length);
     }
     for(int j=0;j<10;j++){
@@ -237,6 +240,7 @@ void App::persist(){
     set(L"reduced",userReduced);set(L"cache",cacheMb);set(L"mini",mini);set(L"cursor",int(playback.cursor));
     set(L"sort",sort);set(L"descending",descending);set(L"position",int(position*1000));
     set(L"eq",fx.enabled);set(L"bass",int(fx.bass));set(L"normalize",fx.normalize);set(L"fade",fx.fade);set(L"preset",preset);
+    set(L"beatMix",fx.beatMix);
     set(L"speedMode",int(fx.speed.mode));set(L"speedPercent",fx.speed.percent);
     set(L"eqCurve",eq.curve);set(L"lastBass",eq.lastBass);set(L"lastFade",eq.lastFade);
     for(int i=0;i<10;i++)set(L"band"+std::to_wstring(i),int(fx.bands[i]));
@@ -403,6 +407,7 @@ void App::rebuild(){
     }
 }
 void App::open(Destination next,bool returning,bool restore){
+    cancelMixDrag();compareMix(false);
     closePreview(true);
     cancelGesture();
     if(pages.landing()){pages.home.jump(1);pages.overview.jump(0);}
@@ -447,6 +452,7 @@ void App::open(Destination next,bool returning,bool restore){
     request();
 }
 void App::go(Page page){
+    compareMix(false);
     if(page==Page::Tuner&&dest.page!=Page::Tuner){openTuner();return;}
     if(page==Page::Music&&(!dest.music||dest.music->query.page!=yt::Page::Explore)){
         openMusic({yt::Page::Explore});return;
@@ -470,6 +476,7 @@ void App::go(Page page){
     open({page,Tab::Songs,{},{},false});
 }
 void App::back(){
+    compareMix(false);
     if(drag.type!=Drag::Type::None){cancelGesture();return;}
     if(modal){hide(true);return;}
     if(peek.shown()){closePreview();return;}

@@ -26,7 +26,7 @@ void App::show(Dialog d,Control* previewButton){
     menuList={};modal=true;typing=false;focus=pressed=0;keyboard=false;
     input.clear();caret=0;selectText=false;editIndex=0;
     request();
-    if(d==Dialog::NewList||d==Dialog::OnlineList)typing=true;
+    if(d==Dialog::VersionName||d==Dialog::NewList||d==Dialog::OnlineList)typing=true;
     if(d==Dialog::Edit&&song(chosen)){
         auto& t=*song(chosen);title=t.title;artist=t.artist;album=t.album;
         typing=true;caret=title.size();
@@ -72,6 +72,8 @@ void App::action(Action a){
     auto t=song(id);
     auto selected=song(chosen);
     switch(a.type){
+    case A::VersionAction:versionAction(a);request();break;
+    case A::MixEdit:remixAction(a);break;
     case A::Minimize:ShowWindow(hwnd,SW_MINIMIZE);break;
     case A::Controls:toggleControls(!shade.active);break;
     case A::CloseControls:toggleControls(false);break;
@@ -307,7 +309,7 @@ void App::action(Action a){
         int cursor=int(playback.cursor);
         auto currentRemoved=playback.erase(i);
         queueEdit(int(i),-1,cursor);
-        if(playback.queue.empty()){cancelRecovery();audio->stop();current=0;playing=false;readyToPlay=false;mediaUpdate();}
+        if(playback.queue.empty()){cancelRecovery();leaveMix();audio->stop();current=0;playing=false;readyToPlay=false;mediaUpdate();}
         else if(currentRemoved)moveTo(playback.cursor,0,playing);
         libraryDirty=true;saveQueue();break;
     }
@@ -345,7 +347,7 @@ void App::action(Action a){
         std::erase(all,chosen);std::erase(playback.original,chosen);std::erase(playback.queue,chosen);
         for(auto& [name,v]:lists)std::erase(v,chosen);
         if(current==chosen){
-            if(playback.queue.empty()){cancelRecovery();playing=readyToPlay=false;current=playback.cursor=0;audio->stop();mediaUpdate();}
+            if(playback.queue.empty()){cancelRecovery();leaveMix();playing=readyToPlay=false;current=playback.cursor=0;audio->stop();mediaUpdate();}
             else moveTo(std::min(playback.cursor,playback.queue.size()-1),0,playing);
         }else if(current)playback.cursor=std::find(playback.queue.begin(),playback.queue.end(),current)-playback.queue.begin();
         tracks.erase(chosen);files.enqueue([this,id=chosen]{store.remove(id);});

@@ -23,10 +23,13 @@ void App::overlay(DialogLayer& layer,size_t level){
     int rows=0;Str headline;
     float height=0;
     switch(showing){
+    case Dialog::VersionName:headline=editingOp==VersionOp::Rename?L"Rename version":L"Save as";height=327;break;
+    case Dialog::VersionUpdate:headline=L"Update version?";height=226;break;
+    case Dialog::VersionsMenu:headline=editingMix.name;rows=6;break;
     case Dialog::Add:headline=L"Add music";rows=3;break;
     case Dialog::More:
         headline=t?t->title:L"Song options";
-        rows=t&&t->music()?7+!t->album.empty()+!t->artist.empty():8;break;
+        rows=t&&t->music()?7+!t->album.empty()+!t->artist.empty():8;rows+=chosen==current;break;
     case Dialog::OnlineList:headline=pendingCommand.action==yt::Action::RenamePlaylist?L"Rename YouTube playlist":L"New private YouTube playlist";height=226;break;
     case Dialog::OnlineRemove:headline=L"Remove from YouTube playlist?";height=220;break;
     case Dialog::SignOut:headline=L"Sign out of YouTube Music?";height=232;break;
@@ -127,6 +130,7 @@ void App::overlay(DialogLayer& layer,size_t level){
         option(A::Directory,ic::create_new_folder,L"Add a folder");
         option(A::Service,ic::link,L"Open a YouTube Music link");break;
     case Dialog::More:if(t){
+        if(chosen==current)option({A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Remix");
         if(t->music()){
             option({A::MusicOfficial,chosen},ic::open_in_new,L"Open in YouTube Music");
             option({A::MusicRadio,chosen},ic::radio,L"Song radio");
@@ -149,6 +153,27 @@ void App::overlay(DialogLayer& layer,size_t level){
             option(A::RemoveFromList,ic::playlist_remove,L"Remove from playlist",false,true);
         else option(A::Remove,ic::delete_,L"Remove from library",false,true);
     }break;
+    case Dialog::VersionsMenu:
+        option({A::VersionAction,0,1},ic::play_arrow,L"Play");
+        option({A::VersionAction,0,2},ic::refresh,L"Update");
+        option({A::VersionAction,0,3},ic::edit,L"Rename");
+        option({A::VersionAction,0,4},ic::add,L"Duplicate");
+        option({A::VersionAction,0,5},ic::favorite,editingMix.pinned?L"Clear default":L"Set as default",editingMix.pinned);
+        option({A::VersionAction,0,6},ic::delete_,L"Delete",false,true);break;
+    case Dialog::VersionUpdate:
+        canvas.text(L"Replace “"+editingMix.name+L"” for "+editingSong+L"?",{x,y,wide,62},15,theme.ink,550,Left,0,true);
+        ok({A::VersionAction,0,8},L"Update");break;
+    case Dialog::VersionName:{
+        canvas.text(editingSong,{x,y,wide,28},15,theme.sub);
+        auto error=versionError(input,editingMix.track,editingMix.id,versions);
+        auto before=visible.size();
+        editField({x,y+32,wide,52},input,A::Field,typing);
+        if(visible.size()>before){visible.back()->label=L"Version name";visible.back()->status=error;}
+        canvas.text(error,{x,y+85,wide,26},13,theme.red);
+        if(editingOp==VersionOp::Save)
+            connected({x,y+114,wide,42},{{{A::VersionAction,0,9},0,L"Use by default for this song",editingMix.pinned,Tone::Soft,true}});
+        ok({A::VersionAction,0,8},L"Save");break;
+    }
     case Dialog::OnlineList:
         editField({x,y,wide,52},input,A::Field,typing);
         ok(A::MusicCommit,pendingCommand.action==yt::Action::RenamePlaylist?L"Rename":L"Create");break;

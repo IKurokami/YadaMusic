@@ -18,13 +18,13 @@
 #include <random>
 
 namespace pm {
-enum class Page { Home,Library,Liked,Playlists,History,Equalizer,Settings,Lyrics,Queue,Search,Collection,Daily,Stats,Bookmarks,Tuner,Duplicates,Music,Accounts };
+enum class Page { Home,Library,Liked,Playlists,History,Equalizer,Settings,Lyrics,Queue,Search,Collection,Daily,Stats,Bookmarks,Tuner,Duplicates,Music,Accounts,Remix };
 constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Liked)return yt::Page::Likes;
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
     return {};
 }
-enum class Dialog {None,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,About,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut};
+enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,About,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut};
 enum class Tab {Songs,Albums,Artists,Folders,Genres};
 struct Group {Str title;Ids ids;};
 struct Carousel {
@@ -205,6 +205,37 @@ class App final:public UI,private PageContent {
     Settings settings;
     std::unique_ptr<Audio> audio;
     Effects fx;
+    Versions versions;
+    std::unordered_map<Id,RemixChoice> drafts;
+    std::optional<Version> deletedMix;
+    Version editingMix;
+    VersionOp editingOp{};
+    Id editingToken{};
+    Str editingSong;
+    bool writingMix{};
+    RemixSnapshot initialMix(Id);
+    void leaveMix();
+    void versionAction(Action);
+    void writeVersion(VersionOp,Version);
+    RemixSnapshot mixState;
+    double mediaRate=1;
+    Id mixToken{};
+    std::optional<RemixChoice> mixUndo;
+    Carousel presetsRow;
+    float remixLevel{};
+    bool advancedMix{};
+    struct CoverDrag {
+        bool held{},changed{};
+        float x{},y{},w{},h{};
+        RemixSnapshot before;
+    } mixDrag;
+    void cancelMixDrag();
+    bool remixPointer(UINT,float,float);
+    void remixPanel();
+    void remixAction(Action);
+    void compareMix(bool);
+    void publishMix();
+    Str mixTitle()const;
     std::unordered_map<Id,Track> tracks;
     std::unordered_map<Id,uint32_t> seeds;
     std::unordered_set<size_t> pending,noArt;

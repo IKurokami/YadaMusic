@@ -45,7 +45,7 @@ static Config parse(){
         else if(flag==L"--page"){
             auto name=next();
             static const std::map<Str,Page> pages{{L"library",Page::Library},{L"queue",Page::Queue},
-                {L"lyrics",Page::Lyrics},{L"eq",Page::Equalizer},{L"settings",Page::Settings},{L"stats",Page::Stats},
+                {L"lyrics",Page::Lyrics},{L"eq",Page::Equalizer},{L"remix",Page::Remix},{L"settings",Page::Settings},{L"stats",Page::Stats},
                 {L"liked",Page::Liked},{L"playlists",Page::Playlists},{L"tuner",Page::Tuner},{L"history",Page::History},
                 {L"explore",Page::Music},{L"charts",Page::Music},{L"moods",Page::Music},{L"releases",Page::Music},
                 {L"music",Page::Home},{L"accounts",Page::Accounts}};

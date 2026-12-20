@@ -9,7 +9,7 @@ PlaybackReader::~PlaybackReader()=default;
 
 void PlaybackReader::configure(PlaybackSpeed value){
     speed=value;
-    if(speed.mode==SpeedMode::Normal){
+    if(speed.base()==1&&speed.tempo==1){
         processor.reset();
         return;
     }
@@ -18,13 +18,26 @@ void PlaybackReader::configure(PlaybackSpeed value){
         processor->setChannels(2);
         processor->setSampleRate(Audio::rate);
     }
-    processor->setRate(speed.mode==SpeedMode::Nightcore?speed.ratio():1.);
-    processor->setTempo(speed.mode==SpeedMode::SpeedUp?speed.ratio():1.);
+    processor->setRate(speed.mode==SpeedMode::Nightcore?speed.base():1.);
+    processor->setTempo((speed.mode==SpeedMode::SpeedUp?speed.base():1.)*speed.tempo);
     processor->clear();
     if(!lookahead.empty())processor->putSamples(lookahead.data(),unsigned(lookahead.size()/2));
     if(eof)processor->flush();
 }
 
+unsigned PlaybackReader::decoded(float* dest,unsigned frames){
+    auto start=double(cursor)/Audio::rate;
+    auto n=Reader::pull(dest,frames);
+    if(observe&&n){
+        auto collect=[&](Onsets& data){
+            if(data.values.empty()&&!data.pending)data.origin=start;
+            data.push(dest,n);
+        };
+        if(start<30)collect(head);
+        if(info.duration>0&&start>=info.duration-30)collect(tailBeats);
+    }
+    return n;
+}
 unsigned PlaybackReader::render(float* dest,unsigned frames){
     // Keep a copy of only the unplayed source. A live change can reprocess
     // it without seeking the file, reopening a stream, or losing a syllable.
@@ -34,7 +47,7 @@ unsigned PlaybackReader::render(float* dest,unsigned frames){
         // to Reader's direct, unprocessed path.
         auto chunk=processor?1024u:frames-unsigned(end/2);
         lookahead.resize(end+2*chunk);
-        auto count=Reader::pull(lookahead.data()+end,chunk);
+        auto count=decoded(lookahead.data()+end,chunk);
         lookahead.resize(end+2*count);
         eof=count<chunk;
         if(processor){
@@ -50,15 +63,22 @@ unsigned PlaybackReader::render(float* dest,unsigned frames){
 
 unsigned PlaybackReader::pull(float* dest,unsigned frames,PlaybackSpeed value){
     if(!frames)return 0;
-    constexpr unsigned ramp=Audio::rate/100;
+    constexpr unsigned ramp=Audio::rate/50;
     std::array<float,2*ramp> tail;
     unsigned blend=0;
+    // Release a beat match on the existing time stretcher. Replaying its
+    // lookahead for every small tempo step creates repeated transients.
+    if(processor&&!eof&&speed.mode==value.mode&&speed.base()==value.base()&&
+       value.tempo!=1&&speed.tempo!=1&&value.tempo!=speed.tempo){
+        speed=value;
+        processor->setTempo((speed.mode==SpeedMode::SpeedUp?speed.base():1.)*speed.tempo);
+    }
     if(speed!=value){
         if(started)blend=render(tail.data(),std::min(frames,ramp));
         configure(value);
     }
     started=true;
-    if(!processor&&lookahead.empty()&&!eof)return Reader::pull(dest,frames);
+    if(!processor&&lookahead.empty()&&!eof)return decoded(dest,frames);
     auto count=render(dest,frames);
     if(!count)return 0;
     blend=std::min(blend,count);

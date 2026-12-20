@@ -53,8 +53,9 @@ void MediaKeys::update(Track* t,bool play,double position,double length,double s
 }
 void App::mediaUpdate()try{
     if(playing&&reduce)SetTimer(hwnd,3,300,nullptr);
+    mediaRate=playing?audio->playbackRate.load():resolveSpeed(fx.speed,mixState).ratio();
     if(cfg.hidden)return;
     if(!media&&active())media=std::make_unique<MediaKeys>(hwnd,mediaMessage);
-    if(media)media->update(active(),playing,position,length,fx.speed.ratio());
+    if(media)media->update(active(),playing,position,length,mediaRate);
 }catch(...){media.reset();}
 }
