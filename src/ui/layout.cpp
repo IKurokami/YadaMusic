@@ -246,7 +246,9 @@ void App::layout(){
     stage.controls.to(showControls);
     tick(stage.controls,showControls?Token{430,.99}:Token{164,1});
     stage.list=stage.options={};
+#if PIXEL_LYRIC_EFFECTS
     if(!coverLyrics&&!stage.reveal.active())stage.renderer.clear();
+#endif
     if(!panel.goal&&!expand.goal&&upNext.open)toggleUpNext(false);
     tick(panel,spatial);tick(expand,spatial);
     float rail=pm::rail::width(w);

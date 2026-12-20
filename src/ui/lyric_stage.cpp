@@ -23,12 +23,19 @@ bool stackTools(Rect r,float aspect){
     return r.w<805&&r.h>=std::max(718.f,508.f+(r.w-74)/aspect*.76f);
 }
 Rect toolsBox(Rect r,float aspect){
+#if PIXEL_LYRIC_EFFECTS
+    constexpr float height=400;
+    float sideHeight=r.h-131;
+#else
+    constexpr float height=208;
+    float sideHeight=std::min(height,r.h-131);
+#endif
     if(stackTools(r,aspect)){
         auto width=std::min(522.f,r.w-32);
-        return {r.cx()-width/2,r.b()-518,width,400};
+        return {r.cx()-width/2,r.b()-118-height,width,height};
     }
     auto width=std::clamp(r.w*.39f,286.f,toolsWidth);
-    return {r.r()-width-12,r.y+12,width,r.h-131};
+    return {r.r()-width-12,r.y+12,width,sideHeight};
 }
 View captionLocale(const Lyrics& lyrics,View preference){
     auto& langs=lyrics.captionLanguages;
@@ -72,6 +79,7 @@ void App::toggleCoverLyrics(bool returnToWindow){
 void App::stageAction(Action a){
     switch(a.type){
     case A::MotionTools:stage.tools=!stage.tools;break;
+#if PIXEL_LYRIC_EFFECTS
     case A::MotionStyle:
         if(a.arg<kinetic::styles){
             stage.style=kinetic::Style(a.arg);stage.index=-1;persist();
@@ -80,6 +88,7 @@ void App::stageAction(Action a){
     case A::MotionFont:
         stage.font=(stage.font+a.slot+lyricFontCount)%lyricFontCount;
         stage.index=-1;persist();break;
+#endif
     case A::CaptionLanguage:{
         auto& codes=lyrics.captionLanguages;
         int count=int(codes.size())+2;
@@ -89,6 +98,7 @@ void App::stageAction(Action a){
         stage.caption=index<count-2?codes[index]:index==count-1?L"auto":L"";
         persist();break;
     }
+#if PIXEL_LYRIC_EFFECTS
     case A::MotionGroup:
         stage.group=kinetic::adjacentTextGroup(stage.group,a.slot);
         stage.scroll.reset();stage.refocus=true;break;
@@ -101,6 +111,7 @@ void App::stageAction(Action a){
         }
         break;
     case A::MotionReset:stage.pins={};stage.index=-1;stage.scroll.reset();persist();break;
+#endif
     case A::PlainLine:plainLine=std::clamp(plainLine+a.slot,0,std::max(0,int(lyrics.lines.size())-1));break;
     default:break;
     }
@@ -191,7 +202,11 @@ void App::stageTransport(Rect dock){
         right-=47;
     }
     connected({right-std::min(145.f,side),controlStrip.cy()-22,std::min(145.f,side),44},{
+#if PIXEL_LYRIC_EFFECTS
         {A::MotionTools,ic::auto_awesome,L"Lyric effects and sync",stage.tools,Tone::Track},
+#else
+        {A::MotionTools,ic::settings,L"Lyric sync and captions",stage.tools,Tone::Track},
+#endif
         {A::Lyrics,ic::lyrics,L"Hide cover lyrics",true,Tone::Track},
         {A::QueueSheet,ic::queue_music,L"Expand Up next",upNext.open,Tone::Track}
     });
@@ -236,14 +251,16 @@ void App::stageText(Rect photo,Control& artwork){
         return;
     }
     auto& line=lyrics.lines[i];
-    const bool wide=photo.w>photo.h*1.28f;
     const bool japanese=lyrics.japanese(line.text);
+#if PIXEL_LYRIC_EFFECTS
+    const bool wide=photo.w>photo.h*1.28f;
     const double duration=lyrics.timed?line.end-line.time:4.;
     if(stage.version!=lyricRevision||stage.index!=i||stage.wide!=wide){
         stage.version=lyricRevision;stage.index=i;stage.wide=wide;
         stage.selected=kinetic::arrangeLyrics({line.text,duration,current,japanese,!line.words.empty(),wide,
             false,stage.style,stage.pins},i);
     }
+#endif
     float alpha=std::clamp(1-std::abs(artSwipe.get())*2,0.f,1.f)*nowArt.unit();
     if(alpha<=.001f)return;
     canvas.mask(photo,0,alpha);
@@ -286,6 +303,7 @@ void App::stageText(Rect photo,Control& artwork){
         scene.h-=captionArea.h;
         captionArea.y=scene.b();
     }
+#if PIXEL_LYRIC_EFFECTS
     bool animated=false;
     if(!reduce&&!stage.selected.still){
         kinetic::Frame lyricFrame{line.text,lyrics.language,active()->title,active()->artist,stage.selected,
@@ -295,7 +313,9 @@ void App::stageText(Rect photo,Control& artwork){
         lyricFrame.font=stage.font;
         animated=stage.renderer.drawLyrics(canvas,scene,lyricFrame).drawn;
     }
-    if(!animated){
+    if(!animated)
+#endif
+    {
         Rect textArea=scene.center(scene.w*.85f,scene.h*.67f);
         int face=canvas.lyricFace(line.text,lyrics.language,stage.font,japanese);
         auto size=std::min(scene.w*.12f,scene.h*.15f);
@@ -410,6 +430,7 @@ void App::stageOptions(Rect box){
     if(box.h>=460||!lyrics.unisonVideo.empty()){
         lyricCredit({x+3,y-2,w-6,24},Left);y+=28;
     }
+#if PIXEL_LYRIC_EFFECTS
     for(int j=0;j<kinetic::styles;++j){
         float width=(w-8)/3;
         Rect cell{x+(j%3)*(width+4),y+(j/3)*(compact?34:38),width,compact?30.f:34.f};
@@ -431,6 +452,7 @@ void App::stageOptions(Rect box){
         canvas.text(stage.font?Str(lyricFontName(stage.font)):L"Font · Automatic",{x+34,y,w-68,32},14,ink,620,Mid,face);
     }
     y+=38;
+#endif
     if(!lyrics.captionLanguages.empty()){
         auto captionMotion=motion({x,y,w,32},stage.panel.unit(),4,flow::Axis::None);
         button({A::CaptionLanguage,0,-1},{x,y,32,32},ic::chevron_left,L"Previous caption language",theme.high,ink,18);
@@ -440,6 +462,7 @@ void App::stageOptions(Rect box){
         canvas.text(name,{x+34,y,w-68,32},14,ink,610,Mid);
         y+=38;
     }
+#if PIXEL_LYRIC_EFFECTS
     auto catalog=kinetic::lyricParts(stage.group);
     {
         auto groupMotion=motion({x,y,w,32},stage.panel.unit(),5,flow::Axis::None);
@@ -493,5 +516,8 @@ void App::stageOptions(Rect box){
         {{A::MotionPage,0,-1},ic::keyboard_arrow_up,L"Previous effects"},
         {{A::MotionPage,0,1},ic::keyboard_arrow_down,L"More effects"}
     });
+#else
+    pill({A::Nav,Id(Page::Lyrics)},{x,y,w,36},ic::lyrics,L"Lyrics list",theme.high,ink);
+#endif
 }
 }

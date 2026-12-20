@@ -199,12 +199,19 @@ int wmain(int argc,wchar_t** argv)try{
         if(under||changes(idle,late,938,530,350,150)<3000)
             throw std::runtime_error("The time bar leaked through Up next");
         if(dpi!=96)continue;
+#if PIXEL_LYRIC_EFFECTS
         // Pulse.lrc starts with "Start" at 0 s and the next line is at 22 s.
         // Nothing should paint in the central cover during the long interlude.
         // Sample during the first word's 330 ms fade and again after it
         // settles. A still hold is a valid automatic choice for this line.
         auto first=shot(L"--cover-lyrics --at 0.035");
         auto second=shot(L"--cover-lyrics --at 1.06");
+#else
+        // Pulse.lrc supplies word timings for "Second marker". The highlight
+        // should advance even though there is no entrance animation.
+        auto first=shot(L"--cover-lyrics --at 22.12");
+        auto second=shot(L"--cover-lyrics --at 22.93");
+#endif
         auto rest=shot(L"--cover-lyrics --at 7");
         auto later=shot(L"--cover-lyrics --at 14");
         auto motion=changes(first,second,395,238,506,311);
