@@ -161,7 +161,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     case WM_SHOWWINDOW:if(!w)closePreview(true);request();break;
     case WM_ACTIVATEAPP:if(!w&&initialized){pausePulse();cancelContact();}break;
-    case WM_KILLFOCUS:pausePulse();break;
+    case WM_KILLFOCUS:pausePulse();compareMix(false);break;
     case WM_GETMINMAXINFO:{
         if(immersive)return 0;
         auto mm=reinterpret_cast<MINMAXINFO*>(l);mm->ptMinTrackSize={LONG(620*scale),LONG(565*scale)};return 0;
@@ -332,7 +332,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case WM_NOTIFY:
         if(editor.bound()&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==editor.handle())editor.update(false);
         return 0;
-    case WM_KILLFOCUS:compareMix(false);break;
+
     case WM_KEYUP:
         if(w==VK_SPACE)compareMix(false);
         if(pulse.active()){pulseKey(UINT(w),false,false);return 0;}
