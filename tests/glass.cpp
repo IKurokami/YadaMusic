@@ -42,6 +42,21 @@ int main()try{
                     c.capture(file);check(c.end());return Frame(file);
                 };
                 auto base=draw(0),out=draw(1),pointer=draw(2),clear=draw(3);
+                if(amount==1 && scale==1){
+                    // Compare adjacent black and white lines away from the refracted rim.
+                    auto contrast=[](const Frame& frame){
+                        auto green=[&](int y){return int((frame.pixels[y*frame.w+365]>>8)&255);};
+                        return std::abs(green(176)-green(177));
+                    };
+                    c.glassBlur=50;
+                    auto half=draw(3);
+                    c.glassBlur=100;
+                    auto full=draw(3);
+                    c.glassBlur=0;
+                    if(contrast(clear)<=contrast(half)||contrast(half)<=contrast(full)||
+                       contrast(full)>64||full.pixels[0]!=clear.pixels[0])
+                        throw std::runtime_error("Glass blur did not progressively soften the panel");
+                }
                 for(UINT y=0;y<out.h;y++)for(UINT x=0;x<out.w;x++){
                     float cx=(x+.5f)/scale,cy=(y+.5f)/scale;
                     float qx=std::abs(cx-r.cx())+radius-r.w*.5f;

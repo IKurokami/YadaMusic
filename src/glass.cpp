@@ -85,7 +85,7 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
         {float(source.left),float(source.top),1.f/g.capacityX,1.f/g.capacityY},
         {std::min({l.radius,r.w*.5f,r.h*.5f})*s,joined?l.softness*s:0,s,float(l.material)},
         {l.pointerX*s,l.pointerY*s,l.energy,l.material==Lens::Material::Cover?l.rimExtension:l.audio},tint,
-        {l.phase,float(source.right-source.left),float(source.bottom-source.top),l.opacity}};
+        {glassBlur*.01f,float(source.right-source.left),float(source.bottom-source.top),l.opacity}};
     auto c=g.gpu.Get();
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check(c->Map(g.constants.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));

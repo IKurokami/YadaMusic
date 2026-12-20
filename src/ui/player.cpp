@@ -272,6 +272,10 @@ void App::adjust(Action a,double value,bool final){
     case A::Band:fx.bands[a.arg]=float(std::round(value));fx.enabled=true;preset=-1;applyFx();break;
     case A::Bass:fx.bass=float(std::round(value));applyFx();break;
     case A::Fade:fx.fade=int(std::round(value));applyFx();break;
+    case A::GlassBlur:
+        canvas.glassBlur=std::clamp(int(std::round(value)),0,100);
+        if(final)persist();
+        break;
     case A::Cache:cacheMb=int(std::round(value/8)*8);
         if(final)files.enqueue([this,n=cacheMb]{trimCache(cfg.root/L"cache",n-n/2);provider->cacheLimit(n/2);});break;
     case A::Scroll:setScroll(value,false);break;
