@@ -1,15 +1,18 @@
-# Pixel Music 0.1.0 · Bản thử nghiệm Windows x64
+# Pixel Music changelog
 
-Ngày 20/12/2026 · Thay đổi so với bản bfb2576
+## v0.1 RC3 · December 20, 2026
 
-- **Equalizer** — Tăng một dải tần hoặc bật Bass boost không còn làm giảm âm lượng cả bài theo mức tăng đó. Các dải chuyển mượt khi chỉnh. Bộ giới hạn xử lý các đỉnh lớn trên cả hai kênh sau khi áp dụng âm lượng phát.
-- **Tốc độ phát** — Mở Equalizer và chọn Nightcore để tăng tốc kèm nâng tông, hoặc Speed Up để giữ cao độ. Dùng nút − và + để chỉnh từ 1,05× đến 1,50×. Chọn Normal để trở về 1×. Chế độ tốc độ hoạt động độc lập với công tắc EQ.
-- **YouTube Music** — Trang chủ tải đề xuất theo tài khoản đang chọn. Khi phiên hết hạn, ứng dụng yêu cầu đăng nhập lại thay vì âm thầm chuyển sang nội dung khách.
-- **Lời bài hát** — Cửa sổ lời lớn dùng Google Sans Flex cho cả dòng nếu phông đã chọn thiếu dấu tiếng Việt. Chế độ Auto thay đổi hiệu ứng theo từng câu và giữ nguyên hiệu ứng khi tua lại.
-- **Control Center** — Có thể kéo từ nút trên thanh tiêu đề, đổi hướng giữa chừng và nhấn Esc để hủy thao tác.
-- **Liquid Glass** — Giữ màu và chi tiết nền ở phần phẳng của bảng kính. Giảm lớp phủ trên thanh phát ở giao diện sáng.
-- **Đa nhiệm** — Điều chỉnh chuyển động khi vuốt đóng từng thẻ và cách chọn thẻ kế tiếp. Ảnh bìa chuyển động theo thao tác kéo mở trình phát.
+- **Playback speed** — Choose Speed Up to preserve pitch or Nightcore to raise it. Both modes work from 1.05× to 1.50× even when the equalizer is off. Select Normal to return to 1×.
+- **Equalizer** — Boosting a band or turning on Bass boost no longer lowers the entire track by the amount of the boost. Adjustments blend smoothly, and a stereo limiter controls peaks after volume changes.
+- **Long-press previews** — Hold the cover in Now playing to expand it without stretching. Open More options or Add to playlist directly from the preview. Press Esc to step back one layer at a time.
+- **Queue** — Play next moves the selected occurrence of a song, even when the queue contains duplicates. Move to end sends the next track to the back. Nearby rows slide into place unless Reduce motion is enabled.
+- **Performance** — Pixel Music skips drawing the hidden player during startup and allocates space for local tracks up front when loading a library.
+- **Keyboard** — Releasing Alt after a mouse wheel gesture no longer opens the Windows menu loop.
 
-## Gợi ý kiểm tra nhanh
+## v0.1 RC2 · December 20, 2026
 
-Giải nén toàn bộ gói rồi chạy PixelMusic.exe. Thử chuyển giữa hai tài khoản trên Trang chủ, tua lại một câu hát có nhiều dấu tiếng Việt và kéo mở Control Center rồi đổi hướng. Chuyển sang giao diện sáng để xem nền sau thanh phát, sau đó vuốt đóng liên tiếp hai thẻ đa nhiệm.
+- **YouTube Music** — Home loads recommendations for the selected account and prompts you to sign in again when a session expires.
+- **Lyrics** — Google Sans Flex covers the entire line when the selected font lacks Vietnamese accents. Auto mode keeps each line's effect consistent when you seek back.
+- **Control Center** — Drag from the title bar, reverse direction mid-gesture or press Esc to cancel.
+- **Liquid Glass** — Glass panels preserve more background detail, with a lighter overlay on the playback bar in light mode.
+- **Multitasking** — Improved card dismissal and selection after a swipe. Cover art follows the drag as the player opens.

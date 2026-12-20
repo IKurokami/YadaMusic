@@ -1,32 +1,36 @@
 <div align="center">
   <img src="assets/Brand.png" width="76" alt="">
   <h1>Pixel Music</h1>
-  <p>Nghe nhạc trên máy và YouTube Music trong cùng một cửa sổ Windows.</p>
-  <p><strong><a href="https://github.com/IKurokami/pixel-music-windows/releases/download/v0.1-rc.2/Pixel_v0.1_RC2_Portable.zip">↓ Tải Pixel Music v0.1 RC2 cho Windows x64</a></strong><br>
-  Bản thử nghiệm · ZIP 60 MB · Không cần cài đặt</p>
-  <p><a href="https://github.com/IKurokami/pixel-music-windows/releases/tag/v0.1-rc.2">Có gì mới trong RC2?</a> · <a href="https://github.com/IKurokami/pixel-music-windows/releases">Tất cả bản phát hành</a></p>
+  <p>Play your local library and YouTube Music in one Windows app.</p>
+  <p><strong><a href="https://github.com/IKurokami/pixel-music-windows/releases/download/v0.1-rc.3/Pixel_v0.1_RC3_Portable.zip">Download Pixel Music v0.1 RC3 for Windows x64</a></strong><br>
+  Release candidate · Portable ZIP · No installation required</p>
+  <p><a href="https://github.com/IKurokami/pixel-music-windows/releases/tag/v0.1-rc.3">What's new in RC3?</a> · <a href="https://github.com/IKurokami/pixel-music-windows/releases">All releases</a></p>
 </div>
 
-![Pixel Music đang phát A Walk của Tycho bên cạnh bộ chỉnh âm 10 dải tần](media/player.jpg)
+![Pixel Music playing A Walk by Tycho alongside the 10-band equalizer](media/player.jpg)
 
-Giải nén toàn bộ tệp ZIP rồi chạy **PixelMusic.exe**. Chọn **Add music** để thêm nhạc từ máy hoặc mở **Home** để khám phá YouTube Music. Bạn có thể nghe ở chế độ khách trước khi đăng nhập để xem đề xuất riêng.
+## Get started
 
-## Xem Pixel Music hoạt động
+Extract the entire ZIP and run **PixelMusic.exe**. Choose **Add music** to import local tracks or open **Home** to browse YouTube Music. You can listen as a guest or sign in for personalized recommendations.
 
-Bấm vào ảnh để mở video quay trực tiếp trong ứng dụng. Các video không có âm thanh.
+## See Pixel Music in action
+
+Select a thumbnail to watch a silent screen recording.
 
 <p align="center">
-  <a href="media/home.mp4"><img src="media/home.jpg" width="38%" alt="Mở video chuyển từ Equalizer về Trang chủ"></a>
-  <a href="media/recents.mp4"><img src="media/recents.jpg" width="37%" alt="Mở video chuyển giữa các thẻ gần đây"></a>
-  <a href="media/compact.mp4"><img src="media/compact.jpg" width="21%" alt="Mở video Control Center trong cửa sổ nhỏ"></a>
+  <a href="media/home.mp4"><img src="media/home.jpg" width="38%" alt="From Equalizer to Home"></a>
+  <a href="media/recents.mp4"><img src="media/recents.jpg" width="37%" alt="Switching between recent cards"></a>
+  <a href="media/compact.mp4"><img src="media/compact.jpg" width="21%" alt="Control Center in a compact window"></a>
 </p>
 
-- [▶ Trang chủ và bộ chỉnh âm · 10 giây](media/home.mp4) — Chọn cấu hình Rock, trở về Home rồi mở danh sách phát.
-- [▶ Đa nhiệm · 6 giây](media/recents.mp4) — Vuốt qua các thẻ Radio, Music tuner và Home để quay lại trang đang xem.
-- [▶ Cửa sổ nhỏ · 10 giây](media/compact.mp4) — Tìm bài hát trên nền danh sách phát, mở Control Center và đổi giao diện.
+- [Home and Equalizer · 10 seconds](media/home.mp4) — Choose the Rock preset, return to Home and open a playlist.
+- [Multitasking · 6 seconds](media/recents.mp4) — Swipe between Radio, Music tuner and Home.
+- [Compact window · 10 seconds](media/compact.mp4) — Search for a song, open Control Center and switch themes.
 
-## Trong lúc nghe
+## While listening
 
-- **Lời bài hát** — Theo dõi từng từ trên màn hình lớn. Nếu phông đang dùng thiếu dấu tiếng Việt, Pixel Music chuyển cả dòng sang Google Sans Flex. [Tùy chỉnh lời bài hát](LYRICS.md)
-- **Âm thanh** — Chọn cấu hình có sẵn hoặc tự chỉnh 10 dải tần, tăng âm trầm và đặt thời gian chuyển tiếp giữa hai bài.
-- **Điều khiển nhanh** — Nhấn **Ctrl + J** để mở Control Center hoặc kéo xuống từ nút trên thanh tiêu đề. Nhấn **Esc** để đóng. [Xem các cử chỉ và phím tắt](EXPRESSIVE.md)
+- **Sound** — Choose a preset, adjust ten EQ bands, boost the bass or set the crossfade between songs.
+- **Playback speed** — Open Equalizer and choose **Speed Up** to keep the original pitch or **Nightcore** to raise it. Use **−** and **+** to adjust the speed from 1.05× to 1.50×. Select **Normal** to return to 1×.
+- **Queue** — Press and hold a track, drag to **Play next** and release. Press and hold the cover in **Now playing** for a full-window preview.
+- **Lyrics** — Follow along word by word. If the selected font lacks Vietnamese accents, Pixel Music uses Google Sans Flex for the entire line. [Lyrics guide in Vietnamese](LYRICS.md)
+- **Control Center** — Press **Ctrl + J** or drag down from the title bar button. Press **Esc** to close it. [Gestures and shortcuts in Vietnamese](EXPRESSIVE.md)
