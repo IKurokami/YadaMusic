@@ -115,7 +115,15 @@ void App::action(Action a){
     case A::Suggestion:chooseSuggestion(size_t(a.slot));break;
     case A::SubmitSearch:submitSearch(query);break;
     case A::DismissSearch:if(id)toastUntil=0;else dismissSearch();break;
-    case A::ForgetSearch:island.history.clear();island.dirty=true;showToast(L"Recent searches cleared");break;
+    case A::CompactHome:
+        compactHome=!compactHome;
+        for(auto& prior:backstack)if(prior.page==Page::Home&&prior.music){
+            prior.preview.Reset();prior.scrollY=prior.music->scroll=0;
+            for(auto& strip:prior.music->shelves)strip.bounds={};
+        }
+        persist();break;
+    case A::SaveSearches:saveSearches=!saveSearches;persist();break;
+    case A::ForgetSearch:island.history.clear();island.dirty=true;persist();showToast(L"Recent searches cleared");break;
     case A::IslandLyrics:action(A::Lyrics);break;
     case A::ShowUpcoming:action({A::Nav,Id(Page::Queue)});break;
     case A::IslandPlay:play();break;

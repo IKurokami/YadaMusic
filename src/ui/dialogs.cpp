@@ -24,6 +24,7 @@ void App::overlay(){
         rows=t&&t->music()?7+!t->album.empty()+!t->artist.empty():8;break;
     case Dialog::OnlineList:headline=pendingCommand.action==yt::Action::RenamePlaylist?L"Rename YouTube playlist":L"New private YouTube playlist";height=226;break;
     case Dialog::OnlineRemove:headline=L"Remove from YouTube playlist?";height=220;break;
+    case Dialog::SignOut:headline=L"Sign out of YouTube Music?";height=232;break;
     case Dialog::NewList:headline=L"New playlist";height=226;break;
     case Dialog::AddTo:headline=L"Add to playlist";rows=1+std::min(6,int(lists.size()));break;
     case Dialog::Artists:headline=L"Choose artist";rows=std::min(6,int(artistChoices.size()));break;
@@ -118,6 +119,13 @@ void App::overlay(){
     case Dialog::OnlineRemove:
         canvas.text(pendingCommand.target.title,{x+3,y,wide,56},15,theme.sub,510,Left,0,true);
         ok(A::MusicConfirm,L"Remove",true);break;
+    case Dialog::SignOut:
+        canvas.text(pendingCommand.target.title,{x+3,y,wide-6,25},16,theme.ink,650);
+        canvas.text(!pendingCommand.webProfile.empty()?
+            L"Remove this account and its website data from Pixel Music. Other accounts stay saved.":
+            L"Remove this account from Pixel Music and revoke its Google access.",
+            {x+3,y+26,wide-6,57},14,theme.sub,510,Left,0,true);
+        ok(A::MusicConfirm,L"Sign out",true);break;
     case Dialog::NewList:
         editField({x,y,wide,52},input,A::Field,typing);
         ok(A::Commit,L"Create");break;

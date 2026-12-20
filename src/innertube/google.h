@@ -19,7 +19,7 @@ struct Grant {
 };
 struct WebSession {
     std::string cookie,pageId;
-    Str name,visitorData;
+    Str name,visitorData,language,region;
     unsigned sessionIndex{};
     bool premium{};
     bool active()const{return !cookie.empty();}
@@ -38,13 +38,18 @@ class AuthenticationService {
     Str client,secret;
     std::vector<Session> sessions;
     int current=-1;
-    WebSession web;
-    bool webSelected=false;
+    struct WebAccount {
+        Str profile,accountId,picture;
+        WebSession session;
+    };
+    std::vector<WebAccount> webAccounts;
+    int webIndex=-1;
+    void select(int web,int oauth);
     void save()const;
     void saveWeb()const;
     void loadWeb();
     void signIn(bool edit,Stop);
-    Str webSignIn(View cookie,Stop);
+    Str webSignIn(const Command&,Stop);
     void refresh(Stop);
     Str forget(Stop);
 public:
@@ -54,10 +59,10 @@ public:
     Str apply(const Command&,Stop);
     Grant grant(uint64_t epoch,Stop);
     void expire();
-    bool hasWebSession()const{return webSelected&&web.active();}
+    bool hasWebSession()const{return webIndex>=0;}
     WebSession webSession()const;
     bool updateWebCookies(std::string_view setCookies);
-    void setWebPremium(bool value);
-    void setWebIdentity(View name,View pageId);
+    void updateWebContext(Node config);
+    void setWebIdentity(View name,View picture);
 };
 }

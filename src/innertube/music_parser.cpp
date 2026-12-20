@@ -1,4 +1,5 @@
 #include "innertube/innertube.h"
+#include "models/profile_photo.h"
 #include "library.h"
 #include <unordered_set>
 
@@ -106,8 +107,9 @@ void byline(Entry& e,Node text){
             return;
         }
         if(word==L"•"||word==L"·"){delimiter=!plain.empty();return;}
-        if(!delimiter&&word!=L"Song"&&word!=L"Video"&&word!=L"Episode"&&word!=L"Podcast"&&
+        if(!delimiter&&word!=L"Song"&&word!=L"Bài hát"&&word!=L"Video"&&word!=L"Episode"&&word!=L"Podcast"&&
            word!=L"Playlist"&&word!=L"Album"&&word!=L"Artist"&&
+           word!=L"Danh sách phát"&&word!=L"Nghệ sĩ"&&!word.ends_with(L" lượt phát")&&!word.ends_with(L" lượt xem")&&
            word!=L"Single"&&word!=L"EP"&&word!=L"&"&&word!=L","&&!word.ends_with(L" plays")&&
            !word.ends_with(L" views")&&!word.ends_with(L" subscribers")&&!word.ends_with(L" monthly audience")&&
            !word.ends_with(L" monthly listeners")&&plain.empty())plain=word.substr(0,256);
@@ -201,6 +203,13 @@ RadioCommand radioCommand(Node action){
     auto watch=first(action,{"watchEndpoint","watchPlaylistEndpoint"});
     return {str(watch,"videoId"),str(watch,"playlistId"),str(watch,"params")};
 }
+bool disliked(Node row){
+    bool skip=str(row,"likeStatus")==L"DISLIKE";
+    each(path(row,{"menu","menuRenderer"}),"topLevelButtons",[&](Node button){
+        if(str(sub(button,"likeButtonRenderer"),"likeStatus")==L"DISLIKE")skip=true;
+    },16);
+    return skip;
+}
 struct CatalogParser {
     const Query& query;
     Result out;
@@ -231,6 +240,7 @@ struct CatalogParser {
     void append(Node r){
         auto entry=item(r,query.page==Page::Radio?Filter::Songs:query.filter);
         if(!entry.valid())return;
+        if(query.page==Page::Discover&&entry.track()&&disliked(r))return;
         if(query.page==Page::Likes&&!entry.track())return;
         if(query.page==Page::MyPlaylists){
             if(entry.kind!=Kind::Playlist)return;
@@ -257,7 +267,8 @@ struct CatalogParser {
             if(entry.channel.empty())entry.channel=query.source.id;
             if(!entry.artist.empty())entry.credits={{entry.artist,entry.channel}};
         }
-        const bool ordered=query.page==Page::History||(query.page==Page::Details&&
+        // Two different Home shelves may legitimately feature the same song.
+        const bool ordered=query.page==Page::Discover||query.page==Page::History||(query.page==Page::Details&&
             (query.source.kind==Kind::Playlist||query.source.kind==Kind::Album));
         if(!ordered&&!seen.emplace((entry.track()?L"track/":L"browse/")+entry.id+L"/"+entry.params).second)return;
         out.rows.push_back(std::move(entry));
@@ -347,7 +358,8 @@ struct CatalogParser {
                 if(!more.valid())more=browseTarget(path(node,{"bottomEndpoint","browseEndpoint"}));
                 if(!more.valid())more=browseTarget(path(h,{"moreContentButton","buttonRenderer","navigationEndpoint","browseEndpoint"}));
                 more.title=name;
-                if(!name.empty())out.shelves.push_back({std::move(name),start,out.rows.size()-start,std::move(more)});
+                bool trackList=query.page==Page::Discover&&bool(sub(at(node,"contents"),"musicResponsiveListItemRenderer"));
+                if(!name.empty())out.shelves.push_back({std::move(name),start,out.rows.size()-start,std::move(more),trackList});
             }
             return;
         }
@@ -378,6 +390,18 @@ struct CatalogParser {
         return std::move(out);
     }
 };
+}
+Channel accountHeader(Node response){
+    Channel profile;
+    each(response,"actions",[&](Node action){
+        auto header=path(action,{"openPopupAction","popup","multiPageMenuRenderer","header","activeAccountHeaderRenderer"});
+        if(!header||!profile.name.empty())return;
+        profile.name=label(sub(header,"accountName"),160);
+        each(sub(header,"accountPhoto"),"thumbnails",[&](Node image){
+            if(auto url=profilePhoto(str(image,"url"));!url.empty())profile.picture=std::move(url);
+        },12);
+    },12);
+    return profile;
 }
 WatchTabs watchTabs(Node root){
     WatchTabs links;

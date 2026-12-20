@@ -27,7 +27,7 @@ void App::loadMusic(bool append,bool refresh){
     }
     auto page=dest.music;
     if(page->local)return;
-    if(accountBusy&&(dest.page==Page::Home||section)&&!page->received){page->busy=true;return;}
+    if(accountBusy&&!page->received){page->busy=true;return;}
     if(append&&(page->busy||page->result.more.empty()))return;
     if(!append)loading={};
     if(refresh)noArt.clear();
@@ -52,7 +52,7 @@ void App::loadMusic(bool append,bool refresh){
         auto status=provider->status();
         post([this,page,token,sent,append,status=std::move(status),result=std::move(result),failure=std::move(failure)]()mutable{
             if(token.stop_requested()||dest.music!=page)return;
-            if(!accountBusy&&account.signedIn()&&!status.signedIn())account=std::move(status);
+            if(!accountBusy)account=std::move(status);
             page->busy=false;page->received=true;page->error=std::move(failure);
             if(page->query.page==yt::Page::Search&&!append)searchMs=1000*(now()-sent);
             if(!page->error.empty())return;
@@ -387,12 +387,11 @@ MusicSite& App::musicSite(){
         case Event::Ready:webState=WebState::Ready;websiteError.clear();break;
         case Event::Closed:webState=WebState::Closed;break;
         case Event::Cleared:
-            websitePhoto.clear();websiteError.clear();
-            showToast(L"YouTube Music website data cleared");break;
-        case Event::Photo:websitePhoto=detail;break;
+            if(site->profile().empty())showToast(L"YouTube Music website data cleared");
+            break;
         case Event::SignedIn:
             webState=WebState::Closed;websiteError.clear();
-            accountAction({yt::Action::WebSignIn,{},Str(detail)});
+            accountAction({yt::Action::WebSignIn,{},Str(detail),site->profile()});
             break;
         case Event::Error:
             webState=WebState::Failed;websiteError=detail;
@@ -405,7 +404,8 @@ MusicSite& App::musicSite(){
 }
 void App::openMusicSite(Str url){
     if(!MusicSite::allowed(url,true)){messageError(L"This item has no YouTube Music link");return;}
+    if(accountBusy){showToast(L"Please wait for the account update");return;}
     if(playing)play();
-    musicSite().show(std::move(url),!cfg.hidden);
+    musicSite().show(std::move(url),!cfg.hidden,account.webSignedIn()?account.channels[account.active].id:Str{});
 }
 }

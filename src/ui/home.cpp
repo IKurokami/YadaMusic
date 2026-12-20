@@ -58,7 +58,7 @@ Carousel* App::carousel(int section){
 int App::carouselAt(float x,float y){
     if(expanded||modal||shade.active||pages.active()||searchFocus||!scroller.has(x,y))return -1;
     if(picks.bounds.has(x,y)&&picks.offset.maximum()>0)return -2;
-    if(dest.music)for(size_t i=0;i<dest.music->shelves.size();++i){
+    if(dest.music&&!dest.music->local)for(size_t i=0;i<dest.music->shelves.size();++i){
         auto& row=dest.music->shelves[i];
         if(row.bounds.has(x,y)&&row.offset.maximum()>0)return int(i);
     }
@@ -85,6 +85,7 @@ void App::albumCard(Control& n,Id id,View url,Rect r,float radius,float drift,bo
 }
 float App::shelf(float x,float y,float w,View titleText,int section){
     auto& strip=*carousel(section);
+    strip.bounds={};
     auto remote=section>=0?&dest.music->result.shelves[section]:nullptr;
     int count=remote?int(std::min(remote->count,dest.music->result.rows.size()-remote->first)):int(quick.size());
     if(!count)return y;
@@ -201,11 +202,21 @@ float App::homeTop(float x,float y,float w){
     SYSTEMTIME local{};GetLocalTime(&local);
     bool night=local.wHour<6||local.wHour>=18;
     View greeting=local.wHour<5?L"Good night":local.wHour<12?L"Good morning":local.wHour<18?L"Good afternoon":L"Good evening";
-    float size=std::clamp((w-225)/7.6f,25.f,40.f);
+    const bool signedIn=account.signedIn();
+    const bool signIn=!signedIn&&!accountBusy;
+    const float tools=signIn?259.f:141.f;
+    float size=std::clamp((w-tools-69)/7.6f,21.f,40.f);
     auto drop=reduce?0.f:1-arrival.get();
+    if(signedIn){
+        const auto& channel=account.channels[account.active];
+        Str identity=L"YouTube Music";
+        if(!channel.name.empty()&&channel.name!=identity)identity+=L"  ·  "+channel.name;
+        canvas.text(identity,{x+2-50*drop,y-29*drop,w-4,22},14,theme.accent,650);
+        y+=22;
+    }
     {
         auto greetingMotion=motion({x,y,w,52});
-        float len=canvas.text(greeting,{x-50*drop,y-29*drop,w-196,52},size,theme.ink,765,Left,0,false,-.8f);
+        float len=canvas.text(greeting,{x-50*drop,y-29*drop,w-tools-62,52},size,theme.ink,765,Left,0,false,-.8f);
         Rect emblem{x+len+12-50*drop,y+5-29*drop,43,43};
         auto& stats=node({A::Nav,Id(Page::Stats)},emblem,L"Listening stats");
         float f=stats.hover.get()-stats.press.get();
@@ -214,11 +225,13 @@ float App::homeTop(float x,float y,float w){
         canvas.form(emblem,theme.alt,night?shape::Form::Cookie:shape::Form::Sunny,u,-85*(1-u)+29*f);
         canvas.rotatingIcon(night?ic::nights_stay:ic::wb_sunny,emblem,22,theme.onAlt,-14+f*19,true);
         if(keyboard&&focus==stats.key)canvas.box(emblem.inset(-2),24,theme.accent,2);
-        if(dest.page==Page::Home){
-            musicTools({x+w-141+51*drop,y+5-29*drop,141,42},Tone::Surface,dest.music&&dest.music->busy);
-        }
+        Rect group{x+w-141+51*drop,y+5-29*drop,141,42};
+        if(signIn)pill(A::MusicWebSignIn,{group.x-118,group.y,108,42},ic::login,L"Sign in",theme.accent,theme.onAccent);
+        musicTools(group,Tone::Surface,dest.music->busy||dest.music->local);
     }
-    y+=69;
+    return y+69;
+}
+float App::localHome(float x,float y,float w){
     if(loading.home)loading.firstControl=visible.size();
     if(!quick.empty()){
         if(loading.home&&loading.progress<1)canvas.mask(scroller,0,clamp01((loading.progress-.06f)/.61f));
@@ -235,7 +248,7 @@ float App::homeTop(float x,float y,float w){
     if(fadePromos)canvas.mask(scroller,0,clamp01((loading.progress-.16f)/.64f));
     y=mixTiles(x,y,w);
     if(fadePromos)canvas.unmask();
-    return y;
+    return speedDialView(x,y,w);
 }
 float App::mixTiles(float x,float y,float w){
     bool any=!quick.empty(),stack=w<558;

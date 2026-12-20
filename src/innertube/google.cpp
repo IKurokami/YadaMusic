@@ -46,50 +46,92 @@ AuthenticationService::AuthenticationService(const fs::path& root)
         session.refresh=str(item,"refresh");
         if(!identity(info.id)||sessions.size()>=16)continue;
         info.expired=session.refresh.empty();
-        if(info.id==active&&!webSelected)current=int(sessions.size());
+        if(info.id==active&&!hasWebSession())current=int(sessions.size());
         sessions.push_back(std::move(session));
     }
 }
 AuthenticationService::~AuthenticationService(){
     for(auto& session:sessions){wipe(session.refresh);wipe(session.access);}
     wipe(secret);
-    wipeNarrow(web.cookie);wipeNarrow(web.pageId);
 }
 void AuthenticationService::loadWeb(){
     auto data=vault::load(webFile,webPurpose);
     if(data.empty())return;
-    try{
-        auto doc=parse(data);SecureZeroMemory(data.data(),data.size());
-        auto c=utf8(str(doc,"cookie"));
-        if(c.empty())return;
-        web.cookie=std::move(c);
-        web.pageId=utf8(str(doc,"pageId"));
-        web.name=str(doc,"name");
-        if(web.name.empty())web.name=L"YouTube Music";
-        web.visitorData=str(doc,"visitorData");
-        web.sessionIndex=unsigned(number(doc,"sessionIndex"));
-        web.premium=flag(doc,"premium");
-        webSelected=flag(doc,"selected")||!doc.contains("selected");
-    }catch(...){
-        SecureZeroMemory(data.data(),data.size());
+    auto doc=readDocument(data);
+    wipeNarrow(data);
+    if(!doc)throw std::runtime_error("Could not read saved YouTube Music accounts");
+    auto add=[&](Node item,Str profile){
+        if(!identity(profile)||webAccounts.size()>=16||
+           std::ranges::find(webAccounts,profile,&WebAccount::profile)!=webAccounts.end())return;
+        WebAccount record;
+        record.profile=std::move(profile);
+        record.accountId=str(item,"accountId");
+        record.picture=profilePhoto(str(item,"picture"));
+        auto& web=record.session;
+        web.cookie=utf8(str(item,"cookie"));
+        if(!web.active())return;
+        web.pageId=utf8(str(item,"pageId"));
+        web.name=str(item,"name").substr(0,160);
+        web.visitorData=str(item,"visitorData");
+        web.language=str(item,"language");
+        web.region=str(item,"region");
+        web.sessionIndex=unsigned(number(item,"sessionIndex"));
+        web.premium=flag(item,"premium");
+        webAccounts.push_back(std::move(record));
+    };
+    if(auto records=array(*doc,"accounts")){
+        auto active=str(*doc,"active");
+        for(auto& item:*records)add(item,str(item,"profile"));
+        auto found=std::ranges::find(webAccounts,active,&WebAccount::profile);
+        if(found!=webAccounts.end())webIndex=int(found-webAccounts.begin());
+    }else{
+        // Existing single-account installs use WebView2's default profile.
+        add(*doc,webChannelId);
+        if(!webAccounts.empty()&&(flag(*doc,"selected")||!doc->contains("selected")))webIndex=0;
     }
 }
 void AuthenticationService::saveWeb()const{
-    if(!web.active()){
+    if(webAccounts.empty()){
         std::error_code error;fs::remove(webFile,error);
+        if(error)throw std::runtime_error("Could not remove the saved YouTube Music account");
         return;
     }
     Json doc;
-    put(doc,"cookie",wide(web.cookie));
-    put(doc,"pageId",wide(web.pageId));
-    put(doc,"name",web.name);
-    put(doc,"visitorData",web.visitorData);
-    doc["sessionIndex"]=web.sessionIndex;
-    doc["premium"]=web.premium;
-    doc["selected"]=webSelected;
+    if(hasWebSession())put(doc,"active",webAccounts.at(webIndex).profile);
+    auto records=Json::array();
+    for(auto& record:webAccounts){
+        auto& web=record.session;
+        Json item;
+        put(item,"profile",record.profile);
+        put(item,"accountId",record.accountId);
+        put(item,"picture",record.picture);
+        put(item,"cookie",wide(web.cookie));
+        put(item,"pageId",wide(web.pageId));
+        put(item,"name",web.name);
+        put(item,"visitorData",web.visitorData);
+        put(item,"language",web.language);
+        put(item,"region",web.region);
+        item["sessionIndex"]=web.sessionIndex;
+        item["premium"]=web.premium;
+        records.push_back(std::move(item));
+    }
+    doc["accounts"]=std::move(records);
     auto bytes=doc.dump();
-    vault::save(webFile,bytes,webPurpose);
-    SecureZeroMemory(bytes.data(),bytes.size());
+    try{vault::save(webFile,bytes,webPurpose);}
+    catch(...){wipeNarrow(bytes);throw;}
+    wipeNarrow(bytes);
+}
+void AuthenticationService::select(int web,int oauth){
+    auto previousWeb=webIndex,previousOAuth=current;
+    webIndex=web;current=oauth;
+    try{
+        if(previousOAuth!=current||current>=0)save();
+        saveWeb();
+    }catch(...){
+        webIndex=previousWeb;current=previousOAuth;
+        if(previousOAuth!=oauth)save();
+        throw;
+    }
 }
 void AuthenticationService::save()const{
     if(client.empty()&&sessions.empty()){
@@ -110,16 +152,17 @@ void AuthenticationService::save()const{
     auto bytes=stored.dump();vault::save(file,bytes,purpose);SecureZeroMemory(bytes.data(),bytes.size());
 }
 Status AuthenticationService::status()const{
-    Status s;s.client=!client.empty();s.webCookie=web.active();
-    if(web.active()){
-        Channel wc{webChannelId,web.name.empty()?L"YouTube Music":web.name,true,false,true};
-        s.channels.push_back(std::move(wc));
-        if(webSelected)s.active=0;
+    Status s;s.client=!client.empty();s.webCookie=!webAccounts.empty();
+    s.active=webIndex;
+    for(auto& record:webAccounts){
+        auto name=record.session.name;
+        if(name.empty()||name==L"YouTube Music")name=std::format(L"Account {}",s.channels.size()+1);
+        s.channels.push_back({record.profile,std::move(name),true,false,true,record.picture});
     }
     int offset=int(s.channels.size());
     for(size_t i=0;i<sessions.size();++i){
         s.channels.push_back(sessions[i].channel);
-        if(!webSelected&&int(i)==current)s.active=offset+int(i);
+        if(!hasWebSession()&&int(i)==current)s.active=offset+int(i);
     }
     return s;
 }
@@ -145,12 +188,15 @@ void AuthenticationService::signIn(bool edit,Stop stop){
     index->channel={id,name.substr(0,160),edit,false,false,profilePhoto(str(profile,"picture"))};
     if(!refreshToken.empty()){wipe(index->refresh);index->refresh=std::move(refreshToken);}
     wipe(index->access);index->access=std::move(access);index->expires=lifetime(token);
-    webSelected=false;saveWeb();
-    current=int(index-sessions.begin());save();
+    select(-1,int(index-sessions.begin()));
 }
-Str AuthenticationService::webSignIn(View rawCookie,Stop stop){
+Str AuthenticationService::webSignIn(const Command& cmd,Stop stop){
+    if(!identity(cmd.webProfile)||!cmd.webProfile.starts_with(L"pm_"))
+        throw std::runtime_error("Start sign-in again from Accounts");
+    View rawCookie=cmd.value;
+    if(rawCookie.empty()||rawCookie.find_first_of(L"\r\n")!=View::npos)
+        throw std::runtime_error("Sign in to YouTube Music again");
     auto cookieStr=utf8(rawCookie);
-    if(cookieStr.empty())throw std::runtime_error("Sign in to YouTube Music to capture cookies");
     Str hdr=L"User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36\r\nCookie: "+Str(rawCookie)+L"\r\n";
     Counters counters;
     auto reply=sendRequest({L"https://music.youtube.com/",hdr,{},4*1024*1024},counters,stop);
@@ -169,18 +215,35 @@ Str AuthenticationService::webSignIn(View rawCookie,Stop stop){
     wipeNarrow(cookieStr);
     auto doc=parse(sessionJson);
     wipeNarrow(sessionJson);
-    WebSession next;
+    WebAccount record;
+    record.accountId=str(doc,"account_id");
+    if(record.accountId.empty())throw std::runtime_error("Could not identify this YouTube Music account");
+    record.profile=cmd.webProfile;
+    auto& next=record.session;
     next.cookie=utf8(str(doc,"cookie"));
     next.pageId=utf8(str(doc,"page_id"));
     next.visitorData=str(doc,"visitor_data");
     next.sessionIndex=unsigned(number(doc,"session_index"));
-    next.name=L"YouTube Music";
+    next.name=str(doc,"name").substr(0,160);
+    next.language=str(doc,"language");
+    next.region=str(doc,"region");
     next.premium=rust::checkPremium(next.cookie,next.sessionIndex,next.pageId,stop);
-    wipeNarrow(web.cookie);wipeNarrow(web.pageId);
-    web=std::move(next);
-    webSelected=true;current=-1;
-    save();saveWeb();
-    return web.premium?L"Signed in to YouTube Music Premium":L"Signed in to YouTube Music";
+    if(stop.stop_requested())throw std::runtime_error("Sign-in cancelled");
+    // Replace the same verified identity only, never match by display name.
+    auto found=std::ranges::find(webAccounts,record.accountId,&WebAccount::accountId);
+    if(found==webAccounts.end()&&webAccounts.size()>=16)
+        throw std::runtime_error("Sign out an account before adding another");
+    int index=int(found-webAccounts.begin());
+    bool fresh=found==webAccounts.end();
+    if(fresh)webAccounts.emplace_back();
+    std::swap(webAccounts[index],record);
+    try{select(index,-1);}
+    catch(...){
+        std::swap(webAccounts[index],record);
+        if(fresh)webAccounts.pop_back();
+        throw;
+    }
+    return webAccounts[index].session.premium?L"Signed in to YouTube Music Premium":L"Signed in to YouTube Music";
 }
 void AuthenticationService::refresh(Stop stop){
     auto& session=sessions.at(current);
@@ -203,9 +266,16 @@ void AuthenticationService::refresh(Stop stop){
     }
 }
 Str AuthenticationService::forget(Stop stop){
-    if(webSelected&&web.active()){
-        wipeNarrow(web.cookie);wipeNarrow(web.pageId);
-        web={};webSelected=false;saveWeb();
+    if(hasWebSession()){
+        auto index=webIndex;
+        auto removed=std::move(webAccounts[index]);
+        webAccounts.erase(webAccounts.begin()+index);
+        webIndex=-1;
+        try{saveWeb();}
+        catch(...){
+            webAccounts.insert(webAccounts.begin()+index,std::move(removed));
+            webIndex=index;throw;
+        }
         return L"Signed out of YouTube Music";
     }
     if(current<0)throw std::runtime_error("Select an account to sign out");
@@ -229,19 +299,23 @@ Str AuthenticationService::apply(const Command& cmd,Stop stop){
     case Action::Restore:return {};
     case Action::SignIn:signIn(false,stop);return L"Signed in with Google";
     case Action::EnableEdits:signIn(true,stop);return L"Playlist changes enabled";
-    case Action::WebSignIn:return webSignIn(cmd.value,stop);
-    case Action::UsePublic:current=-1;webSelected=false;save();saveWeb();return L"Browsing anonymously";
+    case Action::WebSignIn:return webSignIn(cmd,stop);
+    case Action::UsePublic:select(-1,-1);return L"Browsing anonymously";
     case Action::SelectChannel:
-        if(cmd.value==webChannelId&&web.active()){
-            webSelected=true;current=-1;save();saveWeb();
-            return web.name.empty()?L"YouTube Music":web.name;
+        for(size_t i=0;i<webAccounts.size();++i)if(webAccounts[i].profile==cmd.value){
+            select(int(i),-1);
+            return status().channels[i].name;
         }
         for(size_t i=0;i<sessions.size();i++)if(sessions[i].channel.id==cmd.value){
-            webSelected=false;saveWeb();
-            current=int(i);save();return sessions[i].channel.name;
+            select(-1,int(i));return sessions[i].channel.name;
         }
         throw std::runtime_error("Select an available Google account");
-    case Action::SignOut:return forget(stop);
+    case Action::SignOut:{
+        auto s=status();
+        if(!cmd.value.empty()&&(s.active<0||s.channels[s.active].id!=cmd.value))
+            throw std::runtime_error("Account changed. Select the account to sign out");
+        return forget(stop);
+    }
     case Action::RemoveConfig:
         if(!sessions.empty())throw std::runtime_error("Sign out all accounts to remove this project");
         wipe(secret);client.clear();save();return L"Google project removed";
@@ -249,7 +323,7 @@ Str AuthenticationService::apply(const Command& cmd,Stop stop){
     }
 }
 Grant AuthenticationService::grant(uint64_t epoch,Stop stop){
-    if(webSelected||current<0)return {{},epoch};
+    if(hasWebSession()||current<0)return {{},epoch};
     refresh(stop);
     auto& s=sessions.at(current);
     return {bearer(s.access),epoch,s.channel.edits};
@@ -261,19 +335,11 @@ void AuthenticationService::expire(){
     }
 }
 WebSession AuthenticationService::webSession()const{
-    WebSession copy;
-    if(webSelected&&web.active()){
-        copy.cookie=web.cookie;
-        copy.pageId=web.pageId;
-        copy.name=web.name;
-        copy.visitorData=web.visitorData;
-        copy.sessionIndex=web.sessionIndex;
-        copy.premium=web.premium;
-    }
-    return copy;
+    return hasWebSession()?webAccounts.at(webIndex).session:WebSession{};
 }
 bool AuthenticationService::updateWebCookies(std::string_view setCookies){
-    if(!web.active()||setCookies.empty())return false;
+    if(!hasWebSession()||setCookies.empty())return false;
+    auto& web=webAccounts.at(webIndex).session;
     auto updated=rust::updateCookies(web.cookie,setCookies);
     if(!updated)return false;
     wipeNarrow(web.cookie);
@@ -281,15 +347,36 @@ bool AuthenticationService::updateWebCookies(std::string_view setCookies){
     saveWeb();
     return true;
 }
-void AuthenticationService::setWebPremium(bool value){
-    if(web.active()&&web.premium!=value){web.premium=value;saveWeb();}
+void AuthenticationService::updateWebContext(Node config){
+    if(!hasWebSession())return;
+    auto& record=webAccounts.at(webIndex);
+    auto id=str(config,"account_id");
+    if(id.empty()||(!record.accountId.empty()&&record.accountId!=id))
+        throw std::runtime_error("YouTube Music account changed. Please sign in again");
+    auto& web=record.session;
+    auto language=str(config,"language"),region=str(config,"region"),visitor=str(config,"visitor_data");
+    auto page=utf8(str(config,"page_id"));
+    auto index=unsigned(number(config,"session_index"));
+    auto name=str(config,"name").substr(0,160);
+    if(record.accountId==id&&web.language==language&&web.region==region&&web.visitorData==visitor&&
+       web.pageId==page&&web.sessionIndex==index&&(name.empty()||web.name==name))return;
+    record.accountId=std::move(id);
+    web.language=std::move(language);
+    web.region=std::move(region);
+    web.visitorData=std::move(visitor);
+    web.pageId=std::move(page);
+    web.sessionIndex=index;
+    if(!name.empty())web.name=std::move(name);
+    saveWeb();
 }
-void AuthenticationService::setWebIdentity(View name,View pageId){
-    if(!web.active())return;
-    bool changed=false;
-    if(!name.empty()&&web.name!=name){web.name=Str(name);changed=true;}
-    auto p=utf8(pageId);
-    if(web.pageId!=p){wipeNarrow(web.pageId);web.pageId=std::move(p);changed=true;}
-    if(changed)saveWeb();
+void AuthenticationService::setWebIdentity(View name,View picture){
+    if(!hasWebSession()||name.empty())return;
+    auto& record=webAccounts.at(webIndex);
+    name=name.substr(0,160);
+    auto photo=profilePhoto(picture);
+    if(record.session.name==name&&record.picture==photo)return;
+    record.session.name=name;
+    record.picture=std::move(photo);
+    saveWeb();
 }
 }

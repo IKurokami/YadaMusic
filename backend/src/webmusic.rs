@@ -21,6 +21,10 @@ pub struct SessionInfo {
     pub session_index: u32,
     pub page_id: String,
     pub visitor_data: String,
+    pub account_id: String,
+    pub name: String,
+    pub language: String,
+    pub region: String,
 }
 
 pub fn cookie_get<'a>(cookie: &'a str, name: &str) -> Option<&'a str> {
@@ -142,43 +146,74 @@ pub fn updated_cookies<'a>(
     })
 }
 
-pub fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
-    let i = s.find(start)? + start.len();
-    let j = s[i..].find(end)?;
-    Some(&s[i..i + j])
+// Read a single JSON scalar in the page configuration. Preserve escaped names
+// and tolerate whitespace and numeric SESSION_INDEX values.
+fn config(html: &str, key: &str) -> String {
+    let marker = format!("\"{key}\"");
+    html.split(&marker)
+        .skip(1)
+        .find_map(|tail| {
+            let raw = tail.trim_start().strip_prefix(':')?.trim_start();
+            if raw.starts_with(['{', '[']) {
+                return None;
+            }
+            let mut values = serde_json::Deserializer::from_str(raw).into_iter::<Value>();
+            match values.next()?.ok()? {
+                Value::String(text) => Some(text),
+                Value::Number(n) => Some(n.to_string()),
+                Value::Bool(b) => Some(b.to_string()),
+                _ => None,
+            }
+        })
+        .unwrap_or_default()
 }
 
-pub fn parse_session_from_html(
-    cookie: &str,
-    html: &str,
-    set_cookies: &str,
-) -> Result<SessionInfo> {
+pub fn parse_session_from_html(cookie: &str, html: &str, set_cookies: &str) -> Result<SessionInfo> {
+    let user = config(html, "USER_SESSION_ID");
     ensure!(
-        html.contains("\"USER_SESSION_ID\":\""),
-        "YouTube didn't recognise a signed-in session in those cookies"
+        !user.is_empty()
+            && config(html, "LOGGED_IN") != "false"
+            && config(html, "loggedOut") != "true",
+        "Sign in to YouTube Music and try again"
     );
-    let page_id = between(html, "\"datasyncId\":\"", "\"")
-        .and_then(|d| {
-            let (page, user) = d.split_once("||")?;
-            (!user.is_empty()).then(|| page.to_owned())
-        })
-        .unwrap_or_default();
-    let session_index = between(html, "\"SESSION_INDEX\":\"", "\"")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
+    let setting = |key, fallback| {
+        let value = config(html, key);
+        if value.is_empty() {
+            config(html, fallback)
+        } else {
+            value
+        }
+    };
+    let sync = setting("DATASYNC_ID", "datasyncId");
+    // A delegated channel and its owner have distinct Home feeds. The first
+    // part of datasyncId is a page ID only when the second part is populated.
+    let (profile, owner) = sync.split_once("||").unwrap_or_default();
+    let mut page_id = config(html, "DELEGATED_SESSION_ID");
+    if page_id.is_empty() && !owner.is_empty() {
+        page_id = profile.to_owned();
+    }
+    let account_id = if !page_id.is_empty() {
+        page_id.clone()
+    } else if !profile.is_empty() {
+        profile.to_owned()
+    } else {
+        user
+    };
+    let session_index = config(html, "SESSION_INDEX").parse().unwrap_or(0);
     let merged = updated_cookies(cookie, set_cookies.lines()).unwrap_or_else(|| cookie.to_owned());
     ensure!(
         has_auth_cookie(&merged),
         "Signed-in session has no SAPISID cookie"
     );
-    let visitor_data = between(html, "\"VISITOR_DATA\":\"", "\"")
-        .unwrap_or_default()
-        .to_owned();
     Ok(SessionInfo {
         cookie: merged,
         session_index,
         page_id,
-        visitor_data,
+        visitor_data: config(html, "VISITOR_DATA"),
+        account_id,
+        name: config(html, "ACCOUNT_NAME"),
+        language: setting("INNERTUBE_CONTEXT_HL", "HL"),
+        region: setting("INNERTUBE_CONTEXT_GL", "GL"),
     })
 }
 

@@ -76,8 +76,12 @@ void App::hydrate(Library lib){
         if(found!=parts.end())stage.pins[i]=unsigned(found-parts.begin())+1;
     }
     onlineSuggestions=num(L"onlineSuggestions",1)!=0;
+    compactHome=num(L"compactHome",0)!=0;
+    saveSearches=num(L"saveSearches",1)!=0;
     files.enqueue([this,n=cacheMb]{provider->cacheLimit(n/2);});
-    if(num(L"restoreAccount",0))accountAction({yt::Action::Restore});
+    // The protected account store owns the active selection, including guest mode.
+    // An outdated settings snapshot must not start Home as a guest.
+    accountAction({yt::Action::Restore});
     mini=num(L"mini",0)!=0;sort=std::clamp(num(L"sort",0),0,4);descending=num(L"descending",0)!=0;
     fx.enabled=num(L"eq",0)!=0;fx.bass=float(std::clamp(num(L"bass",0),0,12));
     fx.normalize=num(L"normalize",0)!=0;fx.fade=std::clamp(num(L"fade",0),0,15);preset=std::clamp(num(L"preset",0),-1,7);
@@ -126,7 +130,6 @@ void App::hydrate(Library lib){
     if(!cfg.searchText.empty())query=cfg.searchText;
     if(dest.page==Page::Search){island.submitted=query;dest.title=query;}
     if(dest.page==Page::Home||dest.page==Page::Music||dest.page==Page::Search||accountSection(dest.page))loadMusic();
-    if(dest.page==Page::Accounts&&!accountBusy)accountAction({yt::Action::Restore});
     if(cfg.focusSearch)action(A::Search);
     if(cfg.hidden&&cfg.hoverX>=0){mx=float(cfg.hoverX);my=float(cfg.hoverY);islandPointer(mx,my);}
     updateTheme(true);panel.jump(current&&!mini&&canvas.w()>=1030);
@@ -213,6 +216,7 @@ void App::persist(){
     set(L"repeat",playback.repeat);set(L"shuffle",playback.shuffled);set(L"theme",themeMode);set(L"dynamic",dynamic);
     set(L"musicQuality",int(quality));set(L"onlineSuggestions",onlineSuggestions);set(L"autoplayRadio",autoplayRadio);
     set(L"syncSources",syncSources);
+    set(L"compactHome",compactHome);set(L"saveSearches",saveSearches);
     set(L"lyricMotion",stage.style);
     set(L"lyricFont",stage.font);
     settings[L"lyricCaption"]=stage.caption;
@@ -221,7 +225,6 @@ void App::persist(){
         auto parts=kinetic::lyricParts(i);
         settings[std::format(L"lyricPart{}",i)]=pin&&pin<=parts.size()?parts[pin-1].key:View{};
     }
-    if(!accountBusy)set(L"restoreAccount",account.signedIn());
     Str order;for(auto id:playback.original)order+=std::to_wstring(id)+L" ";
     settings[L"originalOrder"]=std::move(order);
     set(L"reduced",userReduced);set(L"cache",cacheMb);set(L"mini",mini);set(L"cursor",int(playback.cursor));
@@ -334,7 +337,7 @@ void App::rebuild(){
             }
         });
     }
-    if(dest.page==Page::Home&&items.size()<8&&dest.music){
+    if(dest.page==Page::Home&&account.active<0&&items.size()<8&&dest.music){
         // A new library still has real, playable suggestions. Do not count
         // recommendations as library tracks until they are played or liked.
         std::unordered_set<Id> seen(items.begin(),items.end());
@@ -412,7 +415,6 @@ void App::open(Destination next,bool returning,bool restore){
             scroll.bounds(dest.music->scroll+1,mainRect.h,reduce);scroll.jump(dest.music->scroll);
         }
     }
-    if(dest.page==Page::Accounts&&!accountBusy)accountAction({yt::Action::Restore});
     if(dest.page==Page::Lyrics&&active()&&active()->music()&&lyrics.needsLookup()&&!textWaiting)lookupMusicLyrics(*active());
     if(dest.page!=Page::Lyrics)island.lyric.flying=false;
     expanded=false;
@@ -424,7 +426,10 @@ void App::go(Page page){
     if(page==Page::Music&&(!dest.music||dest.music->query.page!=yt::Page::Explore)){
         openMusic({yt::Page::Explore});return;
     }
-    if(page==dest.page){setScroll(0);return;}
+    if(page==dest.page){
+        if(page==Page::Home&&dest.music&&dest.music->local)musicAction({A::LibrarySource,0});
+        setScroll(0);return;
+    }
     if(page==Page::Home){
         // Returning from another section can use the last good Home
         // response immediately. Refresh still explicitly fetches new data.
@@ -432,6 +437,7 @@ void App::go(Page page){
             return d.page==Page::Home&&d.music&&d.music->received&&d.music->error.empty();
         });
         if(home!=backstack.rend()){
+            home->music->local=false;
             open({Page::Home,Tab::Songs,{},{},false,home->music});
             scroll.reset();return;
         }

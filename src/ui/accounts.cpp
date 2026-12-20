@@ -26,7 +26,7 @@ void App::profileAvatar(Rect b,View picture,View name){
             post([this,id,url,token,resolution,image=std::move(image)]{
                 pending.erase(id);
                 if(token.stop_requested())return;
-                if(url!=websitePhoto&&std::ranges::none_of(account.channels,[&](auto& p){return url==p.picture;}))return;
+                if(std::ranges::none_of(account.channels,[&](auto& p){return url==p.picture;}))return;
                 if(image.width)uploadArt(id,image,resolution);
                 else noArt.insert(id);
             });
@@ -35,7 +35,7 @@ void App::profileAvatar(Rect b,View picture,View name){
     drawArt(id,b,d*.5f);
 }
 void App::musicTools(Rect group,Tone tone,bool busy){
-    bool identified=account.signedIn()||!websitePhoto.empty();
+    bool identified=account.signedIn();
     connected(group,{
         {A::MusicRefresh,ic::refresh,L"Refresh music page",false,tone,false,1,busy},
         {A::Service,ic::link,L"Open a YouTube Music link",false,tone},
@@ -47,16 +47,14 @@ void App::musicTools(Rect group,Tone tone,bool busy){
     float d=std::min(button.bounds.w-6,32.f)+1.6f*button.hover.get()-2*button.press.unit();
     if(d<20)return;
     auto b=button.bounds.center(d,d).move(-offsetX,-offsetY);
-    if(account.signedIn()){
-        auto& p=account.channels[account.active];
-        profileAvatar(b,p.picture,p.name);
-    }else profileAvatar(b,websitePhoto,{});
+    auto& p=account.channels[account.active];
+    profileAvatar(b,p.picture,p.name);
 }
 void App::accounts(){
     using P=yt::Page;using Op=yt::Action;
     heading(L"Accounts",ic::arrow_back);
     float x=mainRect.x+24,w=mainRect.w-48,y=mainRect.y+81;
-    bool compact=w<660,webPhoto=!websitePhoto.empty();
+    bool compact=w<660;
     bool starting=webState==WebState::Opening,opened=webState==WebState::Ready;
     auto who=account.signedIn()?&account.channels[account.active]:nullptr;
     beginScroll(y);
@@ -107,7 +105,7 @@ void App::accounts(){
         canvas.form(portrait.inset(-30).move(37,21),theme.alt,shape::Form::Clover,t,-27+44*t);
         canvas.form(portrait.inset(-14),theme.accent.alpha(.18f),shape::Form::SoftSquare,t,26-70*(1-t));
         canvas.form(portrait.inset(-9),theme.surface,shape::Form::Cookie,t,-52*(1-t)+12);
-        if(webPhoto)profileAvatar(portrait,websitePhoto,{});
+        if(who)profileAvatar(portrait,who->picture,who->name);
         else{
             canvas.form(portrait,theme.accent,shape::Form::Sunny,t,24-72*(1-t));
             canvas.rotatingIcon(ic::headphones,portrait,d*.47f,theme.onAccent,-15*(1-t),true);
@@ -120,29 +118,45 @@ void App::accounts(){
         float textWidth=std::max(190.f,portrait.x-textX-31);
         float top=hero.y+(compact?15:22);
         canvas.text(L"YouTube Music",{textX,top,textWidth,compact?35.f:44.f},compact?26.f:34.f,theme.onTint,760,Left,0,false,-.45f);
-        View hint=starting?L"Opening YouTube Music…":opened?L"Continue in the YouTube Music window.":
-            webPhoto?L"Open your playlists and listening history.":L"Sign in for your playlists and listening history.";
+        View hint=accountBusy?L"Updating account…":starting?L"Opening YouTube Music…":opened?L"Continue in the YouTube Music window.":
+            who?View(who->name):L"Sign in here to connect Pixel Music. Your browser uses a separate account.";
         canvas.text(hint,{textX,top+(compact?34.f:47.f),textWidth,compact?38.f:32.f},
             compact?13.5f:15.f,theme.onTint.alpha(.86f),520,Left,0,true);
-        auto primaryLabel=starting||opened?L"Show window":webPhoto?L"Open Music":!websiteError.empty()?L"Try again":L"Sign in";
-        Action launch=webPhoto&&!opened&&!starting?A::MusicSiteOpen:A::MusicWebSignIn;
+        auto primaryLabel=starting||opened?L"Show window":who?L"Add account":!websiteError.empty()?L"Try again":L"Sign in";
+        Action launch=starting||opened?Action{A::MusicSiteOpen,1}:Action{A::MusicWebSignIn};
         float bottom=hero.b()-(compact?63.f:73.f);
         auto label=opened?L"Show YouTube Music window":starting?L"Connecting to YouTube Music":
-            webPhoto?L"Open YouTube Music":L"Sign in to YouTube Music";
+            who?L"Add YouTube Music account":L"Sign in to YouTube Music";
         auto& primary=node(launch,{textX,bottom,166,46},label);
+        primary.disabled=accountBusy;
         auto box=Rect{textX,bottom,166,46}.inset(1.6f*primary.press.unit());
         canvas.box(box,23-9*primary.press.unit(),accent);
-        canvas.rotatingIcon(webPhoto?ic::play_arrow:ic::login,{box.x+11,box.y,31,box.h},22,theme.onAccent,
+        canvas.rotatingIcon(who?ic::add:ic::login,{box.x+11,box.y,31,box.h},22,theme.onAccent,
             -16*primary.press.get(),true);
         canvas.text(primaryLabel,{box.x+42,box.y,box.w-54,box.h},15,theme.onAccent,690,Mid);
         state(primary,box,23,theme.onAccent);
-        pill(A::MusicBrowser,{textX+175,bottom,std::min(195.f,colWidth-175),46},ic::open_in_new,
-            L"Open in browser",theme.surface.alpha(.85f),theme.onTint,false,14);
+        Rect secondary{textX+175,bottom,std::min(195.f,colWidth-175),46};
+        if(who)pill({A::MusicAccount,Id(Op::SignOut)},secondary,ic::logout,L"Sign out",theme.surface.alpha(.85f),theme.onTint,false,14);
+        else pill(A::MusicBrowser,secondary,ic::open_in_new,L"Open in browser",theme.surface.alpha(.85f),theme.onTint,false,14);
         canvas.unmask();
     }
     y+=hero.h+10;
     if(!websiteError.empty()){
         canvas.text(websiteError,{x+8,y,w-16,48},14,theme.red,580,Left,0,true);y+=56;
+    }
+    if(accountBusy)row(A::AccountCancel,ic::cancel,L"Cancel account request",L"Waiting for Google…");
+    else if(!account.channels.empty()){
+        section(L"Saved accounts");
+        if(who)row({A::MusicAccount,Id(Op::SelectChannel),account.active},ic::person,who->name,
+            L"Connected to Pixel Music",true,who);
+        for(size_t i=0;i<account.channels.size();++i){
+            auto& profile=account.channels[i];
+            if(&profile==who)continue;
+            auto op=profile.expired&&account.client?Op::SignIn:Op::SelectChannel;
+            row({A::MusicAccount,Id(op),int(i)},ic::account_circle,profile.name,
+                profile.expired?L"Sign in again":L"Switch account",false,&profile);
+        }
+        row({A::MusicAccount,Id(Op::UsePublic)},ic::public_,L"Browse anonymously",L"Keep your accounts saved on this device",account.active<0);
     }
     section(L"Your music");
     struct Shortcut {P page;wchar_t icon;View name;shape::Form form;};
@@ -159,7 +173,7 @@ void App::accounts(){
         Rect b{x+i*slot,y+16*(1-u),slot-9,compact?95.f:108.f};
         if(screen(b).intersect(scroller).h<=0)continue;
         auto linkMotion=motion(b,u);
-        auto& n=node({A::MusicWeb,Id(item.page)},b,Str(item.name)+L" on YouTube Music");
+        auto& n=node({account.webSignedIn()?A::Catalog:A::MusicWeb,Id(item.page)},b,Str(item.name)+L" on YouTube Music");
         float over=n.hover.unit(),p=n.press.unit();
         b=b.inset(p*2);auto alt=i==1||i==2;
         float radius=std::lerp(22.f,31.f,over)-7*p;
@@ -171,20 +185,7 @@ void App::accounts(){
         state(n,b,radius,theme.ink);
     }
     y+=compact?105:118;
-    if(accountBusy)row(A::AccountCancel,ic::cancel,L"Cancel account request",L"Waiting for Google…");
-    else if(!account.channels.empty()){
-        section(L"Saved accounts");
-        if(who)row({A::MusicAccount,Id(Op::SelectChannel),account.active},ic::person,who->name,
-            L"Connected to Pixel Music",true,who);
-        for(size_t i=0;i<account.channels.size();++i){
-            auto& profile=account.channels[i];
-            if(&profile==who)continue;
-            auto op=profile.expired&&account.client?Op::SignIn:Op::SelectChannel;
-            row({A::MusicAccount,Id(op),int(i)},ic::account_circle,profile.name,
-                profile.expired?L"Sign in again":L"Switch account",false,&profile);
-        }
-        if(!account.channels.empty())
-            row({A::MusicAccount,Id(Op::UsePublic)},ic::public_,L"Browse anonymously",{},account.active<0);
+    if(!accountBusy){
         if(who){
             section(L"Connected library");
             row({A::Catalog,Id(P::Discover)},ic::home,L"Your home feed");
@@ -209,16 +210,17 @@ void App::accounts(){
     });y+=53;
     canvas.text(L"Some tracks require the YouTube Music player.",{x+6,y,w-12,30},14,theme.sub,500);y+=32;
     section(L"Account settings");
-    if(!webPhoto)row(A::MusicSiteOpen,ic::language,L"Open YouTube Music website");
+    row(A::MusicSiteOpen,ic::language,L"Open YouTube Music website");
+    if(who)row(A::MusicBrowser,ic::open_in_new,L"Open in browser",L"Uses your browser’s own Google account");
     if(confirmSiteClear){
-        canvas.text(L"Sign out of the website and clear its local data?",{x+5,y,w-10,36},15,theme.ink,600);y+=43;
+        canvas.text(L"Sign out of this profile and clear its website data?",{x+5,y,w-10,36},15,theme.ink,600);y+=43;
         connected({x,y,w,46},{{A::MusicSiteClear,ic::close,L"Cancel",false,Tone::Surface,true},
             {A::MusicClearConfirm,ic::logout,L"Clear website data",false,Tone::Danger,true}});y+=55;
     }else row(A::MusicSiteClear,ic::logout,L"Clear YouTube Music website data");
     if(!accountBusy){
         if(account.client&&who&&!account.webSignedIn()&&!account.canEdit())
             row({A::MusicAccount,Id(Op::EnableEdits)},ic::edit,L"Allow online playlist and rating changes");
-        if(account.active>=0)row({A::MusicAccount,Id(Op::SignOut)},ic::logout,L"Sign out and remove this account");
+        if(!who&&account.active>=0)row({A::MusicAccount,Id(Op::SignOut)},ic::logout,L"Sign out and remove this account");
         if(account.client&&std::ranges::none_of(account.channels,[](auto& p){return !p.web;}))
             row({A::MusicAccount,Id(Op::RemoveConfig)},ic::delete_,L"Remove saved sign-in settings");
     }

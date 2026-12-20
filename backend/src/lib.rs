@@ -393,6 +393,7 @@ extern "C" fn pm_ytm_catalog(
         Bytes::from(""),
         0,
         Bytes::from(""),
+        Bytes::from(""),
     )
 }
 
@@ -409,6 +410,7 @@ extern "C" fn pm_ytm_catalog_signed(
     cookie: Bytes,
     session_index: u32,
     page_id: Bytes,
+    language: Bytes,
 ) -> i32 {
     std::panic::catch_unwind(AssertUnwindSafe(|| {
         let run = || -> Result<()> {
@@ -416,6 +418,7 @@ extern "C" fn pm_ytm_catalog_signed(
                 version: version.text()?,
                 visitor_data: visitor.text()?,
                 country: country.text()?,
+                language: language.text()?,
                 tz: (zone.text()?, offset),
             };
             web.call_once_signed(
@@ -451,6 +454,10 @@ extern "C" fn pm_ytm_session_from_html(
                 "session_index": info.session_index,
                 "page_id": info.page_id,
                 "visitor_data": info.visitor_data,
+                "account_id": info.account_id,
+                "name": info.name,
+                "language": info.language,
+                "region": info.region,
             })
             .to_string();
             (http.exchange)(

@@ -48,11 +48,16 @@ void live(){
     puts("YouTube Music navigation succeeded inside isolated WebView2");
     site.close();require(closed,"Window stayed open");closed=success=false;
     site.signIn(false);until([&]{return success;});
+    auto first=site.profile();
+    require(first.starts_with(L"pm_"),"No isolated sign-in profile");
     require(host==L"accounts.google.com"||host==L"consent.google.com"||host==L"consent.youtube.com",
             "Sign-in did not reach the official Google account page");
     require(site.activate(),"Sign-in window disappeared");
     puts("The website sign-in page opened without entering credentials");
-    site.close();require(closed,"Window stayed open");closed=false;
+    site.close();require(closed,"Window stayed open");closed=success=false;
+    site.signIn(false);until([&]{return success;});
+    require(site.profile()!=first,"Add account reused the previous sign-in");
+    site.close();closed=false;
     site.clear();until([&]{return closed&&cleared;});
     require(!fs::exists(dir/L"google.dat"),"Website created a native grant");
     puts("Website data cleared, controller closed, no native grant");

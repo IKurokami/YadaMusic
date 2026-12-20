@@ -18,6 +18,7 @@ bool allowedHost(View url){
 struct Context {
     Request prepared;
     InnerTubeClient* api{};
+    uint64_t epoch{};
     Counters* stats{};
     Stop stop;
     bool allowGetAndSigned{};
@@ -46,6 +47,7 @@ Bytes exchange(Context* c,Bytes url,Bytes headers,Bytes body)noexcept try{
         c->prepared={wide(url.view()),wide(headers.view()),std::string(body.view())};
         return {"",0};
     }
+    if(c->api->session.epoch()!=c->epoch)throw MediaError{E_ABORT};
     auto target=wide(url.view());
     if(!c->allowGetAndSigned&&url.view()!="https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
         throw std::runtime_error("Unexpected player endpoint");
@@ -57,7 +59,7 @@ Bytes exchange(Context* c,Bytes url,Bytes headers,Bytes body)noexcept try{
     bool isPost=body.len>0;
     auto response=sendRequest({target,header,body.view(),Compatibility::responseLimit,isPost},counts,c->stop);
     if(!response)throw std::runtime_error(message(response.error()));
-    if(c->api&&!response->setCookies.empty())c->api->session.updateWebCookies(response->setCookies);
+    if(!response->setCookies.empty())c->api->session.updateWebCookies(response->setCookies,c->epoch);
     if(response->status!=200){
         auto status=response->status;
         auto message=std::format(L"YouTube player returned HTTP {}",status);
@@ -131,7 +133,7 @@ extern "C" {
     int pm_ytm_player(const Bridge*,Bytes,Bytes,unsigned);
     int pm_ytm_resolve(const Bridge*,Bytes,Bytes,Bytes,Bytes,unsigned,Bytes,unsigned,unsigned);
     int pm_ytm_catalog(const Bridge*,Bytes,Bytes,Bytes,Bytes,Bytes,int,Bytes);
-    int pm_ytm_catalog_signed(const Bridge*,Bytes,Bytes,Bytes,Bytes,Bytes,int,Bytes,Bytes,unsigned,Bytes);
+    int pm_ytm_catalog_signed(const Bridge*,Bytes,Bytes,Bytes,Bytes,Bytes,int,Bytes,Bytes,unsigned,Bytes,Bytes);
     int pm_ytm_session_from_html(const Bridge*,Bytes,Bytes,Bytes);
     int pm_ytm_check_premium(const Bridge*,Bytes,unsigned,Bytes);
     int pm_ytm_update_cookies(const Bridge*,Bytes,Bytes);
@@ -153,7 +155,7 @@ StreamLease select(Context& c,View id,View visitor,Quality q){
 }
 Str param(unsigned index){return wide(pm_ytm_param(index).view());}
 Request prepare(View endpoint,View version,View visitor,View country,std::string_view body,
-                std::string_view cookie,unsigned sessionIndex,std::string_view pageId){
+                std::string_view cookie,unsigned sessionIndex,std::string_view pageId,View language){
     Context c;Bridge bridge{&c};
     std::string zone;int offset=0;
     try{
@@ -162,19 +164,20 @@ Request prepare(View endpoint,View version,View visitor,View country,std::string
         offset=int(std::chrono::duration_cast<std::chrono::minutes>(tz->get_info(std::chrono::system_clock::now()).offset).count());
     }catch(...){}
     int ok=pm_ytm_catalog_signed(&bridge,bytes(utf8(endpoint)),bytes(utf8(version)),bytes(utf8(visitor)),
-        bytes(utf8(country)),bytes(zone),offset,bytes(body),bytes(cookie),sessionIndex,bytes(pageId));
+        bytes(utf8(country)),bytes(zone),offset,bytes(body),bytes(cookie),sessionIndex,bytes(pageId),bytes(utf8(language)));
     if(c.failure)std::rethrow_exception(c.failure);
     if(!ok||!c.prepared.url.starts_with(L"https://music.youtube.com/youtubei/v1/"))
         throw std::runtime_error("Could not prepare YouTube Music request");
     return std::move(c.prepared);
 }
 StreamLease resolve(InnerTubeClient& api,View id,Quality q,Stop stop,unsigned flags){
+    auto epoch=api.session.epoch();
     api.session.clientVersion(stop,api.counters);
     auto web=api.session.webSession();
     auto visitor=web.active()&&!web.visitorData.empty()?web.visitorData:api.session.visitorId();
     if(web.active()&&web.premium)flags|=IsPremium;
     if(api.session.visionosHls())flags|=PreferHls;
-    Context c;c.api=&api;c.stats=&api.counters;c.stop=stop;c.allowGetAndSigned=true;c.hls=true;
+    Context c;c.api=&api;c.epoch=epoch;c.stats=&api.counters;c.stop=stop;c.allowGetAndSigned=true;c.hls=true;
     Bridge bridge{&c};
     auto dir=utf8(api.session.profileDir().wstring());
     int code=pm_ytm_resolve(&bridge,bytes(dir),bytes(utf8(id)),bytes(utf8(visitor)),

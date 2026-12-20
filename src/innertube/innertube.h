@@ -43,8 +43,9 @@ public:
     void expire(uint64_t);
     bool hasWebSession()const{return webSignedIn.load();}
     WebSession webSession()const;
-    void updateWebCookies(std::string_view setCookies);
-    bool rotateWebCookies(Stop,Counters&);
+    void setWebIdentity(View name,View picture,uint64_t epoch);
+    void updateWebCookies(std::string_view setCookies,uint64_t epoch);
+    bool rotateWebCookies(Stop,Counters&,uint64_t epoch);
     bool visionosHls()const{return hlsMode.load();}
     void setVisionosHls(bool v){hlsMode.store(v);}
     Str visitorId();
@@ -55,7 +56,7 @@ public:
 class InnerTubeClient {
     std::atomic<double> retryAt{};
     struct VerifiedResponse { Json data; std::string bytes; };
-    VerifiedResponse perform(View endpointName,const std::string& rawBody,bool publicDisk,uint64_t,Stop);
+    VerifiedResponse perform(View endpointName,const std::string& rawBody,bool publicDisk,bool signedWeb,uint64_t,Stop);
 public:
     SessionManager session;
     Counters counters;
@@ -67,6 +68,8 @@ public:
 };
 
 namespace detail {
+bool isLoggedOut(Node response);
+Channel accountHeader(Node response);
 struct UnknownCatalog final:std::runtime_error {
     UnknownCatalog():std::runtime_error("YouTube Music returned an unrecognized page"){}
 };

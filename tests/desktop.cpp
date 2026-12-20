@@ -2,6 +2,8 @@
 // This test uses its own profile and a muted session.
 #include "stream_origin.h"
 #include "lyric_source.h"
+#include "vault.h"
+#include "innertube/youtube.h"
 #include <ole2.h>
 #include <uiautomation.h>
 #include <cstdio>
@@ -14,6 +16,7 @@ int wmain(int argc,wchar_t** argv)try{
     bool music=argc==3&&View(argv[2])==L"--music";
     bool duet=argc==3&&View(argv[2])==L"--duet";
     bool signIn=argc==3&&View(argv[2])==L"--sign-in-page";
+    bool accounts=argc==3&&View(argv[2])==L"--accounts";
     bool compact=argc==3&&View(argv[2])==L"--compact";
     bool stage=argc==3&&View(argv[2])==L"--stage";
     bool compactGestures=argc==3&&View(argv[2])==L"--gestures-compact";
@@ -77,6 +80,15 @@ int wmain(int argc,wchar_t** argv)try{
         store.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"}});
         command+=compactGestures?L" --page library --size 620x565 --dpi 144 --track 1 --seconds 115":
             L" --page library --size 1248x760 --dpi 96 --track 1 --seconds 115";
+    }
+    else if(accounts){
+        // Both profiles are synthetic. Stay on Settings and Accounts to
+        // exercise the local store without sending any account requests.
+        vault::save(profile/L"ytm-session.dat",R"({"active":"pm_a","accounts":[
+            {"profile":"pm_a","name":"First profile","cookie":"SAPISID=fixture-a"},
+            {"profile":"pm_b","name":"Second profile","cookie":"SAPISID=fixture-b"}
+        ]})",L"Pixel Music WebView2 session v1");
+        command+=L" --page settings --size 740x680 --dpi 96";
     }
     else if(signIn)command+=L" --size 620x565 --dpi 144 --seconds 110";
     else if(recording){
@@ -664,12 +676,33 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Dismiss search");Sleep(490);
         find(L"Control center");invoke(L"Library");find(L"Folders");
         drag(L"Recent pages",0,-265,true);
-        find(L"Music accounts and quality");expectNoGear();
+        find(L"Music accounts and quality");find(L"Sign in");expectNoGear();
         invoke(L"Control center");invoke(L"Settings");find(L"Reduce motion");
+        find(L"Sign in to YouTube Music");find(L"Manage accounts");
+    }else if(accounts){
+        find(L"Add account");find(L"Sign out");invoke(L"Switch account");
+        find(L"Add YouTube Music account");find(L"First profile");invoke(L"Second profile");
+        auto saved=[&]{
+            auto service=yt::connect(profile);
+            service->apply({yt::Action::Restore},{});
+            return service->status();
+        };
+        auto selected=saved();
+        if(selected.active!=1)throw std::runtime_error("Account selection was not persisted");
+        invoke(L"Back");invoke(L"Sign out");invoke(L"Cancel");
+        if(saved().active!=1)throw std::runtime_error("Cancel removed account");
+        invoke(L"Sign out");find(L"Cancel");invoke(L"Sign out");
+        find(L"Sign in to YouTube Music");invoke(L"Switch account");
+        find(L"First profile");expectHidden(L"Second profile");
+        invoke(L"First profile");find(L"Add YouTube Music account");
+        selected=saved();
+        if(!selected.webSignedIn()||selected.channels.size()!=1||selected.channels[0].id!=L"pm_a")
+            throw std::runtime_error("Sign out affected the wrong profile");
+        puts("Settings and Accounts switch profiles, cancel and confirm sign out.");
     }else if(signIn){
         // Launch the real sign-in button at the smallest supported window
         // size, with a new profile. No user data or manual login is involved.
-        invoke(L"Music accounts and quality");
+        find(L"Sign in");invoke(L"Music accounts and quality");
         find(L"Open in browser");
         invoke(L"Sign in to YouTube Music");
         find(L"Show YouTube Music window");
@@ -762,6 +795,7 @@ int wmain(int argc,wchar_t** argv)try{
     drag(L"Control center",0,317);find(L"Close control center");
     invoke(L"Album colours");invoke(L"Album colours");
     invoke(L"Settings");find(L"Reduce motion");
+    find(L"Sign in to YouTube Music");find(L"Manage accounts");
     invoke(L"Back");find(L"Close control center");drag(L"Collapse control center",0,-308);
     drag(L"Open navigation drawer",330,0);find(L"Close drawer");invoke(L"Music tuner");
     invoke(L"Radio artist, Test");invoke(L"Focused");invoke(L"Create radio");find(L"Play all");

@@ -34,8 +34,9 @@ float App::homeSection(float x,float y,float w,size_t section){
     auto group=local?nullptr:&result.shelves[section];
     int total=local?int(quick.size()):int(std::min(group->count,result.rows.size()-group->first));
     if(!total)return y;
-    auto kind=local?(total>=3?Layout::Spotlight:Layout::Chart):layoutFor(result,section);
-    if(!local&&section>0&&total>=3){
+    bool trackList=group&&group->trackList&&account.webSignedIn()&&!compactHome;
+    auto kind=local?(total>=3?Layout::Spotlight:Layout::Chart):trackList?Layout::Chart:layoutFor(result,section);
+    if(!local&&!trackList&&section>0&&total>=3){
         // Alternate within a run of like shelves. A run of three playlist
         // shelves should have a pocket on each side of the record sleeves.
         size_t run=1;
@@ -59,7 +60,9 @@ float App::homeSection(float x,float y,float w,size_t section){
     switch(kind){
     case Layout::Chart:
         cols=std::min(total,w>=910?3:w>=555?2:1);
-        limit=std::min(total,cols*(cols==1?5:4));
+        if(trackList)cols=std::min(cols,(total+3)/4);
+        limit=std::min(total,cols*(cols==1&&!trackList?5:4));
+        if(trackList){height=std::min(limit,4)*unit-5;break;}
         height=((limit+cols-1)/cols)*unit-5;break;
     case Layout::Folders:
         limit=cols;
@@ -129,6 +132,9 @@ float App::homeSection(float x,float y,float w,size_t section){
             r={x+at*dx+(at?shift:0),y+line*dy,dx-gap,dy-gap};
             if(!at)r.w+=shift;
             if(at==count-1)r.w-=shift;
+        }else if(trackList){
+            auto dx=(w+gap)/cols;
+            r={x+i/4*dx,y+i%4*unit,dx-gap,unit-5};
         }else{
             auto dx=(w+gap)/cols;
             r={x+i%cols*dx,y+i/cols*unit,dx-gap,row?unit-5:height};
@@ -160,7 +166,7 @@ float App::homeSection(float x,float y,float w,size_t section){
             float rad=12+10*h;
             canvas.box(b,rad,mix(theme.low,theme.tint,card.color.unit()));
             state(card,b,rad,theme.ink);
-            float lead=kind==Layout::Chart&&b.w>272?38.f:7.f;
+            float lead=!trackList&&kind==Layout::Chart&&b.w>272?38.f:7.f;
             if(lead>10)canvas.text(std::to_wstring(i+1),{b.x,b.y,lead,b.h},16,theme.accent,735,Mid);
             float d=b.h-13;
             Rect art{b.x+lead,b.cy()-d*.5f,d,d};

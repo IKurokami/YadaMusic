@@ -37,7 +37,7 @@ App::TabNeighbors App::tabGestures(Action target)const{
     // manufacture an adjacent destination that isn't offered on this page.
     A group=A::None;
     if(dest.page==Page::Library)group=A::Tab;
-    if(accountSection(dest.page)&&dest.music)group=A::LibrarySource;
+    if(dest.music&&(accountSection(dest.page)||(dest.page==Page::Home&&account.signedIn())))group=A::LibrarySource;
     if(dest.page==Page::Search&&dest.music){
         if(target.type==A::SearchSource)group=A::SearchSource;
         else if(!dest.music->local)group=A::MusicFilter;

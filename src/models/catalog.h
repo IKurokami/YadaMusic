@@ -51,6 +51,7 @@ struct Shelf {
     Str title;
     size_t first{},count{};
     Entry more;
+    bool trackList{};
 };
 struct Result {
     Str title,subtitle,more;
@@ -89,5 +90,6 @@ struct Command {
     Action action;
     Entry target;
     Str value;
+    Str webProfile;
 };
 }

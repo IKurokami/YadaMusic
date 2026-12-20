@@ -66,6 +66,8 @@ void App::musicView(){
     auto& result=page.result;
     float x=mainRect.x+24,w=mainRect.w-48,y=mainRect.y+23;
     bool search=dest.page==Page::Search,home=dest.page==Page::Home;
+    bool guestHome=home&&account.active<0&&!accountBusy;
+    bool accountHome=home&&account.signedIn();
     bool detail=p==P::Details||p==P::Related||p==P::Radio;
     bool browse=p==P::Discover||p==P::Explore||p==P::Trending||p==P::Releases||p==P::Moods;
     loadingFrame();
@@ -75,22 +77,37 @@ void App::musicView(){
     if(home){
         beginScroll(mainRect.y);
         y=homeTop(x,y-3,w);
-        y=speedDialView(x,y,w);
-        canvas.text(L"YouTube Music",{x+1,y,w,40},25,theme.ink,720,Left,0,false,-.36f);
-        y+=48;
+        if(guestHome){
+            y=localHome(x,y,w);
+            canvas.text(L"YouTube Music",{x+1,y,w,40},25,theme.ink,720,Left,0,false,-.36f);
+            y+=48;
+        }else if(!accountHome&&!accountBusy){
+            loading={};
+            canvas.text(L"Sign in again to load your YouTube Music recommendations.",{x+2,y,w-4,52},15,theme.sub,550,Left,0,true);
+            endScroll(y+57);return;
+        }
     }else if(search)y=searchHeading();
     else{
         heading(caption,p==P::Discover||accountSection(dest.page)?0:ic::arrow_back);
         if(p!=P::Details||page.query.source.valid())musicTools({x+w-136,y,136,42},Tone::Soft,page.busy);
     }
     if(!home&&!search)y=librarySources(x,y+57,w);
-    if(browse&&p!=P::Explore){
-        constexpr P sections[]={P::Discover,P::Explore,P::Trending,P::Releases,P::Moods};
-        constexpr View titles[]={L"For you",L"Explore",L"Charts",L"Releases",L"Moods"};
-        std::array<Part,5> options{};
-        for(size_t i=0;i<options.size();++i)
-            options[i]={{A::Catalog,Id(sections[i])},0,i==0&&!account.signedIn()?View(L"Discover"):titles[i],p==sections[i]};
-        connected({x,y,w,40},options,false,w<500?13.f:14.f);y+=53;
+    if(browse&&p!=P::Explore&&(!home||guestHome||accountHome)){
+        constexpr P sections[]={P::Explore,P::Trending,P::Releases,P::Moods};
+        constexpr View titles[]={L"Explore",L"Charts",L"Releases",L"Moods"};
+        std::array<Part,6> options{};
+        size_t count=0;
+        auto first=accountHome?Action{A::LibrarySource,0}:Action{A::Catalog,Id(P::Discover)};
+        options[count++]={first,0,account.webSignedIn()?L"For you":L"Discover",p==P::Discover&&!page.local};
+        if(accountHome)options[count++]={{A::LibrarySource,1},0,L"On this device",page.local,Tone::Surface,false,1.4f};
+        for(size_t i=0;i<std::size(sections);++i)
+            options[count++]={{A::Catalog,Id(sections[i])},0,titles[i],p==sections[i]};
+        connected({x,y,w,40},std::span{options}.first(count),false,w<555?13.f:14.f);y+=53;
+    }
+    // Device rankings and mixes have their own tab. The default signed-in
+    // Home contains only the ordered shelves returned by YouTube Music.
+    if(accountHome&&page.local){
+        endScroll(localHome(x,y,w)+5);return;
     }
     if(!home)beginScroll(y);
     scope=7;
@@ -146,7 +163,10 @@ void App::musicView(){
         pill(A::MusicPlaylist,{x,y,197,41},ic::add,L"Private playlist",theme.tint,theme.onTint);y+=54;
     }
     if(!result.notice.empty()){
-        canvas.text(result.notice,{x,y,w,44},14,theme.sub,540,Left,0,true);y+=54;
+        bool reconnect=accountHome&&!account.webSignedIn();
+        canvas.text(result.notice,{x,y,w-(reconnect?120:0),44},14,theme.sub,540,Left,0,true);
+        if(reconnect)pill(A::MusicWebSignIn,{x+w-108,y,108,42},ic::login,L"Sign in",theme.accent,theme.onAccent);
+        y+=54;
     }
     beginResults();
     if(search){
@@ -183,7 +203,8 @@ void App::musicView(){
         for(size_t section=0;section<result.shelves.size();++section){
             const auto& group=result.shelves[section];
             if(group.first>=result.rows.size()||!group.count)continue;
-            y=home?homeSection(x,y,w,section):shelf(x,y,w,group.title,int(section));
+            bool cards=guestHome||(accountHome&&(compactHome||group.trackList));
+            y=cards?homeSection(x,y,w,section):shelf(x,y,w,group.title,int(section));
         }
     }else{
         float top=y;
@@ -251,12 +272,16 @@ void App::musicView(){
         y=loadingResults(x,y,w);
     }else if(!page.error.empty()){
         canvas.text(page.error,{x+4,y,w-8,55},15,theme.sub,550,Left,0,true);y+=64;
-        pill(result.rows.empty()?A::MusicRefresh:A::MusicContinue,{x,y,142,42},ic::refresh,L"Try again",theme.tint,theme.onTint);y+=52;
+        pill(result.rows.empty()?A::MusicRefresh:A::MusicContinue,{x,y,142,42},ic::refresh,L"Try again",theme.tint,theme.onTint);
+        if(accountHome&&lower(page.error).contains(L"sign in"))
+            pill(A::MusicWebSignIn,{x+152,y,156,42},ic::login,L"Sign in again",theme.accent,theme.onAccent);
+        y+=52;
     }else if(result.rows.empty()){
-        auto emptyText=p==P::Likes?L"No liked songs on YouTube Music yet.":
+        auto emptyText=accountHome?L"YouTube Music has no recommendations for this account yet.":
+            p==P::Likes?L"No liked songs on YouTube Music yet.":
             p==P::MyPlaylists?L"No playlists on YouTube Music yet.":
             search?L"No music matches. Try another search.":L"No music available on this page.";
-        canvas.text(emptyText,{x+2,y,w,48},15,theme.sub,530);
+        canvas.text(emptyText,{x+2,y,w,48},15,theme.sub,530,Left,0,true);
         y+=54;
     }
     endResults();
