@@ -29,11 +29,20 @@ struct StreamLease {
 };
 using ResolveStream=std::function<StreamLease(std::stop_token)>;
 struct Source {Id id{};Str path;float gainDb{};ResolveStream resolve;};
+enum class SpeedMode { Normal, Nightcore, SpeedUp };
+struct PlaybackSpeed {
+    SpeedMode mode=SpeedMode::Normal;
+    static constexpr int minimum=105,maximum=150,step=5;
+    int percent=125;
+    double ratio()const{return mode==SpeedMode::Normal?1.:std::clamp(percent,minimum,maximum)*.01;}
+    bool operator==(const PlaybackSpeed&)const=default;
+};
 struct Effects {
     bool enabled=false,normalize=false;
     int fade=0;
     float bass=0;
     std::array<float,10> bands{};
+    PlaybackSpeed speed;
     static constexpr std::array<float,10> hz{31.25f,62.5f,125,250,500,1000,2000,4000,8000,16000};
 };
 struct AudioInfo { double duration{}; unsigned hz{},bits{},channels{}; };
@@ -43,7 +52,7 @@ struct Audio {
     static constexpr int rate=48000;
     std::atomic<float> volume{.7f},rms{};
     std::atomic<bool> playing{};
-    std::atomic<double> duration{},position{};
+    std::atomic<double> duration{},position{},playbackRate{1};
     std::atomic<Id> current{};
     std::atomic<unsigned> underruns{},generation{};
     std::atomic<long long> frames{};
@@ -68,7 +77,8 @@ private:
         std::array<float,blockSize*2> samples;
         unsigned serial,count,occurrence;
         Id id;
-        double start,length;
+        double start,length,speed;
+        bool processed;
     };
     std::unique_ptr<Block[]> ring;
     std::atomic<unsigned> read{},write{};

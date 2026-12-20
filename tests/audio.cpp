@@ -1,5 +1,6 @@
 #include "audio/decoder.h"
 #include "audio/dsp.h"
+#include "audio/speed.h"
 #include "models/playback_queue.h"
 #include <cstdio>
 #include <All.h>
@@ -30,6 +31,47 @@ int wmain(int argc,wchar_t** argv) try {
         VERIFY(samples!=original);for(float f:samples)VERIFY(std::isfinite(f));
     }
     if(argc==1){
+        // Pulse is a 440 Hz tone. Test the actual decoder, including the
+        // buffered tail and source clock, independently of device timing.
+        constexpr int rate=Audio::rate;
+        auto from=probe(b.path).duration-2.5;
+        Reader plain(b,from);
+        std::vector<float> reference(6*rate);
+        auto sourceFrames=plain.pull(reference.data(),3*rate);
+        VERIFY(sourceFrames>2*rate);
+        for(auto mode:{SpeedMode::Normal,SpeedMode::Nightcore,SpeedMode::SpeedUp}){
+            PlaybackReader reader(b,from);
+            PlaybackSpeed speed{mode,125};
+            auto start=reader.frame();
+            std::vector<float> samples(6*rate);
+            unsigned n=0;
+            while(n+997<3*rate){
+                auto got=reader.pull(samples.data()+2*n,997,speed);
+                if(!got)break;
+                n+=got;
+                VERIFY(std::abs(reader.frame()-start-n*speed.ratio())<1);
+            }
+            VERIFY(std::abs(sourceFrames-n*speed.ratio())<1);
+            if(mode==SpeedMode::Normal)VERIFY(std::equal(samples.begin(),samples.begin()+2*n,reference.begin()));
+            int cycles=0;
+            for(int i=rate/10;i<rate*6/10;++i)
+                if(samples[2*i]<0&&samples[2*i+2]>=0)++cycles;
+            printf("Effect %d: %d Hz, %u frames\n",int(mode),cycles*2,n);
+            VERIFY(std::abs(cycles*2-(mode==SpeedMode::Nightcore?550:440))<=4);
+        }
+        PlaybackReader changes(b,from);
+        std::array<float,2048> buffer;
+        double advanced=0,start=changes.frame();
+        for(auto speed:{PlaybackSpeed{},PlaybackSpeed{SpeedMode::SpeedUp,105},
+                       PlaybackSpeed{SpeedMode::Nightcore,150},PlaybackSpeed{}}){
+            for(int block=0;block<12;++block){
+                VERIFY(changes.pull(buffer.data(),1024,speed)==1024);
+                if(speed.mode==SpeedMode::Normal&&block>0)
+                    VERIFY(std::equal(buffer.begin(),buffer.end(),reference.begin()+2*std::llround(advanced)));
+                advanced+=1024*speed.ratio();
+                VERIFY(std::abs(changes.frame()-start-advanced)<.001);
+            }
+        }
         std::mt19937 rng(17);PlaybackQueue order;
         order.reset({10,10,12,14,15},0,false,rng);
         VERIFY(order.advance(10)&&order.cursor==1);
@@ -79,6 +121,25 @@ int wmain(int argc,wchar_t** argv) try {
         engine.load(a,{},dur-.4);
         for(int i=0;i<80&&engine.playing;i++)Sleep(20);
         VERIFY(!engine.playing&&SUCCEEDED(engine.error));
+        fx.speed={SpeedMode::SpeedUp,150};fx.fade=1;engine.update(fx);
+        engine.load(a,b,dur-2.4);
+        for(int i=0;i<150&&engine.current==a.id&&SUCCEEDED(engine.error);++i)Sleep(20);
+        VERIFY(engine.current==b.id&&engine.playbackRate==1.5);
+        VERIFY(engine.position>1.35&&engine.position<1.8);
+        engine.update({});
+        for(int i=0;i<100&&engine.playbackRate!=1.;++i)Sleep(20);
+        VERIFY(engine.playbackRate==1.&&engine.position>1.4);
+        // Return to normal speed inside a 3 s fade that started at 1.5x.
+        // The incoming track should still span 4.5 s of source material.
+        fx.fade=3;engine.update(fx);
+        engine.load(a,b,dur-5.5);
+        for(int i=0;i<150&&engine.position<dur-4.25&&SUCCEEDED(engine.error);++i)Sleep(20);
+        VERIFY(engine.current==a.id&&engine.position>=dur-4.25);
+        fx.speed={};engine.update(fx);
+        for(int i=0;i<300&&engine.current==a.id&&SUCCEEDED(engine.error);++i)Sleep(20);
+        printf("Mid-fade speed change: next at %.3f s\n",engine.position.load());
+        VERIFY(engine.current==b.id&&engine.playbackRate==1.);
+        VERIFY(engine.position>4.35&&engine.position<4.8);
         engine.stop();engine.close();
     }
     MFShutdown();CoUninitialize();return 0;

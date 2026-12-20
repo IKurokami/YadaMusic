@@ -34,10 +34,11 @@ MediaKeys::MediaKeys(HWND hwnd,UINT message):impl(std::make_unique<Impl>()){
         PostMessageW(hwnd,message,6,LPARAM(args.RequestedPlaybackPosition().count()/10000));
     });
 }
-void MediaKeys::update(Track* t,bool play,double position,double length){
+void MediaKeys::update(Track* t,bool play,double position,double length,double speed){
     auto& c=impl->controls;c.IsEnabled(t!=nullptr);
     if(!t)return;
     c.PlaybackStatus(play?MediaPlaybackStatus::Playing:MediaPlaybackStatus::Paused);
+    c.PlaybackRate(speed);
     auto display=c.DisplayUpdater();display.Type(MediaPlaybackType::Music);
     auto song=display.MusicProperties();song.Title(t->title);song.Artist(t->artist);song.AlbumTitle(t->album);
     display.Update();
@@ -54,6 +55,6 @@ void App::mediaUpdate()try{
     if(playing&&reduce)SetTimer(hwnd,3,300,nullptr);
     if(cfg.hidden)return;
     if(!media&&active())media=std::make_unique<MediaKeys>(hwnd,mediaMessage);
-    if(media)media->update(active(),playing,position,length);
+    if(media)media->update(active(),playing,position,length,fx.speed.ratio());
 }catch(...){media.reset();}
 }

@@ -13,7 +13,7 @@ enum class Act {
     Dynamic,Reduced,Timer,ResetTimer,Details,About,Bookmarks,Bookmark,DeleteBookmark,ShowStats,Duplicate,
     StreamPlay,Suggestion,SubmitSearch,DismissSearch,ForgetSearch,IslandLyrics,ShowUpcoming,IslandPrevious,IslandPlay,IslandNext,SearchSource,
     Field,EditTitle,EditArtist,EditAlbum,SaveEdit,Continue,ClearHistory,Rescan,Service,Copy,ClearFilter,
-    Controls,CloseControls,PanelSettings,Reorder,GraphEQ,ToggleBass,ToggleFade,
+    Controls,CloseControls,PanelSettings,Reorder,GraphEQ,ToggleBass,ToggleFade,SpeedMode,SpeedStep,
     Drawer,Overview,ChooseRecent,ForgetRecent,RecentStep,GoHome,Peek,
     TunerArtist,TunerMode,BuildStation,SpeedDial,QueueSheet,QueueFilter,QueueScroll,AllPicks,SyncSources,
     CoverTap,Fullscreen,MotionTools,MotionStyle,MotionFont,CaptionLanguage,MotionGroup,MotionPart,MotionPage,MotionReset,PlainLine,LyricCredit,

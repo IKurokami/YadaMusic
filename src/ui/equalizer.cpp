@@ -50,7 +50,11 @@ void App::equalizer(){
         y+=shortPane?43.f:47.f;
     }
     y+=6;
-    float height=std::clamp(mainRect.b()-y-237,shortPane?std::clamp(mainRect.b()-y-19,182.f,249.f):250.f,398.f);
+    float speedH=compact?116.f:72.f;
+    // Leave room for both gaps, the speed controls and the bottom dials.
+    float available=mainRect.b()-y-speedH-2*13-24;
+    float dialSpace=std::clamp(available-250,170.f,200.f);
+    float height=shortPane?std::clamp(mainRect.b()-y-19,182.f,249.f):std::clamp(available-dialSpace,234.f,398.f);
     Rect panelRect{x,y,w,height};
     {
         auto panelMotion=motion(panelRect);
@@ -114,6 +118,38 @@ void App::equalizer(){
         }
     }
     y=panelRect.b()+13;
+    {
+        const auto mode=fx.speed.mode;
+        const bool normal=mode==SpeedMode::Normal;
+        Rect card{x,y,w,speedH};
+        auto speedMotion=motion(card,entryProgress(2));
+        canvas.box(card,26,theme.low);
+        float cy=compact?y+32:card.cy();
+        bool icon=w>390;
+        if(icon)canvas.icon(ic::speed,{x+16,cy-15,30,30},25,theme.accent);
+        float left=x+(icon?55:15);
+        auto detail=normal?L"Original speed":mode==SpeedMode::Nightcore?L"Higher pitch":L"Pitch preserved";
+        canvas.text(L"Playback speed",{left,cy-22,130,24},15,theme.ink,670);
+        canvas.text(detail,{left,cy+1,130,21},13,theme.sub,540);
+        float right=card.r()-14;
+        Rect modes=compact?Rect{x+12,card.b()-52,w-24,40}:Rect{left+138,cy-21,right-166-(left+138),42};
+        connected(modes,{
+            {{A::SpeedMode,Id(SpeedMode::Normal)},0,L"Normal",normal,Tone::Soft},
+            {{A::SpeedMode,Id(SpeedMode::Nightcore)},0,L"Nightcore",mode==SpeedMode::Nightcore,Tone::Soft},
+            {{A::SpeedMode,Id(SpeedMode::SpeedUp)},0,L"Speed Up",mode==SpeedMode::SpeedUp,Tone::Soft}
+        },false,modes.w<300?13.f:14.f);
+        auto rateText=std::format(L"{:.2f}×",fx.speed.ratio());
+        auto step=[&](int delta,float center,bool disabled){
+            auto& n=button({A::SpeedStep,0,delta},{center-19,cy-19,38,38},delta<0?ic::remove:ic::add,
+                delta<0?L"Decrease speed":L"Increase speed",theme.high,disabled?theme.muted:theme.ink,21);
+            n.disabled=disabled;
+            n.status=rateText;
+        };
+        step(-1,right-129,normal||fx.speed.percent<=PlaybackSpeed::minimum);
+        step(1,right-19,normal||fx.speed.percent>=PlaybackSpeed::maximum);
+        canvas.text(rateText,{right-110,cy-18,72,36},18,normal?theme.sub:theme.accent,710,Mid);
+        y=card.b()+13;
+    }
     float cardW=(w-24)/3;
     float cardH=std::clamp(mainRect.b()-y-24,170.f,209.f);
     auto dial=[&](int index,View label,Action action,Action toggleAction,Spring& motionValue,float v,float max,View suffix){

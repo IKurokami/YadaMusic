@@ -85,6 +85,8 @@ void App::hydrate(Library lib){
     mini=num(L"mini",0)!=0;sort=std::clamp(num(L"sort",0),0,4);descending=num(L"descending",0)!=0;
     fx.enabled=num(L"eq",0)!=0;fx.bass=float(std::clamp(num(L"bass",0),0,12));
     fx.normalize=num(L"normalize",0)!=0;fx.fade=std::clamp(num(L"fade",0),0,15);preset=std::clamp(num(L"preset",0),-1,7);
+    fx.speed.mode=SpeedMode(std::clamp(num(L"speedMode",0),0,int(SpeedMode::SpeedUp)));
+    fx.speed.percent=std::clamp(num(L"speedPercent",125),PlaybackSpeed::minimum,PlaybackSpeed::maximum);
     eq.curve=num(L"eqCurve",0)!=0;
     eq.lastBass=std::clamp(num(L"lastBass",5),1,12);eq.lastFade=std::clamp(num(L"lastFade",4),1,15);
     for(int i=0;i<10;i++)fx.bands[i]=float(std::clamp(num(L"band"+std::to_wstring(i),0),-12,12));
@@ -230,6 +232,7 @@ void App::persist(){
     set(L"reduced",userReduced);set(L"cache",cacheMb);set(L"mini",mini);set(L"cursor",int(playback.cursor));
     set(L"sort",sort);set(L"descending",descending);set(L"position",int(position*1000));
     set(L"eq",fx.enabled);set(L"bass",int(fx.bass));set(L"normalize",fx.normalize);set(L"fade",fx.fade);set(L"preset",preset);
+    set(L"speedMode",int(fx.speed.mode));set(L"speedPercent",fx.speed.percent);
     set(L"eqCurve",eq.curve);set(L"lastBass",eq.lastBass);set(L"lastFade",eq.lastFade);
     for(int i=0;i<10;i++)set(L"band"+std::to_wstring(i),int(fx.bands[i]));
     for(auto& [id,values]:marks){

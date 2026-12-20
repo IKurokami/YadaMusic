@@ -29,7 +29,7 @@ struct LyricTime {
 struct LyricClock {
     double shown{},wall{};
     bool running{};
-    double tick(double position,bool playing,double now);
+    double tick(double position,bool playing,double now,double speed=1);
 };
 struct Lyrics {
     std::vector<Lyric> lines;
