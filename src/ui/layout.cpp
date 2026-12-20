@@ -23,7 +23,7 @@ void App::render(){
     // seek. Otherwise follow the same smoothed media clock in every view.
     bool buffered=playing&&!cfg.preview&&audio->current==current&&audio->playing&&audio->firstAudioMs>0;
     auto underruns=audio->underruns.load();
-    lyricClock.tick(position,buffered&&lastUnderrun==underruns,clock);
+    lyricClock.tick(position,buffered&&lastUnderrun==underruns,clock,audio->playbackRate.load());
     lastUnderrun=underruns;
     morph.to(playing);amplitude.to(playing&&!reduce&&scrub<0);
     tick(morph,fast);tick(amplitude,slowEffect);

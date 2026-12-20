@@ -857,6 +857,17 @@ int wmain(int argc,wchar_t** argv)try{
     invoke(L"Lyrics");invoke(L"Lyric effects and sync");invoke(L"Lyrics list");
     find(L"Add 50 ms");invoke(L"Add 50 ms");invoke(L"Subtract 50 ms");
     invoke(L"Equalizer");invoke(L"Jazz");invoke(L"Show curve");slider(L"1k Hz",-3);
+    auto expectSpeed=[&](View speed){
+        auto button=find(L"Increase speed");
+        BSTR value{};check(button->get_CurrentItemStatus(&value));
+        Str status=value?value:L"";SysFreeString(value);
+        if(status!=speed)throw std::runtime_error("Unexpected playback speed "+utf8(status));
+    };
+    invoke(L"Nightcore");expectSpeed(L"1.25×");
+    invoke(L"Increase speed");invoke(L"Speed Up");expectSpeed(L"1.30×");
+    invoke(L"Turn equalizer off");expectSpeed(L"1.30×");
+    invoke(L"Decrease speed");expectSpeed(L"1.25×");
+    invoke(L"Normal");expectSpeed(L"1.00×");
     invoke(L"Show bands");slider(L"Bass boost",4);invoke(L"Disable Bass boost");
     invoke(L"Enable Bass boost");slider(L"Crossfade",5);invoke(L"Reset");
     invoke(L"Play queue");invoke(L"Move down");drag(L"Drag to reorder",0,136);invoke(L"Home");

@@ -8,6 +8,19 @@ target_compile_definitions(miniaudio PUBLIC MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_
     MA_NO_DECODING MA_NO_ENCODING MA_NO_RESOURCE_MANAGER MA_NO_NODE_GRAPH MA_NO_ENGINE MA_NO_GENERATION)
 target_link_libraries(miniaudio PRIVATE ole32 avrt)
 
+# Only extract the DSP library. The example projects include symlinks that
+# require extra privileges to unpack on Windows.
+pixel_source(soundtouch-2.4.0.tar.gz 3dda3c9ab1e287f15028c010a66ab7145fa855dfa62763538f341e70b4d10abd
+    "https://www.surina.net/soundtouch/soundtouch-2.4.0.tar.gz")
+set(st_dir "${PROJECT_BINARY_DIR}/soundtouch-2.4.0")
+file(ARCHIVE_EXTRACT INPUT "${PIXEL_SOURCE_CACHE}/soundtouch-2.4.0.tar.gz" DESTINATION "${st_dir}"
+    PATTERNS "soundtouch/include/*" "soundtouch/source/SoundTouch/*" "soundtouch/COPYING.TXT")
+file(GLOB st_sources "${st_dir}/soundtouch/source/SoundTouch/*.cpp")
+add_library(soundtouch STATIC ${st_sources})
+target_include_directories(soundtouch SYSTEM PUBLIC "${st_dir}/soundtouch/include")
+target_compile_definitions(soundtouch PUBLIC SOUNDTOUCH_FLOAT_SAMPLES=1)
+install(FILES "${st_dir}/soundtouch/COPYING.TXT" DESTINATION licenses RENAME SoundTouch-LGPLv2.1.txt)
+
 set(PIXEL_FFMPEG_ROOT "" CACHE PATH "Optional x64 MSVC shared FFmpeg 9.1 SDK")
 function(pixel_build_ffmpeg out)
     if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)

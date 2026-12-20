@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Generation and idle lifetime follow ytm-rs audio.rs. Only the control worker
 // opens, starts, stops and releases the shared-mode Windows audio endpoint.
-#include "audio/audio.h"
+#include "audio/dsp.h"
 #include <miniaudio.h>
 #include <cmath>
 
@@ -13,6 +13,7 @@ struct Audio::Endpoint {
     std::atomic<bool> drained{},interrupted{};
     unsigned serial{},offset{},occurrence{},drainFrames{},missingFrames{};
     float level;
+    PeakLimiter limiter;
     explicit Endpoint(Audio& owner):audio(owner),level(owner.volume){}
     ~Endpoint(){close();}
     void stop(){
@@ -86,7 +87,7 @@ struct Audio::Endpoint {
                 ++a.transitions;
                 // Publish the new clock before the ID. Otherwise a reader that
                 // has already switched songs can see the previous song's outro.
-                a.position=std::max(0.,b.start-double(done)/rate);
+                a.position=std::max(0.,b.start-done*b.speed/rate);
                 a.duration=b.length;a.current=b.id;
                 if(a.window)PostMessageW(a.window,changed,serial,LPARAM(b.id));
             }
@@ -97,13 +98,20 @@ struct Audio::Endpoint {
                 float left=b.samples[2*(offset+i)],right=b.samples[2*(offset+i)+1];
                 energy+=left*left+right*right;
                 level+=std::clamp(target-level,-.003f,.003f);
-                data[2*(done+i)]=std::clamp(left*level,-1.f,1.f);
-                data[2*(done+i)+1]=std::clamp(right*level,-1.f,1.f);
+                data[2*(done+i)]=left*level;
+                data[2*(done+i)+1]=right*level;
             }
+            limiter.process(data+2*done,n,b.processed);
             offset+=n;done+=n;
-            if(serial==a.generation)a.position=std::max(0.,b.start+(double(offset)-done)/rate);
+            if(serial==a.generation){
+                a.playbackRate.store(b.speed,std::memory_order_relaxed);
+                a.position=std::max(0.,b.start+(double(offset)-done)*b.speed/rate);
+            }
             if(offset==b.count){offset=0;a.read.store(++r,std::memory_order_release);SetEvent(a.space);}
         }
+        // Include the pre-silenced tail so the final delayed frames also
+        // reach the device during EOF drain or an underrun.
+        if(done<count)limiter.process(data+2*done,count-done);
         if(!done||serial!=a.generation)return;
         a.frames.fetch_add(done,std::memory_order_relaxed);
         a.rms.store(std::sqrt(energy/(2*done)),std::memory_order_relaxed);
@@ -132,6 +140,7 @@ void Audio::render(){
                 device.offset=device.occurrence=device.drainFrames=device.missingFrames=recovery=0;
                 device.drained=false;
                 device.level=volume;
+                device.limiter={};
             }
             if(device.drained.exchange(false)){
                 device.stop();

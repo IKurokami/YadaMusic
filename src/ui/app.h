@@ -330,6 +330,7 @@ class App final:public UI,private PageContent {
     LyricClock lyricClock;
     unsigned lastUnderrun{};
     double lyricPosition()const{return scrub>=0?scrub:lyricClock.shown;}
+    double untilCrossfade()const{return (length-position)/audio->playbackRate.load()-fx.fade;}
     struct LyricStage {
         Spring reveal,ratio{1},panel,controls{1};
         bool wasExpanded{},wasImmersive{};

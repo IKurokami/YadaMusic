@@ -420,10 +420,10 @@ double Lyric::progress(double seconds)const{
     }
     return double(text.size());
 }
-double LyricClock::tick(double position,bool playing,double now){
-    // ytm-rs e7ccea1, ui/lyric_prefs.rs, at the player's 1x speed.
+double LyricClock::tick(double position,bool playing,double now,double speed){
+    // Interpolate in source time at the rate of the audible block.
     auto dt=std::max(0.,now-wall);
-    auto predicted=shown+dt;
+    auto predicted=shown+dt*speed;
     auto error=position-predicted;
     if(!playing||!running||!wall||std::abs(error)>.25)shown=position;
     else shown=std::max(shown,predicted+error*std::min(dt*6.,1.));

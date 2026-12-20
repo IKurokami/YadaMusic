@@ -6,7 +6,7 @@ struct MediaKeys {
     std::unique_ptr<Impl> impl;
     MediaKeys(HWND,UINT);
     ~MediaKeys();
-    void update(Track*,bool,double,double);
+    void update(Track*,bool,double,double,double);
 };
 struct Accessibility {
     struct Data;

@@ -368,7 +368,16 @@ void App::action(Action a){
         if(fx.fade){eq.lastFade=fx.fade;fx.fade=0;}else fx.fade=eq.lastFade;
         applyFx();break;
     case A::Normalize:fx.normalize=!fx.normalize;applyFx();break;
-    case A::ResetEQ:fx={};preset=0;applyFx();break;
+    case A::SpeedMode:
+        fx.speed.mode=SpeedMode(id);applyFx();mediaUpdate();break;
+    case A::SpeedStep:
+        if(fx.speed.mode!=SpeedMode::Normal){
+            fx.speed.percent=std::clamp(fx.speed.percent+a.slot*PlaybackSpeed::step,
+                PlaybackSpeed::minimum,PlaybackSpeed::maximum);
+            applyFx();mediaUpdate();
+        }
+        break;
+    case A::ResetEQ:fx={};preset=0;applyFx();mediaUpdate();break;
     case A::Preset:{
         static constexpr std::array<float,10> curves[]={{},{5,4,3,1,-1,-1,1,3,4,5},
             {-1,2,4,5,5,4,2,1,2,2},{6,8,4,1,-1,-1,1,1,3,4},{3,2,1,2,-1,-1,0,2,3,4},

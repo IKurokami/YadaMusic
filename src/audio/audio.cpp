@@ -1,4 +1,4 @@
-#include "audio/decoder.h"
+#include "audio/speed.h"
 #include "audio/dsp.h"
 #include <condition_variable>
 #include <immintrin.h>
@@ -14,7 +14,8 @@ bool remoteSource(const Source& src){
 struct PreparedReader {
     std::stop_source child;
     std::stop_callback<std::function<void()>> cancel;
-    std::unique_ptr<Reader> reader;
+    std::unique_ptr<PlaybackReader> reader;
+    double fadeFrames{}; // incoming overlap in source frames, owned by the decoder
     std::atomic<bool> done{};
     std::thread thread;
     PreparedReader(Source src,double from,std::stop_token parent,HANDLE readyEvent=nullptr)
@@ -23,7 +24,7 @@ struct PreparedReader {
             auto stop=child.get_token();
             for(unsigned attempt=0;;++attempt){
                 try{
-                    auto next=std::make_unique<Reader>(src,from,stop);
+                    auto next=std::make_unique<PlaybackReader>(src,from,stop);
                     if(!next->prime())throw MediaError{MF_E_INVALID_FILE_FORMAT};
                     reader=std::move(next);return;
                 }catch(const MediaError& e){
@@ -70,7 +71,7 @@ void Audio::load(Source first,Source next,double from,bool start){
         requested=std::move(first);queued=std::move(next);queuedAfter=requested.id;initial=from;
         requestedAt=now();firstAudioMs=0;retryAt=0;reason.clear();
         ++nextVersion;++generation;
-        duration=0;position=from;current=requested.id;playing=start;error=S_OK;
+        duration=0;position=from;playbackRate=effects.speed.ratio();current=requested.id;playing=start;error=S_OK;
     }
     if(!producer.joinable()){
         ring=std::make_unique<Block[]>(capacity);
@@ -127,7 +128,8 @@ void Audio::decode(){
             unsigned occurrence=0;
             while(serial==generation&&!quit){
                 if(version!=fxVersion){
-                    std::scoped_lock lock(mutex);version=fxVersion;fx=effects;eq.configure(fx);
+                    {std::scoped_lock lock(mutex);version=fxVersion;fx=effects;}
+                    eq.configure(fx);
                 }
                 if(next!=nextVersion){
                     Source upcoming;
@@ -144,8 +146,11 @@ void Audio::decode(){
                 auto w=write.load(std::memory_order_relaxed);
                 if(w-read.load(std::memory_order_acquire)>=capacity){WaitForSingleObject(space,INFINITE);continue;}
                 auto& out=ring[w%capacity];
-                const auto endFrame=int64_t(a->info.duration*rate);
-                auto left=endFrame-a->cursor;
+                // The prefetch and crossfade settings are in wall seconds.
+                // Block timestamps and the seek bar stay in source seconds.
+                out.speed=fx.speed.ratio();
+                const double endFrame=a->info.duration*rate;
+                auto left=(endFrame-a->frame())/out.speed;
                 bool remote=remoteSource(candidate);
                 if(candidate.id&&!attempted&&left<=(fx.fade+(remote?12:2))*rate){
                     attempted=true;
@@ -153,22 +158,30 @@ void Audio::decode(){
                     catch(...){warm.reset();}
                 }
                 auto b=warm&&warm->done.load(std::memory_order_acquire)?warm->reader.get():nullptr;
-                out.serial=serial;out.occurrence=occurrence;out.id=a->source.id;out.start=double(a->cursor)/rate;
+                out.serial=serial;out.occurrence=occurrence;out.id=a->source.id;out.start=a->frame()/rate;
                 out.length=a->info.duration;
-                out.count=a->pull(out.samples.data(),blockSize);
+                out.count=a->pull(out.samples.data(),blockSize,fx.speed);
                 float gain=fx.normalize?std::pow(10.f,a->source.gainDb/20):1.f;
+                out.processed=eq.active()||out.speed!=1||gain!=1;
                 if(gain!=1)for(unsigned i=0;i<2*out.count;++i)out.samples[i]*=gain;
                 if(b&&fx.fade>0&&endFrame>0&&out.count){
-                    auto overlap=std::min({int64_t(fx.fade)*rate,endFrame/2,int64_t(b->info.duration*rate/2)});
+                    // Once the fade starts, keep its position in the music
+                    // fixed. A speed change must not jump the mix forward or
+                    // momentarily cut the incoming track out.
+                    auto span=warm->fadeFrames>0?warm->fadeFrames:
+                        std::min({fx.fade*rate*out.speed,endFrame/2,b->info.duration*rate/2});
+                    auto overlap=span/out.speed;
                     if(overlap>0&&left<overlap+out.count){
-                        unsigned start=unsigned(std::max<int64_t>(0,left-overlap));
+                        warm->fadeFrames=span;
+                        unsigned start=unsigned(std::max(0.,left-overlap));
                         unsigned count=0;
-                        try{count=b->pull(extra.data(),out.count-start);}
+                        try{count=b->pull(extra.data(),out.count-start,fx.speed);}
                         catch(...){warm.reset();b=nullptr;}
                         if(b){
+                            if(count)out.processed=true;
                             float gain2=fx.normalize?std::pow(10.f,b->source.gainDb/20):1.f;
                             for(unsigned i=0;i<count;i++){
-                                float t=std::clamp(1-(left-start-i)/float(overlap),0.f,1.f);
+                                float t=std::clamp(float(1-(left-start-i)/overlap),0.f,1.f);
                                 float fadeOut=std::cos(1.570796327f*t),fadeIn=gain2*std::sin(1.570796327f*t);
                                 for(int ch=0;ch<2;ch++){
                                     auto& x=out.samples[2*(start+i)+ch];x=x*fadeOut+extra[i*2+ch]*fadeIn;

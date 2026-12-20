@@ -160,7 +160,7 @@ void App::islandMotion(){
     auto track=active();
     int line=track?lyrics.playhead(lyricPosition(),track->offset).displayed:-1;
     bool displayLyrics=playing&&!coverLyrics&&line>=0&&line<int(lyrics.lines.size())&&!lyrics.lines[line].text.empty();
-    double remaining=length-position-fx.fade;
+    double remaining=untilCrossfade();
     Id next=0;
     if(playing&&remaining<=leadTime&&remaining>-.25&&playback.repeat!=2&&!playback.queue.empty()){
         if(auto upcoming=playback.next())next=playback.queue[*upcoming];
@@ -294,7 +294,7 @@ void App::drawIsland(){
                 float x=left+42;
                 float offset=(1-amount)*8;
                 canvas.text(track->title,{x,top.cy()-19+offset,right-x,21},14,mix(theme.ink,theme.accent,n.hover.unit()),700);
-                Str description=coming?std::format(L"Up next in {}s  ·  {}",std::max(1,int(std::ceil(length-position-fx.fade))),track->artist):track->artist;
+                Str description=coming?std::format(L"Up next in {}s  ·  {}",std::max(1,int(std::ceil(untilCrossfade()))),track->artist):track->artist;
                 canvas.text(description,{x,top.cy()+1+offset,right-x,18},12,detailInk,550);
                 if(coming)i.indicator={x,top.b()-5,right-x,3};
             }
@@ -385,7 +385,7 @@ void App::islandOverlay(){
     if(i.indicator.w<=0)return;
     auto r=i.indicator;
     if(i.mode==IslandMode::Upcoming){
-        float f=1-saturate(float((length-position-fx.fade)/leadTime));
+        float f=1-saturate(float(untilCrossfade()/leadTime));
         canvas.box(r,2,theme.high);r.w*=f;canvas.box(r,2,theme.accent);return;
     }
     if(i.mode!=IslandMode::Lyric||i.renderedLine<0||i.renderedLine>=int(lyrics.lines.size())||!active())return;

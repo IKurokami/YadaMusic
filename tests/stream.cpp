@@ -212,6 +212,13 @@ int wmain(int argc,wchar_t** argv)try{
         printf("after seeks %.2f s, underruns %u\n",engine.position.load(),engine.underruns.load());
         VERIFY(engine.position>37.2&&engine.position<40&&SUCCEEDED(engine.error));
         if(origin){
+            // A live rate change reuses the decoder and its range window.
+            auto serial=engine.generation.load();
+            Effects fx;fx.speed={SpeedMode::Nightcore,125};
+            engine.update(fx);
+            for(int i=0;i<200&&engine.playbackRate!=1.25;++i)Sleep(10);
+            VERIFY(engine.playbackRate==1.25&&engine.generation==serial&&engine.current==track.id);
+            engine.update({});
             Source first{42,{},0,[&](std::stop_token){
                 return StreamLease{base+L"/audio.m4a",L"mp4",origin->firstSize(),now()+60};
             }};

@@ -267,7 +267,10 @@ void App::player(Rect bottom,Rect side,Rect full){
         float x=sliderRect.x,y=sliderRect.b();
         canvas.text(timeText(scrub>=0?scrub:position),{x,y,62,21},12.5f,sub,620);
         Str formatLabel=t->format;
-        if(t->hz&&sliderRect.w>237)formatLabel+=std::format(L"  ·  {:g} kHz",t->hz/1000.);
+        if(fx.speed.mode!=SpeedMode::Normal){
+            formatLabel=std::format(L"{:.2f}×",fx.speed.ratio());
+            if(sliderRect.w>245)formatLabel=(fx.speed.mode==SpeedMode::Nightcore?L"Nightcore  ·  ":L"Speed Up  ·  ")+formatLabel;
+        }else if(t->hz&&sliderRect.w>237)formatLabel+=std::format(L"  ·  {:g} kHz",t->hz/1000.);
         float tag=std::min(sliderRect.w-116.f,canvas.text(formatLabel,{0,0,200,25},11,{},650)+20);
         Rect badge{sliderRect.cx()-tag/2,y,tag,21};
         canvas.box(badge,11,ink.alpha(.07f));canvas.text(formatLabel,badge,11,sub,650,Mid);
