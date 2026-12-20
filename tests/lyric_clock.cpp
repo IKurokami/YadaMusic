@@ -184,7 +184,9 @@ void live(View mode){
     VERIFY(cached.wordTimed()&&cached.lines.size()==lyrics.lines.size());
     puts("SDNEti5YyJU: text and timestamps match ytm-rs. Cache reread passed.");
     if(mode==L"--play")playback(lyrics,t,tmp.dir);
+#if PIXEL_LYRIC_EFFECTS
     if(mode==L"--render")test::verifyLitWords(t,lyrics);
+#endif
 }
 }
 int wmain(int argc,wchar_t** argv)try{
@@ -192,7 +194,7 @@ int wmain(int argc,wchar_t** argv)try{
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
     offline();
     if(argc>1){
-        VERIFY(argc==2&&(View(argv[1])==L"--live"||View(argv[1])==L"--play"||View(argv[1])==L"--render"));
+        VERIFY(argc==2&&(View(argv[1])==L"--live"||View(argv[1])==L"--play"||(PIXEL_LYRIC_EFFECTS&&View(argv[1])==L"--render")));
         live(argv[1]);
     }
     CoUninitialize();

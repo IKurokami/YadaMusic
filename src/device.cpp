@@ -17,10 +17,13 @@ void Canvas::initFonts(){
     auto dir=exeDir()/L"assets";
     add(dir/L"GoogleSansFlex.ttf");
     add(dir/L"Symbols0.ttf");add(dir/L"Symbols1.ttf");
+#if PIXEL_LYRIC_EFFECTS
     add(dir/L"FurifontSansVF.ttf");
     for(auto& font:lyricFonts)add(dir/L"lyrics"/font.file);
+#endif
     ComPtr<IDWriteFontSet> set;check(builder->CreateFontSet(&set));
     check(dw->CreateFontCollectionFromFontSet(set.Get(),&fonts));
+#if PIXEL_LYRIC_EFFECTS
     for(size_t i=0;i<std::size(lyricFonts);++i){
         auto alternate=lyricFonts[i].role==L"romaji"?View(L"Furifont Sans Romaji VF ExtraLight"):lyricFonts[i].label;
         for(auto face:{lyricFonts[i].family,alternate}){
@@ -34,6 +37,7 @@ void Canvas::initFonts(){
         UINT32 index{};BOOL found{};
         if(SUCCEEDED(fonts->FindFamilyName(face,&index,&found))&&found){furigana=face;break;}
     }
+#endif
     if(external){
         ComPtr<IDWriteFontFamily> f;
         ComPtr<IDWriteLocalizedStrings> names;

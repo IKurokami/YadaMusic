@@ -11,7 +11,9 @@
 #include "scroll.h"
 #include "art.h"
 #include "online.h"
+#if PIXEL_LYRIC_EFFECTS
 #include "kinetic/renderer.h"
+#endif
 #include "models/playback_queue.h"
 #include "models/playback_recovery.h"
 #include "innertube/youtube.h"
@@ -361,11 +363,13 @@ class App final:public UI,private PageContent {
         bool tools{},refocus=true;
         Rect list{},options{};
         ScrollMotion scroll;
+#if PIXEL_LYRIC_EFFECTS
         int group=0;
         kinetic::Style style=kinetic::Auto;
         kinetic::Pins pins{};
         kinetic::Arrangement selected;
         kinetic::Renderer renderer;
+#endif
         int font{};
         Str caption=L"auto";
         unsigned version{};

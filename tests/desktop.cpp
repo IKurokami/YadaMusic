@@ -11,6 +11,7 @@
 #include <unordered_set>
 using namespace pm;
 int wmain(int argc,wchar_t** argv)try{
+    constexpr auto toolsLabel=PIXEL_LYRIC_EFFECTS?L"Lyric effects and sync":L"Lyric sync and captions";
     if(argc<2||argc>3)return 2;
     setvbuf(stdout,nullptr,_IONBF,0);
     bool music=argc==3&&View(argv[2])==L"--music";
@@ -637,7 +638,7 @@ int wmain(int argc,wchar_t** argv)try{
             throw std::runtime_error("The visible line did not match the ytm-rs recording at the seek target");
         };
         verify(0);
-        find(L"Volume");invoke(L"Lyric effects and sync");
+        find(L"Volume");invoke(toolsLabel);
         slider(L"Seek",12.81);verify(-1);invoke(L"Add 50 ms");verify(0);
         invoke(L"Reset lyric sync");verify(-1);
         slider(L"Seek",14.72);verify(0);
@@ -717,15 +718,19 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Lyrics");find(L"Hide cover lyrics");fullWindow();
         invoke(L"Hide cover lyrics");Sleep(580);restored();find(L"Collapse player");
         invoke(L"Full screen");find(L"Exit full screen");fullscreen();
-        invoke(L"Lyrics");find(L"Hide cover lyrics");find(L"Lyric effects and sync");fullscreen();
+        invoke(L"Lyrics");find(L"Hide cover lyrics");find(toolsLabel);fullscreen();
         invoke(L"Hide cover lyrics");Sleep(630);find(L"Lyrics");fullscreen();
         invoke(L"Lyrics");find(L"Hide cover lyrics");
         PostMessageW(hwnd,WM_KEYDOWN,VK_F11,1);Sleep(570);
         find(L"Hide cover lyrics");fullWindow();
-        invoke(L"Lyric effects and sync");find(L"Close lyric tools");Sleep(400);
+        invoke(toolsLabel);find(L"Close lyric tools");Sleep(400);
+#if PIXEL_LYRIC_EFFECTS
         invoke(L"Next lyric font");invoke(L"Previous lyric font");
         invoke(L"Center");invoke(L"Previous effect group");find(L"None");
         invoke(L"Next effect group");find(L"Center");invoke(L"Reset effects");
+#else
+        expectHidden(L"Next lyric font");expectHidden(L"Reset effects");find(L"Lyrics list");
+#endif
         // Cross the vocal cue by changing only the offset while paused,
         // then let the real muted WASAPI clock carry it into a long rest.
         auto cover=find(L"Play on cover");
@@ -761,7 +766,7 @@ int wmain(int argc,wchar_t** argv)try{
         auto elapsed=GetTickCount64();
         if(idle>elapsed)Sleep(DWORD(idle-elapsed));
         caption(L"");
-        expectHidden(L"Seek");expectHidden(L"Volume");expectHidden(L"Lyric effects and sync");
+        expectHidden(L"Seek");expectHidden(L"Volume");expectHidden(toolsLabel);
         PostMessageW(hwnd,WM_MOUSEMOVE,0,MAKELPARAM(381,205));
         find(L"Seek");find(L"Volume");invoke(L"Pause");
         invoke(L"Expand Up next");Sleep(590);expectHidden(L"Seek");
@@ -919,7 +924,7 @@ int wmain(int argc,wchar_t** argv)try{
     find(L"Volume");expectHidden(L"Volume panel");expectHidden(L"Open equalizer");expectHidden(L"Unmute");
     slider(L"Volume",.64);slider(L"Volume",.04);slider(L"Volume",0);
     find(L"Pause");slider(L"Seek",24);invoke(L"Pause");invoke(L"Next song");
-    invoke(L"Lyrics");invoke(L"Lyric effects and sync");invoke(L"Lyrics list");
+    invoke(L"Lyrics");invoke(toolsLabel);invoke(L"Lyrics list");
     find(L"Add 50 ms");invoke(L"Add 50 ms");invoke(L"Subtract 50 ms");
     invoke(L"Equalizer");invoke(L"Jazz");invoke(L"Show curve");slider(L"1k Hz",-3);
     auto expectSpeed=[&](View speed){
