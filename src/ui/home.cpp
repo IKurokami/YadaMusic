@@ -76,6 +76,10 @@ void App::albumCard(Control& n,Id id,View url,Rect r,float radius,float drift,bo
     float margin=std::min(28.f,std::min(r.w,r.h)*.105f);
     Rect photo=r.inset(-margin*depth);
     if(!reduce)photo=photo.move(margin*.92f*dx,margin*.92f*dy);
+    if(n.key==peek.key){
+        peek.image=screen(photo);
+        peek.imageRadius=radius*pose.scale;
+    }
     // Shelves already own a moving crop, including the partly visible ends.
     bool maskPhoto=depth>.002f&&radius>0;
     if(maskPhoto)canvas.mask(r,radius);
@@ -169,6 +173,7 @@ float App::shelf(float x,float y,float w,View titleText,int section){
             if(category)moodArt(card,imageRect,shown>.75f?name:View{},i,false,drift);
             else albumCard(card,id,entry?View(entry->image):View{},imageRect,0,drift,bool(entry));
             canvas.unmask();card.artwork=screen(art).intersect(hitClip);
+            if(card.key==peek.key)peek.imageRadius=radius*pose.scale;
         }
         state(card,art,radius,theme.ink);
         if(category)continue;

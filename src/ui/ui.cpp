@@ -20,7 +20,7 @@ Control& UI::node(Action act,Rect r,View name,bool selected){
     if(!n.key){n.key=++serial;n.select.jump(selected);n.color.jump(selected);}
     n.action=act;n.unclipped=screen(r);n.zoom=pose.scale;n.bounds=n.unclipped.intersect(hitClip);n.frame=frame;
     if(n.label!=name)n.label.assign(name);
-    n.status.clear();
+    n.status.clear();n.captionWeight=0;
     n.selected=selected;n.disabled=n.connected=false;n.range=n.edit=n.dial=n.hideTooltip=false;n.artwork=n.track=n.caption={};
     if(reduce){n.pulseEnd=0;n.rippleAge=1;}
     n.hover.to(n.key==hot);n.press.to(n.key==pressed||n.pulseEnd>clock);n.select.to(selected);n.color.to(selected);
@@ -38,7 +38,7 @@ void UI::followPointer(Control& n,Rect r){
     tick(n.tiltX,{510,.88},.002);tick(n.tiltY,{510,.88},.002);
 }
 void UI::titleLine(Control& n,View text,Rect box,float font,Color ink,int weight){
-    if(!n.caption.w){n.caption=screen(box);n.captionSize=font*pose.scale;}
+    if(!n.caption.w){n.caption=screen(box);n.captionSize=font*pose.scale;n.captionWeight=weight;}
     // Long metadata stays still while browsing. Hover to read the hidden
     // portion without growing the card or shifting the neighbouring controls.
     double elapsed=clock-hoverStart-.6;

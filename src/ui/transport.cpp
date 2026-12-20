@@ -1,5 +1,6 @@
 #include "ui/app.h"
 #include "ui/cover_frame.h"
+#include "ui/lift.h"
 namespace pm {
 void App::transport(Rect r){
     connected(r,{
@@ -143,6 +144,8 @@ void App::player(Rect bottom,Rect side,Rect full){
     else artworkButton.hideTooltip=true;
     float hover=onCover?0:artworkButton.hover.unit(),down=onCover?0:artworkButton.press.unit();
     auto crop=artRect.inset(down*std::min(5.f,artRect.w*.035f));
+    bool carrying=peek.key==artworkButton.key;
+    if(carrying)artworkButton.artwork=crop;
     float radius=std::lerp(std::min(28.f,crop.w*.165f)+hover*4-4*down,
         std::clamp(std::min(crop.w,crop.h)*.052f,19.f,38.f),lyricMix);
     if(!flying||flying!=current){
@@ -156,6 +159,7 @@ void App::player(Rect bottom,Rect side,Rect full){
             auto photo=bounds.inset(-margin).move(
                 margin*std::clamp(-fraction-.78f*artworkButton.tiltX.get(),-1.f,1.f),
                 -margin*.83f*artworkButton.tiltY.get());
+            if(carrying&&id==current){peek.image=photo;peek.imageRadius=radius;}
             canvas.clip(bounds);
             cover(id,photo,0,full);
             canvas.box(bounds,0,theme.bg.alpha(.25f*std::abs(fraction)));
@@ -173,8 +177,14 @@ void App::player(Rect bottom,Rect side,Rect full){
     }
     // Direct3D samples the just-rendered artwork outside all D2D layers.
     canvas.unmask();
-    bool carrying=peek.key==artworkButton.key;
-    if(!onCover){if(!carrying)coverGlass(crop,radius,open);}
+    lift::Motion motion(artworkButton.bounds,carrying?peek.open.unit():0.f);
+    auto visibility=motion.compact();
+    auto visibleCrop=crop.move(0,motion.dy);
+    if(!onCover){
+        auto count=visible.size();
+        if(visibility>0)coverGlass(visibleCrop,radius,open,false,visibility);
+        if(carrying)visible.resize(count);
+    }
     else{
         // D3D samples the original artwork before text and outside D2D layers.
         auto count=visible.size();
@@ -187,11 +197,15 @@ void App::player(Rect bottom,Rect side,Rect full){
         canvas.unmask();return;
     }
     if(onCover)canvas.mask(r,0,1-enter(lyricMix,0,.36f));
-    if(!carrying)state(artworkButton,crop,radius,theme.ink);
-    if(!carrying&&!onCover&&artworkButton.hover.get()>.01f){
-        Rect g{artRect.r()-45,artRect.b()-45+8*(1-hover),36,36};
-        canvas.box(g,18,theme.surface.alpha(.86f*artworkButton.hover.unit()));
-        canvas.icon(large?ic::close_fullscreen:ic::open_in_full,g,20,ink.alpha(artworkButton.hover.unit()));
+    if(visibility>0){
+        if(visibility<1)canvas.mask(visibleCrop,0,visibility);
+        state(artworkButton,visibleCrop,radius,theme.ink);
+        if(!onCover&&hover>.01f){
+            Rect g{artRect.r()-45,artRect.b()-45+8*(1-hover)+motion.dy,36,36};
+            canvas.box(g,18,theme.surface.alpha(.86f*hover));
+            canvas.icon(large?ic::close_fullscreen:ic::open_in_full,g,20,ink.alpha(hover));
+        }
+        if(visibility<1)canvas.unmask();
     }
     // Only the secondary actions fade out when the layout rotates. The shared
     // title, transport, art and progress track move to their new positions.
@@ -284,7 +298,7 @@ void App::player(Rect bottom,Rect side,Rect full){
     if(onCover)canvas.unmask();
     canvas.unmask();
 }
-void App::coverGlass(Rect crop,float radius,float open,bool onStage){
+void App::coverGlass(Rect crop,float radius,float open,bool onStage,float visibility){
     auto fit=enter(crop.w,65,195)*(onStage?1.f:open);
     auto pad=std::lerp(3.f,CoverFrame::pad,fit);
     auto centre=crop.r()+std::lerp(12.f,19.f,fit);
@@ -314,6 +328,7 @@ void App::coverGlass(Rect crop,float radius,float open,bool onStage){
         // The same clear lens surrounds the actual artwork at every size.
         // Only its right shoulder retracts when the lyrics controls sleep.
         Lens surface{radius+pad,opacity,0,0,-500,-500,chamber,(15+11*fit)*opacity,Lens::Material::Cover};
+        surface.opacity=visibility;
         auto rim=crop.inset(-pad);
         if(onStage){
             // Grow the lens over the fader's allowance. Ease into regular
@@ -326,6 +341,7 @@ void App::coverGlass(Rect crop,float radius,float open,bool onStage){
         }
         canvas.glass(rim,theme.player,surface);
     }
+    opacity*=visibility;
     if(opacity<=.001f)return;
     Rect track{centre-width*.5f,crop.cy()-height*.5f,width,height};
     canvas.mask(track,width*.5f,opacity);

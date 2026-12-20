@@ -3,6 +3,16 @@
 #include "ui/flow.h"
 
 namespace pm::lift {
+inline bool advance(Spring& open,double dt,bool reduce){
+    // Critical damping keeps both ends inside the visible range. A delayed
+    // frame must not consume the whole lift, even on a cold first preview.
+    auto motion=open.goal>0?Token{252,1}:Token{342,1};
+    return open.step(std::min(dt,1./30.),motion,reduce,.0004);
+}
+// Scale a fixed DirectWrite layout about the moving line's vertical centre.
+inline flow::Pose linePose(Rect line,float height,float zoom){
+    return {line.x,line.cy()-height*zoom*.5f,zoom};
+}
 struct Layout {
     Rect hero,art,text,menu;
     bool landscape{};
@@ -51,15 +61,29 @@ inline Layout layout(Rect window,Rect source,Rect image,int rows,bool video){
     }
     return {hero,art,text,menu,row};
 }
-inline float separation(float t){return flow::smooth(t/.098f);}
+inline constexpr float docked=.003f,atRest=.007f,covered=.022f,detached=.084f;
+inline float separation(float t){return flow::smooth((t-covered)/(detached-covered));}
 inline float menuReveal(float t){return flow::smooth((t-.35f)/.65f);}
-// The same continuous path is evaluated in reverse on release. The arch
-// lifts the item clear of its neighbours without affecting scroll layout.
-inline Rect move(Rect source,Rect destination,float t){
-    float arc=4*t*(1-t);
-    auto r=mix(source,destination,t);
-    return r.move(0,-arc*std::min(13.f,std::min(source.y,destination.y)*.45f));
-}
+// During the handoff the real control and the preview travel together.
+// Only a fully detached card can change its layout. The derivative of
+// reflow is zero at detachment, including when reversing the motion.
+struct Motion {
+    float alpha,artwork,dy,reflow;
+    Motion(Rect source,float t):alpha(separation(t)){
+        // Keep one of the two matching crops fully opaque throughout.
+        // Only fade the glass after the preview covers the original.
+        artwork=flow::smooth((t-docked)/(covered-docked));
+        // Finish the transform before removing the overlay. Even a tiny
+        // fractional translation can rasterize glyphs on a different pixel.
+        float u=std::max(0.f,(t-atRest)/(1-atRest));
+        float arc=4*u*u*(1-u)/std::lerp(.006f,1.f,u);
+        dy=-arc*std::min(13.f,source.y*.45f);
+        float v=std::max(0.f,(t-detached)/(1-detached));
+        reflow=v*v/std::lerp(.04f,1.f,v);
+    }
+    Rect move(Rect from,Rect to)const{return mix(from,to,reflow).move(0,dy);}
+    float compact()const{return 1-alpha;}
+};
 // Expand only the bottom of the very same glass silhouette. There is no
 // internal edge, second shadow or Fresnel highlight at the action boundary.
 inline Rect envelope(Layout target,Rect plate,float t){

@@ -57,7 +57,7 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         float dp=optics.z;
         float2 normal=dd*rsqrt(dot(dd,dd)+1.e-6);
         float depthDip=max(-d,0.)/dp;
-        float extra=animation.w*smoothstep(halfSize.y-optics.x-20.*dp,halfSize.y-optics.x,abs(p.y));
+        float extra=interaction.w*smoothstep(halfSize.y-optics.x-20.*dp,halfSize.y-optics.x,abs(p.y));
         float bevel=1.-smoothstep(0.,min(12.,halfSize.x/dp*.22)+extra,depthDip);
         float rightEdge=pos.x-(bounds.x+bounds.z);
         // Leave full-resolution artwork untouched. The shoulder withdraws
@@ -88,7 +88,7 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         float downLight=saturate(dot(normal,float2(.42,.9)));
         float fresnel=exp2(-depthDip*.97);
         float shine=fresnel*(.12+.43*upLight+.24*downLight)+.046*bevel;
-        float coverage=1.-smoothstep(-.69*aa,.69*aa,d);
+        float coverage=animation.w*(1.-smoothstep(-.69*aa,.69*aa,d));
         return float4(lerp(original,lerp(body,1.,shine),coverage),1);
     }
     float scale=max(.001,min(halfSize.x/141.5,halfSize.y/194.5));
