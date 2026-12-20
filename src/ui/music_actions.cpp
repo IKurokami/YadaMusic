@@ -54,7 +54,7 @@ void App::accountAction(yt::Command cmd){
                 if(pages.inOverview())recentOrder();
                 for(auto& card:sidebar.cards)card.slot=-1;
                 if(active()&&active()->music()&&command!=Op::Restore){
-                    cancelRecovery();audio->stop();playing=readyToPlay=recordPlay=false;mediaUpdate();
+                    cancelRecovery();leaveMix();audio->stop();playing=readyToPlay=recordPlay=false;mediaUpdate();
                     setLyrics({});playbackProblem.clear();
                 }else if(active()&&lyrics.lines.empty())readLines();
                 if(accountSection(dest.page)){

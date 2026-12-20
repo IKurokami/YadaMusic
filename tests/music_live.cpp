@@ -46,7 +46,7 @@ void sample(const char* mode){
     printf("%s %.2fs, CPU %.2f%% of one core, working set %.2f MiB, private %.2f MiB\n",
            mode,duration,100.*used/duration,pm.WorkingSetSize/1048576.,pm.PrivateUsage/1048576.);
 }
-int playback(YouTubeMusic& provider,const Entry& a,const Entry& b,bool personal=false,bool through=false){
+int playback(YouTubeMusic& provider,const Entry& a,const Entry& b,bool personal=false,bool through=false,bool remix=false){
     auto first=provider.resolver(a.id,Quality::Automatic);
     auto second=[resolve=provider.resolver(b.id,Quality::Automatic)](std::stop_token stop)mutable{
         auto start=now();
@@ -73,9 +73,20 @@ int playback(YouTubeMusic& provider,const Entry& a,const Entry& b,bool personal=
             engine.playing.load(),engine.prepared.load(),engine.transitions.load());
         require(good()&&SUCCEEDED(engine.error),"Playback did not reach the requested state");
     };
+    if(remix){
+        one.remix={101,1,{presetParams(1),true}};
+        two.remix={102,2,{presetParams(2),true}};
+        Effects fx;fx.beatMix=true;fx.fade=1;engine.update(fx);
+    }
     engine.load(one,two);
     wait([&]{return engine.frames.load()>20000&&engine.rms>.0001f&&engine.duration>5;});
     printf("First WASAPI frames %.1f ms; RMS %.5f\n",engine.firstAudioMs.load(),engine.rms.load());
+    if(remix){
+        require(std::abs(engine.playbackRate-.85)<.001,"Missing Slowed preset");
+        auto original=one.remix;original.compare=true;
+        engine.remix(original);wait([&]{return engine.playbackRate==1.;});
+        engine.remix(one.remix);wait([&]{return std::abs(engine.playbackRate-.85)<.001;});
+    }
     sample("Playback");
     require(engine.position>3&&SUCCEEDED(engine.error),"Playback interrupted");
     double d=engine.duration;
@@ -85,6 +96,7 @@ int playback(YouTubeMusic& provider,const Entry& a,const Entry& b,bool personal=
     }
     wait([&]{return engine.current==two.id&&engine.position>.2;},through?d+24.:24.);
     require(engine.transitions==1&&engine.transitionGapMs>=0&&engine.rms>.00001f,"Missing second audio");
+    if(remix)require(engine.playbackRate==1.25&&engine.position>1.,"Incoming Nightcore overlap missing");
     printf("Handoff gap %.2f ms\n",engine.transitionGapMs.load());
     engine.close();return 0;
 }
@@ -254,10 +266,11 @@ int run(int argc,wchar_t** argv){
         try{
             if(command==L"--play"){
                 auto next=songs.rows[1];
-                bool through=false;
+                bool through=false,remix=false;
                 for(int i=3;i<argc;++i){
                     auto arg=View(argv[i]);
                     if(arg==L"--through")through=true;
+                    else if(arg==L"--remix")remix=true;
                     else if(arg==L"--next"&&i+1<argc){
                         Query q{Page::Search,argv[++i]};q.filter=Filter::Songs;
                         auto found=get("Next song",q);
@@ -266,7 +279,7 @@ int run(int argc,wchar_t** argv){
                     }else throw std::runtime_error("Unknown playback option");
                 }
                 require(!songs.rows.front().same(next),"Two distinct guest tracks required");
-                auto code=playback(*client,songs.rows[0],next,false,through);reportPlayer();return code;
+                auto code=playback(*client,songs.rows[0],next,false,through,remix);reportPlayer();return code;
             }
             int row=argc>4&&View(argv[3])==L"--row"?_wtoi(argv[4])-1:0;
             require(row>=0&&size_t(row)<songs.rows.size(),"Bad result number");

@@ -1,5 +1,6 @@
 #pragma once
 #include "models/track.h"
+#include "audio/remix.h"
 #include <thread>
 #include <atomic>
 #include <map>
@@ -27,7 +28,19 @@ public:
     void finish(bool discard=false);
     ~Worker(){finish();}
 };
+struct Version {
+    Id id{},track{};
+    Str name;
+    RemixParams params;
+    int64_t created{},updated{};
+    bool pinned{};
+};
+enum class VersionOp { Save,Update,Rename,Duplicate,Pin,Delete,Restore };
+using Versions=std::vector<Version>;
+Str versionError(View name,Id track,Id except,const Versions&);
 struct Library {
+    Versions versions;
+    bool invalidMix{};
     std::vector<Track> tracks;
     Settings settings;
     Lists lists;
@@ -55,6 +68,8 @@ public:
     ~Store();
     void open(const fs::path&);
     Library read();
+    Versions versions(bool& invalid);
+    Version change(VersionOp,Version);
     void put(const std::vector<Track>& tracks);
     void remove(Id id);
     void save(const Settings&);

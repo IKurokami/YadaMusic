@@ -245,8 +245,10 @@ void App::player(Rect bottom,Rect side,Rect full){
         auto& songTitle=node({A::OpenAlbum,current},titleBox,t->title);
         titleLine(songTitle,t->title,titleBox.move(shift,0),font,mix(ink,theme.accent,songTitle.hover.unit()*.72f).alpha(opacity),700+int(60*open));
         if(keyboard&&focus==songTitle.key)canvas.box(titleBox,9,theme.accent,2);
-        auto& by=node({A::OpenArtist,current},byBox,t->artist);
-        titleLine(by,t->artist,byBox.move(shift*.55f,0),14+1.5f*open,mix(sub,theme.accent,by.hover.unit()).alpha(opacity),520);
+        auto subtitle=mixState.choice.enabled?std::format(L"{:.2f}× · {} · {}",resolveSpeed(fx.speed,mixState).ratio(),mixTitle(),t->artist):t->artist;
+        if(playing&&audio->transition)subtitle=(audio->transition==2?L"Beat mix · ":L"Crossfade · ")+subtitle;
+        auto& by=node({A::OpenArtist,current},byBox,subtitle);
+        titleLine(by,subtitle,byBox.move(shift*.55f,0),14+1.5f*open,mix(sub,theme.accent,by.hover.unit()).alpha(opacity),520);
         if(keyboard&&focus==by.key)canvas.box(byBox,9,theme.accent,2);
     });
     layer(detail*enter(w,97,220),[&]{
@@ -266,7 +268,8 @@ void App::player(Rect bottom,Rect side,Rect full){
         float x=sliderRect.x,y=sliderRect.b();
         canvas.text(timeText(scrub>=0?scrub:position),{x,y,62,21},12.5f,sub,620);
         Str formatLabel=t->format;
-        if(fx.speed.mode!=SpeedMode::Normal){
+        if(mixState.choice.enabled)formatLabel=std::format(L"{:.2f}× · {}",resolveSpeed(fx.speed,mixState).ratio(),mixTitle());
+        else if(fx.speed.mode!=SpeedMode::Normal){
             formatLabel=std::format(L"{:.2f}×",fx.speed.ratio());
             if(sliderRect.w>245)formatLabel=(fx.speed.mode==SpeedMode::Nightcore?L"Nightcore  ·  ":L"Speed Up  ·  ")+formatLabel;
         }else if(t->hz&&sliderRect.w>237)formatLabel+=std::format(L"  ·  {:g} kHz",t->hz/1000.);
@@ -283,6 +286,7 @@ void App::player(Rect bottom,Rect side,Rect full){
             {A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled,Tone::Track},
             {A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,playback.repeat==0?L"Repeat off":playback.repeat==1?L"Repeat all":L"Repeat one",playback.repeat!=0,Tone::Track},
             {A::Lyrics,ic::lyrics,L"Lyrics",dest.page==Page::Lyrics,Tone::Track},
+            {{A::Nav,Id(Page::Remix)},ic::auto_awesome,L"Remix",dest.page==Page::Remix,Tone::Track},
             {{A::Nav,Id(Page::Equalizer)},ic::graphic_eq,L"Equalizer",dest.page==Page::Equalizer,Tone::Track}
         });
     });

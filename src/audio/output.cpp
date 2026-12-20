@@ -104,6 +104,7 @@ struct Audio::Endpoint {
             limiter.process(data+2*done,n,b.processed);
             offset+=n;done+=n;
             if(serial==a.generation){
+                a.transition=b.transition;a.monoMix=b.mono;a.orbitPan=b.pan;
                 a.playbackRate.store(b.speed,std::memory_order_relaxed);
                 a.position=std::max(0.,b.start+(double(offset)-done)*b.speed/rate);
             }

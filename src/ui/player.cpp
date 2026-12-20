@@ -3,6 +3,7 @@
 namespace pm {
 Source App::playSource(const Track& track){
     Source source{track.id,track.path,track.gain};
+    source.modified=track.modified;source.remix=mixState;
     if(track.music()){
         if(!locations.contains(track.id)){
             if(locations.size()>=4)std::erase_if(locations,[&](auto& row){return row.first!=current;});
@@ -14,7 +15,7 @@ Source App::playSource(const Track& track){
 }
 Source App::nextSong(){
     auto next=playback.next();
-    if(next)if(auto t=song(playback.queue[*next]))return playSource(*t);
+    if(next)if(auto t=song(playback.queue[*next])){auto src=playSource(*t);src.remix=initialMix(t->id);src.repeatOne=playback.repeat==2;return src;}
     return {};
 }
 void App::syncNext(){if(current)audio->setNext(current,nextSong());}
@@ -40,7 +41,8 @@ void App::moveTo(size_t index,double from,bool playNow){
         previousCover=current;
         trackDirection=index<playback.cursor?-1:1;
     }
-    playback.cursor=index;current=t->id;
+    leaveMix();playback.cursor=index;current=t->id;
+    mixState=initialMix(current);mixUndo.reset();
     position=from;scrub=-1;length=t->duration;playing=playNow;
     recordPlay=playNow;playbackProblem.clear();
     if(playNow||from>0){audio->load(playSource(*t),nextSong(),from,playNow);readyToPlay=true;}
@@ -133,7 +135,7 @@ void App::recoverPlayback(){
     // the next index from the live queue, including edits during the wait.
     if(extendingRadio&&SetTimer(hwnd,recoveryTimer,180,nullptr))return;
     if(!finished){reportPlaybackError();return;}
-    cancelRecovery();playing=readyToPlay=false;position=0;mediaUpdate();request();
+    cancelRecovery();playing=readyToPlay=false;position=0;leaveMix();mixState=initialMix(current);mediaUpdate();request();
 }
 void App::reportPlaybackError(){
     cancelRecovery();playing=readyToPlay=recordPlay=false;mediaUpdate();
@@ -156,7 +158,12 @@ void App::play(){
         cancelRecovery();playing=false;audio->pause(true);
         if(audio->current==current)position=audio->position.load();
     }else if(!readyToPlay||audio->current!=current||FAILED(audio->error)){
-        moveTo(playback.cursor,length>0&&position>=length-.05?0:position,true);return;
+        if(active()&&mixState.track==current&&(mixState.choice.enabled||mixState.choice.dirty||mixState.choice.version)){
+            cancelRecovery();playing=recordPlay=readyToPlay=true;playbackProblem.clear();
+            if(length>0&&position>=length-.05)position=0;
+            audio->load(playSource(*active()),nextSong(),position,true);switched(false);request();
+        }else moveTo(playback.cursor,length>0&&position>=length-.05?0:position,true);
+        return;
     }else{
         playing=true;audio->pause(false);
     }
@@ -173,7 +180,7 @@ void App::skip(int delta,bool natural){
             recovery.generation=audio->generation;recovery.step=PlaybackRecovery::Step::Finish;
             recoverPlayback();return;
         }
-        playing=false;position=0;mediaUpdate();request();return;
+        playing=false;position=0;leaveMix();mixState=initialMix(current);mediaUpdate();request();return;
     }
     size_t i=delta>0?(playback.cursor+1)%playback.queue.size():(playback.cursor+playback.queue.size()-1)%playback.queue.size();
     moveTo(i);trackDirection=delta<0?-1:1;
@@ -241,6 +248,7 @@ void App::setVolume(float v){
 }
 void App::adjust(Action a,double value,bool final){
     switch(a.type){
+    case A::MixValue:remixAction({a.type,a.arg,int(std::round(value))});break;
     case A::Seek:scrub=value;if(final)seek(value);break;
     case A::Volume:setVolume(float(value));break;
     case A::Band:fx.bands[a.arg]=float(std::round(value));fx.enabled=true;preset=-1;applyFx();break;

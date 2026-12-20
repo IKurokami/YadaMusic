@@ -253,6 +253,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     }
     case WM_CANCELMODE:cancelContact();return 0;
     case WM_CAPTURECHANGED:
+        cancelMixDrag();compareMix(false);
         if(!touching&&(peek.held||dwell.hold))closePreview();
         if(!touching){cancelGesture();scrub=-1;}
         textDragging=false;
@@ -267,6 +268,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     }
     case WM_LBUTTONDOWN:case WM_LBUTTONUP:case WM_RBUTTONUP:case WM_MOUSEMOVE:case WM_MOUSELEAVE:case WM_LBUTTONDBLCLK:{
         if(touching||(GetMessageExtraInfo()&0xffffff00)==0xff515700)return 0;
+        if(msg==WM_MOUSELEAVE&&mixDrag.held&&!mixDrag.changed)cancelMixDrag();
         if(msg==WM_LBUTTONDOWN)inputStamp=now();
         if(msg!=WM_MOUSELEAVE)showStageControls();
         if(msg!=WM_MOUSELEAVE&&directGesture(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,
@@ -311,7 +313,10 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case WM_NOTIFY:
         if(editor.bound()&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==editor.handle())editor.update(false);
         return 0;
+    case WM_KILLFOCUS:compareMix(false);break;
+    case WM_KEYUP:if(w==VK_SPACE)compareMix(false);break;
     case WM_KEYDOWN:
+        if(w==VK_SPACE&&!editor.bound())if(auto n=byKey(focus);n&&n->action.type==A::Compare){compareMix(true);return 0;}
         if((w==VK_F11||w=='L')&&(l&(1u<<30)))return 0;
         showStageControls();
         inputStamp=now();key(UINT(w),GetKeyState(VK_CONTROL)<0,GetKeyState(VK_SHIFT)<0);return 0;
@@ -358,6 +363,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             if(!playback.advance(Id(l))){skip(1,true);return 0;}
             cancelRecovery();
             previousCover=current;trackDirection=1;
+            leaveMix();mixState=audio->promoted();mixUndo.reset();
             current=Id(l);position=audio->position;recordPlay=false;playbackProblem.clear();
             switched(true);request();
         }return 0;
@@ -365,7 +371,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case mediaMessage:
         if((w==1&&!playing)||(w==2&&playing))play();
         if(w==3||w==4)skip(w==3?1:-1);
-        if(w==5){if(playing)play();seek(0);}
+        if(w==5){if(playing)play();leaveMix();mixState=initialMix(current);mixUndo.reset();audio->stop();readyToPlay=false;position=0;mediaUpdate();request();}
         if(w==6)seek(l/1000.);
         return 0;
     case WM_ENDSESSION:if(w)shutdown();return 0;

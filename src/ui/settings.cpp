@@ -131,6 +131,12 @@ void App::preferences(){
     row(A::Normalize,ic::graphic_eq,L"Normalise volume with ReplayGain",true,fx.normalize);
     level(A::Bass,L"Bass boost",L"Bass boost in dB",fx.bass,12,L"dB");
     level(A::Fade,L"Crossfade",L"Crossfade in seconds",float(fx.fade),15,L"s");
+    label(L"Remix Transition");
+    connected({x,y,w,44},{
+        {{A::MixEdit,20},0,L"Classic",!fx.beatMix,Tone::Soft,true},
+        {{A::MixEdit,21},0,L"Beat mix",fx.beatMix,Tone::Soft,true}});
+    y+=50;
+    if(!fx.fade){canvas.text(L"Increase Crossfade to enable transitions.",{x,y,w,34},14,theme.sub);y+=40;}
     row({A::Nav,Id(Page::Equalizer)},ic::equalizer,L"Equalizer and transitions");
     row(A::Timer,ic::timer,stopAt?L"Change or cancel sleep timer":L"Sleep timer");
     y+=18;label(L"Search and lyrics");

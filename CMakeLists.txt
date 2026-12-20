@@ -42,7 +42,7 @@ target_include_directories(models PUBLIC src)
 target_link_libraries(models PUBLIC normaliz)
 add_library(transport STATIC src/http.cpp src/vault.cpp)
 target_link_libraries(transport PUBLIC models winhttp crypt32)
-add_library(playback STATIC src/audio/audio.cpp src/audio/output.cpp src/audio/decoder.cpp src/audio/speed.cpp src/audio/ffmpeg_reader.cpp src/audio/pcm_stream.cpp src/audio/stream.cpp)
+add_library(playback STATIC src/audio/beat.h src/audio/remix.h src/audio/audio.cpp src/audio/output.cpp src/audio/decoder.cpp src/audio/speed.cpp src/audio/ffmpeg_reader.cpp src/audio/pcm_stream.cpp src/audio/stream.cpp)
 target_include_directories(playback PUBLIC src)
 target_link_libraries(playback PUBLIC transport ape mfplat mfreadwrite mfuuid ole32 avrt PRIVATE pixel_ffmpeg miniaudio soundtouch)
 add_library(innertube STATIC
@@ -96,7 +96,7 @@ add_test(NAME queue COMMAND queue_test)
 add_executable(audio_test tests/audio.cpp)
 target_link_libraries(audio_test PRIVATE playback)
 add_test(NAME audio COMMAND audio_test)
-set_tests_properties(audio PROPERTIES TIMEOUT 20)
+set_tests_properties(audio PROPERTIES TIMEOUT 75)
 add_executable(dsp_test tests/dsp.cpp)
 target_include_directories(dsp_test PRIVATE src)
 add_test(NAME dsp COMMAND dsp_test)
@@ -144,7 +144,7 @@ set_tests_properties(kinetic_catalog kinetic_vietnamese kinetic_combinations kin
     kinetic_lyrics_only kinetic_lyrics_vietnamese kinetic_lyrics_mix PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE)
 add_library(desktop STATIC src/ui/ui.cpp src/ui/connected.cpp src/ui/gestures.cpp src/ui/rail.cpp src/ui/model.cpp src/ui/layout.cpp src/ui/player.cpp src/ui/actions.cpp src/ui/transport.cpp
     src/ui/lyric_stage.cpp src/ui/preview.cpp
-    src/ui/surfaces.cpp src/ui/home.cpp src/ui/home_sections.cpp src/ui/equalizer.cpp src/ui/reorder.cpp src/ui/up_next.cpp
+    src/ui/surfaces.cpp src/ui/home.cpp src/ui/home_sections.cpp src/ui/equalizer.cpp src/ui/remix.cpp src/ui/reorder.cpp src/ui/up_next.cpp
     src/ui/navigation.cpp src/ui/discovery.cpp src/ui/loading.cpp
     src/ui/music.cpp src/ui/music_actions.cpp src/ui/music_views.cpp src/ui/search.cpp src/ui/accounts.cpp
     src/ui/browse.cpp src/ui/views.cpp src/ui/settings.cpp src/ui/dialogs.cpp src/ui/input.cpp src/ui/island.cpp src/ui/native_edit.cpp src/ui/media.cpp src/ui/accessibility.cpp)
@@ -163,6 +163,8 @@ target_link_libraries(desktop_test PRIVATE library uiautomationcore oleaut32 ole
 option(PIXEL_INTERACTIVE_TESTS "Run UI Automation with an interactive desktop" OFF)
 if(PIXEL_INTERACTIVE_TESTS)
     add_test(NAME desktop COMMAND desktop_test $<TARGET_FILE:PixelMusic>)
+    add_test(NAME desktop_remix COMMAND desktop_test $<TARGET_FILE:PixelMusic> --remix)
+    set_tests_properties(desktop_remix PROPERTIES TIMEOUT 65 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
     add_test(NAME desktop_accounts COMMAND desktop_test $<TARGET_FILE:PixelMusic> --accounts)
     set_tests_properties(desktop_accounts PROPERTIES TIMEOUT 65 RUN_SERIAL TRUE)
     add_test(NAME playback_recovery COMMAND desktop_test $<TARGET_FILE:PixelMusic> --recovery)

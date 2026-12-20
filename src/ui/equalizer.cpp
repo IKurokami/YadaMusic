@@ -29,6 +29,10 @@ void App::equalizer(){
     canvas.arc(switchRect.cx(),switchRect.cy()+1,9,-.31f*pi,1.62f*pi,2.4f,powerInk);
     canvas.line(switchRect.cx(),switchRect.cy()-10,switchRect.cx(),switchRect.cy()-.6f,2.4f,powerInk);
     y+=shortPane?52.f:61.f;beginScroll(y);
+    connected({x,y,w,42},{{{A::Nav,Id(Page::Remix)},ic::graphic_eq,
+        !active()?L"Play a song to remix it":mixState.resolve().overrideBass?L"Remix · Speed and bass resume on Original":mixState.choice.enabled?L"Remix · Global speed applies after Original":L"Remix",
+        mixState.choice.enabled,Tone::Soft,true,1,!active()}});
+    y+=52;
     // The selected chip stretches and contracts independently of its
     // neighbours. Two rows keep all presets available beside the player.
     int cols=compact?4:8;

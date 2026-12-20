@@ -35,6 +35,9 @@ void offline(){
     VERIFY(clock.tick(1.5,true,20.02)==1.5&&clock.tick(14,true,20.05)==14);
     VERIFY(nearValue(clock.tick(14.03,true,20.07,1.5),14.03));
     VERIFY(nearValue(clock.tick(14.055,true,20.09,1.25),14.055));
+    VERIFY(clock.tick(60,true,21,.8)==60);
+    for(int i=1;i<=100;i++)VERIFY(nearValue(clock.tick(60+i*.008,true,21+i*.01,.8),60+i*.008));
+    VERIFY(nearValue(clock.tick(60.8,false,24,.8),60.8));
     // Take a high-priority TTML match over a late or early line-only
     // event. Never spread a hold over the time reserved for a second voice.
     Track t;

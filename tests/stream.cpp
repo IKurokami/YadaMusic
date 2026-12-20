@@ -197,7 +197,7 @@ int wmain(int argc,wchar_t** argv)try{
     {
         std::atomic<bool> opened{},pending{},abandoned{};
         Audio engine(nullptr);engine.volume=0;
-        Source track{42,base+L"/audio.m4a"};
+        Source track{42,base+L"/audio.m4a"};track.remix={42,8};
         auto begin=now();
         engine.load(track);
         for(int i=0;i<400&&!engine.frames&&SUCCEEDED(engine.error);i++)Sleep(10);
@@ -218,6 +218,17 @@ int wmain(int argc,wchar_t** argv)try{
             engine.update(fx);
             for(int i=0;i<200&&engine.playbackRate!=1.25;++i)Sleep(10);
             VERIFY(engine.playbackRate==1.25&&engine.generation==serial&&engine.current==track.id);
+            auto draft=track.remix;draft.choice={presetParams(1),true,true};
+            engine.remix(draft);
+            auto awaitRate=[&](double value){
+                for(int i=0;i<200&&std::abs(engine.playbackRate-value)>.001;++i)Sleep(10);
+                return std::abs(engine.playbackRate-value)<.001&&engine.generation==serial;
+            };
+            VERIFY(awaitRate(.85));
+            draft.compare=true;engine.remix(draft);VERIFY(awaitRate(1.25));
+            draft.compare=false;engine.remix(draft);VERIFY(awaitRate(.85));
+            draft.token=9;draft.choice.params.speed=150;engine.remix(draft);Sleep(220);
+            VERIFY(awaitRate(.85));
             engine.update({});
             Source first{42,{},0,[&](std::stop_token){
                 return StreamLease{base+L"/audio.m4a",L"mp4",origin->firstSize(),now()+60};
@@ -295,6 +306,22 @@ int wmain(int argc,wchar_t** argv)try{
             for(int i=0;i<400&&engine.playing;++i)Sleep(10);
             VERIFY(fetches==1&&engine.current==42&&!engine.playing&&SUCCEEDED(engine.error));
             VERIFY(engine.prepared==5&&engine.transitions==5);
+            std::atomic<int> opens{};
+            auto openFirst=first.resolve,openSecond=second.resolve;
+            first.resolve=[&](auto token){++opens;return openFirst(token);};
+            second.resolve=[&](auto token){++opens;return openSecond(token);};
+            first.remix={42,21,{presetParams(1),true}};
+            second.remix={43,22,{presetParams(2),true}};
+            fx={};fx.beatMix=true;fx.fade=1;engine.update(fx);
+            engine.load(first,second,duration-2.);
+            for(int i=0;i<100&&opens<2;i++)Sleep(10);
+            VERIFY(opens==2);
+            second.remix.choice.params.speed=130;
+            engine.setNext(42,second);
+            bool classic=false;
+            for(int i=0;i<500&&engine.current==42;++i){classic|=engine.transition==1;Sleep(10);}
+            printf("Remix stream Classic %d opens %d rate %.2f B at %.3f\n",classic,opens.load(),engine.playbackRate.load(),engine.position.load());
+            VERIFY(classic&&opens==2&&engine.current==43&&engine.playbackRate==1.30&&engine.position>1.);
             puts("Prefetch retry, queue replacement and terminal refusal passed");
         }
         engine.close();

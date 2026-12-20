@@ -30,6 +30,7 @@ PageLabel captionFor(const Destination& d){
     case Page::Liked:return {ic::favorite,L"Liked"};
     case Page::Playlists:return {ic::queue_music,L"Playlists"};
     case Page::Settings:return {ic::settings,L"Settings"};
+    case Page::Remix:return {ic::graphic_eq,L"Remix"};
     case Page::Equalizer:return {ic::equalizer,L"Equalizer"};
     case Page::Queue:return {ic::queue_music,L"Play queue"};
     case Page::Lyrics:return {ic::lyrics,L"Lyrics"};

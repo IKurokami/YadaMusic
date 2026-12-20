@@ -1,5 +1,15 @@
 # Pixel Music trên Windows
 
+## Pixel Remix
+
+Trong **Now playing**, chọn biểu tượng lấp lánh hoặc mở **Song options → Remix**. Có thể vào cùng trang từ **Equalizer**. Chọn một preset để thay toàn bộ hiệu ứng của lượt phát. Trong trang Remix, kéo ngang bìa để chỉnh tốc độ và kéo lên để tăng độ vang. Với bìa rộng 200 DIP, kéo sang trái 45 DIP từ 1× sẽ đưa tốc độ về 0,82×. Nhấn Esc trong lúc kéo để hủy. Giữ bìa ở ngoài trang vẫn mở Preview.
+
+Dùng Tab, các phím mũi tên và Home/End để chỉnh thanh trượt. Giữ Space khi Compare có tiêu điểm để nghe bản gốc. **Original** trả về tốc độ chung. **Reset** đặt 1× và tắt các module. **Undo** khôi phục lựa chọn trước. **Advanced** cho phép phối nhiều module. Khi Reduce motion bật, bìa dùng trạng thái tĩnh.
+
+**Save as** tạo bản mới. Chọn dòng trong **My Versions** để phát, đổi tên, nhân bản, cập nhật, đặt mặc định hoặc xóa. Chỉ phiên bản được đặt mặc định mới tự bật ở lượt nghe sau. Dùng **Restore draft** để lấy lại bản nháp trong phiên làm việc hiện tại. Bản nhạc và lời bài hát dùng chung định danh ban đầu.
+
+**Beat mix** trong Settings dùng thời lượng Crossfade và giữ nguyên cao độ của bài vào. Khi nhịp không đủ tin cậy, ứng dụng giữ chuyển bài Classic. 8D dùng chuyển động stereo. Karaoke giảm phần âm thanh ở giữa trong dải 150 Hz–8 kHz, có thể làm nhỏ cả nhạc cụ. Nguồn mono hoặc hai kênh giống nhau sẽ được bỏ qua.
+
 ## Tìm nhạc
 
 Nhấn **Ctrl K** để mở bảng gợi ý. Nhập tên bài, nghệ sĩ hoặc album, dùng **↑** và **↓** để chọn, **Enter** để mở và **Esc** để đóng. Khi chưa nhập từ khóa, bảng hiển thị tìm kiếm gần đây và các lối tắt khám phá.

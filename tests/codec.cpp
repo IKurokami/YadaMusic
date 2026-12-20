@@ -1,7 +1,7 @@
 // Validate the signal after seeking against uninterrupted decoding. A moving
 // playhead alone does not establish that the requested part of a song is playing.
 #include "stream_origin.h"
-#include "audio/decoder.h"
+#include "audio/speed.h"
 #include <cstdio>
 #include <cmath>
 using namespace pm;
@@ -28,6 +28,10 @@ int wmain(int argc,wchar_t** argv)try{
         VERIFY(reference.pull(expected.data(),window+2*margin)==window+2*margin);
         Reader jumped(src,seconds);
         VERIFY(jumped.cursor==at&&jumped.pull(part.data(),window)==window);
+        PlaybackReader bypass(src,seconds);
+        std::vector<float> pcm(part.size());
+        VERIFY(bypass.pull(pcm.data(),window,{})==window);
+        VERIFY(!bypass.remix.process(pcm.data(),window,{})&&pcm==part);
         double similarity=-2;int delta=0;
         for(int i=-int(margin);i<=int(margin);++i){
             double sum=0,a=0,b=0;

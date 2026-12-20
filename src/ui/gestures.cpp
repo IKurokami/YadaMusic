@@ -199,6 +199,14 @@ void App::cancelGesture(){
 }
 bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
     using T=Drag::Type;
+    if(msg==WM_LBUTTONDOWN&&mixDrag.held)return true;
+    if(remixPointer(msg,x,y))return true;
+    if(msg==WM_LBUTTONDOWN){
+        if(auto n=at(x,y);n&&n->action.type==A::Compare){
+            focus=n->key;compareMix(true);if(!touching)SetCapture(hwnd);return true;
+        }
+    }
+    if(msg==WM_LBUTTONUP&&mixState.compare){compareMix(false);if(GetCapture()==hwnd)ReleaseCapture();return true;}
     if(previewHold(msg,x,y))return true;
     if(msg==WM_LBUTTONUP&&dwell.hold)closePreview(true);
     if(msg==WM_LBUTTONDOWN){
@@ -439,7 +447,7 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
     }
 }
 void App::wheel(int delta,bool fine,bool horizontalAxis){
-    if(!delta||touchId||drag.type!=Drag::Type::None||pressed||textDragging)return;
+    if(mixDrag.held||!delta||touchId||drag.type!=Drag::Type::None||pressed||textDragging)return;
     // Hover is passive. A wheel stroke over the lifted item should dismiss
     // it and scroll immediately, without discarding the first detent.
     if(peek.held)return;
@@ -522,6 +530,7 @@ void App::dragThumb(int message,float y){
     request();
 }
 void App::cancelContact(){
+    cancelMixDrag();compareMix(false);
     if(!modal)closePreview(true);
     cancelGesture();
     if(scroll.held())scroll.release(1);
@@ -548,7 +557,7 @@ void App::touchInput(UINT message,WPARAM w,LPARAM l){
     bool handled=directGesture(msg,x,y,timestamp);
     if(!handled)pointer(msg,x,y);
     if(down&&!handled&&pressed)previewPointer(x,y,true);
-    if(end||(down&&handled&&drag.type==Drag::Type::None)){
+    if(end||(down&&handled&&!mixDrag.held&&!mixState.compare&&drag.type==Drag::Type::None)){
         if(dwell.key)closePreview(true);
         touchId=0;touching=false;mx=my=-500;hot=pressed=0;request();
     }

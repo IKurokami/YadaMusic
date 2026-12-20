@@ -4,6 +4,7 @@ namespace pm {
 void App::body(){
     switch(dest.page){
     case Page::Home:musicView();break;
+    case Page::Remix:remixPanel();break;
     case Page::Equalizer:equalizer();break;
     case Page::Settings:preferences();break;
     case Page::Lyrics:lyricView();break;

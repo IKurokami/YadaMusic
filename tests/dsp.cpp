@@ -1,4 +1,5 @@
 #include "audio/dsp.h"
+#include "audio/beat.h"
 #include <cstdio>
 using namespace pm;
 #define VERIFY(cond) do{if(!(cond)){std::printf("Failed line %d: %s\n",__LINE__,#cond);return 1;}}while(false)
@@ -25,6 +26,83 @@ double response(Effects fx,double hz){
 }
 }
 int main(){
+    {
+    auto click=[](double bpm,double start){
+        std::vector<float> pcm(2*48000*20);
+        for(double t=start;t<20;t+=60/bpm)pcm[2*size_t(t*48000)]=.8f;
+        Onsets onset;onset.push(pcm.data(),48000*20);return onset.analyze();
+    };
+    auto one=click(120,.1),two=click(122,.21);
+    auto plan=planBeats(one,two,20,20,1,1,5);
+    printf("BPM %.3f %.3f confidence %.2f %.2f overlap %.3f\n",one.bpm,two.bpm,one.confidence,two.confidence,plan.seconds);
+    VERIFY(plan.seconds>=4.5&&plan.seconds<=5);
+    for(int i=0;i<4;i++)VERIFY(std::abs(std::remainder(20-plan.seconds+(.21+i*60./122)/plan.factor-.1,.5))<.04);
+    VERIFY(!planBeats(one,click(140,.25),20,20,1,1,5).seconds);
+    VERIFY(!planBeats(one,{},20,20,1,1,5).seconds);
+    VERIFY(!planBeats(one,two,3,20,1,1,5).seconds);
+    auto drag=coverChange({},-45,-64,200,200);
+    VERIFY(drag.speed==82&&drag.wet==32);
+    VERIFY(coverChange({},5,-500,100,100).speed==100);
+    RemixProcessor orbit;
+    auto orbitParams=presetParams(3);
+    std::vector<float> stereo(2*48000*8,.5f);
+    orbit.process(stereo.data(),8*48000,orbitParams);
+    VERIFY(stereo[240000]<stereo[240001]&&stereo[720000]>stereo[720001]);
+    orbitParams.depth=0;
+    RemixProcessor zero;
+    VERIFY(!zero.process(stereo.data(),48000,orbitParams));
+    auto responseAt=[](int preset,double frequency){
+        auto processor=std::make_unique<RemixProcessor>();
+        auto input=tone(frequency);
+        double original=power(input);
+        processor->process(input.data(),48000,presetParams(preset),preset==7?6.f:0.f);
+        return 10*std::log10(power(input)/original);
+    };
+    VERIFY(responseAt(4,8000)-responseAt(4,200)<-20);
+    VERIFY(std::abs(responseAt(7,85)-6)<.2);
+    auto center=tone(1000),before=center;
+    for(int i=0;i<48000;i++)center[i*2+1]=center[i*2]*.95f;
+    before=center;
+    auto voice=std::make_unique<RemixProcessor>();
+    voice->process(center.data(),48000,presetParams(6));
+    double mid=0,side=0,dryMid=0,drySide=0;
+    for(int i=24000;i<96000;i+=2){
+        mid+=std::pow(center[i]+center[i+1],2);side+=std::pow(center[i]-center[i+1],2);
+        dryMid+=std::pow(before[i]+before[i+1],2);drySide+=std::pow(before[i]-before[i+1],2);
+    }
+    VERIFY(10*std::log10(mid/dryMid)<-9&&std::abs(10*std::log10(side/drySide))<1);
+    auto silent=std::vector<float>(96000);
+    voice=std::make_unique<RemixProcessor>();
+    voice->process(silent.data(),48000,presetParams(5));
+    VERIFY(std::ranges::all_of(silent,[](float sample){return sample==0;}));
+    auto dual=tone(500);
+    for(int i=0;i<96000;i+=2)dual[i+1]=dual[i];
+    before=dual;
+    voice=std::make_unique<RemixProcessor>();
+    voice->process(dual.data(),48000,presetParams(6));
+    VERIFY(dual==before&&voice->needsStereo());
+    auto switched=std::make_unique<RemixProcessor>();
+    PeakLimiter guard;
+    std::array<float,2048> block{};
+    for(int i=0;i<200;i++){
+        block.fill(i%2?2.f:-2.f);
+        auto settings=presetParams(i%8);
+        settings.wet=i%2?60:0;
+        settings.decay=i%3?3:60;
+        switched->process(block.data(),1024,settings);guard.process(block.data(),1024);
+        for(auto v:block)VERIFY(std::isfinite(v)&&std::abs(v)<=1);
+    }
+    RemixProcessor proc;
+    auto dry=tone(440),copy=dry;
+    VERIFY(!proc.process(dry.data(),48000,{})&&copy==dry);
+    std::vector<float> impulse(96000);impulse[0]=1;
+    proc.process(impulse.data(),48000,presetParams(1));
+    VERIFY(impulse[2846]>0&&power(impulse)>0);
+    RemixSnapshot mix{1,1,{presetParams(1),true}};
+    VERIFY(std::abs(resolveSpeed({},mix).ratio()-.85)<.001);
+    mix.compare=true;
+    VERIFY(resolveSpeed({},mix).ratio()==1);
+    }
     Effects fx;
     auto original=tone(1000),s=original;
     Equalizer eq;

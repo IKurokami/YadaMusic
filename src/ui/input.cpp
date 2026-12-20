@@ -148,6 +148,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
         action(A::Fullscreen);return;
     }
     if(vk==VK_ESCAPE){
+        if(mixDrag.held){cancelMixDrag();return;}
         if(!modal&&!immersive&&!coverLyrics&&!filter.empty()&&dest.page==Page::Library&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active)action(A::ClearFilter);
         else back();return;
     }
@@ -172,7 +173,18 @@ void App::key(UINT vk,bool ctrl,bool shift){
         }
         request();return;
     }
-    if(vk==VK_TAB){lostFocus();cycleFocus(shift);if(auto n=byKey(focus);n&&n->edit)action(n->action);return;}
+    if(vk==VK_TAB){
+        lostFocus();cycleFocus(shift);
+        if(auto n=byKey(focus)){
+            if(n->edit)action(n->action);
+            if(dest.page==Page::Remix&&!modal&&scroller.has(n->bounds.cx(),n->bounds.cy())){
+                auto top=n->unclipped.y-scroller.y,bottom=n->unclipped.b()-scroller.b();
+                if(!shift&&bottom>-65)setScroll(scroll.get()+bottom+84,false);
+                if(shift&&top<65)setScroll(scroll.get()+top-84,false);
+            }
+        }
+        return;
+    }
     if(ctrl&&(vk=='K'||vk=='F')&&!modal){
         if(shade.active)toggleControls(false);
         if(pages.recent)toggleOverview(false);
@@ -184,6 +196,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
                 if(island.choice>=0)chooseSuggestion(island.choice);else submitSearch(query);
             }
             else if(dialog()==Dialog::Edit)action(A::SaveEdit);
+            else if(dialog()==Dialog::VersionName)action({A::VersionAction,0,8});
             else if(dialog()==Dialog::NewList)action(A::Commit);
             else if(dialog()==Dialog::OnlineList)action(A::MusicCommit);
             else if(dialog()==Dialog::Source)action(A::StreamPlay);
@@ -202,6 +215,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
             return;
         }
         if(vk==VK_RETURN||vk==VK_SPACE){activate(n);return;}
+        if(n->range&&(vk==VK_HOME||vk==VK_END)){setValue(n->key,vk==VK_HOME?n->lo:n->hi);return;}
         if(n->range&&(vk==VK_UP||vk==VK_RIGHT||vk==VK_LEFT||vk==VK_DOWN)){
             double step=n->action.type==A::Volume?.05:n->action.type==A::Seek?5:1;
             setValue(n->key,n->value+((vk==VK_UP||vk==VK_RIGHT)?step:-step));return;

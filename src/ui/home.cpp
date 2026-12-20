@@ -51,12 +51,14 @@ bool Carousel::advance(double time){
     return offset.active()||snapAt>0;
 }
 Carousel* App::carousel(int section){
+    if(section==-3)return &presetsRow;
     if(section==-2)return &picks;
     if(section>=0&&dest.music&&size_t(section)<dest.music->shelves.size())return &dest.music->shelves[section];
     return nullptr;
 }
 int App::carouselAt(float x,float y){
     if(expanded||modal||shade.active||pages.active()||searchFocus||!scroller.has(x,y))return -1;
+    if(dest.page==Page::Remix&&presetsRow.bounds.has(x,y))return -3;
     if(picks.bounds.has(x,y)&&picks.offset.maximum()>0)return -2;
     if(dest.music&&!dest.music->local)for(size_t i=0;i<dest.music->shelves.size();++i){
         auto& row=dest.music->shelves[i];

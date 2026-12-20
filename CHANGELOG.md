@@ -1,5 +1,11 @@
 # Pixel Music changelog
 
+## Unreleased
+
+- Added Pixel Remix with seven real-time presets, pitch control, cover gestures, Compare, Reset and Undo.
+- Added local My Versions, song defaults and session drafts. Each side of a crossfade has its own speed, filters and delay history.
+- Added optional Beat mix with confidence checks and automatic Classic fallback. Reduced queued playback PCM to five blocks while keeping stream buffering independent.
+
 ## v0.1 RC3 · December 20, 2026
 
 - **Playback speed** — Choose Speed Up to preserve pitch or Nightcore to raise it. Both modes work from 1.05× to 1.50× even when the equalizer is off. Select Normal to return to 1×.
