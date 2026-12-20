@@ -112,37 +112,37 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float3 lens=base;
     [branch] if(dot(offset,offset)>.00001)
         lens=float3(readAt(q+split).r,readAt(q).g,readAt(q-split).b);
-    float edge=depth/scale;
-    lens=lerp(lens,float3(.91,.94,1.),.021+.011*exp(-edge/16.));
-    lens*=1.-.038*exp(-edge/17.);
-
-    // Preserve colour and straight lines. Only bound the intensity of the
-    // source under the text, leaving the folded perimeter clear. With no UI
-    // tint, this path is the original transparent lens.
-    float inkZone=smoothstep(1.,min(23.*scale,19.*optics.z),depth);
-    float paper=smoothstep(.36,.66,tint.g);
-    // Pale glyphs and dark text on the page behind the lens are usually
-    // neutral. Reduce their contrast without softening the detail in covers.
-    float chroma=max(lens.r,max(lens.g,lens.b))-min(lens.r,min(lens.g,lens.b));
-    float colorfulness=smoothstep(.075,.31,chroma);
-    float detail=lerp(.31,-.19,colorfulness)*smoothstep(.25,.55,tint.a);
-    float mixAmount=tint.a*.10+inkZone*(tint.a*.9+detail);
-    float3 c=lerp(lens,tint.rgb,mixAmount);
-    // Relative luminance matters for saturated covers. Measure in linear
-    // light before reducing exposure. Scaling channels together preserves
-    // their proportions. On light glass, the convex sRGB transfer means a
-    // lower bound on encoded luma also bounds linear luminance from below.
-    const float3 weights=float3(.2126,.7152,.0722);
-    float3 linearRGB=pow(max((c+.055)/1.055,0),2.4);
-    float luminance=dot(linearRGB,weights);
-    float3 night=c*min(1.,sqrt(.069/max(luminance,.001)));
-    float luma=dot(c,weights);
-    float3 day=lerp(c,1.,saturate((.814-luma)/max(1.-luma,.001)));
-    c=lerp(c,lerp(night,day,paper),inkZone*saturate(tint.a*6.));
+    // Light UI glass transmits the refracted scene without a colour veil
+    // or exposure floor. Keep the untinted reference preset unchanged.
+    float daylight=smoothstep(.36,.66,tint.g)*saturate(tint.a*6.);
+    float3 c=lens;
+    [branch] if(daylight<1.) {
+        float edge=depth/scale;
+        lens=lerp(lens,float3(.91,.94,1.),.021+.011*exp(-edge/16.));
+        lens*=1.-.038*exp(-edge/17.);
+        // Limit exposure behind pale labels on dark glass.
+        float inkZone=smoothstep(1.,min(23.*scale,19.*optics.z),depth);
+        float chroma=max(lens.r,max(lens.g,lens.b))-min(lens.r,min(lens.g,lens.b));
+        float colorfulness=smoothstep(.075,.31,chroma);
+        float detail=lerp(.31,-.19,colorfulness)*smoothstep(.25,.55,tint.a);
+        float mixAmount=tint.a*.10+inkZone*(tint.a*.9+detail);
+        float3 tinted=lerp(lens,tint.rgb,mixAmount);
+        float3 linearRGB=pow(max((tinted+.055)/1.055,0),2.4);
+        float luminance=dot(linearRGB,float3(.2126,.7152,.0722));
+        float3 night=tinted*min(1.,sqrt(.069/max(luminance,.001)));
+        c=lerp(lerp(tinted,night,inkZone*saturate(tint.a*6.)),c,daylight);
+    }
     float diagonal=abs(dot(p/halfSize,float2(.5,.5)));
     float light=.24+.25*smoothstep(.05,.83,diagonal);
     float rim=1.-smoothstep(.12*scale,.78*scale+aa*.68,abs(d));
     float shine=.29+proximity*.13;
+    // A white reflection alone disappears against a bright page. Pair it
+    // with a narrow inner shadow, strongest opposite the light source.
+    float facing=saturate(.5+dot(dd,float2(-.3,-.4)));
+    float depthDip=depth/optics.z;
+    float bevel=exp2(-depthDip/2.6)*(1.-smoothstep(6.,12.,depthDip));
+    c*=1.-daylight*bevel*(1.-rim)*(.10+.13*(1.-facing));
+    shine+=daylight*(.38+.72*facing);
     c=lerp(c,float3(1,1,1),saturate(light*rim*shine));
     float coverage=animation.w*(1.-smoothstep(-.69*aa,.69*aa,d));
     return float4(lerp(base,c,coverage),1);

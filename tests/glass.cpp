@@ -72,7 +72,7 @@ int main()try{
                         int channel=clear.pixels[n]&255;
                         if(std::abs(channel-int(source&255))>7)++filtered;
                     }
-                    if(d< -22&&amount>.3f&&((x+y)%5)==0){
+                    if(dark&&d< -22&&amount>.3f&&((x+y)%5)==0){
                         ++readSamples;
                         float l=luminance(Color::rgb(lens));
                         if((std::max(l,label)+.05f)/(std::min(l,label)+.05f)<4.5f)++contrastFailures;
@@ -129,7 +129,19 @@ int main()try{
         for(int i=0;i<4;i++){
             auto r=rects[i].inset(i==3?14.f:21.f);
             for(int y=int(r.y);y<r.b();y+=2)for(int x=int(r.x)+14;x<r.r()-14;x+=2){
-                auto l=luminance(Color::rgb(pixels.pixels[size_t(y)*pixels.w+x]));
+                auto pixel=Color::rgb(pixels.pixels[size_t(y)*pixels.w+x]);
+                // Light glass must reproduce the source in the flat centre.
+                // Dark glass still provides a contrast floor for pale labels.
+                if(!dark){
+                    if(!rects[i].inset(rects[i].h*.32f).has(x,y))continue;
+                    unsigned k=x/30+32*(y/37);
+                    if(std::abs(pixel.r-(k&7)/7.f)>.003f||
+                       std::abs(pixel.g-((k>>3)&7)/7.f)>.003f||
+                       std::abs(pixel.b-(k>>6)/7.f)>.003f)
+                        throw std::runtime_error("Light glass changed backdrop colour");
+                    continue;
+                }
+                auto l=luminance(pixel);
                 float ratio=(std::max(l,labels[i])+.05f)/(std::min(l,labels[i])+.05f);
                 worst=std::min(worst,ratio);++colourSamples;
                 if(ratio<4.5f)++colourFailures;
@@ -169,7 +181,7 @@ int main()try{
             }
             if(plate.inset(8).has(a,b))plateChanges+=changed;
             if(tray.inset(8).has(a,b))trayChanges+=changed;
-            if(plate.inset(24).has(a,b)||tray.inset(24).has(a,b)){
+            if(dark&&(plate.inset(24).has(a,b)||tray.inset(24).has(a,b))){
                 float l=luminance(Color::rgb(image.pixels[n]));
                 auto ink=luminance(t.ink);
                 if((std::max(l,ink)+.05f)/(std::min(l,ink)+.05f)<4.5f)++contrastErrors;
@@ -193,8 +205,20 @@ int main()try{
         float px=96.f/dpi;
         for(int j=0;j<580;++j)
             c.box({0,j*px,960*px,px},0,Color::rgb(j%2?0:0xffffff));
+        // Both greys used to collapse to the same brightness on light glass.
+        if(!dark){
+            c.box({whole.cx()-155,whole.cy()-20,30,20},0,Color::rgb(0x555555));
+            c.box({whole.cx()-155,whole.cy(),30,20},0,Color::rgb(0xaaaaaa));
+        }
         c.panelGlass(whole,34,t,whole.cx(),whole.cy());
         c.capture(file);check(c.end());Frame lines(file);
+        if(!dark){
+            auto greenAt=[&](float dy){
+                auto n=size_t((whole.cy()+dy)/px)*lines.w+size_t((whole.cx()-140)/px);
+                return int((lines.pixels[n]>>8)&255);
+            };
+            if(greenAt(10)!=170||greenAt(-10)!=85)throw std::runtime_error("Light glass lost midtone detail");
+        }
         for(UINT y=0;y+1<lines.h;y+=2)for(UINT x=0;x<lines.w;x++){
             if(std::abs((x+.5f)*px-whole.cx())>120||std::abs((y+1)*px-whole.cy())>45)continue;
             auto n=size_t(y)*lines.w+x;
@@ -211,7 +235,7 @@ int main()try{
     DestroyWindow(window);fs::remove(file);
     if(panelChecked<1500000||panelChanged||panelLines<90000||softened)return 1;
     if(leaked||outside<500000||plateChanges<250000||trayChanges<150000||tracking<1000||contrastErrors||bandSamples<100000||seam>1)return 1;
-    printf("Saturated colours, minimum contrast %.3f:1, below 4.5:1 at %llu of %llu\n",worst,colourFailures,colourSamples);
+    printf("Dark glass, saturated colours, minimum contrast %.3f:1, below 4.5:1 at %llu of %llu\n",worst,colourFailures,colourSamples);
     printf("Exterior pixels %llu changed %llu, refracted edges %llu, pointer response %llu\n",examined,outerChanges,refracted,highlights);
     printf("Dispersed edge pixels %llu\n",dispersion);
     printf("Refracted at 24-33 DIP %llu, peak rim brightness delta %u/255 across %llu samples\n",broad,peak,rimSamples);
