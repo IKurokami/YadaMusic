@@ -90,7 +90,7 @@ void App::player(Rect bottom,Rect side,Rect full){
     float opaque=enter(open,.19f,.96f);
     float outerRadius=immersive?0.f:34.f*(1-lyricMix);
     if(!immersive&&!onCover)canvas.glass(r,theme.surface.alpha(.51f),{outerRadius,.12f,0,0});
-    if(opaque>0)canvas.gradient(r,outerRadius,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
+    if(opaque>0&&(dark||immersive||onCover))canvas.gradient(r,outerRadius,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
     if(onCover)canvas.box(r,outerRadius,Color::rgb(0x000000).alpha(lyricMix));
     canvas.mask(r,outerRadius);hitClip=r;
     // Derive all three resting geometries before interpolation. Changing
