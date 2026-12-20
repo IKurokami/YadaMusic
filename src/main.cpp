@@ -260,13 +260,13 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         break;
     }
-    case WM_LBUTTONDOWN:case WM_LBUTTONUP:case WM_RBUTTONUP:case WM_MOUSEMOVE:case WM_MOUSELEAVE:case WM_LBUTTONDBLCLK:
+    case WM_LBUTTONDOWN:case WM_LBUTTONUP:case WM_RBUTTONUP:case WM_MOUSEMOVE:case WM_MOUSELEAVE:case WM_LBUTTONDBLCLK:{
         if(touching||(GetMessageExtraInfo()&0xffffff00)==0xff515700)return 0;
         if(msg==WM_LBUTTONDOWN)inputStamp=now();
         if(msg!=WM_MOUSELEAVE)showStageControls();
         if(msg!=WM_MOUSELEAVE&&directGesture(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,
             GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale))return 0;
-        if(msg==WM_LBUTTONDOWN&&modal&&!popup.has(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale)){hide();return 0;}
+        if(msg==WM_LBUTTONDOWN&&modal&&!popup.has(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale)){hide(true);return 0;}
         if(msg==WM_MOUSEMOVE||msg==WM_MOUSELEAVE){
             if(!immersive&&!coverLyrics)islandPointer(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale,msg==WM_MOUSELEAVE);
             if(!reduce&&msg==WM_MOUSEMOVE){
@@ -275,10 +275,14 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             }
         }
         if(fieldPointer(msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale))return 0;
+        // Dismissing a child outside the preview must not also start the
+        // parent's leave timer from the same button-up.
+        bool previewRelease=msg==WM_LBUTTONUP&&!modal;
         pointer(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale);
         if(msg==WM_LBUTTONDOWN&&pressed)previewPointer(mx,my,true);
-        if(msg==WM_MOUSEMOVE||msg==WM_MOUSELEAVE||(msg==WM_LBUTTONUP&&peek.shown()))previewPointer(mx,my);
+        if(msg==WM_MOUSEMOVE||msg==WM_MOUSELEAVE||(previewRelease&&peek.shown()))previewPointer(mx,my);
         return 0;
+    }
     case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:{
         showStageControls();
         POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&p);

@@ -254,6 +254,16 @@ void App::updateTheme(bool immediate){
 }
 void App::rebuild(){
     if(!previewScope){libraryDirty=false;island.dirty=true;}
+    auto visibleRows=[&]{
+        auto first=std::min(items.size(),size_t(pageRows.first));
+        auto last=std::min(items.size(),size_t(pageRows.end));
+        return std::span<const Id>(items).subspan(first,last-first);
+    };
+    Ids previousRows;
+    if(!previewScope&&!reduce&&dest.page!=Page::Queue&&pageRows.first<pageRows.end){
+        auto rows=visibleRows();
+        previousRows.assign(rows.begin(),rows.end());
+    }
     items.clear();groups.clear();quick.clear();daily.clear();speedDial.clear();
     Str search=searchKey(island.submitted);
     bool groupBy=dest.page==Page::Library&&dest.tab!=Tab::Songs;
@@ -368,6 +378,24 @@ void App::rebuild(){
         if(daily.size()>25)daily.resize(25);
         if(dest.page==Page::Daily)items=daily;
     }
+    if(!previousRows.empty())pageRows.reflow(previousRows,visibleRows());
+    if(!previewScope&&dest.page==Page::Home){
+        std::erase_if(pickCards,[&](const auto& p){return reduce||std::ranges::find(quick,p.first)==quick.end();});
+        std::erase_if(dialCards,[&](const auto& p){return reduce||std::ranges::find(speedDial,p.first)==speedDial.end();});
+    }
+    // Rankings can change when playing or liking a track. Return the
+    // lifted card to the same song even if it is now in a different slot.
+    if(!previewScope&&peek.key&&!peek.shown()&&!peek.removed){
+        auto type=peek.action.type;
+        if(type==A::SpeedDial||type==A::Quick||(type==A::Select&&dest.page!=Page::Search)){
+            const auto& rows=type==A::SpeedDial?speedDial:type==A::Quick?quick:items;
+            if(size_t(peek.action.slot)>=rows.size()||rows[peek.action.slot]!=peek.id){
+                auto it=std::ranges::find(rows,peek.id);
+                if(it==rows.end())peek.removed=true;
+                else{peek.action.slot=int(it-rows.begin());peek.retarget=true;}
+            }
+        }
+    }
     collectionSeconds=0;
     if(dest.page==Page::Collection||dest.page==Page::History||dest.page==Page::Liked||dest.page==Page::Daily){
         for(auto id:items){
@@ -381,7 +409,7 @@ void App::open(Destination next,bool returning,bool restore){
     closePreview(true);
     cancelGesture();
     if(pages.landing()){pages.home.jump(1);pages.overview.jump(0);}
-    reorder={};loading={};confirmSiteClear=false;
+    reorder={};pageRows={};pickCards.clear();dialCards.clear();loading={};confirmSiteClear=false;
     if(pages.menu)toggleDrawer(false);
     if(pages.recent)toggleOverview(false);
     pages.quick.jump(1);pages.swapping=false;
@@ -446,7 +474,8 @@ void App::go(Page page){
 }
 void App::back(){
     if(drag.type!=Drag::Type::None){cancelGesture();return;}
-    if(dialog!=Dialog::None){hide();return;}
+    if(modal){hide(true);return;}
+    if(peek.shown()){closePreview();return;}
     if(pages.menu){toggleDrawer(false);return;}
     if(pages.recent){toggleOverview(false);return;}
     if(shade.active){toggleControls(false);return;}

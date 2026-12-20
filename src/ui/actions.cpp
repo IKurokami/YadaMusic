@@ -4,50 +4,59 @@
 #include <cstdlib>
 
 namespace pm {
-void App::show(Dialog d){
-    closePreview(true);
-    auto source=invoking?byKey(invoking):keyboard?byKey(focus):at(mx,my);
-    if(!modal){
-        dialogSource=source?source->bounds:Rect{};
-        dialogAnchor=source?source->key:0;
-        // Right-clicking a wide row should open at the pointer, not at
-        // the centre of a list that may span the entire window.
-        if(!keyboard&&!invoking&&dialogSource.has(mx,my)&&(dialogSource.w>180||dialogSource.h>125)){
-            dialogSource={mx-10,my-10,20,20};dialogAnchor=0;
-        }
+void App::show(Dialog d,Control* previewButton){
+    if(!modal&&!previewButton)closePreview(true);
+    auto source=previewButton?previewButton:invoking?byKey(invoking):keyboard?byKey(focus):at(mx,my);
+    DialogLayer layer{d,source?source->bounds:Rect{},source?source->key:0,keyboard};
+    if(d==Dialog::More)layer.subject=previewButton?peek.action:source?source->action:Action{};
+    // Right-clicks on a wide row are anchored at the pointer. Buttons
+    // in a preview or menu always open a child from their live bounds.
+    if(!modal&&!previewButton&&!keyboard&&!invoking&&layer.source.has(mx,my)&&
+       (layer.source.w>180||layer.source.h>125)){
+        layer.source={mx-10,my-10,20,20};layer.anchor=0;
     }
     if(shade.active)toggleControls(false);
     if(pages.menu)toggleDrawer(false);
     if(pages.recent)toggleOverview(false);
     cancelGesture();
     dismissSearch();lostFocus();
-    dialog=d;menuOffset=0;menuScroll.reset();menuList={};modal=true;typing=false;focus=pressed=0;keyboard=false;
+    dialogs.resize(dialogDepth);
+    layer.reveal.to(1);
+    dialogs.push_back(std::move(layer));++dialogDepth;
+    menuList={};modal=true;typing=false;focus=pressed=0;keyboard=false;
     input.clear();caret=0;selectText=false;editIndex=0;
-    dismissing=Dialog::None;sheet.jump(0);sheet.to(1);request();
+    request();
     if(d==Dialog::NewList||d==Dialog::OnlineList)typing=true;
     if(d==Dialog::Edit&&song(chosen)){
         auto& t=*song(chosen);title=t.title;artist=t.artist;album=t.album;
         typing=true;caret=title.size();
     }
 }
-void App::hide(){
+void App::hide(bool backOneLevel){
     if(modal&&drag.type!=Drag::Type::None)cancelGesture();
-    if(dialog!=Dialog::None){
-        dismissing=reduce?Dialog::None:dialog;
-        sheet.to(0);
+    lostFocus();focus=pressed=0;
+    if(modal){
+        auto& top=dialogs[dialogDepth-1];
+        if(backOneLevel&&top.keyboard)focusControl(top.anchor);
+        size_t remaining=backOneLevel?dialogDepth-1:0;
+        while(dialogDepth>remaining)dialogs[--dialogDepth].reveal.to(0);
+        if(reduce)dialogs.resize(remaining);
+        if(!backOneLevel)closePreview();
+        modal=dialogDepth>0;
+        menuList={};
     }
-    lostFocus();dialog=Dialog::None;modal=false;focus=pressed=0;request();
+    request();
 }
 void App::lostFocus(){
     editor.release();KillTimer(hwnd,10);searchFocus=false;typing=false;selectText=false;
     textDragging=false;textOffset=0;
 }
 void App::context(Action a){
-    if(dialog!=Dialog::None||shade.active||pages.active()||drag.active)return;
+    if(modal||shade.active||pages.active()||drag.active)return;
     switch(a.type){
-    case A::Peek:if(peek.id)previewAction({A::Peek,a.arg,3});break;
+    case A::Peek:if(peek.id)previewAction(peek.command(A::More));break;
     case A::MusicRow:musicAction({A::MusicMore,a.arg,a.slot});break;
-    case A::Quick:case A::Select:case A::Jump:case A::More:case A::Like:chosen=a.arg;show(Dialog::More);break;
+    case A::Quick:case A::SpeedDial:case A::Select:case A::Jump:case A::More:case A::Like:chosen=a.arg;show(Dialog::More);break;
     case A::Expand:if(current){chosen=current;show(Dialog::More);}break;
     default:break;
     }
@@ -134,7 +143,7 @@ void App::action(Action a){
         if(dest.tab!=Tab(id)){
             tabDirection=int(id)>int(dest.tab)?1:-1;
             tabArrival.jump(0);tabArrival.to(1);
-            dest.tab=Tab(id);libraryDirty=true;
+            dest.tab=Tab(id);pageRows={};libraryDirty=true;
         }
         scroll.jump(0);break;
     case A::Play:play();break;
@@ -144,6 +153,7 @@ void App::action(Action a){
         muted=!muted;if(!muted&&volume<.01f)volume=.55f;audio->volume=cfg.hidden||muted?0:volume;break;
     case A::Like:
         if(t){
+            if(modal&&dialog()==Dialog::More)hide();
             t->liked=!t->liked;
             if(t->music()&&t->liked&&std::ranges::find(all,id)==all.end())all.push_back(id);
             if(t->music()&&!t->liked&&!t->plays)std::erase(all,id);
@@ -233,7 +243,7 @@ void App::action(Action a){
         bool by=a.type!=A::OpenAlbum;
         ArtistCredit credit{t->artist,t->artistId};
         if(a.type==A::ChooseArtist){
-            if(dialog!=Dialog::Artists||a.arg!=chosen||a.slot<0||size_t(a.slot)>=artistChoices.size())break;
+            if(dialog()!=Dialog::Artists||a.arg!=chosen||a.slot<0||size_t(a.slot)>=artistChoices.size())break;
             credit=artistChoices[a.slot];
         }else if(by&&t->credits.size()>1){
             chosen=t->id;artistChoices=t->credits;show(Dialog::Artists);break;
@@ -259,7 +269,7 @@ void App::action(Action a){
     case A::Order:if(int(id)==sort)descending=!descending;else{sort=int(id);descending=false;}
         hide();libraryDirty=true;scroll.jump(0);break;
     case A::More:chosen=id;show(Dialog::More);break;
-    case A::Cancel:hide();break;
+    case A::Cancel:hide(true);break;
     case A::Details:show(Dialog::Details);break;
     case A::Reveal:
         hide();if(selected&&!selected->online()){
@@ -268,16 +278,35 @@ void App::action(Action a){
             });
         }break;
     case A::AddNext:case A::Append:
-        hide();if(selected){
-            bool empty=playback.queue.empty();playback.insert(chosen,a.type==A::AddNext);
+        hide();
+        if(id){
+            // Commands from Queue and Up next refer to one occurrence.
+            // Moving it must neither duplicate it nor restart playback.
+            auto from=size_t(a.slot);
+            auto next=playback.nextPosition(from);
+            if(!next||playback.queue[from]!=id)break;
+            auto to=a.type==A::AddNext?*next:playback.queue.size()-1;
+            int cursor=int(playback.cursor);
+            if(!playback.move(from,to))break;
+            queueEdit(int(from),int(to),cursor);
+            libraryDirty=true;saveQueue(tuning<0);
+            showToast(a.type==A::Append?L"Moved to end":L"Playing next");
+        }else if(selected){
+            bool empty=playback.queue.empty();
+            int to=int(a.type==A::AddNext&&!empty?playback.cursor+1:playback.queue.size());
+            playback.insert(chosen,a.type==A::AddNext);
+            if(!empty)queueEdit(-1,to,int(playback.cursor));
             if(empty)moveTo(0,0,false);
             libraryDirty=true;saveQueue();showToast(a.type==A::Append?L"Added to queue":L"Playing next");
         }break;
     case A::Up:case A::Down:orderRows(a.slot,a.slot+(a.type==A::Up?-1:1));break;
     case A::RemoveQueue:{
+        if(modal)hide();
         size_t i=size_t(a.slot);
-        if(i>=playback.queue.size())break;
+        if(i>=playback.queue.size()||playback.queue[i]!=id)break;
+        int cursor=int(playback.cursor);
         auto currentRemoved=playback.erase(i);
+        queueEdit(int(i),-1,cursor);
         if(playback.queue.empty()){cancelRecovery();audio->stop();current=0;playing=false;readyToPlay=false;mediaUpdate();}
         else if(currentRemoved)moveTo(playback.cursor,0,playing);
         libraryDirty=true;saveQueue();break;
@@ -304,7 +333,7 @@ void App::action(Action a){
     case A::ClearFilter:filter.clear();back();break;
     case A::RemoveFromList:if(dest.playlist){std::erase(lists[dest.title],chosen);saveList(dest.title);libraryDirty=true;}hide();break;
     case A::DeleteList:
-        if(dialog==Dialog::DeleteList){
+        if(dialog()==Dialog::DeleteList){
             auto name=dest.title;lists.erase(name);files.enqueue([this,name]{store.playlist(name,{},true);});
             pruneMusic();
             hide();back();
@@ -349,7 +378,7 @@ void App::action(Action a){
     case A::ClearCache:files.enqueue([this]{trimCache(cfg.root/L"cache",0);provider->clearCache();
         post([this]{noArt.clear();showToast(L"Online cache cleared");});});break;
     case A::ClearHistory:
-        if(dialog!=Dialog::ConfirmClear)show(Dialog::ConfirmClear);
+        if(dialog()!=Dialog::ConfirmClear)show(Dialog::ConfirmClear);
         else{
             std::vector<Track> changed;
             for(auto& [key,v]:tracks)if(v.plays){v.plays=0;v.last=0;changed.push_back(v);}

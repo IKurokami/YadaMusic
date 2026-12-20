@@ -140,6 +140,7 @@ float App::homeSection(float x,float y,float w,size_t section){
             r={x+i%cols*dx,y+i/cols*unit,dx-gap,row?unit-5:height};
             if(row&&i==limit-1&&i%cols+1<cols)r.w=x+w-r.x;
         }
+        ItemScope rank(*this,local?rankedCard(r,id,slot,false):pose);
         if(screen(r).b()<scroller.y||screen(r).y>scroller.b())continue;
         float enter=reduce||!local?0.f:1-arrival.get();
         r=r.move(enter*(r.cx()-x-w*.5f)*.21f,enter*(15+7*i));

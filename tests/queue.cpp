@@ -19,6 +19,23 @@ int main(){
     VERIFY(order.move(4,1)&&order.queue==Ids({5,4,4,2,3})&&order.cursor==2);
     VERIFY(order.move(2,0)&&order.queue==Ids({4,5,4,2,3})&&order.cursor==0);
     VERIFY(!order.move(3,3)&&!order.move(5,1)&&!order.move(1,9));
+    // A command from a queue row moves that occurrence, including a
+    // duplicate on either side of the currently playing occurrence.
+    for(size_t cursor=0;cursor<5;++cursor)for(size_t from=0;from<5;++from){
+        Ids entries={1,2,3,2,4};
+        order.reset(entries,cursor,false,rng);
+        VERIFY(!order.nextPosition(entries.size()));
+        auto target=order.nextPosition(from);
+        if(from==cursor){VERIFY(!target);continue;}
+        VERIFY(target&&*target<entries.size());
+        VERIFY(order.move(from,*target)==(from!=*target));
+        VERIFY(order.cursor==cursor-(from<cursor));
+        VERIFY(order.queue[order.cursor]==entries[cursor]);
+        VERIFY(order.next()==target&&order.queue[*target]==entries[from]);
+        auto sorted=order.queue;
+        std::sort(sorted.begin(),sorted.end());
+        VERIFY(sorted==Ids({1,2,2,3,4}));
+    }
     for(size_t from=0;from<5;++from)for(size_t to=0;to<5;++to){
         Ids sample={1,2,3,4,5};
         moveEntry(sample,from,to);

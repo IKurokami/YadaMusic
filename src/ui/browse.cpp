@@ -46,15 +46,16 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     auto ptr=song(id);if(!ptr)return;auto& t=*ptr;
     bool selected=inQueue?index==playback.cursor:id==current;
     bool queueRow=inQueue&&dest.page==Page::Queue;
-    bool lifted=sortable()&&(int(index)==reorder.from||int(index)==reorder.settling);
+    bool moved=pageRows.raised==int(index);
+    bool lifted=moved||(sortable()&&(int(index)==reorder.from||int(index)==reorder.settling));
     auto rowMotion=motion(r,progress,0,flow::Axis::Y,lifted||reorder.from>=0);
     auto& n=node({inQueue?A::Jump:A::Select,id,int(index)},r,t.description,selected);
     LiftOrigin origin(*this,n);
     auto fill=mix(theme.low.alpha(.73f),theme.tint,n.color.unit());
     if(lifted){
-        auto amount=reorder.lift.unit();
+        auto amount=moved?pageRows.emphasis.unit():reorder.lift.unit();
         canvas.box(r.move(0,5*amount).inset(-3*amount),20,Color::rgb(0x080816).alpha(.18f*amount));
-        fill=mix(fill,selected?theme.tint:theme.high,amount);
+        fill=mix(fill,selected||moved?theme.tint:theme.high,amount);
     }
     float radius=std::lerp(16.f,24.f,n.select.unit())+4*n.hover.unit()-5*n.press.unit();
     canvas.box(r,radius,fill);state(n,r,radius,theme.ink);
@@ -119,9 +120,9 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
     int end=std::min(int(data.size()),top+int(scroller.h/stride)+4);
     bool sorting=sortable()&&reorder.from>=0&&reorder.from<int(data.size());
     if(sorting)canvas.box({mainRect.x+24,y+reorder.to*stride,mainRect.w-48,63},18,theme.tint.alpha(.42f));
-    for(int i=top;i<end;i++){
-        if(sorting&&i==reorder.from)continue;
-        Rect r{mainRect.x+24,y+i*stride,mainRect.w-48,63};
+    if(!previewScope){pageRows.first=std::min(top,end);pageRows.end=end;}
+    auto draw=[&](int i){
+        Rect r{mainRect.x+24,y+(i+pageRows.offset(i))*stride,mainRect.w-48,63};
         if(!sorting&&pageEntry<1){
             float lag=1-entryProgress(float(i-top)+2);
             r=r.move(0,23*lag).inset(3*lag);
@@ -138,7 +139,13 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
             }
         }
         if(screen(r).b()>=y&&screen(r).y<=scroller.b())row(r,data[i],i,isQueue,history);
+    };
+    for(int i=top;i<end;++i){
+        if((sorting&&i==reorder.from)||i==pageRows.raised)continue;
+        draw(i);
     }
+    if(pageRows.raised>=0&&pageRows.raised<int(data.size())&&pageRows.raised!=reorder.from)
+        draw(pageRows.raised);
     if(sorting){
         float cy=std::clamp(reorder.y-reorder.grab,scroller.y+31.5f,scroller.b()-31.5f);
         float pad=24-4*reorder.lift.unit();

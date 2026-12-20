@@ -133,9 +133,8 @@ void App::stagePlayer(Rect r,Rect photo,float radius,size_t firstControl,Control
     auto count=visible.size();
     if(u>.001f){
         canvas.mask(r,0,u);
-        auto dock=r.center(std::min(1056.f,r.w-28),96);
-        dock.y=r.b()-107+19*(1-u)+.28f*playerPull.get();
-        canvas.box(dock,31,mix(theme.panel,theme.player,.64f).alpha(.954f));
+        auto dock=CoverFrame::dock(r,u).move(0,.28f*playerPull.get());
+        stageDock(dock);
         stageTransport(dock);
         canvas.unmask();
         if(u<.45f)visible.resize(count);
@@ -157,6 +156,9 @@ void App::stagePlayer(Rect r,Rect photo,float radius,size_t firstControl,Control
         auto tray=r.move(0,(1-upNext.lift.unit())*68);
         queueSheet(tray,firstControl);
     }else upNext.travel=std::max(1.f,r.h-61);
+}
+void App::stageDock(Rect dock){
+    canvas.box(dock,31,mix(theme.panel,theme.player,.64f).alpha(.954f));
 }
 void App::stageTransport(Rect dock){
     auto track=active();

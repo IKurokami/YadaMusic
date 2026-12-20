@@ -4,10 +4,31 @@ namespace pm {
 namespace {
 constexpr float stride=68;
 }
+void App::queueEdit(int from,int to,int oldCursor){
+    const int cursor=int(playback.cursor);
+    if(dest.page==Page::Queue&&reorder.from<0)pageRows.edit(from,to,reduce);
+    // Up next pins the current occurrence above the list. Account for the
+    // missing row on each side of the edit, including moves from history.
+    if(upNext.open){
+        if(from!=oldCursor){
+            trayRows.edit(from-(from>oldCursor),to-(to>cursor),reduce);
+        }else if(to<0)trayRows.edit(cursor,-1,reduce);
+    }
+    if(from<0||peek.action.type!=A::Jump||peek.action.slot!=from)return;
+    if(to<0){peek.removed=true;return;}
+    peek.action.slot=to;peek.retarget=true;
+    auto& list=peek.tray?upNext.list:scroll;
+    float step=peek.tray?62.f:stride;
+    float y=(to-(peek.tray&&to>cursor))*step;
+    if(y<list.get()||y+step>list.get()+list.page())
+        list.to(std::max(0.f,y-step));
+}
 void App::orderRows(int from,int to){
     if(!sortable()||from<0||to<0||from>=int(items.size())||to>=int(items.size())||from==to)return;
     if(dest.page==Page::Queue){
+        int cursor=int(playback.cursor);
         if(playback.queue!=items||!playback.move(from,to))return;
+        queueEdit(from,to,cursor);
         // A pending replacement must not undo the listener's edit.
         saveQueue(tuning<0);
     }else{
@@ -24,6 +45,7 @@ void App::orderRows(int from,int to){
             ++row;
         }
         if(!moveEntry(list,source,target))return;
+        if(reorder.from<0)pageRows.edit(from,to,reduce);
         saveList(dest.title);
     }
     moveEntry(items,from,to);
@@ -37,6 +59,8 @@ void App::dragOrder(float y){
     request();
 }
 void App::reorderMotion(){
+    moving|=pageRows.advance(dt,reduce);
+    moving|=trayRows.advance(dt,reduce);
     if(reorder.from>=0){
         if(!sortable()||reorder.from>=int(items.size())||items[reorder.from]!=reorder.id){
             cancelGesture();reorder={};return;

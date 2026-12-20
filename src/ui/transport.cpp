@@ -146,8 +146,7 @@ void App::player(Rect bottom,Rect side,Rect full){
     auto crop=artRect.inset(down*std::min(5.f,artRect.w*.035f));
     bool carrying=peek.key==artworkButton.key;
     if(carrying)artworkButton.artwork=crop;
-    float radius=std::lerp(std::min(28.f,crop.w*.165f)+hover*4-4*down,
-        std::clamp(std::min(crop.w,crop.h)*.052f,19.f,38.f),lyricMix);
+    float radius=std::lerp(std::min(28.f,crop.w*.165f)+hover*4-4*down,CoverFrame::radius(crop),lyricMix);
     if(!flying||flying!=current){
         LiftOrigin origin(*this,artworkButton);
         canvas.mask(crop,radius);
@@ -329,16 +328,7 @@ void App::coverGlass(Rect crop,float radius,float open,bool onStage,float visibi
         // Only its right shoulder retracts when the lyrics controls sleep.
         Lens surface{radius+pad,opacity,0,0,-500,-500,chamber,(15+11*fit)*opacity,Lens::Material::Cover};
         surface.opacity=visibility;
-        auto rim=crop.inset(-pad);
-        if(onStage){
-            // Grow the lens over the fader's allowance. Ease into regular
-            // letterboxing as the window moves away from the cover aspect.
-            float gap=std::max(0.f,rim.y-playerRect.y);
-            float maxGap=CoverFrame::lipLimit(crop);
-            float extra=gap*(1-enter(gap,maxGap,maxGap+12))*stage.reveal.unit();
-            rim.y-=extra;rim.h+=2*extra;
-            surface.rimExtension=extra;
-        }
+        auto rim=CoverFrame::rim(crop,surface,onStage?stage.reveal.unit():0.f,playerRect.y,pad);
         canvas.glass(rim,theme.player,surface);
     }
     opacity*=visibility;

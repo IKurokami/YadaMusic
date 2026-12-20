@@ -236,6 +236,20 @@ float App::homeTop(float x,float y,float w){
     }
     return y+69;
 }
+flow::Pose App::rankedCard(Rect r,Id id,int slot,bool dial){
+    if(previewScope||reduce||r.w<=0||r.h<=0)return pose;
+    auto& card=(dial?dialCards:pickCards)[id];
+    // Only a change of rank starts a transfer. Scroll and window resize
+    // stay directly attached to the viewport. Shape the new title once,
+    // even when a small row takes the place of the large first pick.
+    if(card.slot==slot&&!card.position.active()){card.position.place(r);return pose;}
+    card.slot=slot;
+    if(!card.position.follow(r,std::min(dt,1./30.),{310,.98},reduce))return pose;
+    moving=true;
+    auto box=card.position.get();
+    auto scaleToFit=std::min({1.f,box.w/r.w,box.h/r.h});
+    return pose.then({box.cx()-r.cx()*scaleToFit,box.cy()-r.cy()*scaleToFit,scaleToFit});
+}
 float App::localHome(float x,float y,float w){
     if(loading.home)loading.firstControl=visible.size();
     if(!quick.empty()){

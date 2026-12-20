@@ -7,6 +7,7 @@ void App::toggleUpNext(bool show){
     upNext.lift.to(show?1:0);
     if(show){
         upNext.recenter=true;
+        trayRows={};
         flying=0;
     }
     request();
@@ -130,23 +131,31 @@ void App::queueSheet(Rect area,size_t firstControl){
         tray.rows=view.intersect(hitClip);
         if(tray.rows.h>0){
             canvas.clip(view);hitClip=tray.rows;
-            int first=std::max(0,int(list.get()/step));
-            int end=std::min(count,first+int(view.h/step)+2);
+            int first=std::max(0,int(list.get()/step)-1);
+            int end=std::min(count,first+int(view.h/step)+3);
             if(!count){
                 Rect emptyRow{x,y,w,52};
                 canvas.text(extendingRadio?L"Finding songs…":L"End of queue",emptyRow,14,theme.sub,570,Mid);
             }
-            for(int rowIndex=first;rowIndex<end;++rowIndex){
+            trayRows.first=first;trayRows.end=end;
+            auto draw=[&](int rowIndex){
                 auto i=rowIndex+(rowIndex>=cursor);
                 auto id=playback.queue[i];
-                auto track=song(id);if(!track)continue;
-                Rect row{x,y+rowIndex*step-list.get(),w,step-3};
+                auto track=song(id);if(!track)return;
+                Rect row{x,y+(rowIndex+trayRows.offset(rowIndex))*step-list.get(),w,step-3};
+                if(row.b()<view.y||row.y>view.b())return;
                 auto rowMotion=motion(row,u,float(rowIndex-first+1));
                 bool earlier=i<cursor;
                 auto& n=node({A::Jump,id,i},row,L"Queue, "+track->title+L" · "+track->artist);
                 LiftOrigin origin(*this,n);
                 auto ink=earlier?theme.sub:theme.ink;
-                canvas.box(row,15+5*n.hover.unit(),earlier?mix(theme.surface,theme.low,.55f):theme.low);
+                auto fill=earlier?mix(theme.surface,theme.low,.55f):theme.low;
+                if(rowIndex==trayRows.raised){
+                    float lift=trayRows.emphasis.unit();
+                    canvas.box(row.move(0,4*lift).inset(-2*lift),17,Color::rgb(0x080816).alpha(.18f*lift));
+                    fill=mix(fill,theme.tint,lift);
+                }
+                canvas.box(row,15+5*n.hover.unit(),fill);
                 state(n,row,16,ink);
                 Rect art{x+7,row.y+7,45,45};
                 albumCard(n,id,{},art,12,0);
@@ -157,7 +166,9 @@ void App::queueSheet(Rect area,size_t firstControl){
                 titleLine(n,track->title,{x+63,row.y+7,w-124,24},14.5f,ink,650);
                 canvas.text(track->artist,{x+63,row.y+30,w-124,21},13,theme.sub,510);
                 if(track->duration>0)canvas.text(timeText(track->duration),{row.r()-59,row.y,47,row.h},12.5f,theme.sub,530,Right);
-            }
+            };
+            for(int i=first;i<end;++i)if(i!=trayRows.raised)draw(i);
+            if(trayRows.raised>=0&&trayRows.raised<count)draw(trayRows.raised);
             if(list.maximum()>0){
                 float h=std::max(23.f,view.h*view.h/(view.h+float(list.maximum())));
                 float top=view.y+(view.h-h)*std::clamp(float(list.get()/list.maximum()),0.f,1.f);

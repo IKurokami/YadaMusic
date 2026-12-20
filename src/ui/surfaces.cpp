@@ -104,7 +104,7 @@ void App::toggleControls(bool show){
     if(show){
         if(pages.menu)toggleDrawer(false);
         if(pages.recent)toggleOverview(false);
-        if(dialog!=Dialog::None)hide();
+        if(modal)hide();
         dismissSearch();lostFocus();
         shade.entering=shade.returning=false;
     }
