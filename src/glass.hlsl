@@ -112,33 +112,30 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float3 lens=base;
     [branch] if(dot(offset,offset)>.00001)
         lens=float3(readAt(q+split).r,readAt(q).g,readAt(q-split).b);
-    float edge=depth/scale;
-    lens=lerp(lens,float3(.91,.94,1.),.021+.011*exp(-edge/16.));
-    lens*=1.-.038*exp(-edge/17.);
-
-    // Preserve colour and straight lines. Only bound the intensity of the
-    // source under the text, leaving the folded perimeter clear. With no UI
-    // tint, this path is the original transparent lens.
-    float inkZone=smoothstep(1.,min(23.*scale,19.*optics.z),depth);
-    float paper=smoothstep(.36,.66,tint.g);
-    // Pale glyphs and dark text on the page behind the lens are usually
-    // neutral. Reduce their contrast without softening the detail in covers.
-    float chroma=max(lens.r,max(lens.g,lens.b))-min(lens.r,min(lens.g,lens.b));
-    float colorfulness=smoothstep(.075,.31,chroma);
-    float detail=lerp(.31,-.19,colorfulness)*smoothstep(.25,.55,tint.a);
-    float mixAmount=tint.a*.10+inkZone*(tint.a*.9+detail);
-    float3 c=lerp(lens,tint.rgb,mixAmount);
-    // Relative luminance matters for saturated covers. Measure in linear
-    // light before reducing exposure. Scaling channels together preserves
-    // their proportions. On light glass, the convex sRGB transfer means a
-    // lower bound on encoded luma also bounds linear luminance from below.
-    const float3 weights=float3(.2126,.7152,.0722);
-    float3 linearRGB=pow(max((c+.055)/1.055,0),2.4);
-    float luminance=dot(linearRGB,weights);
-    float3 night=c*min(1.,sqrt(.069/max(luminance,.001)));
-    float luma=dot(c,weights);
-    float3 day=lerp(c,1.,saturate((.814-luma)/max(1.-luma,.001)));
-    c=lerp(c,lerp(night,day,paper),inkZone*saturate(tint.a*6.));
+    // Clear panels pass the sampled scene through unchanged. Only surfaces
+    // requesting a tint (search and player) need the text contrast treatment.
+    float3 c=lens;
+    [branch] if(tint.a>0.) {
+        float edge=depth/scale;
+        lens=lerp(lens,float3(.91,.94,1.),.021+.011*exp(-edge/16.));
+        lens*=1.-.038*exp(-edge/17.);
+        float inkZone=smoothstep(1.,min(23.*scale,19.*optics.z),depth);
+        float paper=smoothstep(.36,.66,tint.g);
+        float chroma=max(lens.r,max(lens.g,lens.b))-min(lens.r,min(lens.g,lens.b));
+        float colorfulness=smoothstep(.075,.31,chroma);
+        float detail=lerp(.31,-.19,colorfulness)*smoothstep(.25,.55,tint.a);
+        float mixAmount=tint.a*.10+inkZone*(tint.a*.9+detail);
+        c=lerp(lens,tint.rgb,mixAmount);
+        // Limit luminance in linear light for saturated covers. For the
+        // light theme, encoded luma gives a lower bound after conversion.
+        const float3 weights=float3(.2126,.7152,.0722);
+        float3 linearRGB=pow(max((c+.055)/1.055,0),2.4);
+        float luminance=dot(linearRGB,weights);
+        float3 night=c*min(1.,sqrt(.069/max(luminance,.001)));
+        float luma=dot(c,weights);
+        float3 day=lerp(c,1.,saturate((.814-luma)/max(1.-luma,.001)));
+        c=lerp(c,lerp(night,day,paper),inkZone*saturate(tint.a*6.));
+    }
     float diagonal=abs(dot(p/halfSize,float2(.5,.5)));
     float light=.24+.25*smoothstep(.05,.83,diagonal);
     float rim=1.-smoothstep(.12*scale,.78*scale+aa*.68,abs(d));

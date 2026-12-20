@@ -16,12 +16,13 @@ Giữ chuột trái hoặc chạm giữ khoảng 0,55 giây trên bài hát, alb
 
 Nếu dùng chuột, bạn cũng có thể dừng con trỏ trên mục khoảng 0,78 giây. Bấm vào nút muốn dùng hoặc nhấn **Tab** để chuyển giữa các nút và **Enter** để chọn. Nhấn **Esc**, đưa con trỏ ra ngoài hoặc cuộn để trở lại danh sách. Việc mở xem nhanh không tự phát nhạc.
 
-Các bảng **Add music**, **Sort**, **Sleep timer** và tùy chọn bài hát mở gần nút vừa bấm. Mặt kính dùng cùng kiểu khúc xạ với **Control center**. Nền giữ chi tiết gốc. Khi bật chế độ tương phản cao của Windows, ứng dụng có thể thay kính bằng màu đặc để dễ đọc.
+Các bảng **Add music**, **Sort**, **Sleep timer** và tùy chọn bài hát mở gần nút vừa bấm. Các bảng này và **Control center** dùng kính trong. Viền kính khúc xạ hình ảnh phía sau, còn phần phẳng giữ nguyên màu và độ nét của nền. Khi bật chế độ tương phản cao của Windows, ứng dụng có thể thay kính bằng màu đặc để dễ đọc.
 
 ## Cuộn và mở bảng
 
 Bấm logo **Pixel Music** để mở ngăn điều hướng kính. Trên **Home**, cách sắp xếp phụ thuộc vào từng nhóm nhạc. Các danh sách phát có thể trông như thư mục, album như bao đĩa, còn video có một ảnh lớn cạnh các ảnh nhỏ.
 
+- Bấm nút **Control center** trên thanh tiêu đề, nhấn **Ctrl J** hoặc kéo nút xuống để mở bảng. Kéo thanh nắm lên để thu bảng về nút cũ. Bạn có thể đổi hướng khi đang kéo hoặc nhấn **Esc** để hủy lần kéo. Khi bảng đã mở, bấm lại nút, bấm ra ngoài hoặc nhấn **Esc** để đóng.
 - Giữ chuột trái hoặc chạm vào một mục trên thanh bên trái rồi kéo dọc. Vùng chọn và trang xem trước đi theo tay, kể cả khi bạn đổi hướng. Thả ở mục cần mở. Chỉ trang được chọn mới được ghi vào lịch sử.
 - Để hủy, kéo ra xa thanh bên rồi thả hoặc nhấn **Esc**. Trang ban đầu giữ nguyên vị trí cuộn. Bấm nhanh vào mục đang xem để cuộn lên đầu danh sách.
 - Vuốt ngang để chuyển thẻ trong **Library** hoặc chuyển bộ lọc tìm kiếm. Vuốt trên hàng kết quả cuộn ngang để duyệt riêng hàng đó. Vuốt dọc để cuộn trang, kể cả khi bắt đầu trên một bài hát.

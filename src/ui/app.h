@@ -364,7 +364,7 @@ class App final:public UI,private PageContent {
         Spring open,gear,launch;
         Rect trigger{},surface{},grip{},settings{},origin{};
         bool active=false,entering=false,returning=false;
-        std::array<Spring,4> rows{};
+        int triggerKey=0;
         bool visible()const{return active||open.get()>.001f;}
     } shade;
     struct Navigation {
@@ -416,7 +416,7 @@ class App final:public UI,private PageContent {
             None,Pending,Ignore,PageScroll,MenuScroll,Carousel,Reorder,Shade,Back,Tabs,Artwork,Player,
             Rail,Drawer,Indicator,Overview,Quick,PanCards,RemoveCard,QueueSheet,QueueList,QueueChips,EffectsList
         } type=Type::None,horizontal=Type::None,vertical=Type::None;
-        bool active=false,interrupted=false;
+        bool active=false,interrupted=false,shadeWasOpen=false;
         float x{},y{},lastX{},lastY{},initial{};
         DWORD timestamp{};
         double velocity{};
@@ -542,6 +542,8 @@ class App final:public UI,private PageContent {
     void launchLayer();
     void controlMotion();
     void controlCenter();
+    void controlTrigger(Control&);
+    void controlContent(Rect panel,float progress);
     void settingsLayer();
     void toggleControls(bool open);
     void openPanelSettings();
