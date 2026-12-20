@@ -512,7 +512,11 @@ int wmain(int argc,wchar_t** argv)try{
         PostMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),MAKELPARAM(wheelPoint.x,wheelPoint.y));
         Sleep(570);expectHidden(L"Preview, Song 03");
         if(position()<20)throw std::runtime_error("The hover preview swallowed the first wheel stroke");
+        // Exercise the Alt release command without changing global keyboard state.
+        PostMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),MAKELPARAM(wheelPoint.x,wheelPoint.y));
+        PostMessageW(hwnd,WM_SYSCOMMAND,SC_KEYMENU,0);
         PostMessageW(hwnd,WM_KEYDOWN,VK_HOME,1);Sleep(555);
+        if(position()>1)throw std::runtime_error("Alt after wheel blocked navigation until a click");
         mouse(WM_LBUTTONDOWN,hold);find(L"Preview, Song 02");Sleep(390);
         PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);Sleep(100);
         mouse(WM_LBUTTONUP,hold);Sleep(470);find(L"Song 02 · Bình");find(L"Play");

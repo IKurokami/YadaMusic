@@ -52,10 +52,9 @@ void App::refreshSuggestions(){
         if(out.size()==(key.empty()?2u:1u))break;
     }
     auto take=[&](Id id){
-        if(!available(id))return;
-        auto& t=tracks.at(id);
-        if(!key.empty()&&!t.folded.contains(key))return;
-        out.push_back({t.title,t.artist,id});
+        auto t=song(id);
+        if(!t||(!key.empty()&&!t->folded.contains(key)))return;
+        out.push_back({t->title,t->artist,id});
     };
     const auto& candidates=key.empty()&&!quick.empty()?quick:all;
     auto& matches=remoteSuggestions.matches;

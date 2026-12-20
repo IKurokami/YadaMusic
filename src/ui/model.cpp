@@ -1,3 +1,4 @@
+#include "models/home_picks.h"
 #include "ui/app.h"
 #include "audio/decoder.h"
 #include <ctime>
@@ -90,12 +91,16 @@ void App::hydrate(Library lib){
     for(int i=0;i<10;i++)fx.bands[i]=float(std::clamp(num(L"band"+std::to_wstring(i),0),-12,12));
     audio->volume=cfg.hidden||muted?0:volume;audio->update(fx);
     volumeFill.jump(muted?0:volume);
+    tracks.reserve(lib.tracks.size());
+    all.reserve(lib.tracks.size());
+    const bool hasMarks=std::ranges::any_of(settings,[](const auto& entry){return entry.first.starts_with(L"marks");});
     for(auto& t:lib.tracks){
         if(t.online()&&!t.music())continue;
         auto id=t.id;
         if(t.music())musicRecords.insert(id);
         if(!t.music()||t.liked||t.plays)all.push_back(id);
         tracks.emplace(id,std::move(t));
+        if(!hasMarks)continue;
         auto value=settings.find(L"marks"+std::to_wstring(id));
         if(value!=settings.end()){
             std::wistringstream s(value->second);double at;
@@ -274,7 +279,7 @@ void App::rebuild(){
         }
     };
     auto append=[&](Id id){
-        Track* t=song(id);if(!available(id))return;
+        Track* t=song(id);if(!t)return;
         switch(dest.page){
         case Page::Liked:if(!t->liked)return;break;
         case Page::History:if(!t->last)return;break;
@@ -348,20 +353,9 @@ void App::rebuild(){
         }
     }
     if(dest.page==Page::Home||(dest.page==Page::Daily&&dest.members.empty())){
-        for(auto id:items)if(auto t=song(id);t&&(t->liked||t->plays||t->last))speedDial.push_back(id);
-        std::stable_sort(speedDial.begin(),speedDial.end(),[&](Id a,Id b){
-            auto& x=tracks.at(a);auto& y=tracks.at(b);
-            if(x.last!=y.last)return x.last>y.last;
-            if(x.liked!=y.liked)return x.liked>y.liked;
-            return x.plays>y.plays;
-        });
-        if(speedDial.size()>8)speedDial.resize(8);
-        quick=items;
-        std::stable_sort(quick.begin(),quick.end(),[&](Id a,Id b){
-            auto rank=[&](Id id){auto& t=tracks.at(id);return int(t.liked)*4+int(std::min(t.plays,10u));};
-            return rank(a)>rank(b);
-        });
-        if(quick.size()>48)quick.resize(48);
+        HomePicks picksForToday;
+        for(auto id:items)if(auto t=song(id))picksForToday.add(*t);
+        picksForToday.collect(speedDial,quick);
         daily=quick;
         std::mt19937 today(unsigned(std::time(nullptr)/86400));
         std::shuffle(daily.begin(),daily.end(),today);

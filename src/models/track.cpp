@@ -25,22 +25,34 @@ ArtistCredits artistNames(View text,View firstChannel,bool legacyMusic){
 bool Track::hasArtist(View name)const{
     return artist==name||std::ranges::find(credits,name,&ArtistCredit::name)!=credits.end();
 }
-void Track::prepare(){
-    if(credits.empty()&&!artist.empty())credits=artistNames(artist,artistId,music());
-    folded=searchKey(title+L"\n"+artist+L"\n"+album);
-    description=title+L" · "+artist;
-}
-Str searchKey(View text){
-    if(text.empty())return {};
-    auto folded=lower(text);
+static void foldSearchKey(Str& folded){
+    if(folded.empty())return;
+    CharLowerBuffW(folded.data(),DWORD(folded.size()));
+    if(std::ranges::all_of(folded,[](wchar_t c){return c<128;}))return;
     int n=NormalizeString(NormalizationD,folded.data(),int(folded.size()),nullptr,0);
-    if(n<=0)return folded;
+    if(n<=0)return;
     Str result(n,0);n=NormalizeString(NormalizationD,folded.data(),int(folded.size()),result.data(),n);
-    if(n<=0)return folded;
+    if(n<=0)return;
     result.resize(n);
     std::erase_if(result,[](wchar_t c){return c>=0x300&&c<=0x36f;});
     std::replace(result.begin(),result.end(),L'đ',L'd');
-    return result;
+    // Reuse the original string instead of retaining the normalization buffer.
+    folded.assign(result);
+}
+void Track::prepare(){
+    if(credits.empty()&&!artist.empty())credits=artistNames(artist,artistId,music());
+    folded.clear();
+    folded.reserve(title.size()+artist.size()+album.size()+2);
+    folded.append(title).append(L"\n").append(artist).append(L"\n").append(album);
+    foldSearchKey(folded);
+    description.clear();
+    description.reserve(title.size()+artist.size()+3);
+    description.append(title).append(L" · ").append(artist);
+}
+Str searchKey(View text){
+    Str key(text);
+    foldSearchKey(key);
+    return key;
 }
 Str lower(View input){
     Str s(input);if(!s.empty())CharLowerBuffW(s.data(),DWORD(s.size()));return s;
