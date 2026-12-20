@@ -8,7 +8,7 @@ cbuffer Surface : register(b0) {
     float4 optics; // radius, union radius, scale, material
     float4 interaction;
     float4 tint;
-    float4 animation; // phase, copy dimensions, cover extension or panel opacity
+    float4 animation; // blur strength, copy dimensions, opacity
 };
 float4 vsMain(uint i:SV_VertexID):SV_Position {
     float2 p=float2((i<<1)&2, i&2);
@@ -112,6 +112,17 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float3 lens=base;
     [branch] if(dot(offset,offset)>.00001)
         lens=float3(readAt(q+split).r,readAt(q).g,readAt(q-split).b);
+    float frost=animation.x;
+    [branch] if(frost>0.) {
+        float2 tap=float2(1.,0.)*(1.+4.*frost)*optics.z;
+        float3 blurred=lens*4.;
+        [unroll] for(int i=0;i<4;++i) {
+            blurred+=2.*(readAt(q+tap)+readAt(q-tap));
+            blurred+=readAt(q+tap*1.9)+readAt(q-tap*1.9);
+            tap=float2(tap.x-tap.y,tap.x+tap.y)*.707107;
+        }
+        lens=lerp(lens,blurred/28.,frost);
+    }
     // Light UI glass transmits the refracted scene without a colour veil
     // or exposure floor. Clear panels also pass through the original scene.
     float daylight=smoothstep(.36,.66,tint.g)*saturate(tint.a*6.);
@@ -132,6 +143,7 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         float3 night=tinted*min(1.,sqrt(.069/max(luminance,.001)));
         c=lerp(lerp(tinted,night,inkZone*saturate(tint.a*6.)),c,daylight);
     }
+    c=lerp(c,tint.rgb,.76*frost);
     float diagonal=abs(dot(p/halfSize,float2(.5,.5)));
     float light=.24+.25*smoothstep(.05,.83,diagonal);
     float rim=1.-smoothstep(.12*scale,.78*scale+aa*.68,abs(d));

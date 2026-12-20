@@ -9,7 +9,7 @@ enum class Act {
     Select,Like,More,Shuffle,Repeat,CycleTheme,Expand,Lyrics,Queue,PlayAll,Mix,Quick,Rotate,Daily,Collection,Tab,Sort,Order,Scroll,
     ShuffleAll,Jump,SaveList,CreateList,NewList,Commit,Edit,Cancel,AddTo,AddNext,Append,AddList,Remove,ConfirmRemove,Reveal,
     RemoveFromList,DeleteList,Export,RemoveQueue,Up,Down,ClearQueue,SaveQueue,OpenAlbum,OpenArtist,ChooseArtist,
-    ToggleEQ,Band,Bass,Normalize,Fade,Preset,ResetEQ,Offset,FindLyrics,ImportLyrics,SeekLyric,Cache,ClearCache,
+    ToggleEQ,Band,Bass,Normalize,Fade,Preset,ResetEQ,Offset,FindLyrics,ImportLyrics,SeekLyric,Cache,ClearCache,GlassBlur,
     Dynamic,Reduced,Timer,ResetTimer,Details,About,Bookmarks,Bookmark,DeleteBookmark,ShowStats,Duplicate,
     StreamPlay,Suggestion,SubmitSearch,DismissSearch,ForgetSearch,IslandLyrics,ShowUpcoming,IslandPrevious,IslandPlay,IslandNext,SearchSource,
     Field,EditTitle,EditArtist,EditAlbum,SaveEdit,Continue,ClearHistory,Rescan,Service,Copy,ClearFilter,

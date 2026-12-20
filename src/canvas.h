@@ -145,6 +145,7 @@ public:
     bool stored()const{return scene!=nullptr;}
     void clearScene(){if(!recording){scene.Reset();optics.cacheView.Reset();optics.cache.Reset();}}
     bool solidMaterials=false;
+    int glassBlur=0;
     void glass(Rect,Color tint,const Lens&);
     void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0);
     HRESULT end();

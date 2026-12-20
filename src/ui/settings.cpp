@@ -79,9 +79,13 @@ void App::preferences(){
         if(screen(r).intersect(scroller).h<=0)return;
         auto levelMotion=motion(r);
         canvas.box(r,18,theme.low);
-        canvas.text(name,{x+17,r.y,116,r.h},15,theme.ink,620);
+        bool percent=unit==L"%";
+        if(percent){
+            canvas.text(name,{x+17,r.y+4,116,22},15,theme.ink,620);
+            canvas.text(L"Blur",{x+17,r.y+24,116,19},12,theme.sub,540);
+        }else canvas.text(name,{x+17,r.y,116,r.h},15,theme.ink,620);
         slider(a,{x+140,r.y,w-243,r.h},description,value,0,maximum,theme.accent,theme.muted);
-        canvas.text(value?std::format(L"{} {}",int(value),unit):Str(L"Off"),
+        canvas.text(percent?std::format(L"{}%",int(value)):value?std::format(L"{} {}",int(value),unit):Str(L"Off"),
             {r.r()-92,r.y,75,r.h},14,theme.sub,610,Right);
     };
     label(L"Appearance");
@@ -119,6 +123,7 @@ void App::preferences(){
     y+=compact?48:114;
     row(A::Dynamic,ic::palette,L"Use colours from album art",true,dynamic);
     row(A::Reduced,ic::speed,systemReduced?L"Reduced motion by Windows":L"Reduce motion",true,reduce);
+    level(A::GlassBlur,L"Liquid Glass",L"Liquid Glass blur in percent",float(canvas.glassBlur),100,L"%");
     row(A::CompactHome,ic::view_list,L"Compact sections on your personalised Home",true,compactHome);
     y+=18;label(L"YouTube Music streaming quality");
     connected({x,y,w,45},{

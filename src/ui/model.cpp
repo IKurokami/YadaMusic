@@ -61,6 +61,7 @@ void App::hydrate(Library lib){
     volume=std::clamp(num(L"volume",68)*.01f,0.f,1.f);muted=cfg.muted||num(L"muted",0);
     playback.repeat=std::clamp(num(L"repeat",0),0,2);playback.shuffled=num(L"shuffle",0)!=0;
     dynamic=num(L"dynamic",1)!=0;themeMode=cfg.dark?2:cfg.light?1:std::clamp(num(L"theme",0),0,2);
+    canvas.glassBlur=std::clamp(num(L"glassBlur",0),0,100);
     userReduced=num(L"reduced",0)!=0;cacheMb=std::clamp(num(L"cache",64),0,1024);
     quality=yt::Quality(std::clamp(num(L"musicQuality",0),0,2));
     autoplayRadio=num(L"autoplayRadio",1)!=0;
@@ -234,6 +235,7 @@ void App::persist(){
     }
     Str order;for(auto id:playback.original)order+=std::to_wstring(id)+L" ";
     settings[L"originalOrder"]=std::move(order);
+    set(L"glassBlur",canvas.glassBlur);
     set(L"reduced",userReduced);set(L"cache",cacheMb);set(L"mini",mini);set(L"cursor",int(playback.cursor));
     set(L"sort",sort);set(L"descending",descending);set(L"position",int(position*1000));
     set(L"eq",fx.enabled);set(L"bass",int(fx.bass));set(L"normalize",fx.normalize);set(L"fade",fx.fade);set(L"preset",preset);

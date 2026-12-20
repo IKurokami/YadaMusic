@@ -278,7 +278,7 @@ void App::drawDrawer(){
         return overview::smooth((t-delay)/(1-delay));
     };
     float travel=1-(1-t)*(1-t);
-    float height=full.h-88;
+    float height=std::min(full.h-88,688.f);
     float radius=std::lerp(18.f,32.f,t);
     auto brand=brandRect();
     Rect surface=pages.sheet={12,76,std::lerp(brand.w,width,travel),std::lerp(3.f,height,travel)};
@@ -292,18 +292,19 @@ void App::drawDrawer(){
     bool tiny=height<555;
     float x=surface.x+14,y=surface.y+(tiny?9:14),w=width-28;
     auto drift=[&](float index){return -(1-phase(index))*(29+index*5);};
-    Rect bHome{x+drift(0),y,w-54,43};
-    auto& home=node(A::GoHome,bHome,L"Go to Home",dest.page==Page::Home);
-    canvas.box(bHome,22,mix(theme.low,theme.tint,home.color.unit()));
-    state(home,bHome,22,theme.ink);
-    canvas.icon(ic::home,{bHome.x+9,y,35,43},22,theme.onTint,true);
-    canvas.text(L"Home",bHome.move(50,0),18,theme.ink,720);
+    Rect timer{x+drift(0),y,w-54,43};
+    Str timerLabel=stopAt?L"Sleep in "+timeText(std::max(0.,stopAt-now())):L"Sleep timer";
+    auto& sleep=node(A::Timer,timer,timerLabel,stopAt>0);
+    canvas.box(timer,22,mix(theme.low,theme.tint,sleep.color.unit()));
+    state(sleep,timer,22,theme.ink);
+    canvas.icon(stopAt?ic::bedtime:ic::timer,{timer.x+9,y,35,43},22,theme.onTint,true);
+    canvas.text(timerLabel,{timer.x+50,y,timer.w-58,43},17,theme.ink,720);
     button(A::Drawer,{x+w-44+drift(1),y,44,43},ic::close,L"Close drawer",theme.high,theme.ink,22);
     y+=tiny?52:57;
     using P=yt::Page;
     struct Link {Action action;wchar_t glyph;View title;};
     const Link links[]={
-        {{A::Nav,Id(Page::Music)},ic::travel_explore,L"Explore"},
+        {A::CreateList,ic::playlist_add,L"New playlist"},
         {{A::Catalog,Id(P::Trending)},ic::trending_up,L"Charts"},
         {{A::Catalog,Id(P::Releases)},ic::album,L"New releases"},
         {{A::Catalog,Id(P::Moods)},ic::routine,L"Moods"},
@@ -349,25 +350,23 @@ void App::drawDrawer(){
         }
     }
     y+=2*ch+(tiny?9:16);
-    canvas.text(L"Your music",{x+5+drift(6),y,w,31},18,theme.ink.alpha(phase(6)),710);y+=tiny?32:38;
-    const Link libraryLinks[]={
-        {{A::Nav,Id(Page::Library)},ic::library_music,L"Library"},
-        {{A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue"},
-        {{A::Nav,Id(Page::Bookmarks)},ic::bookmark,L"Audio bookmarks"},
+    canvas.text(L"Quick actions",{x+5+drift(6),y,w,31},18,theme.ink.alpha(phase(6)),710);y+=tiny?32:38;
+    const Link shortcuts[]={
+        {A::Files,ic::file_open,L"Import songs or playlist"},
+        {A::Directory,ic::create_new_folder,L"Add a folder"},
         {{A::Nav,Id(Page::Stats)},ic::bar_chart,L"Listening stats"},
-        {{A::Nav,Id(Page::Playlists)},ic::playlist_play,L"Playlists"},
-        {{A::Nav,Id(Page::History)},ic::history,L"History"},
-        {{A::Nav,Id(Page::Liked)},ic::favorite,L"Liked songs"}
+        {{A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue"},
+        {{A::Nav,Id(Page::Bookmarks)},ic::bookmark,L"Audio bookmarks"}
     };
     float bottom=surface.y+height-(tiny?56:61);
-    int count=std::clamp(int((bottom-y-9)/43),4,7);
+    int count=std::clamp(int((bottom-y-9)/43),4,int(std::size(shortcuts)));
     float rh=std::min(60.f,(bottom-y-9)/count);
     for(int j=0;j<count;j++){
-        auto [action,icon,label]=libraryLinks[j];
+        auto [action,icon,label]=shortcuts[j];
         auto a=phase(6.5f+j);
         Rect r{x+drift(6.5f+j),y+j*rh-19*(1-a),w,rh-3};
         auto linkMotion=motion(r,a,0,flow::Axis::None);
-        bool selected=dest.page==Page(action.arg);
+        bool selected=action.type==A::Nav&&dest.page==Page(action.arg);
         auto& n=node(action,r,label,selected);
         if(a<.5f)n.bounds={};
         if(a<=.001f)continue;
@@ -383,7 +382,7 @@ void App::drawDrawer(){
     if(footer>.001f){
         if(footer<1)canvas.mask(surface,0,footer);
         connected({x+drift(13.5f),bottom,w,47},{
-            {{A::Nav,Id(Page::Equalizer)},ic::equalizer,L"Equalizer",dest.page==Page::Equalizer,Tone::Soft,true},
+            {A::About,ic::info,L"Shortcuts",false,Tone::Soft,true},
             {{A::Nav,Id(Page::Settings)},ic::settings,L"Settings",dest.page==Page::Settings,Tone::Soft,true}
         });
         if(footer<1)canvas.unmask();
