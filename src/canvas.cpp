@@ -81,6 +81,35 @@ void Canvas::glow(Rect r,Color color){
 void Canvas::line(float x1,float y1,float x2,float y2,float thickness,Color c){
     dc->DrawLine({x1,y1},{x2,y2},pen(c),thickness,round.Get());
 }
+int Canvas::lyricFace(View text,View language,int selection,bool japanese){
+    int face=selection>=2?FirstLyricFace+selection-2:selection==1||japanese?FuriganaFace:0;
+    if(japanese)return face;
+    auto vietnameseLetter=[](wchar_t c){
+        return (c>=0x1ea0&&c<=0x1ef9)||View(L"ĂăĐđĨĩŨũƠơƯư\u0306\u0309\u031b\u0323").contains(c);
+    };
+    auto accent=[&](wchar_t c){
+        return vietnameseLetter(c)||View(L"ÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝàáâãèéêìíòóôõùúý\u0300\u0301\u0302\u0303").contains(c);
+    };
+    bool vi=language.size()>=2&&(language[0]==L'v'||language[0]==L'V')&&(language[1]==L'i'||language[1]==L'I')
+        &&(language.size()==2||language[2]==L'-'||language[2]==L'_');
+    if(!vi&&!std::ranges::any_of(text,[&](wchar_t c){return language.empty()?accent(c):vietnameseLetter(c);}))return face;
+    // Resolve the whole line before an effect separates it into individual glyphs.
+    // Keep an explicit font only if it can draw every accent without substitution.
+    if(!hasLyricFont(selection))return VietnameseFace;
+    auto& font=lyricCoverage[selection];
+    if(!font){
+        auto& name=selection==1?furigana:lyricFamilies[selection-2];
+        UINT32 index{};BOOL found{};
+        ComPtr<IDWriteFontFamily> group;
+        if(FAILED(fonts->FindFamilyName(name.c_str(),&index,&found))||!found||
+           FAILED(fonts->GetFontFamily(index,&group))||FAILED(group->GetFont(0,&font)))return VietnameseFace;
+    }
+    for(auto c:text)if(accent(c)){
+        BOOL supported{};
+        if(FAILED(font->HasCharacter(c,&supported))||!supported)return VietnameseFace;
+    }
+    return face;
+}
 IDWriteTextLayout* Canvas::typeset(View str,float widthDip,float heightDip,float size,int weight,Align align,int symbol,bool wrap,float spacing){
     Rect r{0,0,widthDip,heightDip};
     size=std::round(size*4)*.25f;
@@ -96,9 +125,11 @@ IDWriteTextLayout* Canvas::typeset(View str,float widthDip,float heightDip,float
             bool systemFamily=symbol==SerifFace||symbol==MonoFace;
             auto name=symbol==1?L"PixelSymbols0":symbol==2?L"PixelSymbols1":phonetic?furigana.c_str():
                 symbol==SerifFace?L"Georgia":symbol==MonoFace?L"Consolas":family.c_str();
-            if(symbol>=FirstLyricFace&&hasLyricFont(symbol-FirstLyricFace+2))
+            if(symbol==VietnameseFace)name=googleSansFamily;
+            else if(symbol>=FirstLyricFace&&hasLyricFont(symbol-FirstLyricFace+2))
                 name=lyricFamilies[symbol-FirstLyricFace].c_str();
-            check(dw->CreateTextFormat(name,systemFamily?nullptr:fonts.Get(),DWRITE_FONT_WEIGHT(weight),DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,isReadingFace(symbol)?L"ja-JP":L"en-US",&f));
+            auto locale=symbol==VietnameseFace?L"vi-VN":isReadingFace(symbol)?L"ja-JP":L"en-US";
+            check(dw->CreateTextFormat(name,systemFamily?nullptr:fonts.Get(),DWRITE_FONT_WEIGHT(weight),DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,locale,&f));
             f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             f->SetWordWrapping(wrap?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP);
             if(!wrap&&!icon){

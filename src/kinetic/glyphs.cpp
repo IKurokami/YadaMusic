@@ -73,18 +73,14 @@ Outline Painter::outline(View s,V font,int pos){
     if(s.empty()||s.size()>512)return {};
     auto name=font.label();
     int weight=fontWeight(name);
-    int face=line&&line->japanese?FuriganaFace:name.contains(L"mincho")?SerifFace:
-        name.contains(L"mono")?MonoFace:0;
-    int requested=line?line->font:0;
-    if(requested==1)face=FuriganaFace;
-    if(!requested&&face!=FuriganaFace){
+    int face=lineFace;
+    if(!face){
+        face=name.contains(L"mincho")?SerifFace:name.contains(L"mono")?MonoFace:0;
         for(int i=0;i<int(std::size(lyricFonts));++i)
-            if(name==lyricFonts[i].role)requested=i+2;
+            if(name==lyricFonts[i].role&&canvas.hasLyricFont(i+2))face=FirstLyricFace+i;
     }
-    if(requested>=2&&canvas.hasLyricFont(requested)){
-        face=FirstLyricFace+requested-2;
-        weight=lyricFonts[requested-2].weight;
-    }
+    if(face>=FirstLyricFace&&canvas.hasLyricFont(face-FirstLyricFace+2))
+        weight=lyricFonts[face-FirstLyricFace].weight;
     auto key=std::hash<View>{}(s);
     key=key*131+face;key=key*131+weight;key=key*821+pos+1;
     if(auto hit=resources.glyphs.find(key))return *hit;

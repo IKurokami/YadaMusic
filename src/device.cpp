@@ -15,7 +15,7 @@ void Canvas::initFonts(){
     auto count=GetEnvironmentVariableW(L"PIXELMUSIC_FONT",custom,32768);
     bool external=count&&count<32768&&add(custom);
     auto dir=exeDir()/L"assets";
-    if(!external)add(dir/L"GoogleSansFlex.ttf");
+    add(dir/L"GoogleSansFlex.ttf");
     add(dir/L"Symbols0.ttf");add(dir/L"Symbols1.ttf");
     add(dir/L"FurifontSansVF.ttf");
     for(auto& font:lyricFonts)add(dir/L"lyrics"/font.file);

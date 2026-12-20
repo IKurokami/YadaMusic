@@ -44,5 +44,5 @@ struct Arrangement {
     bool still=false;
 };
 Arrangement arrange(const Request& request);
-Arrangement arrangeLyrics(const Request& request);
+Arrangement arrangeLyrics(const Request& request,unsigned lineIndex=0);
 }

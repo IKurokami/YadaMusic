@@ -73,7 +73,7 @@ void readings(Fixture& f){
     Pool arena;arena.clear();Scope scope(arena);
     Resources assets(f.canvas.context());
     Painter paint(f.canvas,assets,record());
-    auto line=scene();paint.line=&line;
+    auto line=scene();paint.setLine(line);
     for(auto s:{View(L"今日の青空"),View(L"東京の夜を歩こう"),View(L"昨日も明日も")}) {
         auto layout=f.canvas.typeset(s,75000,300,100,725,Left,FuriganaFace);
         for(unsigned i=0;i<s.size();++i){
@@ -96,8 +96,8 @@ void strokePieces(Fixture& f){
     Resources assets(f.canvas.context());
     auto root=record();registerPacks(root);
     Painter paint(f.canvas,assets,root);
-    auto line=scene();paint.line=&line;
-    line.font=2;line.japanese=false;
+    auto line=scene();
+    line.font=2;line.japanese=false;paint.setLine(line);
     auto get=[&](View text){return paint.outline(text,L"gothic_bold"_v).geometry;};
     auto area=[](const Geometry& g){
         float sum=0;check(g->ComputeArea(nullptr,.04f,&sum));return sum;
@@ -119,7 +119,7 @@ void strokePieces(Fixture& f){
             if(pass&&View(text)==L"O")require(pieces.size()==4,"JIZURA shatter must split the large ring twice");
         }
     }
-    line.japanese=true;line.font=1;
+    line.japanese=true;line.font=1;paint.setLine(line);
     // 今日 is one reading spanning both characters in the supplied font.
     // The upper kana and the lower base characters must both survive.
     auto word=paint.outline(L"今日の青空",L"gothic_bold"_v,0);
@@ -153,7 +153,7 @@ void compositing(Fixture& f){
     Pool arena;arena.clear();Scope scope(arena);
     Resources assets(f.canvas.context());
     Painter paint(f.canvas,assets,record());
-    auto line=scene();paint.line=&line;
+    auto line=scene();paint.setLine(line);
     constexpr View modes[]{L"source-over",L"screen",L"multiply",L"difference",L"lighten",L"darken",L"destination-out"};
     constexpr unsigned result[]{0x804020,0x907090,0x101010,0x600060,0x804080,0x204020,background};
     auto& src=paint.newSurface(20,20);
@@ -380,6 +380,9 @@ void timedInk(Fixture& f){
     require(half.warm>start.warm+60&&held.warm>half.warm+60&&both.warm>held.warm+60,
             "word mask did not advance independently");
     require(held.hash==pause.hash&&half.hash==at(1.2).hash,"a pause or seek moved the word mask");
+    frame.arrangement.keys[Treatment]=L"outline";
+    require(at(2.3).warm>at(.99).warm+60,"hollow letters hid the vocal timing");
+    frame.arrangement.keys[Treatment]={};
     cues[1]={1.1,1.3,4,7,true};
     auto duet=at(1.2);
     require(duet.warm>half.warm+60,"overlapping voice did not light independently");
@@ -401,7 +404,60 @@ void timedInk(Fixture& f){
     require(karaokeLetters(layout,{},LyricCue{1,2,0,2},{.5f,.6f,1},inspect)&&count==2&&advances[0]>advances[1],
             "the letter clock must be independent of glyph width");
 }
+void vietnameseFonts(Fixture& f){
+    auto line=scene();
+    line.japanese=false;
+    line.language={};
+    constexpr int dot=5,mono=4;
+    static_assert(lyricFonts[dot-2].role==L"dot"&&lyricFonts[mono-2].role==L"mono");
+    require(f.canvas.lyricFace(L"La la",L"VI-VN",0,false)==VietnameseFace,"ignored Vietnamese locale");
+    require(f.canvas.lyricFace(L"La la",L"en",0,false)==0,"overrode an unrelated automatic font");
+    for(View text:{L"Đường về, phố ấy vẫn đợi",L"Đu\u031bo\u031b\u0300ng ve\u0302\u0300"}){
+        line.text=text;
+        require(f.canvas.lyricFace(text,{},0,false)==VietnameseFace,"untagged Vietnamese lyrics");
+        require(f.canvas.lyricFace(text,{},dot,false)==VietnameseFace,"missing accent did not switch the whole line");
+        require(f.canvas.lyricFace(text,{},mono,false)==FirstLyricFace+mono-2,"lost supported manual font");
+        line.font=0;
+        auto automatic=f.sample(line,{0,0,640,360},true);
+        line.font=dot;
+        require(f.sample(line,{0,0,640,360},true).hash==automatic.hash,"inconsistent Vietnamese lyric rendering");
+    }
+}
+void lyricVariety(){
+    Request q{L"Đường về phố ấy",3.3,65873,false,true,true};
+    std::array<std::unordered_set<View>,groups> used;
+    std::array<Arrangement,64> chorus;
+    for(unsigned i=0;i<chorus.size();++i){
+        auto& plan=chorus[i];
+        plan=arrangeLyrics(q,i);
+        for(auto group:textGroups){
+            auto key=plan.keys[group];
+            require(!key.empty(),"missing automatic text effect");
+            if(i)require(key!=chorus[i-1].keys[group],"consecutive chorus effects repeated");
+            used[group].insert(key);
+        }
+    }
+    for(auto group:textGroups)require(used[group].size()>=12,"too few word-timed lyric effects");
+    for(unsigned i:{37u,2u,63u,0u}){
+        auto replay=arrangeLyrics(q,i);
+        require(replay.keys==chorus[i].keys&&replay.seed==chorus[i].seed,"seek reshuffled a chorus");
+    }
+    q.pins[Hold]=1;
+    require(arrangeLyrics(q,17).keys[Hold]==lyricParts(Hold)[0].key,"rotation overrode a pinned motion");
+    q.text=L"Con đường mùa thu lá vàng bay xa";
+    std::unordered_set<View> wrapped;
+    for(unsigned i=0;i<16;++i)wrapped.insert(arrangeLyrics(q,i).keys[Layout]);
+    require(wrapped.size()>=3,"long Vietnamese lines always used the same layout");
+    q.pins={};q.duration=.6;
+    auto brief=arrangeLyrics(q,18);
+    require(brief.keys[Layout]==L"center"&&brief.keys[Hold]==L"still"&&brief.keys[Enter]==L"cut"&&
+            brief.keys[Exit]==L"cut","short syllable obscured by effects");
+    q.style=Plain;
+    require(arrangeLyrics(q,19).still,"plain lyrics moved");
+}
 void smoke(Fixture& f){
+    lyricVariety();
+    vietnameseFonts(f);
     timedInk(f);
     readings(f);
     strokePieces(f);
@@ -680,7 +736,7 @@ void combinations(Fixture& f,bool trace,bool lyricsOnly){
             bool wide=(n/5)%2==0;
             auto style=Style((n/7)%5);
             auto query=Request{line.text,line.duration,11361u+unsigned(n)*83,line.japanese,line.wordTimed,wide,true,style};
-            line.arrangement=lyricsOnly?arrangeLyrics(query):arrange(query);
+            line.arrangement=lyricsOnly?arrangeLyrics(query,n):arrange(query);
             auto& chosen=line.arrangement.keys;
             if(lyricsOnly){
                 for(int i=0;i<groups;++i)if(!textGroup(i))require(chosen[i].empty(),"unexpected non-text layer");

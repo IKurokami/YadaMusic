@@ -14,7 +14,7 @@ V Surface::pixels(Arguments args,bool read){
     if(!read||!layer)return result;
     size_t key=maskKey*131+w;
     key=key*131+h;
-    if(painter.line)key=key*131+painter.line->font*2+painter.line->japanese;
+    key=key*131+painter.lineFace;
     auto& masks=painter.resources.masks;
     auto sample=masks.find(key);
     if(!sample||sample->size()!=size_t(w)*h){

@@ -55,7 +55,7 @@ void verifyLitWords(const Track& track,const Lyrics& lyrics){
         size_t minimum=SIZE_MAX;
         for(int index=0;index<int(lyrics.lines.size());++index){
             auto& line=lyrics.lines[index];
-            auto arrangement=kinetic::arrangeLyrics({line.text,line.end-line.time,track.id,false,true,wide});
+            auto arrangement=kinetic::arrangeLyrics({line.text,line.end-line.time,track.id,false,true,wide},index);
             kinetic::Frame frame{line.text,lyrics.language,track.title,track.artist,arrangement,
                 0,line.visibleUntil-line.time,0,index,false,true,Color::rgb(0xf6af5c)};
             auto control=line.tokens;

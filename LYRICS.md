@@ -38,13 +38,17 @@ Với bài trên YouTube Music, Pixel Music ưu tiên [nguồn có thời gian t
 
 ## Hiệu ứng và ngôn ngữ
 
-**Auto** cân nhắc thời lượng, số chữ, nhịp lời, tiếng Nhật, tỉ lệ bìa và mốc từng từ để ghép hiệu ứng. Tua lại cùng câu sẽ giữ cách trình bày. **Gentle** giảm chuyển động, **Kinetic** nhấn mạnh nhịp, **Japanese** ưu tiên kiểu Nhật, **All packs** mở rộng lựa chọn và **Plain** dùng chữ tĩnh. Một số hiệu ứng trong **All packs** hoặc khi chọn thủ công có nháy sáng. Dùng **Plain** hoặc bật giảm chuyển động nếu cần.
+**Auto** luân phiên bố cục, cách xuất hiện, chuyển động, cách kết thúc và kiểu nét chữ theo vị trí từng câu trong bài. Mỗi lần điệp khúc trở lại có thể có hiệu ứng khác. Khi tua lại đúng câu đó, bạn vẫn thấy cách trình bày cũ. Câu hát nhanh ưu tiên chữ dễ đọc. Với lời có mốc từng từ, Auto ưu tiên bố cục giữ thứ tự đọc để bạn theo dõi màu karaoke.
+
+**Gentle** giảm chuyển động, **Kinetic** nhấn mạnh nhịp, **Japanese** ưu tiên kiểu Nhật, **All packs** mở rộng lựa chọn và **Plain** dùng chữ tĩnh. Một số hiệu ứng trong **All packs** hoặc khi chọn thủ công có nháy sáng. Dùng **Plain** hoặc bật giảm chuyển động nếu cần.
 
 Trình phát sử dụng 1.035 mục của 5 nhóm chữ, gồm 364 bố cục, 251 cách xuất hiện, 98 chuyển động trong câu, 221 cách kết thúc và 101 kiểu xử lý nét chữ. Chỉ nét chữ, màu hát và bóng chữ được vẽ trên ảnh. Các lớp nền, camera, họa tiết trang trí, bộ lọc toàn khung và chuyển cảnh video đều tắt, kể cả khi cấu hình cũ đã ghim chúng.
 
 Dùng mũi tên ở tên nhóm và chọn một mục để ghim hiệu ứng. Các nhóm còn lại tiếp tục chọn tự động. Chọn **Automatic** cho từng nhóm hoặc **Reset effects** để bỏ mọi ghim. Các chữ nối nét, tổ hợp dấu và emoji được giữ nguyên cụm khi dựng chữ.
 
 **Font · Automatic** có thể chuyển sang 12 phông chữ đi kèm. Nhấn mũi tên phải một lần để chọn **Furifont** có kana, hoặc mũi tên trái một lần để chọn **Furifont Rōmaji**. Cách đọc tùy từ điển của phông chữ. Tên riêng hoặc chữ có nhiều cách đọc có thể thiếu hoặc sai phiên âm.
+
+Trong cửa sổ lời bài hát lớn, chế độ **Automatic** dùng **Google Sans Flex** cho lời tiếng Việt. Nếu phông bạn chọn thiếu chữ hoặc dấu tiếng Việt, trình phát dùng Google Sans Flex cho cả dòng đó và giữ nguyên lựa chọn của bạn cho các dòng khác.
 
 Hàng **Caption** xuất hiện khi nguồn lời có phụ đề, bản dịch hoặc phiên âm. **Auto** ưu tiên tiếng Việt nếu có. Chọn **Captions off** để ẩn. Ứng dụng hiển thị dữ liệu có sẵn, không tự dịch.
 

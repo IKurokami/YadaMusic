@@ -240,7 +240,7 @@ void App::stageText(Rect photo,Control& artwork){
     if(stage.version!=lyricRevision||stage.index!=i||stage.wide!=wide){
         stage.version=lyricRevision;stage.index=i;stage.wide=wide;
         stage.selected=kinetic::arrangeLyrics({line.text,duration,current,japanese,!line.words.empty(),wide,
-            false,stage.style,stage.pins});
+            false,stage.style,stage.pins},i);
     }
     float alpha=std::clamp(1-std::abs(artSwipe.get())*2,0.f,1.f)*nowArt.unit();
     if(alpha<=.001f)return;
@@ -251,7 +251,8 @@ void App::stageText(Rect photo,Control& artwork){
             canvas.text(text,bounds.move(x,y+d*.45f),size,black.alpha(.76f),weight,Mid,face,true);
     };
     auto timing=line.karaoke(cursor.seconds);
-    auto caption=line.caption(captionLocale(lyrics,stage.caption));
+    auto locale=captionLocale(lyrics,stage.caption);
+    auto caption=line.caption(locale);
     // Give a screen reader the lyric that was actually drawn. Keep the
     // button name stable and leave its status empty during rests.
     artwork.status=line.text;
@@ -268,7 +269,7 @@ void App::stageText(Rect photo,Control& artwork){
         if(cursor.overlapping==i-1){
             auto& tail=lyrics.lines[i-1];
             float size=std::clamp(row.h*.36f,11.f,27.f);
-            auto face=lyrics.japanese(tail.text)?FuriganaFace:0;
+            auto face=canvas.lyricFace(tail.text,lyrics.language,0,lyrics.japanese(tail.text));
             while(size>11){
                 DWRITE_TEXT_METRICS m{};
                 canvas.typeset(tail.text,row.w,row.h,size,620,Mid,face,true)->GetMetrics(&m);
@@ -294,7 +295,7 @@ void App::stageText(Rect photo,Control& artwork){
     }
     if(!animated){
         Rect textArea=scene.center(scene.w*.85f,scene.h*.67f);
-        int face=stage.font>=2?FirstLyricFace+stage.font-2:stage.font==1||japanese?FuriganaFace:0;
+        int face=canvas.lyricFace(line.text,lyrics.language,stage.font,japanese);
         auto size=std::min(scene.w*.12f,scene.h*.15f);
         for(;size>13;size-=1.5f){
             DWRITE_TEXT_METRICS textBounds{};
@@ -306,15 +307,16 @@ void App::stageText(Rect photo,Control& artwork){
     }
     if(!caption.empty()){
         auto area=captionArea;
+        auto face=canvas.lyricFace(caption,locale,0,false);
         auto size=std::clamp(photo.h*.044f,12.f,30.f);
         DWRITE_TEXT_METRICS m{};
         while(size>11){
-            canvas.typeset(caption,area.w-22,area.h,size,600,Mid,0,true)->GetMetrics(&m);
+            canvas.typeset(caption,area.w-22,area.h,size,600,Mid,face,true)->GetMetrics(&m);
             if(m.height<=area.h-10)break;
             size-=1;
         }
-        textShadow(caption,area.inset(4),size,600,0);
-        canvas.text(caption,area.inset(4),size,white,600,Mid,0,true);
+        textShadow(caption,area.inset(4),size,600,face);
+        canvas.text(caption,area.inset(4),size,white,600,Mid,face,true);
     }
     if(!lyrics.timed){
         auto y=std::min(photo.b()-62,canvas.h()-169);
