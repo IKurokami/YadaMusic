@@ -14,6 +14,7 @@ Source App::playSource(const Track& track){
     return source;
 }
 Source App::nextSong(){
+    if(pulse.active())return {};
     auto next=playback.next();
     if(next)if(auto t=song(playback.queue[*next])){auto src=playSource(*t);src.remix=initialMix(t->id);src.repeatOne=playback.repeat==2;return src;}
     return {};
@@ -35,6 +36,7 @@ void App::start(Ids order,size_t index,bool random){
 void App::moveTo(size_t index,double from,bool playNow){
     if(index>=playback.queue.size())return;
     auto t=song(playback.queue[index]);if(!t)return;
+    if(pulse.active())leavePulse(false);
     cancelRecovery();
     bool different=current!=t->id;
     if(different){
@@ -249,6 +251,22 @@ void App::setVolume(float v){
 void App::adjust(Action a,double value,bool final){
     switch(a.type){
     case A::MixValue:remixAction({a.type,a.arg,int(std::round(value))});break;
+    case A::PulseDim:
+        if(pulse.phase==Phase::Setup||pulse.phase==Phase::Paused)
+            pulse.dim=std::clamp(int(std::round(value)),0,100);
+        break;
+    case A::PulseSetting:{
+        if(pulse.phase!=Phase::Setup)return;
+        auto& opt=pulse.options;
+        int* fields[]={&opt.difficulty,&opt.singles,&opt.doubles,&opt.holds,&pulse.offset};
+        if(a.arg>=std::size(fields)+opt.weights.size())return;
+        auto& field=a.arg<std::size(fields)?*fields[a.arg]:opt.weights[a.arg-std::size(fields)];
+        int v=int(std::round(value));
+        if(field==v)return;
+        field=v;
+        if(a.arg!=4)pulse.chart=pm::rhythm::generate(pulse.analysis,opt,fx.speed.ratio());
+        break;
+    }
     case A::Seek:scrub=value;if(final)seek(value);break;
     case A::Volume:setVolume(float(value));break;
     case A::Band:fx.bands[a.arg]=float(std::round(value));fx.enabled=true;preset=-1;applyFx();break;

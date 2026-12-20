@@ -113,7 +113,13 @@ void App::player(Rect bottom,Rect side,Rect full){
         float top=r.y+16-11*(1-open);
         button({A::Expand,1},{r.x+17,top,38,38},large?ic::close_fullscreen:ic::keyboard_arrow_down,
             large?L"Collapse player":L"Minimize player",theme.surface.alpha(.68f),ink,22);
-        canvas.text(L"Now playing",{r.x+66,top,r.w-(large?221:171),38},16,ink,680);
+        float edge=r.r()-(large?157:111);
+        canvas.text(L"Now playing",{r.x+63,top,edge-r.x-127,38},15,ink,680);
+        auto& game=node(A::Pulse,{edge-59,top,56,38},L"Pulse · Play with Z / X  (Ctrl + G)");
+        auto pad=game.unclipped.inset(game.press.unit()*1.5f);
+        canvas.box(pad,18,theme.accent);
+        canvas.text(L"Z  X",pad,14,theme.onAccent,770,Mid);
+        state(game,pad,18,theme.onAccent);
         if(large)button(A::Fullscreen,{r.r()-151,top,38,38},immersive?ic::close_fullscreen:ic::open_in_full,
             immersive?L"Exit full screen":L"Full screen",theme.surface.alpha(.68f),ink,20);
         connected({r.r()-105,top,88,40},{

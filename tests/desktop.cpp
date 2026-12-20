@@ -20,6 +20,7 @@ int wmain(int argc,wchar_t** argv)try{
     bool accounts=argc==3&&View(argv[2])==L"--accounts";
     bool compact=argc==3&&View(argv[2])==L"--compact";
     bool stage=argc==3&&View(argv[2])==L"--stage";
+    bool pulse=argc==3&&View(argv[2])==L"--pulse";
     bool compactGestures=argc==3&&View(argv[2])==L"--gestures-compact";
     bool gestures=compactGestures||(argc==3&&View(argv[2])==L"--gestures");
     bool recording=argc==3&&View(argv[2])==L"--recording";
@@ -31,7 +32,15 @@ int wmain(int argc,wchar_t** argv)try{
     auto profile=exeDir()/std::format(L"interaction-state-{}-{}",GetCurrentProcessId(),GetTickCount64());
     Str command=std::format(L"\"{}\" --mute --test-hidden --seconds 55 --profile \"{}\" --report \"{}\"",
         argv[1],profile.wstring(),(exeDir()/(music?L"catalog-interaction.json":signIn?L"sign-in-interaction.json":L"interaction-metrics.json")).wstring());
-    if(recovery||likedRadio){
+    if(pulse){
+        Store store;store.open(profile);
+        Track t;
+        t.title=L"Rhythm";t.artist=L"Test";t.duration=6;
+        t.path=(exeDir()/L"test-signals-rhythm.wav").wstring();t.id=stableId(t.path);
+        store.playlist(L"",{t.id},false,{t});
+        store.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"},{L"repeat",L"2"}});
+        command+=L" --page library --size 1248x784 --dpi 96 --at 1.5 --seconds 85";
+    }else if(recovery||likedRadio){
         Store store;store.open(profile);
         std::vector<Track> rows;
         Ids order;
@@ -130,7 +139,7 @@ int wmain(int argc,wchar_t** argv)try{
         VARIANT v{};v.vt=VT_BSTR;v.bstrVal=SysAllocString(label);
         ComPtr<IUIAutomationCondition> cond;check(uia->CreatePropertyCondition(UIA_NamePropertyId,v,&cond));VariantClear(&v);
         ComPtr<IUIAutomationElement> elem;
-        auto deadline=GetTickCount64()+(signIn?28000:music||duet?14000:5000);
+        auto deadline=GetTickCount64()+(pulse?45000:signIn?28000:music||duet?14000:5000);
         while(!elem&&GetTickCount64()<deadline){
             if(WaitForSingleObject(process,65)!=WAIT_TIMEOUT)
                 throw std::runtime_error("App exited while waiting for "+utf8(label));
@@ -237,6 +246,42 @@ int wmain(int argc,wchar_t** argv)try{
         Sleep(240);invoke(L"Use by default for this song");invoke(L"Save");Sleep(380);
         invoke(L"Reset");find(L"Play");
         if(read(L"Speed")!=100||read(L"Reverb")!=0)throw std::runtime_error("Reset failed");
+    }
+    if(pulse){
+        invoke(L"Pulse · Play with Z / X  (Ctrl + G)");
+        expectHidden(L"Seek");
+        slider(L"Difficulty",55);
+        slider(L"Singles",70);slider(L"Doubles",18);slider(L"Holds",30);
+        slider(L"Timing offset",12);
+        invoke(L"Skills");slider(L"Jumps",32);slider(L"Flow aim",75);
+        slider(L"Bursts",46);slider(L"Stamina",62);
+        slider(L"Finger control",24);slider(L"Slider tech",70);
+        invoke(L"Scene");find(L"Choose image");invoke(L"Twilight");
+        invoke(L"Dark");
+        ComPtr<IUIAutomationRangeValuePattern> dim;
+        check(find(L"Background dim")->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&dim)));
+        double level=0;
+        for(int i=0;i<35&&level!=92;++i){Sleep(35);check(dim->get_CurrentValue(&level));}
+        if(level!=92)throw std::runtime_error("Dark preset did not update the background slider");
+        slider(L"Background dim",83);
+        invoke(L"Patterns");
+        invoke(L"Start round");find(L"Pause");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_SPACE,0);
+        find(L"Resume");slider(L"Background dim",62);invoke(L"Resume");
+        find(L"Pause");Sleep(2200);
+        for(int vk:{'Z','X'}){
+            PostMessageW(hwnd,WM_MOUSEMOVE,0,MAKELPARAM(560,400));
+            PostMessageW(hwnd,WM_KEYDOWN,vk,0);
+            PostMessageW(hwnd,WM_KEYUP,vk,0);
+        }
+        find(L"Play again");invoke(L"Play again");find(L"Pause");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
+        invoke(L"Exit");find(L"Play");
+        ComPtr<IUIAutomationRangeValuePattern> timeline;
+        check(find(L"Seek")->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&timeline)));
+        double at=0;check(timeline->get_CurrentValue(&at));
+        if(std::abs(at-1.5)>.05)throw std::runtime_error("Pulse changed the saved timeline");
+        puts("Pulse finished despite repeat-one, replayed and returned to the original position");
     }else if(recovery){
         auto until=[&](auto test,const char* error,int timeout=6000){
             auto limit=GetTickCount64()+timeout;
@@ -1010,7 +1055,9 @@ int wmain(int argc,wchar_t** argv)try{
     invoke(L"Pause");
     }
     PostMessageW(hwnd,WM_CLOSE,0,0);close.hwnd=nullptr;
-    if(WaitForSingleObject(process,6500)!=WAIT_OBJECT_0)throw std::runtime_error("Close timed out");
+    // Pulse exits immediately after restarting. The media reader may still
+    // be opening the new stream when shutdown joins the decoder.
+    if(WaitForSingleObject(process,pulse?28000:6500)!=WAIT_OBJECT_0)throw std::runtime_error("Close timed out");
     DWORD code=1;GetExitCodeProcess(process,&code);
     if(remix){
         Store reader;reader.open(profile);
@@ -1018,6 +1065,16 @@ int wmain(int argc,wchar_t** argv)try{
         if(state.versions.size()!=1||!state.versions.front().pinned||state.versions.front().name!=L"Sau nửa đêm"||
            state.versions.front().params.speed!=82||state.versions.front().params.wet!=32)
             throw std::runtime_error("Version did not survive restart");
+    }
+    if(pulse){
+        Store reader;reader.open(profile);
+        auto state=reader.read();
+        auto id=stableId((exeDir()/L"test-signals-rhythm.wav").wstring());
+        if(state.settings.at(std::format(L"pulseScene{}",id))!=L"twilight"||
+           state.settings.at(L"pulseDim")!=L"62"||state.settings.at(L"pulseDifficulty")!=L"55"||
+           state.settings.at(L"pulseOffset")!=L"12"||
+           state.settings.at(L"pulseWeight0")!=L"32"||state.settings.at(L"pulseWeight5")!=L"70")
+            throw std::runtime_error("Pulse preferences were not saved");
     }
     if(recovery){
         Store reader;reader.open(profile);

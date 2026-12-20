@@ -18,6 +18,7 @@ enum class Act {
     TunerArtist,TunerMode,BuildStation,SpeedDial,QueueSheet,QueueFilter,QueueScroll,AllPicks,SyncSources,
     CoverTap,Fullscreen,MotionTools,MotionStyle,MotionFont,CaptionLanguage,MotionGroup,MotionPart,MotionPage,MotionReset,PlainLine,LyricCredit,
     VersionAction,MixEdit,MixValue,MixCover,Compare,CompactHome,SaveSearches,
+    Pulse,PulseBack,PulseStart,PulsePause,PulseSetup,PulseReset,PulseSetting,PulseTab,PulseScene,PulseDim,
     Catalog,MusicFilter,SearchExpand,MusicRow,MusicMore,MusicContinue,MusicRefresh,MusicRadio,MusicRelated,MusicOfficial,MusicShelf,MusicScroll,MusicWeb,MusicSiteOpen,MusicSiteClear,MusicWebSignIn,MusicBrowser,MusicClearConfirm,
     MusicPlay,MusicShuffle,MusicQuality,MusicAccount,AccountCancel,MusicRate,MusicPlaylist,MusicRename,MusicCommit,
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource

@@ -19,3 +19,7 @@ foreach(bpm 120 122 140)
         -i "aevalsrc=0.4*lt(mod(t+60/${bpm}-0.1\\,60/${bpm})\\,0.008)*sin(2*PI*1200*t):s=48000:d=16"
         -ac 2 -c:a pcm_s16le "${OUT}-beats/${bpm}.wav" COMMAND_ERROR_IS_FATAL ANY)
 endforeach()
+# Keep the short rhythm fixture outside the two-track playback library.
+execute_process(COMMAND "${FFMPEG}" -loglevel error -nostdin -y -f lavfi
+    -i "aevalsrc=0.3*sin(2*PI*220*t)*exp(-18*mod(t\\,0.5)):s=48000:d=6"
+    -ac 2 -c:a pcm_s16le "${OUT}-rhythm.wav" COMMAND_ERROR_IS_FATAL ANY)

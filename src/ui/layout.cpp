@@ -74,7 +74,13 @@ void App::render(){
     if(auto n=byKey(hot);n&&n->action.type==A::Seek)stable=false;
     if((dest.page==Page::Lyrics&&lyrics.timed&&!expanded)||coverLyrics||stage.reveal.active())stable=false;
     bool reuse=stable&&!invalidated&&(lifting?peek.cached:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);
-    if(launching&&!loaded&&loadError.empty()){
+    if(pulse.active()){
+        cachedFrame=recordFrame=false;
+        canvas.begin(theme.bg);
+        drawPulse();
+        paintEnd();
+        if(automation)automation->sync(*this,scale);
+    }else if(launching&&!loaded&&loadError.empty()){
         // The launch mark fully covers the scene until hydration starts the reveal.
         cachedFrame=recordFrame=false;
         canvas.begin(theme.bg,false);
@@ -342,22 +348,22 @@ void App::drawBrand(){
     Rect brand=brandRect();
     auto& home=node(A::Drawer,brand,pages.menu?L"Close navigation drawer":L"Open navigation drawer",pages.menu);
     auto over=home.hover.unit(),down=home.press.unit(),drawer=pages.drawer.unit();
-    auto pulse=reduce?0.f:4*drawer*(1-drawer);
+    auto bounce=reduce?0.f:4*drawer*(1-drawer);
     auto plate=brand.inset(1.6f*down);
     auto bg=mix(theme.high,theme.tint,.36f+over*.19f+drawer*.37f);
     canvas.box(plate,24-7*down-5*drawer,bg.alpha(1-.57f*drawer));
     state(home,plate,24,theme.ink);
     Rect logo{18,15,45,45};
-    logo=logo.inset(1.6f*down-over+2*pulse).move(drawer*2,3*pulse);
+    logo=logo.inset(1.6f*down-over+2*bounce).move(drawer*2,3*bounce);
     if(!canvas.logo(logo,reduce?0:drawer>0?drawer:over))canvas.icon(ic::music_note,logo,27,theme.onTint,true);
     if(brand.w>50){
         canvas.mask(brand,24,std::clamp((brand.w-87)/110,0.f,1.f));
-        canvas.text(L"Pixel Music",{67+drawer*4,13+2*pulse,119,49},20.5f,theme.ink,765,Left,0,false,-.26f);
+        canvas.text(L"Pixel Music",{67+drawer*4,13+2*bounce,119,49},20.5f,theme.ink,765,Left,0,false,-.26f);
         // Keep the two strokes attached to the logo as they hinge into an X.
         auto cross=overview::smooth(drawer);
         for(int sign:{-1,1}){
             float angle=sign*45*cross+over*6;
-            auto cx=195.f+2*pulse,cy=37.5f+sign*2*(1-cross);
+            auto cx=195.f+2*bounce,cy=37.5f+sign*2*(1-cross);
             float dx=std::cos(angle*.017453293f)*(6+2*cross),dy=std::sin(angle*.017453293f)*(6+2*cross);
             canvas.line(cx-dx,cy-dy,cx+dx,cy+dy,2.3f,theme.ink);
         }

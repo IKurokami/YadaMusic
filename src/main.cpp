@@ -21,12 +21,14 @@ void App::shutdown(){
     if(watchUnlock){WTSUnRegisterSessionNotification(hwnd);watchUnlock=false;}
     pageRequest.request_stop();suggestionRequest.request_stop();lyricRequest.request_stop();accountRequest.request_stop();
     radioRequest.request_stop();
+    pulse.request.request_stop();
     if(audio){
         if(playing)position=audio->position;
         persist();audio->close();
     }
     site.reset();editor.release();media.reset();automation.reset();
     pictures.finish(true);files.finish();network.finish(true);
+    pulse.worker.finish(true);
     catalogWorker.finish(true);suggestionWorker.finish(true);lyricWorker.finish(true);accountWorker.finish(true);radioWorker.finish(true);
     for(auto& worker:artworkWorkers)worker.finish(true);
     if(audio&&!cfg.report.empty())metrics.write(cfg.report,*audio,canvas.software,searchMs,provider->stats());
@@ -158,7 +160,8 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         return 0;
     case WM_SHOWWINDOW:if(!w)closePreview(true);request();break;
-    case WM_ACTIVATEAPP:if(!w&&initialized)cancelContact();break;
+    case WM_ACTIVATEAPP:if(!w&&initialized){pausePulse();cancelContact();}break;
+    case WM_KILLFOCUS:pausePulse();break;
     case WM_GETMINMAXINFO:{
         if(immersive)return 0;
         auto mm=reinterpret_cast<MINMAXINFO*>(l);mm->ptMinTrackSize={LONG(620*scale),LONG(565*scale)};return 0;
@@ -176,6 +179,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             if(bottom)return left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM;
             if(left||right)return left?HTLEFT:HTRIGHT;
         }
+        if(pulse.active())return y<55&&!at(x,y)?HTCAPTION:HTCLIENT;
         if(coverLyrics&&!modal&&!shade.active&&!pages.active()){
             // Keep a small draggable top edge for the window. Do not reserve
             // a single layout pixel for it, and never intercept the tray.
@@ -189,7 +193,14 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(coverLyrics&&w==HTCAPTION)showStageControls();
         break;
     case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT){
-        if(coverLyrics&&stage.controls.unit()<.01f){SetCursor(nullptr);return TRUE;}
+        if(pulse.live()){
+            POINT pt{};
+            if(GetCursorPos(&pt)&&ScreenToClient(hwnd,&pt)&&pulseBounds().has(pt.x/scale,pt.y/scale)){
+                SetCursor(nullptr);
+                return TRUE;
+            }
+        }
+        if(!pulse.active()&&coverLyrics&&stage.controls.unit()<.01f){SetCursor(nullptr);return TRUE;}
         auto n=at(mx,my);
         bool grip=drag.active||(n&&n->action.type==A::Reorder);
         SetCursor(LoadCursorW(nullptr,grip?IDC_SIZEALL:!n?IDC_ARROW:n->edit?IDC_IBEAM:IDC_HAND));return TRUE;
@@ -206,7 +217,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     case WM_SIZE:
         if(sidebar.active){cancelGesture();sidebar={};}
-        if(initialized&&w==SIZE_MINIMIZED)resumePending=true;
+        if(initialized&&w==SIZE_MINIMIZED){pausePulse();resumePending=true;}
         if(initialized&&w!=SIZE_MINIMIZED){
             if(resumePending){resumePending=false;arriveHome();}
             canvas.occluded=false;
@@ -260,6 +271,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(scroll.phase()==ScrollMotion::Mode::Thumb)scroll.release();
         pressed=0;request();return 0;
     case WM_POINTERDOWN:case WM_POINTERUPDATE:case WM_POINTERUP:case WM_POINTERCAPTURECHANGED:{
+        if(pulse.active())break;
         POINTER_INPUT_TYPE type{};
         if(touchId==GET_POINTERID_WPARAM(w)||(GetPointerType(GET_POINTERID_WPARAM(w),&type)&&(type==PT_TOUCH||type==PT_PEN))){
             touchInput(msg,w,l);return 0;
@@ -267,6 +279,10 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         break;
     }
     case WM_LBUTTONDOWN:case WM_LBUTTONUP:case WM_RBUTTONUP:case WM_MOUSEMOVE:case WM_MOUSELEAVE:case WM_LBUTTONDBLCLK:{
+        if(pulse.active()){
+            pointer(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale);
+            return 0;
+        }
         if(touching||(GetMessageExtraInfo()&0xffffff00)==0xff515700)return 0;
         if(msg==WM_MOUSELEAVE&&mixDrag.held&&!mixDrag.changed)cancelMixDrag();
         if(msg==WM_LBUTTONDOWN)inputStamp=now();
@@ -291,6 +307,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     }
     case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:{
+        if(pulse.active())return 0;
         showStageControls();
         POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&p);
         mx=p.x/scale;my=p.y/scale;
@@ -301,7 +318,9 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(sideways&&msg==WM_MOUSEWHEEL)delta=-delta;
         wheel(delta,fine,sideways);return 0;
     }
-    case WM_XBUTTONUP:if(GET_XBUTTON_WPARAM(w)==XBUTTON1)back();return TRUE;
+    case WM_XBUTTONUP:
+        if(GET_XBUTTON_WPARAM(w)==XBUTTON1){if(pulse.active())pulseKey(VK_ESCAPE,true,false);else back();}
+        return TRUE;
     case NativeEdit::command:
         if(editor.bound()&&!editor.composing()){
             inputStamp=now();key(UINT(w),LOWORD(l)!=0,HIWORD(l)!=0);
@@ -314,8 +333,12 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(editor.bound()&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==editor.handle())editor.update(false);
         return 0;
     case WM_KILLFOCUS:compareMix(false);break;
-    case WM_KEYUP:if(w==VK_SPACE)compareMix(false);break;
+    case WM_KEYUP:
+        if(w==VK_SPACE)compareMix(false);
+        if(pulse.active()){pulseKey(UINT(w),false,false);return 0;}
+        break;
     case WM_KEYDOWN:
+        if(pulse.active()){pulseKey(UINT(w),true,(l&(1u<<30))!=0);return 0;}
         if(w==VK_SPACE&&!editor.bound())if(auto n=byKey(focus);n&&n->action.type==A::Compare){compareMix(true);return 0;}
         if((w==VK_F11||w=='L')&&(l&(1u<<30)))return 0;
         showStageControls();
@@ -323,6 +346,11 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case WM_CHAR:if(editor.bound())SendMessageW(editor.handle(),msg,w,l);return 0;
     case WM_APPCOMMAND:{
         int command=GET_APPCOMMAND_LPARAM(l);
+        if(pulse.active()&&command>=APPCOMMAND_MEDIA_NEXTTRACK&&command<=APPCOMMAND_MEDIA_PLAY_PAUSE){
+            if(command==APPCOMMAND_MEDIA_PLAY_PAUSE)pulseAction(A::PulsePause);
+            else pausePulse();
+            return TRUE;
+        }
         if(command==APPCOMMAND_MEDIA_PLAY_PAUSE)play();
         else if(command==APPCOMMAND_MEDIA_PREVIOUSTRACK)skip(-1);
         else if(command==APPCOMMAND_MEDIA_NEXTTRACK)skip(1);
@@ -333,7 +361,10 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         switch(w){
         case 2:case 6:case 7:case 11:case 12:case 13:KillTimer(hwnd,w);request();break;
         case 3:if(playing&&reduce&&!IsIconic(hwnd))request();else if(!playing||!reduce)KillTimer(hwnd,3);break;
-        case 4:KillTimer(hwnd,4);if(playing)play();stopAt=0;showToast(L"Sleep timer ended");break;
+        case 4:
+            KillTimer(hwnd,4);
+            if(pulse.active()){pausePulse();pulse.resumeMusic=false;}
+            if(playing)play();stopAt=0;showToast(L"Sleep timer ended");break;
         case 5:request();if(!loaded&&now()-metrics.start>5)PostMessageW(hwnd,WM_CLOSE,0,0);break;
         case 8:PostMessageW(hwnd,WM_CLOSE,0,0);break;
         case 9:validateScenario();break;
@@ -351,12 +382,16 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     case Audio::ready:
         if(audio&&w==audio->generation){
+            if(pulse.active()){pulse.prepared=true;request();return 0;}
             if(audio->duration>0){length=audio->duration;if(active())active()->duration=length;}
             if(lyricsNeedLength&&active()&&active()->music()&&active()->duration>0)lookupMusicLyrics(*active());
             mediaUpdate();request();
         }return 0;
     case Audio::failed:
-        if(audio&&w==audio->generation)playbackFailed(HRESULT(l));
+        if(audio&&w==audio->generation){
+            if(pulse.active())endPulse(true);
+            else playbackFailed(HRESULT(l));
+        }
         return 0;
     case Audio::changed:
         if(audio&&w==audio->generation&&song(Id(l))){
@@ -367,8 +402,18 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             current=Id(l);position=audio->position;recordPlay=false;playbackProblem.clear();
             switched(true);request();
         }return 0;
-    case Audio::finished:if(audio&&w==audio->generation)skip(1,true);return 0;
+    case Audio::finished:
+        if(audio&&w==audio->generation){
+            if(pulse.active())endPulse(false);
+            else skip(1,true);
+        }
+        return 0;
     case mediaMessage:
+        if(pulse.active()){
+            if(w==1&&pulse.phase==Phase::Paused)pulseAction(A::PulsePause);
+            else if(w==2||w==5)pausePulse();
+            return 0;
+        }
         if((w==1&&!playing)||(w==2&&playing))play();
         if(w==3||w==4)skip(w==3?1:-1);
         if(w==5){if(playing)play();leaveMix();mixState=initialMix(current);mixUndo.reset();audio->stop();readyToPlay=false;position=0;mediaUpdate();request();}

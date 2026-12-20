@@ -62,6 +62,7 @@ void App::context(Action a){
     }
 }
 void App::action(Action a){
+    if(pulse.active()||a.type==A::Pulse){pulseAction(a);return;}
     if(a.type==A::Peek){previewAction(a);return;}
     if(pages.menu&&a.type!=A::Drawer)toggleDrawer(false);
     if(pages.recent&&a.type==A::Nav)toggleOverview(false);
