@@ -183,10 +183,14 @@ void App::stageTransport(Rect dock){
     Rect photoExit{controlStrip.x,controlStrip.cy()-20,40,40};
     button({A::Expand,1},photoExit,ic::keyboard_arrow_down,L"Collapse player",theme.surface.alpha(.66f),ink,21);
     float start=photoExit.r()+12;
+    if(together.status.live&&playbackBar.x-start>136){
+        roomBadge({start,controlStrip.cy()-18,38,36},RoomEntry::Lyrics);
+        start+=48;
+    }
     float titleWidth=playbackBar.x-start-10;
     if(titleWidth>55){
         canvas.text(track->title,{start,controlStrip.cy()-23,titleWidth,25},16,ink,700);
-        canvas.text(track->artist,{start,controlStrip.cy()+1,titleWidth,21},13,secondary,520);
+        canvas.text(roomCredit(playback.cursor,track->artist,false),{start,controlStrip.cy()+1,titleWidth,21},13,secondary,520);
     }
     transport(playbackBar);
     auto right=controlStrip.r();

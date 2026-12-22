@@ -18,9 +18,12 @@ void App::accountAction(yt::Command cmd){
             if(cmd.action==yt::Action::SignOut){showToast(L"Please wait for website data to clear");return;}
         }else site->close();
     }
+    if(cmd.action==yt::Action::SelectChannel||cmd.action==yt::Action::SignOut||
+       cmd.action==yt::Action::UsePublic||cmd.action==yt::Action::WebSignIn)
+        releasePrime();
     accountBusy=true;accountRequest=std::stop_source{};
     auto token=accountRequest.get_token();
-    accountWorker.enqueue([this,cmd=std::move(cmd),token]()mutable{
+    accountWorker.enqueueInteractive([this,cmd=std::move(cmd),token]()mutable{
         Str message,error;
         try{message=provider->apply(cmd,token);}
         catch(const std::exception& e){error=wide(e.what());}
@@ -43,17 +46,19 @@ void App::accountAction(yt::Command cmd){
                 else if(command==Op::WebSignIn&&!error.empty()&&!profile.empty())musicSite().clear(profile);
             }
             account=std::move(status);
+            if(dialog()==Dialog::Together&&!together.room)roomProfile();
             if(switched||(error.empty()&&(command==Op::SignOut||command==Op::UsePublic||command==Op::WebSignIn))){
                 closePreview(true);
                 confirmSiteClear=false;
                 pageRequest.request_stop();cancelRadio();
-                locations.clear();remoteSuggestions={};suggestionRequest.request_stop();lyricRequest.request_stop();
+                if(command!=Op::Restore){releasePrime();locations.clear();}
+                remoteSuggestions={};suggestionRequest.request_stop();lyricRequest.request_stop();
                 textWaiting=lookup=lyricsNeedLength=false;island.dirty=true;
                 for(auto& d:backstack)d.preview.Reset();
                 std::erase_if(backstack,[](const auto& d){return bool(d.music);});
                 if(pages.inOverview())recentOrder();
                 for(auto& card:sidebar.cards)card.slot=-1;
-                if(active()&&active()->music()&&command!=Op::Restore){
+                if(!together.guest()&&active()&&active()->music()&&command!=Op::Restore){
                     cancelRecovery();leaveMix();audio->stop();playing=readyToPlay=recordPlay=false;mediaUpdate();
                     setLyrics({});playbackProblem.clear();
                 }else if(active()&&lyrics.lines.empty())readLines();
@@ -71,6 +76,7 @@ void App::accountAction(yt::Command cmd){
                 }
             }
             else if(dest.music&&dest.music->busy)loadMusic();
+            if(command==Op::Restore)prepareResume();
             if(!error.empty()){messageError(error);return;}
             if(!message.empty())showToast(message);
             if(command>=Op::RateLike){
@@ -203,6 +209,7 @@ void App::musicAction(Action a){
                 a.type==A::MusicShuffle?StartMode::Shuffle:StartMode::All,false);
         }break;
     case A::MusicQuality:
+        if(primedGeneration)releasePrime();
         quality=yt::Quality(a.arg);locations.clear();syncNext();
         if(active()&&active()->music()&&readyToPlay)seek(position);
         persist();

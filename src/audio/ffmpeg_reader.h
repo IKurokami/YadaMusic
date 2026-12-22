@@ -9,5 +9,7 @@ public:
     virtual bool read(std::vector<float>& stereo,size_t& offset)=0;
     static std::unique_ptr<StreamDecoder> open(Source& source,AudioInfo&,int64_t& cursor,
                                                double from,std::stop_token);
+    static std::unique_ptr<StreamDecoder> tryFile(const Str& path,AudioInfo&,int64_t& cursor,
+                                                 double from,std::stop_token);
 };
 }

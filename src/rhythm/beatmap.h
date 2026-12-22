@@ -45,19 +45,24 @@ struct Point {
 };
 float distance(Point a,Point b);
 inline constexpr float width=960,height=540;
-enum class Kind {Tap,PairStart,PairEnd,Slide};
+enum class Kind {Tap,PairStart,PairEnd,Slide,Hold,Reverse};
 struct Note {
     double time{},end{};
     Point head{},bend{},tail{};
     Kind kind{};
     int number{};
+    Point turn{}; // far end of a return path. tail is always the exit point
+    bool path()const{return kind==Kind::Slide||kind==Kind::Reverse;}
+    bool sustained()const{return path()||kind==Kind::Hold;}
+    Point tip()const{return kind==Kind::Reverse?turn:tail;}
     Point at(double time)const;
 };
 struct Chart {
     std::vector<Note> notes;
-    int singles{},doubles{},holds{};
+    int singles{},doubles{},holds{},stationary{},reverses{};
     float radius{};
     double preview{},window{},speed=1;
+    static constexpr double perfect=.34,great=.68;
     Profile measured{};
     int effort{},peak{};
     double peakAt{};

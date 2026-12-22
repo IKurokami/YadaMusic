@@ -8,23 +8,51 @@ const auto night=Color::rgb(0x110f22),white=Color::rgb(0xfffbff),soft=Color::rgb
 const auto mint=Color::rgb(0x87f4d7),iris=Color::rgb(0xd4b5ff),gold=Color::rgb(0xffce8c),rose=Color::rgb(0xffadb8);
 constexpr float tau=6.2831853f;
 Color pigment(Kind kind){
-    return kind==Kind::Tap?mint:kind==Kind::Slide?gold:iris;
+    return kind==Kind::Tap?mint:kind==Kind::PairStart||kind==Kind::PairEnd?iris:gold;
 }
 void ring(Canvas& c,Point p,float radius,float stroke,Color ink){
     c.arc(p.x,p.y,radius,0,tau,stroke,ink);
 }
-void trail(Canvas& c,const Note& note,Rect r,float radius,float opacity){
+float smooth(float t){
+    t=std::clamp(t,0.f,1.f);
+    return t*t*(3-2*t);
+}
+void arrow(Canvas& c,Point p,Point direction,float size,Color ink){
+    auto forward=direction*(size/std::max(.01f,distance({},direction)));
+    Point side{-forward.y,forward.x};
+    auto point=p+forward*.5f;
+    for(float sign:{-1.f,1.f}){
+        auto q=p-forward*.44f+side*(sign*.82f);
+        c.line(q.x,q.y,point.x,point.y,std::max(1.5f,size*.34f),ink);
+    }
+}
+void trail(Canvas& c,const Note& note,Rect r,float radius,float opacity,float progress=0){
     auto screen=[&](Point p){return shape::P{r.x+p.x*r.w/width,r.y+p.y*r.w/width};};
-    std::array<shape::P,25> points;
-    for(size_t i=0;i<points.size();++i)
-        points[i]=screen(note.at(std::lerp(note.time,note.end,double(i)/(points.size()-1))));
-    c.curve(points,1.57f*radius,night.alpha(.92f*opacity));
-    c.curve(points,1.48f*radius,gold.alpha(.91f*opacity));
-    c.curve(points,1.36f*radius,night.alpha(.86f*opacity));
-    c.curve(points,2.5f,gold.alpha(.34f*opacity));
-    auto tail=screen(note.tail);
-    ring(c,{tail.x,tail.y},radius*.48f,2,gold.alpha(opacity));
-    c.circle(tail.x,tail.y,4,gold.alpha(opacity));
+    auto a=screen(note.head),b=screen(note.bend),tip=screen(note.tip());
+    auto stroke=[&](float size,Color color){c.quadratic(a,b,tip,size,color.alpha(opacity));};
+    stroke(radius*1.53f+4,night.alpha(.9f));
+    stroke(radius*1.53f,gold.alpha(.95f));
+    stroke(radius*1.40f,Color::rgb(0x39293a));
+    stroke(radius*1.20f,Color::rgb(0x51383e).alpha(.85f));
+    bool reverse=note.kind==Kind::Reverse;
+    bool returning=reverse&&progress>=.5f;
+    if(radius>12){
+        int steps=std::clamp(int(distance(note.head,note.tip())/31),3,10);
+        for(int i=1;i<steps;++i){
+            double t=double(i)/steps;
+            if(reverse)t=returning?1-t*.5:t*.5;
+            auto dot=screen(note.at(std::lerp(note.time,note.end,t)));
+            c.circle(dot.x,dot.y,radius*.064f,gold.alpha((t>=progress?.9f:.24f)*opacity));
+        }
+    }
+    Point end=returning?Point{a.x,a.y}:Point{tip.x,tip.y};
+    if(reverse&&!returning){
+        c.circle(end.x,end.y,radius*.53f,gold.alpha(opacity));
+        arrow(c,end,note.bend-note.turn,radius*.34f,night.alpha(opacity));
+    }else{
+        ring(c,end,radius*.43f,std::max(1.4f,radius*.063f),gold.alpha(opacity));
+        c.circle(end.x,end.y,radius*.12f,gold.alpha(opacity));
+    }
 }
 
 // Frame just the opening gesture of the most demanding section. The same
@@ -35,7 +63,7 @@ void preview(Canvas& c,const Chart& map,Rect area){
     if(first==map.notes.end())return;
     auto last=first+std::min<std::ptrdiff_t>(5,map.notes.end()-first);
     Point lo=first->head,hi=lo;
-    for(auto i=first;i!=last;++i)for(auto p:{i->head,i->bend,i->tail}){
+    for(auto i=first;i!=last;++i)for(auto p:{i->head,i->bend,i->tip()}){
         lo.x=std::min(lo.x,p.x);hi.x=std::max(hi.x,p.x);
         lo.y=std::min(lo.y,p.y);hi.y=std::max(hi.y,p.y);
     }
@@ -50,7 +78,7 @@ void preview(Canvas& c,const Chart& map,Rect area){
             bool pair=i->kind==Kind::PairEnd;
             c.line(from.x,from.y,to.x,to.y,pair?5.f:1.6f,pair?iris.alpha(.66f):white.alpha(.56f));
         }
-        if(i->kind==Kind::Slide)trail(c,*i,frame,radius,.94f);
+        if(i->path())trail(c,*i,frame,radius,.94f);
     }
     for(auto i=last;i!=first;){
         --i;
@@ -58,6 +86,7 @@ void preview(Canvas& c,const Chart& map,Rect area){
         auto color=pigment(i->kind);
         c.circle(p.x,p.y,radius+1,night);
         c.circle(p.x,p.y,radius,color);
+        if(i->kind==Kind::Hold)ring(c,p,radius+2,1.4f,gold);
         if(i==first)ring(c,p,radius+3,1.5f,color);
         c.text(std::to_wstring(i-first+1),{p.x-radius,p.y-radius,2*radius,2*radius},radius*1.13f,night,810,Mid);
     }
@@ -79,20 +108,23 @@ void patternIcon(Canvas& c,Rect box,int index,Color ink){
 }
 
 void App::pulseBackground(Rect full){
-    using Scene=Pulse::Scene;
     auto wide=current|0x8000000000000000ull;
     bool setup=pulse.phase==Phase::Setup;
-    auto key=canvas.imageSize(wide)?wide:current;
-    // Prefer wide song art when available. Avoid cropping most of a square
-    // sleeve by default, but allow the player to select it explicitly.
-    if(pulse.automatic&&setup)
-        pulse.scene=canvas.imageAspect(key)>=1.35f?Scene::Artwork:Scene::Twilight;
-    if(!canvas.imageSize(Pulse::twilight))pulseImage({});
-    if(pulse.scene==Scene::File&&!canvas.imageAspect(Pulse::custom)&&!pulse.readingImage&&!pulse.imageFile.empty())
-        pulseImage(pulse.imageFile);
-    bool artwork=pulse.scene==Scene::Artwork;
-    bool file=pulse.scene==Scene::File&&canvas.imageAspect(Pulse::custom)>0;
-    uint32_t rgb=file?pulse.imageSeed:artwork&&seeds.contains(current)?seeds.at(current):0x8756dc;
+    auto track=active();
+    auto size=artworkSize(std::max(full.w,full.h)*scale,true);
+    // No system art, icons, generated tiles or loading shimmer on the
+    // playfield. A smaller copy of this same cover can stand in while
+    // the full-resolution request is in flight.
+    bool hasSource=track&&(track->music()||!track->path.empty());
+    if(hasSource&&canvas.imageSize(wide)<size)queueCover(current,size,true);
+    size_t key=hasSource?(canvas.imageSize(wide)?wide:canvas.imageSize(current)?current:0):0;
+    if(key!=pulse.coverKey){
+        if(!pulse.coverKey)pulse.art.jump(0);
+        if(pulse.backdrop)canvas.clearScene();
+        pulse.backdrop=false;
+        pulse.coverKey=key;
+    }
+    uint32_t rgb=key&&seeds.contains(current)?seeds.at(current):0x8756dc;
     if(!dynamic)rgb=seed;
     if(pulse.paletteSeed!=rgb||pulse.night!=dark||!pulse.colors.surface.a){
         pulse.paletteSeed=rgb;pulse.night=dark;
@@ -105,24 +137,34 @@ void App::pulseBackground(Rect full){
     pulse.shade.to(dimmed?pulse.dim*.01:setup?0.:.36);
     tick(pulse.shade,slowEffect);
 
-    canvas.gradient(full,0,Color::rgb(0x564481),night,true);
-    if(artwork)cover(current,full,0,true);
-    if(file)canvas.image(Pulse::custom,full);
-    if(!file&&(!artwork||!canvas.imageAspect(key))){
-        // Keep the subject aligned to the open side on taller screens.
-        float aspect=canvas.imageAspect(Pulse::twilight);
-        if(aspect>0){
-            float w=std::max(full.w,full.h*aspect),h=w/aspect;
-            canvas.image(Pulse::twilight,{(full.w-w)*.29f,(full.h-h)*.34f,w,h});
-        }
+    // Cache only the settled image and scrims. The field, cursor and all
+    // controls stay live. A resize/device reset discards Canvas::scene.
+    const auto black=Color::rgb(0);
+    if(!key){
+        canvas.begin(black);
+        return;
     }
-    canvas.box(full,0,night.alpha(.4f*(1-pulse.art.unit())));
-    canvas.box(full,0,Color::rgb(0x060511).alpha(pulse.shade.unit()));
+    bool cache=pulse.live()&&!pending.contains(wide)&&!pulse.art.active()&&
+        !pulse.shade.active()&&full.w*full.h*scale*scale<=9000000;
+    if(cache&&pulse.backdrop&&canvas.stored()){
+        canvas.replay(true);
+        return;
+    }
+    if(pulse.backdrop&&!cache)canvas.clearScene();
+    pulse.backdrop=cache;
+    canvas.begin(black,cache);
+    canvas.image(key,full,0,pulse.art.unit());
+    canvas.box(full,0,black.alpha(pulse.shade.unit()));
+    if(pulse.shade.unit()>=.999f){
+        if(cache)canvas.replay(false);
+        return;
+    }
     // Separate scrims for metadata and HUD. No panel under the playfield.
     float top=std::min(160.f,full.h*.2f);
     canvas.gradient({0,0,full.w,top},0,night.alpha(.68f),night.alpha(0),true);
     float lower=setup?std::min(500.f,full.h*.65f):std::min(145.f,full.h*.2f);
     canvas.gradient({0,full.h-lower,full.w,lower},0,night.alpha(0),night.alpha(setup?.97f:.72f),true);
+    if(cache)canvas.replay(false);
 }
 
 void App::pulseSlider(Action act,Rect r,View name,int value,Color ink,bool wide){
@@ -148,62 +190,6 @@ void App::pulseSlider(Action act,Rect r,View name,int value,Color ink,bool wide)
     if(n.key==focus&&keyboard)canvas.box(r.inset(-2),12,ink,2);
 }
 
-void App::pulseScene(Rect r){
-    auto& t=theme;
-    bool compact=r.w<335||r.h<310;
-    float gap=10,w=(r.w-gap)*.5f;
-    float h=std::min(w*.64f,r.h*.34f);
-    auto wide=current|0x8000000000000000ull;
-    for(int i=0;i<2;++i){
-        bool selected=int(pulse.scene)==i;
-        Rect item{r.x+i*(w+gap),r.y,w,h};
-        View caption=i?L"Song art":L"Twilight";
-        auto& n=node({A::PulseScene,Id(i)},item,caption,selected);
-        float radius=std::lerp(22.f,13.f,n.select.unit())-4*n.press.unit();
-        auto b=item.inset(3+2*n.press.unit());
-        canvas.mask(b,radius);
-        canvas.box(b,0,t.high);
-        if(i)cover(current,b,0,true);
-        else canvas.image(Pulse::twilight,b);
-        canvas.gradient(b,0,night.alpha(.04f),night.alpha(.89f),true);
-        canvas.text(caption,{b.x+13,b.b()-33,b.w-23,28},compact?13:15,white,690);
-        canvas.unmask();
-        if(selected){
-            canvas.box(item,radius+3,t.accent,2.5f);
-            Rect mark{b.r()-32,b.y+7,25,25};
-            canvas.circle(mark.cx(),mark.cy(),12,t.accent);
-            canvas.icon(ic::check,mark,17,t.onAccent,true);
-        }
-        state(n,b,radius,white);
-    }
-    float buttonH=compact?39.f:47.f;
-    float y=r.y+h+10;
-    bool customSelected=pulse.scene==Pulse::Scene::File;
-    const Part choose[]={{{A::PulseScene,2},ic::file_open,L"Choose image",customSelected,Tone::Accent,true}};
-    connected({r.x,y,r.w,buttonH},choose,false,15);
-    y+=buttonH+4;
-    Str info=pulse.readingImage?L"Opening image…":customSelected?fs::path(pulse.imageFile).filename().wstring():L"Saved for this song";
-    if(pulse.scene==Pulse::Scene::Artwork&&!canvas.imageAspect(current)&&!canvas.imageAspect(wide))
-        info=pending.contains(wide)?L"Loading artwork…":L"No artwork found. Using Twilight.";
-    if(!pulse.imageError.empty())info=pulse.imageError;
-    canvas.text(info,{r.x,y,r.w,24},13,pulse.imageError.empty()?t.sub:t.red,550,Mid);
-    float presetY=y+25;
-    y=std::max(presetY,r.b()-(compact?63.f:86.f));
-    if(y-presetY>=48){
-        auto icon=[&](wchar_t glyph){return r.w>=360?glyph:wchar_t{};};
-        const Part presets[]={
-            {{A::PulseDim,20},icon(ic::wb_sunny),L"Bright",pulse.dim==20,Tone::Soft,true},
-            {{A::PulseDim,58},icon(ic::brightness_6),L"Balanced",pulse.dim==58,Tone::Soft,true},
-            {{A::PulseDim,92},icon(ic::nights_stay),L"Dark",pulse.dim==92,Tone::Soft,true}
-        };
-        connected({r.x,(presetY+y-40)*.5f,r.w,40},presets,false,compact?13:14);
-    }
-    canvas.text(L"Background dim",{r.x,y,r.w-56,23},compact?15:17,t.ink,680);
-    canvas.text(std::format(L"{}%",pulse.dim),{r.r()-56,y,56,23},16,t.accent,780,Right);
-    pulseSlider(A::PulseDim,{r.x,y+24,r.w,34},L"Background dim",pulse.dim,t.accent,true);
-    if(!compact)canvas.text(L"Previewing gameplay brightness",{r.x,y+59,r.w,22},13,t.sub,540);
-}
-
 void App::pulseSetup(Rect r){
     auto& t=theme;
     auto& map=pulse.chart;
@@ -227,7 +213,7 @@ void App::pulseSetup(Rect r){
     float measured=canvas.text(active()->title,{0,0,24000,110},songSize,{},820,Left,0,false,-1);
     if(measured>titleWidth)songSize=std::max(compact?25.f:38.f,songSize*titleWidth/measured);
     float titleY=rowY-subtitleH-songSize*1.2f-8;
-    canvas.glow({x-titleWidth*.75f,titleY-115,titleWidth*2,450},night.alpha(.48f));
+    if(pulse.coverKey)canvas.glow({x-titleWidth*.75f,titleY-115,titleWidth*2,450},night.alpha(.48f));
     canvas.text(active()->title,{x-2,titleY,titleWidth,songSize*1.22f},songSize,white,820,Left,0,false,-1);
     canvas.text(active()->artist,{x,rowY-subtitleH-6,titleWidth,subtitleH},compact?16:22,soft,590);
     Str tempo=pulse.analyzing?L"Analyzing…":pulse.analysis.bpm>0?
@@ -288,10 +274,10 @@ void App::pulseSetup(Rect r){
     connected({x,y,navW,navH},{
         {{A::PulseTab,0},wchar_t(icons?ic::bubble_chart:0),L"Patterns",pulse.tab==0,Tone::Soft,true,1.13f},
         {{A::PulseTab,1},wchar_t(icons?ic::bolt:0),L"Skills",pulse.tab==1,Tone::Soft,true,1.f},
-        {{A::PulseTab,2},wchar_t(icons?ic::palette:0),L"Scene",pulse.tab==2,Tone::Soft,true,1.f}
+        {{A::PulseTab,2},wchar_t(icons?ic::palette:0),L"Display",pulse.tab==2,Tone::Soft,true,1.f}
     },false,tiny?13.f:15.f);
     button(A::PulseReset,{x+w-navH,y,navH,navH},ic::refresh,
-        pulse.tab==2?L"Reset background":L"Reset map settings",t.low,t.ink,21);
+        pulse.tab==2?L"Reset dim":L"Reset map settings",t.low,t.ink,21);
     y+=navH+(shorter?10:17);
 
     float playH=shorter?50.f:64.f;
@@ -326,7 +312,7 @@ void App::pulseSetup(Rect r){
     Color jade=dark?mint:Color::rgb(0x006c55);
     Color peach=dark?gold:Color::rgb(0x8b4d00);
     Color violet=dark?iris:Color::rgb(0x6f43ad);
-    if(pulse.tab==2)pulseScene({x,y,w,settingsArea.h-(retry?foot:0)});
+    if(pulse.tab==2)pulseDisplay({x,y,w,settingsArea.h-(retry?foot:0)});
     else if(pulse.tab==1){
         constexpr View labels[]{L"Jumps",L"Flow aim",L"Bursts",L"Stamina",L"Finger control",L"Slider tech"};
         static_assert(std::size(labels)==SkillCount);
@@ -361,7 +347,9 @@ void App::pulseSetup(Rect r){
         canvas.box({x,y,w,step*3},shorter?17:23,t.low);
         row(1,L"Singles",opt.singles,{x,y,w,step},jade,playable?std::format(L"{} notes",map.singles):Str{});
         row(2,L"Doubles",opt.doubles,{x,y+step,w,step},violet,playable?std::format(L"{} pairs",map.doubles):Str{});
-        row(3,L"Holds",opt.holds,{x,y+2*step,w,step},peach,playable?std::format(L"{} holds",map.holds):Str{});
+        auto types=span>356&&map.holds?std::format(L"{} still · {} slide · {} return",
+            map.stationary,map.holds-map.stationary-map.reverses,map.reverses):std::format(L"{} holds",map.holds);
+        row(3,L"Holds",opt.holds,{x,y+2*step,w,step},peach,playable?types:Str{});
         y+=step*3+join;
         canvas.box({x,y,w,step},shorter?17:23,t.low);
         row(4,L"Timing offset",pulse.offset,{x,y,w,step},t.accent,{});
@@ -401,73 +389,240 @@ void App::pulseSetup(Rect r){
     }
 }
 
-void App::pulseField(Rect r){
+namespace {
+constexpr View grades[]{L"Miss",L"Good",L"Great",L"Perfect"};
+const Color results[]{rose,gold,iris,mint};
+void reaction(Canvas& c,const Feedback& f,Point p,float radius,float age,Rect field,bool reduce,bool retry){
+    bool miss=f.cue==Cue::Miss,aim=f.cue==Cue::Aim,early=f.cue==Cue::Early;
+    bool prompt=aim||early||f.cue==Cue::Late;
+    bool grip=f.cue==Cue::Head||f.cue==Cue::Regrip;
+    float life=prompt?.245f:grip?.20f:miss?.43f:.33f;
+    if(age<0||age>=life)return;
+    float t=age/life,fade=1-smooth((t-.48f)/.52f);
+    auto color=early?gold:grip?gold:results[int(f.grade)];
+    if(!reduce){
+        float out=1-(1-t)*(1-t);
+        float size=aim?radius*.38f:radius;
+        ring(c,p,size*(miss?1-out*.34f:1+out*.66f),3.2f-2*t,color.alpha((1-t)*.9f));
+        if(!miss&&!prompt&&!grip){
+            float halo=size*(1.26f+.42f*out);
+            c.glow({p.x-halo,p.y-halo,2*halo,2*halo},color.alpha(.48f*(1-out)));
+            for(int i=0;i<8;++i){
+                float a=tau*(i+.5f)/8;
+                Point dir{std::cos(a),std::sin(a)};
+                auto start=p+dir*(size*(.85f+out*(i%2?.95f:.71f)));
+                auto end=start+dir*(size*(1-t)*.24f);
+                c.line(start.x,start.y,end.x,end.y,2.8f-1.6f*t,color.alpha(fade));
+            }
+        }
+    }
+    if(grip)return;
+    View label=retry?L"Retry":early?L"Early":aim?L"Aim":f.cue==Cue::Late?L"Late":
+        f.cue==Cue::Improved?L"Better!":grades[int(f.grade)];
+    float w=label.size()>=6?78.f:62.f;
+    float lift=prompt||retry?radius+22:std::clamp(radius*.68f,22.f,31.f);
+    float y=p.y-lift-(reduce?0:14*t);
+    if(y-13<field.y)y=p.y+lift+(reduce?0:14*t);
+    Rect badge{std::clamp(p.x-w/2,field.x,field.r()-w),std::clamp(y-13,field.y,field.b()-26),w,26};
+    c.box(badge,13,night.alpha(.89f*fade));
+    c.text(label,badge,15,color.alpha(fade),780,Mid);
+}
+
+void target(Canvas& c,const Note& note,Point p,float radius,Color color,float opacity,float focus,
+            float lead,float late,float progress,bool held,bool tracking){
+    bool hold=note.kind==Kind::Hold;
+    if(held&&!tracking)color=rose;
+    float rim=std::clamp(radius*.075f,2.f,4.6f);
+    float brightness=opacity*focus;
+    if(brightness>.01f){
+        float edge=radius*1.88f;
+        c.glow({p.x-edge,p.y-edge,2*edge,2*edge},color.alpha(.52f*brightness));
+    }
+    if(!held&&lead>0){
+        // The approach radius is linear in song time and meets the actual
+        // hit boundary exactly. Only the entrance opacity is eased.
+        float halo=radius*(1+lead*2.24f);
+        float weight=opacity*(.50f+.50f*focus)*(1-smooth((lead-.63f)/.37f));
+        ring(c,p,halo,rim+1.8f,night.alpha(weight*.78f));
+        ring(c,p,halo,rim*(.58f+.34f*focus),color.alpha(weight));
+    }
+    if(held){
+        ring(c,p,radius*1.55f,rim+2,night.alpha(.65f));
+        ring(c,p,radius*1.55f,rim,tracking?white.alpha(.62f):rose);
+        c.arc(p.x,p.y,radius*1.55f,-tau*.25f,tau*progress,rim*1.56f,color);
+    }
+    c.circle(p.x,p.y+radius*.065f,radius+rim*1.65f,night.alpha(.72f*opacity));
+    c.circle(p.x,p.y,radius+rim,night.alpha(.98f*opacity));
+    c.circle(p.x,p.y,radius-rim*.72f,mix(night,color,.26f+.58f*focus).alpha(opacity));
+    ring(c,p,radius,rim,mix(color,white,.88f*focus).alpha(opacity));
+    if(late>0&&!held){
+        c.arc(p.x,p.y,radius+rim*1.65f,-tau*.25f,tau*(1-late),rim,mix(color,rose,late));
+    }
+    auto ink=(focus>.43f?night:white).alpha(opacity);
+    if(held){
+        if(hold){
+            // A stationary hold fills in place, with no fake direction.
+            for(float s:{-1.f,1.f})
+                c.line(p.x+s*radius*.41f,p.y-radius*.27f,p.x+s*radius*.41f,p.y+radius*.27f,radius*.14f,ink);
+        }else{
+            bool back=note.kind==Kind::Reverse&&progress>=.5f;
+            float u=note.kind==Kind::Reverse?1-std::abs(2*progress-1):progress;
+            auto tangent=(note.bend-note.head)*(1-u)+(note.tip()-note.bend)*u;
+            auto dir=tangent*((back?-1.f:1.f)/std::max(.01f,distance({},tangent)));
+            arrow(c,p+dir*(radius*.55f),dir,radius*.29f,ink);
+        }
+    }else{
+        auto number=std::to_wstring(note.number);
+        c.text(number,{p.x-radius,p.y-radius-(hold?.1f*radius:0),2*radius,2*radius},radius*.93f,ink,820,Mid);
+        if(hold){
+            c.line(p.x-radius*.23f,p.y+radius*.49f,p.x+radius*.23f,p.y+radius*.49f,rim*1.25f,ink);
+            ring(c,p,radius*1.16f,rim*.72f,color.alpha(opacity));
+        }
+    }
+}
+}
+
+void App::pulseDisplay(Rect r){
+    bool compact=r.w<335||r.h<310;
+    auto& t=theme;
+    auto wide=current|0x8000000000000000ull;
+    float gap=compact?9.f:16.f,controlH=compact?40.f:47.f;
+    float controls=gap*2+controlH+61;
+    Rect sample{r.x,r.y,r.w,r.h-controls};
+    auto black=Color::rgb(0);
+    canvas.mask(sample,compact?17:23);
+    canvas.box(sample,0,black);
+    if(pulse.coverKey)canvas.image(pulse.coverKey,sample,0,1-pulse.dim*.01f);
+    // Demonstrate contrast with the actual playfield primitives.
+    float radius=std::min(sample.w*.073f,(sample.h-34)*.21f);
+    if(radius>=8){
+        Note note;note.number=1;
+        Point a{sample.x+sample.w*.22f,sample.cy()+radius*.3f};
+        Point b{sample.x+sample.w*.58f,sample.cy()-radius*.12f};
+        Point d{sample.x+sample.w*.78f,sample.cy()+radius*.62f};
+        canvas.line(b.x,b.y,d.x,d.y,radius*.39f,iris.alpha(.78f));
+        for(int i=3;i<=8;++i){
+            auto p=a+(b-a)*(i/11.f);
+            canvas.circle(p.x,p.y,1.6f,white.alpha(.64f));
+        }
+        note.number=3;note.kind=Kind::PairEnd;
+        target(canvas,note,d,radius,iris,.83f,0,.39f,0,0,false,false);
+        note.number=2;note.kind=Kind::PairStart;
+        target(canvas,note,b,radius,iris,1,0,.23f,0,0,false,false);
+        note.number=1;note.kind=Kind::Tap;
+        target(canvas,note,a,radius,mint,1,1,.13f,0,0,false,false);
+    }
+    auto status=pulse.coverKey?L"Song cover":pending.contains(wide)?L"Loading cover…":L"No cover · Black background";
+    canvas.text(status,{sample.x,sample.b()-31,sample.w,24},13,white,620,Mid);
+    canvas.unmask();
+    float y=sample.b()+gap;
+    auto glyph=[&](wchar_t icon){return r.w>=360?icon:wchar_t{};};
+    const Part presets[]={
+        {{A::PulseDim,20},glyph(ic::wb_sunny),L"Bright",pulse.dim==20,Tone::Soft,true},
+        {{A::PulseDim,58},glyph(ic::brightness_6),L"Balanced",pulse.dim==58,Tone::Soft,true},
+        {{A::PulseDim,92},glyph(ic::nights_stay),L"Dark",pulse.dim==92,Tone::Soft,true}
+    };
+    connected({r.x,y,r.w,controlH},presets,false,compact?13:14);
+    y+=controlH+gap;
+    canvas.text(L"Background dim",{r.x,y,r.w-56,23},compact?15:17,t.ink,680);
+    canvas.text(std::format(L"{}%",pulse.dim),{r.r()-56,y,56,23},16,t.accent,780,Right);
+    pulseSlider(A::PulseDim,{r.x,y+24,r.w,34},L"Background dim",pulse.dim,t.accent,true);
+}
+
+void App::pulseField(Rect r,double time){
     const auto& map=pulse.chart;
     auto& run=pulse.session;
     auto screen=[&](Point p){return Point{r.x+p.x*r.w/width,r.y+p.y*r.w/width};};
     float radius=map.radius*r.w/width;
-    double time=pulseTime();
-    if(pulse.phase==Phase::Running&&audio->firstAudioMs>0)run.update(map,time,pulsePointer());
-    bool starting=pulse.phase==Phase::CountIn&&audio->firstAudioMs==0;
-    if(starting)time-=std::max(0.,pulse.countdown-clock)*map.speed;
-    // Keep hit feedback behind the next target if the notes are close.
-    constexpr View names[]{L"Miss",L"Good",L"Great",L"Perfect"};
-    float age=float((time-run.lastTime)/map.speed);
-    if(age>=0&&age<.34f){
-        auto p=screen(run.lastPoint);
-        float alpha=std::clamp((.34f-age)*5,0.f,1.f);
-        Color colors[]{rose,gold,iris,mint};
-        auto ink=colors[int(run.last)];
-        if(!reduce)ring(canvas,p,radius*(1+1.6f*age),2.4f,ink.alpha(1-age/.34f));
-        Rect label{p.x-39,p.y-14-(reduce?0:age*78),78,28};
-        canvas.box(label,14,night.alpha(.85f*alpha));
-        canvas.text(names[int(run.last)],label,16,ink.alpha(alpha),790,Mid);
-    }
-    // Brightness changes on the scenery never change the timing rim or
-    // target size. Only the current head receives a solid fill.
     auto& notes=map.notes;
+    if(pulse.phase==Phase::CountIn&&!pulse.timeline.ready())
+        time-=(pulse.countdown?std::max(0.,pulse.countdown-clock):1.65)*map.speed;
+
+    bool retry=run.canImprove(map,time);
+    if(retry){
+        auto p=screen(notes[run.next-1].head);
+        ring(canvas,p,radius,4,night.alpha(.82f));
+        ring(canvas,p,radius,2.3f,gold);
+        canvas.icon(ic::refresh,{p.x-radius,p.y-radius,2*radius,2*radius},radius*.88f,white);
+    }
+    // Keep bursts under approaching notes. Prompts are drawn last, so
+    // the contracting outer ring can never slice through the text.
+    auto foreground=[&](const Feedback& f){
+        return f.cue==Cue::Early||f.cue==Cue::Late||f.cue==Cue::Aim||
+            f.cue==Cue::Improved||(retry&&f.note+1==run.next&&f.timed());
+    };
+    for(size_t i=std::min(run.events,run.feedback.size());i>0;){
+        const auto& f=run.recent(--i);
+        float age=float((time-f.time)/map.speed);
+        if(age>=0&&age<.45f&&!foreground(f))
+            reaction(canvas,f,screen(f.point),radius,age,r,reduce,false);
+    }
     size_t until=run.next;
     while(until<notes.size()&&notes[until].time<=time+map.preview)++until;
+    auto opacity=[&](size_t i){
+        float since=float((time+map.preview-notes[i].time)/map.speed);
+        return smooth(since/.135f)*(i==run.next?1.f:i==run.next+1?.89f:i==run.next+2?.70f:.52f);
+    };
+    // All paths sit under all numbered heads. Fade the link from a
+    // completed target instead of popping it off on the key-down frame.
     for(size_t i=until;i>run.next;){
-        --i;
-        auto& n=notes[i];
-        bool activeNote=i==run.next,held=activeNote&&run.holding>=0;
-        auto p=screen(held?n.at(time):n.head);
-        float lead=float(std::clamp((n.time-time)/map.preview,0.,1.));
-        float opacity=std::clamp((1-lead)*8.f,0.f,1.f)*(activeNote?1.f:i==run.next+1?.82f:.56f);
-        Color color=pigment(n.kind);
-        if(i>run.next&&n.time-notes[i-1].end<.95*map.speed){
-            Point a=screen(notes[i-1].tail),delta=p-a;
-            if(n.kind==Kind::PairEnd){
-                canvas.line(a.x,a.y,p.x,p.y,radius*.49f,night.alpha(.68f*opacity));
-                canvas.line(a.x,a.y,p.x,p.y,radius*.37f,iris.alpha(.78f*opacity));
-            }else{
-                float gap=distance(a,p);
-                for(float u=radius+9;u<gap-radius-5;u+=13){
-                    auto q=a+delta*(u/gap);
-                    canvas.circle(q.x,q.y,2.1f,white.alpha(.65f*opacity));
+        const auto& n=notes[--i];
+        float alpha=opacity(i);
+        if(i&&n.time-notes[i-1].end<.95*map.speed){
+            auto a=screen(notes[i-1].tail),b=screen(n.head);
+            Point delta=b-a;
+            float span=distance(a,b);
+            float link=alpha;
+            if(i==run.next)link*=1-smooth(float((time-run.lastTime)/map.speed)/.105f);
+            if(link>.005f&&span>radius*2){
+                auto from=a+delta*(radius/span),to=b-delta*(radius/span);
+                if(n.kind==Kind::PairEnd){
+                    canvas.line(from.x,from.y,to.x,to.y,radius*.53f,night.alpha(.91f*link));
+                    canvas.line(from.x,from.y,to.x,to.y,radius*.35f,iris.alpha(.92f*link));
+                    arrow(canvas,(a+b)*.5f,delta,radius*.116f,night.alpha(link));
+                }else{
+                    int steps=std::clamp(int((span-radius*2)/std::max(radius*.37f,9.f)),2,16);
+                    for(int j=1;j<steps;++j){
+                        auto p=from+(to-from)*(float(j)/steps);
+                        canvas.circle(p.x,p.y,std::clamp(radius*.052f,1.4f,3.f),white.alpha(.66f*link));
+                    }
                 }
             }
         }
-        if(n.kind==Kind::Slide)trail(canvas,n,r,radius,opacity);
-        if(activeNote)canvas.glow({p.x-radius*2,p.y-radius*2,radius*4,radius*4},color.alpha(.42f*opacity));
-        canvas.circle(p.x,p.y,radius+3,night.alpha(.91f*opacity));
-        canvas.circle(p.x,p.y,radius-3,color.alpha((activeNote?1.f:.21f)*opacity));
-        ring(canvas,p,radius,activeNote?3.5f:2.8f,(activeNote?white:color).alpha(opacity));
-        if(held){
-            ring(canvas,p,radius*1.55f,3,white.alpha(.96f));
-            canvas.icon(ic::adjust,{p.x-radius,p.y-radius,2*radius,2*radius},radius,night);
-        }else{
-            canvas.text(std::to_wstring(n.number),{p.x-radius,p.y-radius,2*radius,2*radius},
-                radius*.94f,(activeNote?night:white).alpha(opacity),820,Mid);
-            if(lead>0){
-                float halo=radius*(1+lead*1.64f);
-                ring(canvas,p,halo,activeNote?5.f:3.6f,night.alpha(opacity*.51f));
-                ring(canvas,p,halo,activeNote?3.2f:2.f,color.alpha(opacity*(activeNote?1.f:.8f)));
-            }else if(activeNote)ring(canvas,p,radius+5,3,white);
+        if(n.path()){
+            float progress=float(std::clamp((time-n.time)/(n.end-n.time),0.,1.));
+            trail(canvas,n,r,radius,alpha,progress);
         }
     }
-    if(pulse.phase==Phase::Running&&until==run.next){
+    for(size_t i=until;i>run.next;){
+        const auto& n=notes[--i];
+        bool active=i==run.next,held=active&&run.holding>=0;
+        auto p=screen(held?n.at(time):n.head);
+        float lead=float(std::clamp((n.time-time)/map.preview,0.,1.));
+        float late=float(std::clamp((time-n.time)/map.window,0.,1.));
+        float emphasis=active?1.f:0.f;
+        if(active&&i&&!held&&!reduce){
+            float elapsed=float((time-run.lastTime)/map.speed);
+            emphasis=std::max(smooth(elapsed/.075f),1-smooth(float((n.time-time)/map.speed)/.115f));
+        }
+        float progress=held?float(std::clamp((time-n.time)/(n.end-n.time),0.,1.)):0;
+        target(canvas,n,p,radius,pigment(n.kind),opacity(i),emphasis,lead,late,progress,held,run.tracking);
+        if(held&&!run.tracking&&pulse.synced){
+            Rect label{std::clamp(p.x-52,r.x,r.r()-104),std::clamp(p.y-radius*1.56f-35,r.y,r.b()-27),104,27};
+            canvas.box(label,13,night.alpha(.91f));
+            canvas.text(run.down[run.holding]?L"Follow":L"Hold Z / X",label,15,rose,750,Mid);
+        }
+    }
+    for(size_t i=std::min(run.events,run.feedback.size());i>0;){
+        const auto& f=run.recent(--i);
+        float age=float((time-f.time)/map.speed);
+        if(age>=0&&age<.45f&&foreground(f)){
+            bool reaim=f.cue==Cue::Aim&&f.note==run.next&&run.retryUntil>0;
+            reaction(canvas,f,screen(reaim?notes[f.note].head:f.point),radius,age,r,reduce,
+                reaim||(retry&&f.note+1==run.next&&f.timed()));
+        }
+    }
+    if(pulse.synced&&until==run.next&&time-run.lastTime>.45*map.speed){
         auto wait=run.next<notes.size()?(notes[run.next].time-time)/map.speed:0;
         if(wait>1.5||run.next==notes.size()){
             Str text=wait>0?std::format(L"Next phrase in {:.0f} s",std::ceil(wait)):L"Last note";
@@ -476,24 +631,44 @@ void App::pulseField(Rect r){
             canvas.text(text,cue,18,white,620,Mid);
         }
     }
-    if(pulse.phase==Phase::CountIn||(!audio->firstAudioMs&&pulse.phase==Phase::Running)){
+    if(!pulse.synced){
         Str cue=L"Buffering…";
         if(pulse.prepared&&pulse.countdown>clock){
-            cue=std::format(L"Ready   {}",int(std::ceil((pulse.countdown-clock)/.55)));
-            if(run.holding>=0)cue=run.holding==0?L"Hold Z to resume":L"Hold X to resume";
+            cue=std::format(L"Ready   {}",std::min(3,int(std::ceil((pulse.countdown-clock)/.55))));
+            if(run.holding>=0)cue=run.down[run.holding]?L"Ready to resume":L"Hold Z or X";
         }
         Rect tag{r.cx()-88,r.y-4,176,39};
         canvas.box(tag,20,iris);
         canvas.text(cue,tag,17,night,780,Mid);
     }
-    if(pulse.live()&&r.has(mx,my)){
-        bool held=run.down[0]||run.down[1];
-        float cursor=std::clamp(radius*.14f,4.f,6.5f)*(held?.8f:1.f);
-        canvas.glow({mx-21,my-21,42,42},mint.alpha(.58f));
-        ring(canvas,{mx,my},cursor,3.6f,night);
-        ring(canvas,{mx,my},cursor,1.5f,mint);
-        canvas.circle(mx,my,cursor*.52f,white);
+    if(!r.has(mx,my)){pulse.traces=0;return;}
+    bool held=run.down[0]||run.down[1];
+    float age=float((time-std::max(run.pressedAt[0],run.pressedAt[1]))/map.speed);
+    float flash=age>=0?1-smooth(age/.115f):0;
+    float cursor=std::clamp(radius*.21f,6.f,11.f);
+    auto ink=held||flash>.34f?gold:mint;
+    if(!reduce){
+        // Only the tail is sampled. The tip always uses the latest mouse
+        // coordinates, with no spring, smoothing or frame of delay.
+        auto pos=pulsePointer();
+        auto& trace=pulse.trace;
+        if(!pulse.traces||distance(pos,trace[(pulse.traces-1)%trace.size()].p)>1.5f)
+            trace[pulse.traces++%trace.size()]={pos,clock};
+        Point prior{mx,my};
+        for(size_t i=0;i<std::min(trace.size(),pulse.traces);++i){
+            auto& item=trace[(pulse.traces-1-i)%trace.size()];
+            float strength=1-smooth(float(clock-item.time)/.07f);
+            auto p=screen(item.p);
+            if(strength<.01f||distance(p,prior)>radius*3)break;
+            canvas.line(p.x,p.y,prior.x,prior.y,cursor*.92f*strength,ink.alpha(.62f*strength));
+            prior=p;
+        }
+        if(flash>0)ring(canvas,{mx,my},cursor*(3.2f-1.6f*flash),2.f,gold.alpha(flash));
     }
+    canvas.glow({mx-25,my-25,50,50},ink.alpha(.58f));
+    canvas.circle(mx,my,cursor+2,night.alpha(.95f));
+    ring(canvas,{mx,my},cursor,2.5f,ink);
+    canvas.circle(mx,my,cursor*(held?.65f:.44f),white);
 }
 
 void App::pulseSummary(Rect full){
@@ -546,6 +721,13 @@ void App::pulseSummary(Rect full){
             canvas.text(i?std::format(L"{}×",run.best):std::format(L"{:.1f}%",pct),
                 {cell.x,cell.y+19,cell.w,28},21,t.accent,760,Mid);
         }
+        auto hits=run.next-run.counts[0];
+        if(hits){
+            int ms=int(std::round(1000*run.timingSum/(hits*pulse.chart.speed)));
+            auto average=ms?std::format(L"Average   {} ms {}",std::abs(ms),ms<0?L"early":L"late"):Str(L"Average   On beat");
+            if(run.improvements)average+=std::format(L"    ·    {} improved",run.improvements);
+            canvas.text(average,{x,statY+(tight?56.f:66.f),w,26},14,t.sub,630,Mid);
+        }
     }else{
         Rect scores{x,y,w,tight?58.f:70.f};
         canvas.box(scores,23,t.tint);
@@ -577,7 +759,19 @@ void App::drawPulse(){
     auto& run=pulse.session;
     if(pulse.phase==Phase::CountIn&&pulse.prepared){
         if(!pulse.countdown)pulse.countdown=clock+1.65;
-        if(clock>=pulse.countdown){audio->pause(false);pulse.phase=Phase::Running;}
+        if(clock>=pulse.countdown){
+            pulse.resumeAfter=audio->presentation().wall;
+            audio->pause(false);
+            pulse.phase=Phase::Running;
+        }
+    }
+    double time=pulseTime();
+    if(pulse.phase==Phase::Running&&pulse.synced){
+        // Drawing can start after an expensive UI update. Do not expire a
+        // target past a key that might already be waiting in the queue.
+        auto settled=pulse.queueEmpty?pulse.timeline.event(pulse.queueEmpty,pulse.chart.speed)-
+            pulse.offset*.001*pulse.chart.speed:time;
+        run.update(pulse.chart,settled,pulsePointer());
     }
     moving|=pulse.live();
     pulseBackground(full);
@@ -589,56 +783,72 @@ void App::drawPulse(){
     float margin=tight?14.f:24.f;
     float y=tight?11.f:19.f,diam=tight?40.f:46.f;
     auto chip=night.alpha(.66f);
-    if(pulse.live())pulseField(pulseBounds());
+    if(pulse.live())pulseField(pulseBounds(),time);
     if(pulse.phase!=Phase::Paused){
         button(A::PulseBack,{margin,y,diam,diam},ic::arrow_back,L"Return to player",chip,white,23);
         button(A::Fullscreen,{w-margin-diam*2-7,y,diam,diam},immersive?ic::close_fullscreen:ic::open_in_full,
             L"Full screen",chip,white,21);
+        float right=w-margin-diam*2-14;
+        auto glyph=pulse.sounds?ic::music_note:ic::music_off;
+        auto bg=pulse.sounds?mint:chip,ink=pulse.sounds?night:white;
+        if(!pulse.live())pill(A::PulseSounds,{right-133,y,133,diam},glyph,L"Hit sounds",bg,ink,pulse.sounds,15);
+        else button(A::PulseSounds,{right-diam,y,diam,diam},glyph,L"Hit sounds",bg,ink,21,99,true,pulse.sounds);
     }
     if(pulse.live()){
         auto duration=std::max(.01,pulse.analysis.duration);
-        float fraction=float(std::clamp(audio->position.load()/duration,0.,1.));
-        button(A::PulsePause,{w-margin-diam,y,diam,diam},ic::pause,L"Pause",iris,night,22,16,true);
-        auto edge=w-margin-diam*2-24;
+        double played=pulse.timeline.position();
+        float fraction=float(std::clamp(played/duration,0.,1.));
+        auto& pause=button(A::PulsePause,{w-margin-diam,y,diam,diam},ic::pause,L"Pause",iris,night,22,16,true);
+        pause.status=pulse.synced?std::format(L"Playing · {} combo",run.combo):L"Ready";
+        auto edge=w-margin-diam*3-31;
         auto start=margin+diam+15;
         float track=std::min(w*.34f,edge-start-158);
         canvas.text(active()->title,{start,y-5,track,25},tight?16:18,white,720);
-        canvas.text(timeText(audio->position)+L"  /  "+timeText(duration),{start,y+18,track,19},13,soft,560);
+        canvas.text(timeText(played)+L"  /  "+timeText(duration),{start,y+18,track,19},13,soft,560);
         canvas.wave({start-2,y+diam-7,track,19},fraction,reduce?0:2.3f,float(std::fmod(clock*32,32)),iris,white.alpha(.31f));
         canvas.text(std::format(L"{:07}",run.score),{edge-170,y-9,170,34},tight?24:29,white,800,Right);
         canvas.text(std::format(L"{:.1f}%",run.accuracy()),{edge-126,y+22,126,22},16,mint,700,Right);
 
         auto cy=h-(tight?31.f:39.f);
-        float pop=reduce?0.f:std::clamp(1-float((pulseTime()-run.lastTime)/pulse.chart.speed)*6,0.f,1.f);
+        float pop=reduce?0.f:1-smooth(float((time-run.lastTime)/pulse.chart.speed)*6);
         float d=tight?38.f:47.f;
         Rect mark{margin,cy-d/2,d,d};
         canvas.form(mark.inset(-2*pop),gold,Form::Sunny,.94f,8+pop*9);
         canvas.icon(ic::bolt,mark,d*.59f,night,true);
-        canvas.text(std::format(L"{}×",run.combo),{mark.r()+9,cy-24,154,48},(tight?26:33)+2*pop,white,830);
-        // Use the same good/great/perfect boundaries as Session::key.
-        // Sliders are judged at release and have no release timing error.
+        canvas.text(std::format(L"{}×",run.combo),{mark.r()+9,cy-24-3*pop,154,48},tight?26:33,white,830);
+        // The white marker is the last input. Fainter ticks let the
+        // player see a trend without looking away from the next target.
         float half=tight?75.f:105.f;
-        for(auto [fractionOfWindow,ink]:{std::pair{1.f,gold},std::pair{.68f,iris},std::pair{.34f,mint}}){
-            float side=half*fractionOfWindow;
+        for(auto [fractionOfWindow,ink]:{std::pair{1.,gold},std::pair{Chart::great,iris},std::pair{Chart::perfect,mint}}){
+            float side=float(half*fractionOfWindow);
             canvas.box({w/2-side,cy-3,2*side,6},3,ink.alpha(.87f));
         }
         canvas.box({w/2-1,cy-6,2,12},1,white);
-        if(run.next&&run.last!=Grade::Miss){
-            auto& last=pulse.chart.notes[run.next-1];
-            double age=(pulseTime()-run.lastTime)/pulse.chart.speed;
-            if(last.kind!=Kind::Slide&&age>=0&&age<1.5){
-                float error=float(std::clamp((run.lastTime-last.time)/pulse.chart.window,-1.,1.));
-                float opacity=std::clamp(float((1.5-age)*3.),0.f,1.f);
-                canvas.circle(w/2+error*half,cy-10,5,night.alpha(opacity));
-                canvas.circle(w/2+error*half,cy-10,3.6f,white.alpha(opacity));
-            }
+        const Feedback* latest=nullptr;
+        for(size_t i=0;i<std::min(run.events,run.feedback.size());++i){
+            auto& hit=run.recent(i);
+            float age=float((time-hit.time)/pulse.chart.speed);
+            if(!hit.timed()||age<0||age>=1.5f)continue;
+            float x=w/2+std::clamp(float(hit.error/pulse.chart.window),-1.f,1.f)*half;
+            float opacity=1-smooth((age-.55f)/.95f);
+            if(!latest){
+                canvas.circle(x,cy-9,5,night.alpha(opacity));
+                canvas.circle(x,cy-9,3.6f,white.alpha(opacity));
+                latest=&hit;
+            }else canvas.box({x-1,cy-13,2,7},1,white.alpha(.67f*opacity));
         }
-        canvas.text(std::format(L"{} / {}",run.next,pulse.chart.notes.size()),{w/2-80,cy+6,160,19},12,soft,600,Mid);
+        auto timing=std::format(L"{} / {}",run.next,pulse.chart.notes.size());
+        if(latest){
+            int ms=int(std::round(latest->error*1000/pulse.chart.speed));
+            auto text=std::abs(ms)<5?Str(L"On beat"):std::format(L"{} ms {}",std::abs(ms),ms<0?L"early":L"late");
+            timing=text+L"   ·   "+timing;
+        }
+        canvas.text(timing,{w/2-100,cy+6,200,19},12,soft,600,Mid);
         for(int i=0;i<2;++i){
             Rect key{w-margin-(2-i)*(d+4)+4,cy-d/2,d,d};
-            float down=run.down[i]?1.f:0.f;
-            canvas.box(key.inset(reduce?0:2*down),d*(.31f+.19f*down),down?mint:white.alpha(.19f));
-            canvas.text(i?L"X":L"Z",key,18,down?night:white,760,Mid);
+            float down=run.down[i]?1.f:1-smooth(float((time-run.pressedAt[i])/pulse.chart.speed)/.135f);
+            canvas.box(key.inset(reduce?0:2*down),d*(.31f+.19f*down),mix(white.alpha(.21f),i?iris:mint,down));
+            canvas.text(i?L"X":L"Z",key,18,down>.48f?night:white,760,Mid);
         }
         return;
     }
@@ -656,7 +866,8 @@ void App::drawPulse(){
         float top=(h-tall)*.5f+(tight?5:13);
         pulseSetup({side,top,w-side*2,tall});
         if(top+tall+34<=h)
-            canvas.text(L"Aim with the mouse    ·    Tap Z or X on the beat    ·    Hold and follow the gold paths",
+            canvas.text(tight?L"Aim + Z / X    ·    Hold gold    ·    Follow arrows to return    ·    S for hit sounds":
+                L"Aim and tap Z or X    ·    Hold underlined notes    ·    Follow gold paths and turn at arrows    ·    S for hit sounds",
                 {8,h-(tight?32.f:42.f),w-16,28},tight?12:14,soft,570,Mid);
     }else pulseSummary(full);
 }

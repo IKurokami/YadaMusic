@@ -229,7 +229,7 @@ void App::slidePages(){
     pane(true,-pages.sign*(1-u)*(r.w+gap));
 }
 void App::navigationMotion(){
-    if(loaded&&(opening.unit()>.43f||reduce))tick(arrival,{123,.74},.001);
+    if(loaded)tick(arrival,{123,.74},.001);
     using T=Drag::Type;
     auto dragging=drag.active?drag.type:T::None;
     if(dragging!=T::Drawer)tick(pages.drawer,pages.menu?Token{148,.82}:Token{237,.91},.00025);
@@ -339,8 +339,8 @@ void App::drawDrawer(){
             float h=n.hover.unit(),p=n.press.unit();
             auto bg=col==0?theme.tint:col==1?theme.alt:theme.high;
             auto ink=(col==0?theme.onTint:col==1?theme.onAlt:theme.ink).alpha(a);
-            float round=std::min(ch*.5f,12+10*h-5*p+24*(1-a));
-            canvas.box(b,round,bg.alpha(a*(col==2?.83f:.94f)));state(n,b,round,ink);
+            auto corners=groups::grid(row,col,2,3,24,7+2*h-2*p);
+            groupTile(b,corners,bg.alpha(a*(col==2?.83f:.94f)),n,ink);
             float d=std::min(ch-28,48.f)*(.58f+.42f*a);
             Rect badge=b.center(d,d).move(0,-10*a-h*2);
             canvas.form(badge,ink.alpha(.12f),j%2?shape::Form::Sunny:shape::Form::SoftSquare,
@@ -372,9 +372,8 @@ void App::drawDrawer(){
         if(a<.5f)n.bounds={};
         if(a<=.001f)continue;
         auto ink=(selected?theme.onAccent:theme.ink).alpha(a);
-        float rad=(j==0||j==count-1?19.f:8.f)+n.hover.unit()*6-4*n.press.unit()+11*(1-a);
-        canvas.box(r,rad,mix(theme.high,theme.accent,n.color.unit()).alpha(a*(selected?1.f:.66f)));
-        state(n,r,rad,ink);
+        auto fill=mix(theme.high,theme.accent,n.color.unit()).alpha(a*(selected?1.f:.66f));
+        groupCell(r,groups::ends(j,count,20,6+2*n.hover.unit()-2*n.press.unit()),fill,&n,ink);
         canvas.rotatingIcon(icon,{r.x+10,r.y,36,r.h},21,selected?ink:theme.accent.alpha(a),-14*n.press.unit()-25*(1-a),selected);
         canvas.text(label,{r.x+55+5*n.hover.unit(),r.y,r.w-107,r.h},15,ink,640);
         canvas.icon(ic::chevron_right,{r.r()-43+3*n.hover.unit(),r.y,35,r.h},20,ink.alpha(.7f));
@@ -383,7 +382,7 @@ void App::drawDrawer(){
     if(footer>.001f){
         if(footer<1)canvas.mask(surface,0,footer);
         connected({x+drift(13.5f),bottom,w,47},{
-            {A::About,ic::info,L"Shortcuts",false,Tone::Soft,true},
+            {A::Shortcuts,ic::keyboard,L"Shortcuts",false,Tone::Soft,true},
             {{A::Nav,Id(Page::Settings)},ic::settings,L"Settings",dest.page==Page::Settings,Tone::Soft,true}
         });
         if(footer<1)canvas.unmask();

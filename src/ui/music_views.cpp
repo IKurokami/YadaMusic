@@ -231,12 +231,15 @@ void App::musicView(){
                 if(place<3)canvas.form(badge,place==0?theme.alt:theme.tint,shape::Form::Cookie,1,-12.f+17.f*place);
                 canvas.text(std::to_wstring(place+1),badge,15,place==0?theme.onAlt:place<3?theme.onTint:theme.sub,680,Mid);
             }
-            Rect box{x+rank,offset,w-rank,63};
+            Rect box{x+rank,offset,w-rank,65};
             const auto slot=int(i->index);
             bool selected=e.track()&&id==current;
             auto& n=node({A::MusicRow,id,slot},box,e.title+L" · "+Str(catalogKind(e.kind)),selected);
             LiftOrigin origin(*this,n);
-            canvas.box(box,17,selected?theme.tint:theme.low.alpha(.65f));state(n,box,17,theme.ink);
+            bool first=i==page.lines.begin()||std::prev(i)->header;
+            bool last=std::next(i)==page.lines.end()||std::next(i)->header;
+            groupCell(box,{first?22.f:6.f,last?22.f:6.f},
+                mix(theme.low.alpha(.65f),theme.tint,n.color.unit()),&n,theme.ink);
             Rect thumb{box.x+9,offset+9,44,44};
             n.artwork=screen(thumb).intersect(hitClip);
             if(!e.image.empty())albumCard(n,id,e.image,thumb,e.kind==K::Channel?22.f:11.f,0,true);

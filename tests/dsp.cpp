@@ -27,6 +27,24 @@ double response(Effects fx,double hz){
 }
 int main(){
     {
+        constexpr unsigned n=Audio::rate/20;
+        HitSounds hits;
+        std::vector<float> z(2*n),x(2*n),pair(2*n),silence(2*n);
+        hits.trigger(1);hits.mix(z.data(),n,1);
+        hits.trigger(2);hits.mix(x.data(),n,1);
+        VERIFY(z!=x&&z!=silence&&x!=silence);
+        hits.trigger(3);
+        for(unsigned i=0;i<n;i+=137)hits.mix(pair.data()+2*i,std::min(n-i,137u),.5f);
+        for(unsigned i=0;i<2*n;i+=2){
+            VERIFY(pair[i]==pair[i+1]&&std::abs(pair[i])<.17f);
+            VERIFY(std::abs(pair[i]-.5f*(z[i]+x[i]))<1e-6f);
+            if(i>=2*Audio::rate/25)VERIFY(pair[i]==0);
+        }
+        hits.trigger(3);hits.mix(silence.data(),100,0);
+        hits.reset();hits.mix(silence.data(),n,1);
+        VERIFY(std::all_of(silence.begin(),silence.end(),[](float s){return s==0;}));
+    }
+    {
     auto click=[](double bpm,double start){
         std::vector<float> pcm(2*48000*20);
         for(double t=start;t<20;t+=60/bpm)pcm[2*size_t(t*48000)]=.8f;

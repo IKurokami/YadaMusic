@@ -1,7 +1,7 @@
 #include "ui/app.h"
 #include "audio/decoder.h"
 #include <mfapi.h>
-#include <shobjidl.h>
+#include <windowsx.h>
 
 namespace pm {
 namespace {
@@ -9,105 +9,54 @@ struct MediaFoundation {
     HRESULT status=MFStartup(MF_VERSION);
     ~MediaFoundation(){if(SUCCEEDED(status))MFShutdown();}
 };
-Str sceneKey(Id id){return std::format(L"pulseScene{}",id);}
-Str pickBackground(HWND owner){
-    ComPtr<IFileOpenDialog> picker;
-    check(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&picker)));
-    COMDLG_FILTERSPEC filter{L"Background images",L"*.png;*.jpg;*.jpeg;*.webp;*.bmp"};
-    picker->SetFileTypes(1,&filter);
-    picker->SetTitle(L"Choose a background for this song");
-    FILEOPENDIALOGOPTIONS flags{};
-    picker->GetOptions(&flags);
-    picker->SetOptions(flags|FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST|FOS_NOCHANGEDIR);
-    if(FAILED(picker->Show(owner)))return {};
-    ComPtr<IShellItem> item;
-    check(picker->GetResult(&item));
-    PWSTR file{};
-    check(item->GetDisplayName(SIGDN_FILESYSPATH,&file));
-    Str path=file;
-    CoTaskMemFree(file);
-    return path;
-}
-}
-
-void App::pulseImage(Str file){
-    // Queue the built-in scene before analysis, independent of the library
-    // thumbnail queue. Rehydrate it on demand after a graphics device reset.
-    if(file.empty()){
-        if(canvas.imageSize(Pulse::twilight)||noArt.contains(Pulse::twilight)||
-           !pending.insert(Pulse::twilight).second)return;
-        pulse.worker.enqueue([this]{
-            SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_NORMAL);
-            auto img=artworkFile(exeDir()/L"assets"/L"PulseTwilight.png",2048);
-            post([this,img=std::move(img)]{
-                pending.erase(Pulse::twilight);
-                if(img.width)canvas.upload(Pulse::twilight,img,2048);
-                else noArt.insert(Pulse::twilight);
-            });
-        },true);
-        return;
-    }
-    // Decode off the render and audio threads. A different choice or a
-    // track change invalidates a pending read, even for the same file.
-    pulse.readingImage=true;
-    pulse.imageError.clear();
-    pulse.worker.enqueue([this,file=std::move(file),ticket=++pulse.imageRequest]{
-        auto image=artworkFile(file,2048);
-        post([this,ticket,file,image=std::move(image)]{
-            if(ticket!=pulse.imageRequest||!pulse.active())return;
-            pulse.readingImage=false;
-            if(!image.width){
-                pulse.imageError=L"Image unavailable. Choose another file.";
-                if(pulse.scene==Pulse::Scene::File&&!canvas.imageAspect(Pulse::custom))
-                    pulse.scene=Pulse::Scene::Twilight;
-                return;
-            }
-            canvas.upload(Pulse::custom,image);
-            pulse.imageFile=file;
-            pulse.imageSeed=image.seed;
-            pulse.automatic=false;
-            pulse.scene=Pulse::Scene::File;
-            settings[sceneKey(pulse.track)]=file;
-            pulse.art.jump(0);
-        });
-    },true);
 }
 
 void App::openPulse(){
     if(pulse.active())return;
     if(!active()){showToast(L"Choose a song to play Pulse");return;}
+    pulse.recording=current;
+    if(together.guest()&&active()->path.empty()){
+        // A room only supplies playback, never a file path. Analysis can
+        // use a matching recording already in the listener's own library.
+        auto local=std::ranges::find_if(all,[&](Id id){
+            auto entry=song(id);
+            return entry&&!entry->path.empty()&&!entry->online()&&entry->title==active()->title&&
+                entry->artist==active()->artist&&std::abs(entry->duration-active()->duration)<1.;
+        });
+        if(local==all.end()){
+            findRoomRecording(current,L"Choose a playable copy of this track for Pulse");return;
+        }
+        pulse.recording=*local;
+    }
     cancelContact();
     lostFocus();
     focus=hot=0;
     pulse.track=current;
     pulse.resumeMusic=playing;
-    if(playing)play();
+    if(together.guest()){
+        // Pulse is local to this listener. Never send Pause to the host or
+        // mix the live feed with a second playback of the game track.
+        together.room->volume(0);
+        audio->update(fx);
+    }else if(playing)play();
     // Release the existing decoder and its queue before scanning the song.
     // The regular player's position stays untouched throughout the round.
     audio->stop();
     readyToPlay=recordPlay=false;
     cancelRecovery();
     pulse.phase=Phase::Setup;
+    pulse.backdrop=false;
     pulse.reveal.jump(0);
     pulse.page.jump(1);
     pulse.art.jump(0);
     pulse.shade.jump(0);
     pulse.tab=0;
-    pulse.imageError.clear();
-    pulse.imageFile.clear();
-    pulse.scene=Pulse::Scene::Twilight;
-    pulseImage({});
-    auto saved=settings.find(sceneKey(current));
-    pulse.automatic=saved==settings.end()||saved->second.empty();
-    if(!pulse.automatic){
-        if(saved->second==L"art")pulse.scene=Pulse::Scene::Artwork;
-        else if(saved->second!=L"twilight")pulseImage(saved->second);
-    }
+    pulse.coverKey=0;
     pulse.analyzing=true;
     pulse.error.clear();
     pulse.progress=0;
     pulse.request=std::stop_source{};
-    pulse.worker.enqueue([this,source=playSource(*active()),token=pulse.request.get_token()]{
+    pulse.worker.enqueue([this,source=playSource(*song(pulse.recording)),token=pulse.request.get_token()]{
         if(token.stop_requested())return;
         // This dedicated worker gates Start. A background-priority scanner
         // can be starved indefinitely while the other cores are busy.
@@ -153,15 +102,17 @@ void App::openPulse(){
 void App::leavePulse(bool restore){
     if(pulse.live()&&GetForegroundWindow()==hwnd)SetCursor(LoadCursorW(nullptr,IDC_ARROW));
     pulse.request.request_stop();
-    ++pulse.imageRequest;
-    pulse.readingImage=false;
     pulse.phase=Phase::Off;
     pulse.analysis={};
     pulse.chart={};
     pulse.session={};
+    if(pulse.backdrop)canvas.clearScene();
+    pulse.backdrop=false;
     audio->stop();
     readyToPlay=false;
-    if(restore&&current==pulse.track&&active()&&pulse.resumeMusic){
+    if(together.guest()){
+        if(together.room)together.room->volume(cfg.hidden||muted?0:volume);
+    }else if(restore&&current==pulse.track&&active()&&pulse.resumeMusic){
         audio->load(playSource(*active()),nextSong(),position,true);
         playing=readyToPlay=true;
         lyricClock={};
@@ -176,6 +127,8 @@ void App::pausePulse(){
     if(GetForegroundWindow()==hwnd)SetCursor(LoadCursorW(nullptr,IDC_ARROW));
     audio->pause(true);
     pulse.session.suspend();
+    pulse.traces=0;
+    pulse.synced=false;
     pulse.phase=Phase::Paused;
     pulse.reveal.jump(0);
     focus=0;
@@ -206,21 +159,8 @@ void App::pulseAction(Action a){
     case A::PulseDim:
         pulse.dim=std::clamp(int(a.arg),0,100);
         break;
-    case A::PulseScene:
-        if(a.arg==2){
-            try{
-                auto file=pickBackground(hwnd);
-                if(!file.empty()&&pulse.phase==Phase::Setup)pulseImage(std::move(file));
-            }catch(...){pulse.imageError=L"Couldn’t open the image picker.";}
-        }else{
-            ++pulse.imageRequest;
-            pulse.readingImage=false;
-            pulse.imageError.clear();
-            pulse.automatic=false;
-            pulse.scene=a.arg?Pulse::Scene::Artwork:Pulse::Scene::Twilight;
-            settings[sceneKey(current)]=a.arg?L"art":L"twilight";
-            pulse.art.jump(0);
-        }
+    case A::PulseSounds:
+        pulse.sounds=!pulse.sounds;
         break;
     case A::PulseSetup:
         audio->stop();
@@ -230,29 +170,26 @@ void App::pulseAction(Action a){
     case A::PulseReset:
         if(pulse.tab==2){
             pulse.dim=58;
-            ++pulse.imageRequest;
-            pulse.readingImage=false;
-            pulse.imageError.clear();
-            pulse.automatic=true;
-            pulse.scene=Pulse::Scene::Twilight;
-            settings[sceneKey(current)].clear();
             break;
         }
         pulse.options={};pulse.offset=0;
         pulse.chart=pm::rhythm::generate(pulse.analysis,pulse.options,resolveSpeed(fx.speed,mixState).ratio());
         break;
     case A::PulseStart:
-        if(pulse.analyzing||!active())return;
+        if(pulse.analyzing||!active()||!song(pulse.recording))return;
         if(pulse.chart.notes.empty()){
             if(!pulse.error.empty()){leavePulse();openPulse();}
             return;
         }
         pulse.error.clear();
         pulse.session={};
+        pulse.timeline={};
+        pulse.traces=0;
+        pulse.synced=false;
         pulse.prepared=false;
         pulse.countdown=0;
         pulse.phase=Phase::CountIn;
-        audio->load(playSource(*active()),{},0,false);
+        audio->load(playSource(*song(pulse.recording)),{},0,false);
         break;
     case A::PulsePause:
         if(pulse.live())pausePulse();
@@ -271,8 +208,26 @@ void App::pulseAction(Action a){
     }
     focus=0;request();
 }
-double App::pulseTime()const{
-    return audio->position.load()-pulse.offset*.001*pulse.chart.speed;
+double App::pulseEventWall()const{
+    // The Win32 tick count wraps. Subtract as unsigned and bound the
+    // coarse timestamp by the last time we saw an empty input queue.
+    auto age=GetTickCount()-DWORD(GetMessageTime());
+    return std::max(pulse.queueEmpty,now()-(age<1000?age*.001:0.));
+}
+double App::pulseTime(double eventWall){
+    double speed=pulse.chart.speed;
+    auto& timeline=pulse.timeline;
+    if(pulse.phase==Phase::Running){
+        auto audioTime=audio->presentation();
+        double wall=now();
+        if(audioTime.wall>pulse.resumeAfter){
+            timeline.sync(wall,audioTime.sourceEnd,audioTime.wall,speed);
+            pulse.synced=true;
+        }
+        if(pulse.synced)timeline.advance(wall,speed);
+    }
+    double source=eventWall&&pulse.synced?timeline.event(eventWall,speed):timeline.position();
+    return source-pulse.offset*.001*speed;
 }
 Rect App::pulseBounds()const{
     Rect area{12,74,canvas.w()-24,canvas.h()-136};
@@ -287,11 +242,32 @@ pm::rhythm::Point App::pulsePointer()const{
 void App::pulseKey(UINT vk,bool pressedNow,bool repeat){
     if(repeat)return;
     if(vk=='Z'||vk=='X'){
-        if(pulse.phase==Phase::Running&&audio->firstAudioMs>0)
-            pulse.session.key(pulse.chart,vk=='X',pressedNow,pulseTime(),pulsePointer());
-        else if(pulse.phase==Phase::CountIn&&pulse.session.holding>=0)
-            pulse.session.down[vk=='X']=pressedNow;
-        request();
+        if(!pulse.live())return;
+        int key=vk=='X';
+        auto stamp=pulseEventWall();
+        auto time=pulseTime(stamp);
+        auto& run=pulse.session;
+        if(pulse.synced){
+            // WM_MOUSEMOVE can be coalesced while Present is in flight.
+            // Use the pointer at the keystroke, including on multi-DPI desktops.
+            if(!cfg.hidden){
+                auto pos=GetMessagePos();
+                POINT p{GET_X_LPARAM(pos),GET_Y_LPARAM(pos)};
+                if(ScreenToClient(hwnd,&p)){mx=p.x/scale;my=p.y/scale;}
+            }
+            auto before=run.events;
+            run.key(pulse.chart,key,pressedNow,time,pulsePointer());
+            if(pressedNow&&pulse.sounds&&!muted&&before!=run.events&&run.recent().timed())
+                audio->hitSound(key);
+            if(pressedNow&&!inputStamp)inputStamp=stamp;
+        }else if(run.holding>=0){
+            run.down[key]=pressedNow;
+            if(pressedNow)run.holding=key;
+            else if(run.down[1-key])run.holding=1-key;
+        }
+        // The live field is already scheduled for the next refresh. A
+        // dirty redraw on every key edge would reset the frame deadline.
+        if(!moving)request();
         return;
     }
     if(!pressedNow)return;
@@ -300,6 +276,7 @@ void App::pulseKey(UINT vk,bool pressedNow,bool repeat){
         else leavePulse();
     }else if(vk==VK_F11)pulseAction(A::Fullscreen);
     else if(vk=='M')pulseAction(A::Mute);
+    else if(vk=='S')pulseAction(A::PulseSounds);
     else if(vk=='R'&&!pulse.live())pulseAction(A::PulseStart);
     else if(vk==VK_SPACE||vk==VK_MEDIA_PLAY_PAUSE){
         pulseAction(pulse.phase==Phase::Setup||pulse.phase==Phase::Results?A::PulseStart:A::PulsePause);

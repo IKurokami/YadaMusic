@@ -1,6 +1,7 @@
 #pragma once
 #include "canvas.h"
 #include "ui/flow.h"
+#include "groups.h"
 #include "audio/audio.h"
 
 namespace pm {
@@ -17,8 +18,8 @@ enum class Act {
     Drawer,Overview,ChooseRecent,ForgetRecent,RecentStep,GoHome,Peek,
     TunerArtist,TunerMode,BuildStation,SpeedDial,QueueSheet,QueueFilter,QueueScroll,AllPicks,SyncSources,
     CoverTap,Fullscreen,MotionTools,MotionStyle,MotionFont,CaptionLanguage,MotionGroup,MotionPart,MotionPage,MotionReset,PlainLine,LyricCredit,
-    VersionAction,MixEdit,MixValue,MixCover,Compare,CompactHome,SaveSearches,
-    Pulse,PulseBack,PulseStart,PulsePause,PulseSetup,PulseReset,PulseSetting,PulseTab,PulseScene,PulseDim,
+    VersionAction,MixEdit,MixValue,MixCover,Compare,CompactHome,SaveSearches,Shortcuts,Text,Listen,FindRecording,
+    Pulse,PulseBack,PulseStart,PulsePause,PulseSetup,PulseReset,PulseSetting,PulseTab,PulseDim,PulseSounds,
     Catalog,MusicFilter,SearchExpand,MusicRow,MusicMore,MusicContinue,MusicRefresh,MusicRadio,MusicRelated,MusicOfficial,MusicShelf,MusicScroll,MusicWeb,MusicSiteOpen,MusicSiteClear,MusicWebSignIn,MusicBrowser,MusicClearConfirm,
     MusicPlay,MusicShuffle,MusicQuality,MusicAccount,AccountCancel,MusicRate,MusicPlaylist,MusicRename,MusicCommit,
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource
@@ -65,7 +66,8 @@ class UI {
     std::unordered_map<size_t,Control> nodes;
     int serial{};
     bool tracking{};
-    Rect pressBounds{};
+    Rect pressBounds{},pressTrack{};
+    float pressInset{};
     float startX{},startY{};
 protected:
     HWND hwnd{};
@@ -104,7 +106,19 @@ protected:
     }
     std::vector<Control*> visible;
     std::vector<Control*> accessible;
-    void request(){dirty=true;}
+    // A level change can reuse the last composed frame with just its
+    // fader omitted. Any other invalidation requires a new background.
+    struct Fader {
+        enum Kind { None,Cover,Panel } kind{};
+        Rect track{};
+        float opacity{},emphasis{};
+        bool recording{},onlyLevel{},animating{};
+        double stamp{};
+        int key{};
+    } fader;
+    void drawFader(const Fader&,float level);
+    void request(){dirty=true;fader.onlyLevel=false;}
+    void requestLevel(){if(!dirty)fader.onlyLevel=true;dirty=true;}
     bool tick(Spring& s,Token t=spatial,double eps=.00015){
         bool alive=s.step(dt,t,reduce,eps);moving|=alive;return alive;
     }
@@ -112,6 +126,8 @@ protected:
     void followPointer(Control&,Rect);
     void titleLine(Control&,View,Rect,float font,Color,int weight);
     void toggle(Rect r,Control& n);
+    void groupCell(Rect,groups::Ends,Color,Control* control=nullptr,Color ink={},bool vertical=true);
+    void groupTile(Rect,groups::Corners,Color,Control&,Color ink);
     void connected(Rect r,std::span<const Part> parts,bool vertical=false,float size=14,float opening=1);
     void connected(Rect r,std::initializer_list<Part> parts,bool vertical=false,float size=14,float opening=1){
         connected(r,std::span<const Part>{parts.begin(),parts.size()},vertical,size,opening);

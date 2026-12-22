@@ -1,6 +1,7 @@
 #pragma once
 #include "models/track.h"
 #include "audio/remix.h"
+#include "lan/audio_pipe.h"
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -48,6 +49,7 @@ inline PlaybackSpeed resolveSpeed(PlaybackSpeed general,const RemixSnapshot& mix
     return {p.keep?SpeedMode::SpeedUp:SpeedMode::Nightcore,p.speed,true};
 }
 struct Effects {
+    bool operator==(const Effects&)const=default;
     bool enabled=false,normalize=false;
     int fade=0;
     bool beatMix{};
@@ -65,6 +67,7 @@ struct Audio {
     std::atomic<bool> monoMix{};
     std::atomic<float> orbitPan{};
     std::atomic<float> volume{.7f},rms{};
+    lan::AudioPipe broadcast;
     std::atomic<bool> playing{};
     std::atomic<double> duration{},position{},playbackRate{1};
     std::atomic<Id> current{};
@@ -72,12 +75,21 @@ struct Audio {
     std::atomic<long long> frames{};
     std::atomic<unsigned> prepared{},transitions{};
     std::atomic<double> firstAudioMs{},transitionGapMs{-1};
+    // First non-silent music in this process, before the local volume. The
+    // latter timestamp includes the output queue and limiter, not hardware.
+    std::atomic<double> firstSignal{},firstPresentation{};
+    // Last mixed sample and its estimated presentation time. Reading
+    // position alone gives a staircase at the device callback frequency.
+    struct Presentation {double sourceEnd{},wall{};};
+    Presentation presentation()const noexcept;
+    void hitSound(int key){if(key==0||key==1)pendingHits.fetch_or(1u<<key);}
     std::atomic<HRESULT> error{};
     static constexpr HRESULT outputError=HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
     std::atomic<double> retryAt{};
     explicit Audio(HWND wnd):window(wnd){}
     ~Audio();
     void load(Source first,Source next={},double from=0,bool start=true);
+    void prime(Source first,double from);
     void pause(bool paused);
     void update(Effects value);
     void remix(RemixSnapshot value){
@@ -90,7 +102,12 @@ struct Audio {
     Str failureReason();
 private:
     HWND window;
-    static constexpr unsigned capacity=20, blockSize=1024;
+    // The output callback is the sole writer. Never wait for the UI.
+    std::atomic<unsigned> stampVersion{},stampGeneration{};
+    std::atomic<double> stampEnd{},stampWall{};
+    std::atomic<unsigned> pendingHits{};
+    static constexpr unsigned capacity=8, blockSize=1024, prebuffer=5;
+    static_assert(prebuffer<capacity);
     struct Block {
         std::array<float,blockSize*2> samples;
         unsigned serial,count,occurrence;
@@ -102,6 +119,7 @@ private:
     };
     std::unique_ptr<Block[]> ring;
     std::atomic<unsigned> read{},write{};
+    std::atomic<unsigned> rendering{};
     std::mutex mutex;
     Str reason;
     std::atomic<double> requestedAt{};
@@ -112,7 +130,7 @@ private:
     Effects effects;
     RemixSnapshot snapshot,incoming;
     std::atomic<unsigned> fxVersion{},nextVersion{};
-    std::atomic<bool> quit{};
+    std::atomic<bool> quit{},prepareOutput{};
     Handle work{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
     Handle control{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
     Handle space{CreateEventW(nullptr,FALSE,FALSE,nullptr)};

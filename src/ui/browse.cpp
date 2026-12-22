@@ -2,6 +2,10 @@
 #include <ctime>
 namespace pm {
 void App::body(){
+    if(!loaded&&(dest.page!=Page::Home||!dest.music)){
+        heading(dest.page==Page::Home?L"Home":L"Loading library…");
+        return;
+    }
     switch(dest.page){
     case Page::Home:musicView();break;
     case Page::Remix:remixPanel();break;
@@ -26,7 +30,7 @@ void App::empty(wchar_t icon,View label,View sub,Action act,View command){
        (accountSection(dest.page)&&dest.music)){
         b.y+=compact?104:115;b.h-=compact?104:115;
     }else{b.y+=48;b.h-=48;}
-    float enter=reduce?1:std::min({opening.unit(),nav.unit(),tabArrival.unit()});
+    float enter=reduce?1:std::min(nav.unit(),tabArrival.unit());
     enter=std::min(enter,entryProgress(3));
     auto r=b.center(d,d).move(0,(compact?-59.f:-68.f)+28*(1-enter));
     canvas.form(r.inset(-4).move(-d*.44f,7),theme.alt.alpha(.57f),shape::Form::SoftSquare,.12f,-35-48*(1-enter));
@@ -50,7 +54,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     bool moved=pageRows.raised==int(index);
     bool lifted=moved||(sortable()&&(int(index)==reorder.from||int(index)==reorder.settling));
     auto rowMotion=motion(r,progress,0,flow::Axis::Y,lifted||reorder.from>=0);
-    auto& n=node({inQueue?A::Jump:A::Select,id,int(index)},r,t.description,selected);
+    auto& n=node({inQueue?A::Jump:A::Select,id,int(index)},r,t.label(),selected);
     LiftOrigin origin(*this,n);
     auto fill=mix(theme.low.alpha(.73f),theme.tint,n.color.unit());
     if(lifted){
@@ -58,8 +62,12 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
         canvas.box(r.move(0,5*amount).inset(-3*amount),20,Color::rgb(0x080816).alpha(.18f*amount));
         fill=mix(fill,selected||moved?theme.tint:theme.high,amount);
     }
-    float radius=std::lerp(16.f,24.f,n.select.unit())+4*n.hover.unit()-5*n.press.unit();
-    canvas.box(r,radius,fill);state(n,r,radius,theme.ink);
+    // The search hero stands alone. Its list starts with the next song.
+    int first=dest.page==Page::Search&&index>0?1:0;
+    int count=dest.page==Page::Search&&!index?1:int(items.size())-first;
+    int slot=reorder.from>=0&&sortable()?int(movedIndex(int(index),reorder.from,reorder.to)):int(index);
+    float lift=moved?pageRows.emphasis.unit():lifted?reorder.lift.unit():0;
+    groupCell(r,groups::ends(slot-first,count,22,6,lift),fill,&n,theme.ink);
     float x=r.x+9;
     Rect thumb{x,r.cy()-22,44,44};
     auto thumbRadius=11+8*n.select.unit()+3*n.hover.unit();
@@ -86,15 +94,15 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
         handle.disabled=items.size()<2;
         if(lifted&&keyboard&&reorder.id==id)focus=handle.key;
     }
-    if(queueRow){
-        right-=42;
-        button({A::RemoveQueue,id,int(index)},{right+4,r.cy()-19,38,38},ic::close,L"Remove from queue",{},theme.sub,20);
-        right-=88;
-        connected({right,r.cy()-19,84,38},{
+    if(queueRow&&sortable()){
+        right-=127;
+        connected({right,r.cy()-19,123,38},{
             {{A::Up,id,int(index)},ic::keyboard_arrow_up,L"Move up",false,Tone::Row,false,1,index==0},
-            {{A::Down,id,int(index)},ic::keyboard_arrow_down,L"Move down",false,Tone::Row,false,1,index+1==playback.queue.size()}
+            {{A::Down,id,int(index)},ic::keyboard_arrow_down,L"Move down",false,Tone::Row,false,1,index+1==playback.queue.size()},
+            {{A::RemoveQueue,id,int(index)},ic::close,L"Remove from queue",false,Tone::Row,false,1,
+             selected&&together.guest()&&!together.status.can(lan::SkipSongs)}
         });
-    }else{
+    }else if(!queueRow){
         right-=85;
         connected({right,r.cy()-20,85,40},{
             {{A::Like,id,int(index)},ic::favorite,t.liked?L"Unlike":L"Like",t.liked,Tone::Row},
@@ -112,7 +120,9 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     }
     x+=2*n.hover.unit()-n.press.unit();
     titleLine(n,t.title,{x,r.cy()-23,right-x-9,24},15.5f,selected?theme.onTint:theme.ink,660);
-    canvas.text(t.artist,{x,r.cy()+1,right-x-9,21},13.5f,theme.sub,480);
+    auto by=inQueue?roomCredit(index,t.artist):t.artist;
+    if(inQueue&&together.status.live)n.status=by;
+    canvas.text(by,{x,r.cy()+1,right-x-9,21},13.5f,theme.sub,480);
 }
 void App::list(float y,const Ids& data,bool isQueue,bool history){
     beginScroll(y);scope=4;
@@ -120,10 +130,11 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
     int top=std::max(0,int(scroll.get()/stride)-1);
     int end=std::min(int(data.size()),top+int(scroller.h/stride)+4);
     bool sorting=sortable()&&reorder.from>=0&&reorder.from<int(data.size());
-    if(sorting)canvas.box({mainRect.x+24,y+reorder.to*stride,mainRect.w-48,63},18,theme.tint.alpha(.42f));
+    if(sorting)groupCell({mainRect.x+24,y+reorder.to*stride,mainRect.w-48,65},
+        groups::ends(reorder.to,int(data.size()),22,6),theme.tint.alpha(.42f));
     if(!previewScope){pageRows.first=std::min(top,end);pageRows.end=end;}
     auto draw=[&](int i){
-        Rect r{mainRect.x+24,y+(i+pageRows.offset(i))*stride,mainRect.w-48,63};
+        Rect r{mainRect.x+24,y+(i+pageRows.offset(i))*stride,mainRect.w-48,65};
         if(!sorting&&pageEntry<1){
             float lag=1-entryProgress(float(i-top)+2);
             r=r.move(0,23*lag).inset(3*lag);
@@ -150,7 +161,7 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
     if(sorting){
         float cy=std::clamp(reorder.y-reorder.grab,scroller.y+31.5f,scroller.b()-31.5f);
         float pad=24-4*reorder.lift.unit();
-        row({mainRect.x+pad,cy+scroll.get()-31.5f,mainRect.w-2*pad,63},data[reorder.from],reorder.from,isQueue,history);
+        row({mainRect.x+pad,cy+scroll.get()-32.5f,mainRect.w-2*pad,65},data[reorder.from],reorder.from,isQueue,history);
     }
     endScroll(y+data.size()*stride);
 }

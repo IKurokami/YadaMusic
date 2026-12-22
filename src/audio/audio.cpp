@@ -115,7 +115,7 @@ void Audio::load(Source first,Source next,double from,bool start){
         std::scoped_lock guard(mutex);
         transfer.request_stop();transfer=std::stop_source{};
         requested=std::move(first);queued=std::move(next);queuedAfter=requested.id;initial=from;
-        snapshot=requested.remix;requestedAt=now();firstAudioMs=0;retryAt=0;reason.clear();
+        snapshot=requested.remix;requestedAt=start?now():0;firstAudioMs=0;retryAt=0;reason.clear();
         ++nextVersion;++generation;
         transition=0;duration=0;position=from;playbackRate=resolveSpeed(effects.speed,snapshot).ratio();current=requested.id;playing=start;error=S_OK;
     }
@@ -124,6 +124,11 @@ void Audio::load(Source first,Source next,double from,bool start){
         producer=std::thread(&Audio::decode,this);consumer=std::thread(&Audio::render,this);
     }
     SetEvent(control);SetEvent(work);SetEvent(space);
+}
+void Audio::prime(Source first,double from){
+    load(std::move(first),{},from,false);
+    prepareOutput=true;
+    SetEvent(control);
 }
 void Audio::stop(){
     {std::scoped_lock guard(mutex);transfer.request_stop();requested={};queued={};++generation;playing=false;current=0;position=0;}
@@ -136,7 +141,11 @@ void Audio::setNext(Id id,Source src){
 void Audio::update(Effects value){
     std::scoped_lock guard(mutex);effects=value;++fxVersion;
 }
-void Audio::pause(bool paused){playing=!paused;SetEvent(control);}
+void Audio::pause(bool paused){
+    // A speculative open or paused seek is not a request to produce sound.
+    if(!paused&&!playing&&!firstAudioMs)requestedAt=now();
+    playing=!paused;SetEvent(control);
+}
 Str Audio::failureReason(){std::scoped_lock guard(mutex);return reason;}
 void Audio::report(HRESULT hr,unsigned serial,Str message,double resumeAt){
     {
@@ -150,7 +159,15 @@ void Audio::report(HRESULT hr,unsigned serial,Str message,double resumeAt){
 void Audio::decode(){
     CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-    auto mf=MFStartup(MF_VERSION);
+    // Streams use the existing FFmpeg decoder. Only the local Windows
+    // reader and its fallback codecs need Media Foundation.
+    bool mf=false;
+    auto prepareLocal=[&](const Source& src){
+        if(!mf&&!remoteSource(src)){
+            mfcheck(MFStartup(MF_VERSION,MFSTARTUP_NOSOCKET));
+            mf=true;
+        }
+    };
     unsigned serial=0;
     while(!quit){
         if(serial==generation){WaitForSingleObject(work,INFINITE);continue;}
@@ -158,7 +175,7 @@ void Audio::decode(){
         {std::scoped_lock lock(mutex);serial=generation;first=requested;from=initial;cancel=transfer.get_token();}
         if(!first.id)continue;
         try{
-            mfcheck(mf);
+            prepareLocal(first);
             auto active=std::make_unique<PreparedReader>(std::move(first),from,cancel);
             std::unique_ptr<PreparedReader> warm;
             auto a=active->reader.get();
@@ -200,7 +217,7 @@ void Audio::decode(){
                 // leave the ring full even after the user removes the next song.
                 auto w=write.load(std::memory_order_relaxed);
                 // Cap queued PCM at 107 ms. The stream byte window remains independent.
-                if(w-read.load(std::memory_order_acquire)>=5){WaitForSingleObject(space,INFINITE);continue;}
+                if(w-read.load(std::memory_order_acquire)>=prebuffer){WaitForSingleObject(space,INFINITE);continue;}
                 auto& out=ring[w%capacity];
                 // The prefetch and crossfade settings are in wall seconds.
                 // Block timestamps and the seek bar stay in source seconds.
@@ -223,7 +240,10 @@ void Audio::decode(){
                     active->ending=std::make_unique<Analysis>(a->source,true,a->info.duration,a->tailBeats);
                 if(candidate.id&&!attempted&&left<=(fx.fade+(remote?12:2))*rate){
                     attempted=true;
-                    try{warm=std::make_unique<PreparedReader>(candidate,0,cancel,HANDLE(space));}
+                    try{
+                        prepareLocal(candidate);
+                        warm=std::make_unique<PreparedReader>(candidate,0,cancel,HANDLE(space));
+                    }
                     catch(...){warm.reset();}
                 }
                 auto b=warm&&warm->done.load(std::memory_order_acquire)?warm->reader.get():nullptr;
@@ -314,12 +334,14 @@ void Audio::decode(){
                 eq.process(out.samples.data(),out.count);
                 auto eof=out.count==0;
                 write.store(w+1,std::memory_order_release);
-                if(w-read.load()<6||eof)SetEvent(control);
+                // Once running, the callback consumes the ring directly.
+                // Wake the control thread for startup and device recovery only.
+                if(rendering!=serial)SetEvent(control);
                 if(eof)break;
             }
         }catch(const MediaError& e){report(e.code,serial,e.reason,e.retryAt);}catch(...){report(E_FAIL,serial);}
     }
-    if(SUCCEEDED(mf))MFShutdown();
+    if(mf)MFShutdown();
     CoUninitialize();
 }
 }

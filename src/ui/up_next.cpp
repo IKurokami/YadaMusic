@@ -74,7 +74,8 @@ void App::queueSheet(Rect area,size_t firstControl){
             if(b.intersect(hitClip).w>0)b.h=std::clamp(body.y-b.y,0.f,b.h);
         }
     }
-    auto handle=tray.handle=Rect{body.x,body.y,body.w,56}.intersect(hitClip);
+    constexpr float helpSlot=48;
+    auto handle=tray.handle=Rect{body.x,body.y,body.w-helpSlot,56}.intersect(hitClip);
     auto& grip=node(A::QueueSheet,handle,tray.open?L"Collapse Up next":L"Expand Up next",tray.open);
     // One continuous, opaque surface. A rectangular hover/ripple would
     // separate the lip from the panel, including at fractional DPI.
@@ -84,7 +85,7 @@ void App::queueSheet(Rect area,size_t firstControl){
     Rect lip{body.cx()-40,body.y-6,80,8};
     canvas.maskEdge(lip,true);canvas.box(lip,0,bg);canvas.unmask();
     canvas.box({body.cx()-16,body.y+1,32,3},2,keyboard&&focus==grip.key?theme.accent:theme.sub.alpha(.64f));
-    Rect caption{body.x+13,body.y+12,body.w-26,39};
+    Rect caption{body.x+13,body.y+12,body.w-26-helpSlot,39};
     canvas.icon(ic::queue_music,{caption.x,caption.y,32,39},21,theme.accent,true);
     canvas.text(L"Up next",{caption.x+35,caption.y,90,39},15.5f,theme.ink,710);
     auto next=playback.next();
@@ -93,6 +94,7 @@ void App::queueSheet(Rect area,size_t firstControl){
         upcoming?upcoming->title:extendingRadio?Str(L"Finding songs…"):Str(L"End of queue");
     canvas.text(subtitle,{caption.x+113,caption.y,caption.w-148,39},13,theme.sub,540,tray.open?Right:Left);
     canvas.rotatingIcon(ic::keyboard_arrow_up,{caption.r()-31,caption.y,31,39},22,theme.accent,180*u);
+    shortcutButton({body.r()-helpSlot,body.y+8,40,40});
     if(u>.001f){
         float x=body.x+13,y=body.y+57,w=body.w-26;
         auto t=active();
@@ -105,7 +107,7 @@ void App::queueSheet(Rect area,size_t firstControl){
             auto controls=wide?129.f:82.f;
             auto captionWidth=w-81-controls;
             canvas.text(t->title,{x+66,y+9,captionWidth,25},15,theme.onTint,690);
-            canvas.text(t->artist,{x+66,y+33,captionWidth,22},13,theme.onTint.alpha(.78f),520);
+            canvas.text(roomCredit(playback.cursor,t->artist),{x+66,y+33,captionWidth,22},13,theme.onTint.alpha(.78f),520);
             Rect buttons{nowRow.r()-controls-9,y+11,controls,43};
             Part playToggle{A::Play,ic::play_arrow,playing?L"Pause":L"Play",playing,Tone::Play};
             Part nextTrack{A::Next,ic::skip_next,L"Next song",false,Tone::Track};
@@ -155,8 +157,8 @@ void App::queueSheet(Rect area,size_t firstControl){
                     canvas.box(row.move(0,4*lift).inset(-2*lift),17,Color::rgb(0x080816).alpha(.18f*lift));
                     fill=mix(fill,theme.tint,lift);
                 }
-                canvas.box(row,15+5*n.hover.unit(),fill);
-                state(n,row,16,ink);
+                auto ends=groups::ends(rowIndex,count,18,5,rowIndex==trayRows.raised?trayRows.emphasis.unit():0);
+                groupCell(row,ends,fill,&n,ink);
                 Rect art{x+7,row.y+7,45,45};
                 albumCard(n,id,{},art,12,0);
                 if(earlier){
@@ -164,7 +166,9 @@ void App::queueSheet(Rect area,size_t firstControl){
                     canvas.icon(ic::history,art,21,Color::rgb(0xffffff));
                 }
                 titleLine(n,track->title,{x+63,row.y+7,w-124,24},14.5f,ink,650);
-                canvas.text(track->artist,{x+63,row.y+30,w-124,21},13,theme.sub,510);
+                auto by=roomCredit(i,track->artist);
+                if(together.status.live)n.status=by;
+                canvas.text(by,{x+63,row.y+30,w-124,21},13,theme.sub,510);
                 if(track->duration>0)canvas.text(timeText(track->duration),{row.r()-59,row.y,47,row.h},12.5f,theme.sub,530,Right);
             };
             for(int i=first;i<end;++i)if(i!=trayRows.raised)draw(i);

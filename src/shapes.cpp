@@ -136,8 +136,9 @@ void Morph::sample(float t, Path& out) const {
     for(auto& [a,b]:pairs)out.push_back({mix(a.p,b.p,t),mix(a.a,b.a,t),mix(a.b,b.b,t),mix(a.q,b.q,t)});
 }
 static Path quad(std::array<Vertex,4> v){return polygon(v);}
-const Morph& fromPill(Form form){
-    static const auto pill=quad({{{{0,.19f},.31f},{{1,.19f},.31f},{{1,.81f},.31f},{{0,.81f},.31f}}});
+template<Start origin> static const Morph& morphForm(Form form){
+    constexpr float r=origin==Start::Circle?.5f:.31f;
+    static const auto pill=quad({{{{0,.5f-r},r},{{1,.5f-r},r},{{1,.5f+r},r},{{0,.5f+r},r}}});
     switch(form){
     case Form::SoftSquare:{
         static const Morph m(pill,quad({{{{0,0},.27f,.36f},{{1,0},.27f,.36f},
@@ -164,6 +165,8 @@ const Morph& fromPill(Form form){
     }
     }
 }
+const Morph& fromPill(Form form){return morphForm<Start::Pill>(form);}
+const Morph& fromCircle(Form form){return morphForm<Start::Circle>(form);}
 const Morph& playLeft(){
     static const Morph m(quad({{{{.333f,.208f},.07f},{{.58f,.365f}},{{.58f,.635f}},{{.333f,.792f},.07f}}}),
         quad({{{{.25f,.208f},.07f},{{.417f,.208f},.07f},{{.417f,.792f},.07f},{{.25f,.792f},.07f}}}));

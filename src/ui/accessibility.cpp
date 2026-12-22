@@ -5,7 +5,7 @@
 namespace pm {
 struct Element {
     int id{};Str label,status;Rect bounds;
-    bool range{},selected{},edit{},disabled{},discrete{};
+    bool range{},selected{},edit{},disabled{},discrete{},text{};
     double value{},lo{},hi{};
 };
 struct Accessibility::Data{
@@ -52,7 +52,7 @@ public:
     HRESULT STDMETHODCALLTYPE GetPatternProvider(PATTERNID pattern,IUnknown** p)override{
         *p=nullptr;Element n;if(!get(n))return UIA_E_ELEMENTNOTAVAILABLE;
         if(key&&n.range&&pattern==UIA_RangeValuePatternId)*p=static_cast<IRangeValueProvider*>(this);
-        if(key&&!n.range&&pattern==UIA_InvokePatternId)*p=static_cast<IInvokeProvider*>(this);
+        if(key&&!n.range&&!n.text&&pattern==UIA_InvokePatternId)*p=static_cast<IInvokeProvider*>(this);
         if(*p)AddRef();return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetPropertyValue(PROPERTYID id,VARIANT* p)override{
@@ -60,10 +60,10 @@ public:
         switch(id){
         case UIA_NamePropertyId:p->vt=VT_BSTR;p->bstrVal=SysAllocString(n.label.c_str());break;
         case UIA_AutomationIdPropertyId:p->vt=VT_BSTR;p->bstrVal=SysAllocString(std::format(L"pm-{}",key).c_str());break;
-        case UIA_ControlTypePropertyId:p->vt=VT_I4;p->lVal=!key?UIA_WindowControlTypeId:n.range?UIA_SliderControlTypeId:n.edit?UIA_EditControlTypeId:UIA_ButtonControlTypeId;break;
+        case UIA_ControlTypePropertyId:p->vt=VT_I4;p->lVal=!key?UIA_WindowControlTypeId:n.text?UIA_TextControlTypeId:n.range?UIA_SliderControlTypeId:n.edit?UIA_EditControlTypeId:UIA_ButtonControlTypeId;break;
         case UIA_IsContentElementPropertyId:case UIA_IsControlElementPropertyId:p->vt=VT_BOOL;p->boolVal=VARIANT_TRUE;break;
         case UIA_IsEnabledPropertyId:case UIA_IsKeyboardFocusablePropertyId:
-            p->vt=VT_BOOL;p->boolVal=n.disabled?VARIANT_FALSE:VARIANT_TRUE;break;
+            p->vt=VT_BOOL;p->boolVal=n.disabled||(n.text&&id==UIA_IsKeyboardFocusablePropertyId)?VARIANT_FALSE:VARIANT_TRUE;break;
         case UIA_HasKeyboardFocusPropertyId:{
             std::lock_guard lock(data->mutex);p->vt=VT_BOOL;p->boolVal=key==data->focus?VARIANT_TRUE:VARIANT_FALSE;break;
         }
@@ -105,7 +105,10 @@ public:
         *p={e.bounds.x,e.bounds.y,e.bounds.w,e.bounds.h};return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetEmbeddedFragmentRoots(SAFEARRAY** p)override{*p=nullptr;return S_OK;}
-    HRESULT STDMETHODCALLTYPE SetFocus()override{return send(0);}
+    HRESULT STDMETHODCALLTYPE SetFocus()override{
+        Element e;if(!get(e))return UIA_E_ELEMENTNOTAVAILABLE;
+        return e.text?UIA_E_INVALIDOPERATION:send(0);
+    }
     HRESULT STDMETHODCALLTYPE get_FragmentRoot(IRawElementProviderFragmentRoot** p)override{*p=new Provider(data,0);return S_OK;}
     HRESULT STDMETHODCALLTYPE ElementProviderFromPoint(double x,double y,IRawElementProviderFragment** p)override{
         *p=nullptr;std::lock_guard lock(data->mutex);
@@ -154,7 +157,7 @@ void Accessibility::sync(const UI& ui,float scale){
         for(auto n:ui.controls()){
             Rect r=n->bounds;
             auto& e=nodes[i++];e.id=n->key;e.label=n->label;e.bounds={pt.x+r.x*scale,pt.y+r.y*scale,r.w*scale,r.h*scale};
-            e.status=n->status;
+            e.status=n->status;e.text=n->action.type==A::Text;
             if(n->action.type==A::MusicFilter)e.label=L"Search filter, "+e.label;
             if(n->action.type==A::SearchSource)e.label=L"Search in "+e.label;
             e.discrete=n->action.type==A::MixValue;e.range=n->range;e.selected=n->selected;e.edit=n->edit;e.disabled=n->disabled;e.value=n->value;e.lo=n->lo;e.hi=n->hi;

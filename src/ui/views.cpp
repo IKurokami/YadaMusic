@@ -138,7 +138,10 @@ void App::library(){
     }else{
         auto info=std::format(L"{} of {}",playback.cursor+1,playback.queue.size());
         if(radio)info+=L"   ·   "+radio->source.title+L" radio";
-        canvas.text(info,{x,y,w,24},15,theme.sub);y+=34;
+        if(together.status.live){
+            roomBadge({x,y,std::min(178.f,w*.46f),36},RoomEntry::Queue);
+            canvas.text(info,{x+w*.49f,y,w*.51f,36},15,theme.sub,520,Right);y+=46;
+        }else{canvas.text(info,{x,y,w,24},15,theme.sub);y+=34;}
         if(!upNext.open&&upNext.lift.unit()<.001f)y=queueFilters(x,y,w);
     }
     list(y,items,page==Page::Queue,page==Page::History);

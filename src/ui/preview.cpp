@@ -268,6 +268,9 @@ void App::previewAction(Action a){
     }
     if(id&&(command==A::AddTo||command==A::More)){
         if(!song(id)){closePreview();return;}
+        if(command==A::AddTo&&together.temporary.contains(id)){
+            closePreview();findRoomRecording(id);return;
+        }
         auto trigger=std::ranges::find(accessible,a,&Control::action);
         KillTimer(hwnd,previewTimerId);peek.leave=0;dwell={};
         chosen=id;
@@ -287,7 +290,8 @@ void App::previewAction(Action a){
     if(!id){
         if(target.type==A::Collection){
             auto& group=groups[target.arg];
-            if(!group.ids.empty())start(group.ids,0,command==A::ShuffleAll);
+            if(!group.ids.empty()&&(!together.guest()||!suggestCollection(group.ids,command==A::ShuffleAll)))
+                start(group.ids,0,command==A::ShuffleAll);
         }else if(command==A::MusicOfficial&&entry.valid())openOfficial(entry);
         return;
     }

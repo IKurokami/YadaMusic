@@ -91,12 +91,22 @@ class Canvas {
     ComPtr<ID2D1Device> device;
     ComPtr<ID2D1DeviceContext> dc;
     ComPtr<ID2D1Bitmap1> target,scene;
+    bool initial{};
 public:
     struct Pane {
         ComPtr<ID2D1Bitmap1> bitmap;
         Rect source{};
     };
+    // An offscreen scene can be sampled by the glass shader too. Keep
+    // its native target separate from the page history and player cache.
+    struct Layer {
+        ComPtr<ID2D1Bitmap1> bitmap;
+        ComPtr<ID3D11Texture2D> texture;
+        ComPtr<ID3D11RenderTargetView> view;
+    };
 private:
+    void selectScene();
+    void swapLayer(Layer&);
     Pane page,prior;
     float pageX=0,pageY=0;
     bool recording=false;
@@ -105,14 +115,19 @@ private:
     ComPtr<IDWriteFactory5> dw;
     ComPtr<IDWriteFontCollection1> fonts;
     ComPtr<IDWriteInlineObject> ellipsis;
-    Str family=googleSansFamily,furigana;
-    std::array<Str,std::size(lyricFonts)> lyricFamilies;
+    Str family=googleSansFamily;
+    std::array<Str,lyricFontCount> lyricFamilies;
+    std::array<ComPtr<IDWriteFontCollection1>,lyricFontCount> lyricCollections;
+    std::array<bool,lyricFontCount> lyricChecked{};
     std::array<ComPtr<IDWriteFont>,lyricFontCount> lyricCoverage;
     Cache<ComPtr<IDWriteTextLayout>> layouts{540};
     Cache<ComPtr<IDWriteTextFormat>> formats{90};
     Cache<ComPtr<ID2D1Geometry>> paths{190};
     struct Cover {ComPtr<ID2D1Bitmap1> bitmap;int requested=0;};
     Cover brand;
+    struct Transfer {size_t key; Pixels pixels; int requested;};
+    std::vector<Transfer> transfer;
+    size_t transferBytes{};
     Cache<Cover> images{168,96*1024*1024};
     Cache<ComPtr<ID2D1LinearGradientBrush>> gradients{24};
     Cache<ComPtr<ID2D1RadialGradientBrush>> glows{8};
@@ -120,27 +135,32 @@ private:
     UINT width=0,height=0;
     DWORD occlusionCookie{};
     void initFonts();
-    void initDevice();
+    void initDevice(ComPtr<ID3D11Device> ready={},bool quick=false,bool fallback=false);
+    void releaseDevice();
     ID2D1SolidColorBrush* pen(Color c);
     ID2D1Geometry* rounded(float w,float h,float radius);
-    ID2D1Geometry* outline(shape::Form,float);
+    ID2D1Geometry* outline(shape::Form,float,shape::Start);
     ID2D1Geometry* path(size_t key,const shape::Path&,const shape::Path* extra=nullptr);
 public:
     static constexpr UINT occlusionMessage=WM_APP+50;
     float dpi=96;
     bool software=false,occluded=false;
     ID2D1DeviceContext* context()const{return dc.Get();}
-    bool hasLyricFont(int selection)const{
-        return selection==1?!furigana.empty():selection>=2&&selection<lyricFontCount&&!lyricFamilies[selection-2].empty();
-    }
+    bool hasLyricFont(int selection);
     int lyricFace(View text,View language,int selection,bool japanese);
     float w()const{return width*96.f/dpi;}
     float h()const{return height*96.f/dpi;}
     HANDLE waitable()const{return latency.h;}
-    void init(HWND);
+    void init(HWND,bool quick=false);
+    bool starting()const{return initial;}
+    static ComPtr<ID3D11Device> createHardware();
     ~Canvas();
     void resize(UINT w,UINT h,float dpi);
     void begin(Color bg,bool record=false);
+    void beginLayer(Layer&,Color background);
+    void endLayer(Layer&);
+    void drawLayer(const Layer&,Rect source,Rect dest,float alpha=1);
+    void beginOverlay(Layer&,bool clear);
     void replay(bool start);
     bool stored()const{return scene!=nullptr;}
     void clearScene(){if(!recording){scene.Reset();optics.cacheView.Reset();optics.cache.Reset();}}
@@ -149,7 +169,7 @@ public:
     void glass(Rect,Color tint,const Lens&);
     void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0);
     HRESULT end();
-    void recover();
+    void recover(ComPtr<ID3D11Device> ready={});
     void translate(float x,float y,float zoom=1){
         dc->SetTransform(D2D1::Matrix3x2F(zoom,0,0,zoom,x-pageX,y-pageY));
     }
@@ -162,7 +182,6 @@ public:
     void drawPage(Rect r,bool previous=false,float alpha=1);
     ComPtr<ID2D1Bitmap1> previewPage();
     void drawPreview(Rect r,ID2D1Bitmap1* bitmap);
-    void reveal(Rect r,float radius,Color background,float opacity);
     void clip(Rect r);
     void unclip();
     void mask(Rect r,float radius,float alpha=1);
@@ -180,10 +199,11 @@ public:
     size_t hitText(View,Rect,float x,float offset);
     void icon(wchar_t code,Rect r,float size,Color c,bool filled=false);
     void rotatingIcon(wchar_t code,Rect r,float size,Color c,float angle,bool filled=false);
-    void form(Rect r,Color c,shape::Form shape,float amount=1,float angle=0);
-    void maskForm(Rect r,shape::Form shape,float amount=1,float angle=0);
+    void form(Rect r,Color c,shape::Form shape,float amount=1,float angle=0,shape::Start origin=shape::Start::Pill);
+    void maskForm(Rect r,shape::Form shape,float amount=1,float angle=0,shape::Start origin=shape::Start::Pill);
     void maskEdge(Rect,bool bottom=false);
     void arc(float cx,float cy,float radius,float start,float sweep,float stroke,Color ink,float wave=0,float phase=0);
+    void quadratic(shape::P from,shape::P control,shape::P to,float stroke,Color ink);
     void curve(std::span<const shape::P>,float stroke,Color ink);
     void play(Rect r,float progress,Color c);
     void organic(Rect r,Color c,float progress=0,float angle=0);

@@ -159,7 +159,8 @@ LRESULT CALLBACK NativeEdit::subclass(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR i
         break;
     case WM_KEYDOWN:{
         bool ctrl=GetKeyState(VK_CONTROL)<0,shift=GetKeyState(VK_SHIFT)<0;
-        bool isCommand=w==VK_RETURN||w==VK_ESCAPE||w==VK_TAB||
+        bool isCommand=w==VK_RETURN||w==VK_ESCAPE||w==VK_TAB||w==VK_F11||
+            (e.scrollKeys&&(w==VK_PRIOR||w==VK_NEXT||(e.contents.empty()&&(w==VK_HOME||w==VK_END))))||
             (ctrl&&(w=='K'||w=='F'))||((w==VK_UP||w==VK_DOWN)&&!shift&&!ctrl);
         if(isCommand){
             if(e.composing()){

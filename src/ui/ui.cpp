@@ -118,17 +118,33 @@ void UI::slider(Action a,Rect r,View name,float value,float low,float high,Color
     }
     if(n.key==focus&&keyboard)canvas.box(r,10,theme.accent,2);
 }
+void UI::drawFader(const Fader& f,float level){
+    auto r=f.track;
+    if(f.kind==Fader::Cover){
+        canvas.mask(r,r.w*.5f,f.opacity);
+        canvas.box(r,0,Color::rgb(0x05060a).alpha(.5f+.07f*f.emphasis));
+        float amount=r.h*level;
+        canvas.box({r.x,r.b()-amount,r.w,amount},0,Color::rgb(0xffffff).alpha(.94f));
+    }else if(f.kind==Fader::Panel){
+        canvas.mask(r,r.h*.5f);
+        canvas.box(r,0,theme.ink.alpha(.19f));
+        canvas.box({r.x,r.y,r.w*level,r.h},0,theme.accent);
+    }else return;
+    canvas.unmask();
+}
 Control* UI::byKey(int key){
     if(key)for(auto p:accessible)if(p->key==key)return p;return nullptr;
 }
 Control* UI::at(float x,float y){
-    for(auto i=accessible.rbegin();i!=accessible.rend();++i)if((*i)->bounds.has(x,y))return *i;
+    for(auto i=accessible.rbegin();i!=accessible.rend();++i)
+        if((*i)->action.type!=A::Text&&(*i)->bounds.has(x,y))return *i;
     return nullptr;
 }
 void UI::paintEnd(){
     std::erase_if(visible,[](auto n){return n->bounds.w<=0||n->bounds.h<=0;});
     accessible=visible;
-    auto h=at(mx,my);auto next=h?h->key:0;
+    auto held=byKey(pressed);
+    auto h=held&&held->range?held:at(mx,my);auto next=h?h->key:0;
     if(next!=hot){hot=next;hoverStart=clock;moving=true;}
     if(focus&&!byKey(focus))focus=0;
     if(pressed&&!byKey(pressed))pressed=0;
@@ -156,6 +172,7 @@ void UI::pointer(int msg,float x,float y){
         TRACKMOUSEEVENT evt{sizeof(evt),TME_LEAVE|TME_HOVER,hwnd,700};TrackMouseEvent(&evt);tracking=true;
     }
     auto* target=at(x,y);
+    if(auto active=byKey(pressed);active&&active->range&&msg==WM_MOUSEMOVE)target=active;
     if(hot!=(target?target->key:0)){
         hot=target?target->key:0;hoverStart=now();
         KillTimer(hwnd,7);if(hot)SetTimer(hwnd,7,690,nullptr);
@@ -173,6 +190,8 @@ void UI::pointer(int msg,float x,float y){
         if(target){
             if(!touching&&IsWindowVisible(hwnd))SetCapture(hwnd);
             pressBounds=target->bounds;target->rippleAge=0;
+            pressTrack=target->track.w>0?target->track:target->bounds;
+            pressInset=4*target->zoom;
             target->rippleX=(x-target->unclipped.x)/target->zoom;target->rippleY=(y-target->unclipped.y)/target->zoom;
         }
         request();
@@ -180,8 +199,10 @@ void UI::pointer(int msg,float x,float y){
     auto* drag=byKey(pressed);
     if(drag&&drag->action.type==A::Scroll)dragThumb(msg,y);
     else if(drag&&drag->range){
-        auto b=drag->track.w>0?drag->track:drag->bounds;
-        auto inset=4*drag->zoom;
+        // Keep the mapping anchored while hover/press animations resize
+        // the control or a neighbouring button changes shape.
+        auto b=pressTrack;
+        auto inset=pressInset;
         double t=drag->vertical?(b.b()-inset-y)/std::max(1.f,b.h-2*inset):(x-b.x-inset)/std::max(1.f,b.w-2*inset);
         if(drag->dial){
             // 270 degrees, with the gap at the bottom. Ignore the centre
@@ -189,8 +210,9 @@ void UI::pointer(int msg,float x,float y){
             if(std::hypot(x-b.cx(),y-b.cy())<b.w*.17f)t=drag->value/drag->hi;
             else t=.5+std::atan2(double(x-b.cx()),double(b.cy()-y))/(1.5*std::acos(-1.));
         }
-        adjust(drag->action,std::lerp(drag->lo,drag->hi,std::clamp(t,0.,1.)),msg==WM_LBUTTONUP);
-        request();
+        auto value=std::lerp(drag->lo,drag->hi,std::clamp(t,0.,1.));
+        adjust(drag->action,value,msg==WM_LBUTTONUP);
+        if(drag->action.type!=A::Volume)request();
     }
     if(msg==WM_LBUTTONUP){
         bool closeToOrigin=std::hypot(startX-x,startY-y)<5;
@@ -210,7 +232,7 @@ void UI::cycleFocus(bool reverse,Act only){
     for(int attempt=0;attempt<count;attempt++){
         i=(i+(reverse?-1:1)+count)%count;
         auto item=accessible[i];
-        if(!item->disabled&&(only==A::None||item->action.type==only)){
+        if(!item->disabled&&item->action.type!=A::Text&&(only==A::None||item->action.type==only)){
             focusControl(item->key);break;
         }
     }

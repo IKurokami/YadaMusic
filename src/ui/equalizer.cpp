@@ -16,9 +16,10 @@ void App::equalizer(){
     bool shortPane=mainRect.h<515;
     button(A::Back,{x,y+2,42,42},ic::arrow_back,L"Back",theme.low,theme.ink);
     canvas.text(L"Equalizer",{x+54,y,w-220,46},compact?28.f:33.f,theme.ink,745,Left,0,false,-.55f);
-    button(A::ResetEQ,{x+w-158,y+1,44,44},ic::refresh,L"Reset",theme.low,theme.ink,23);
-    button(A::GraphEQ,{x+w-108,y+1,44,44},eq.curve?ic::equalizer:ic::multiline_chart,
-        eq.curve?L"Show bands":L"Show curve",eq.curve?theme.tint:theme.low,theme.ink,24,99,false,eq.curve);
+    connected({x+w-158,y+1,92,44},{
+        {A::ResetEQ,ic::refresh,L"Reset"},
+        {A::GraphEQ,eq.curve?ic::equalizer:ic::multiline_chart,eq.curve?L"Show bands":L"Show curve",eq.curve}
+    });
     Rect powerRect{x+w-58,y-1,58,48};
     auto& powerButton=node(A::ToggleEQ,powerRect,fx.enabled?L"Turn equalizer off":L"Turn equalizer on",fx.enabled);
     auto powerFill=mix(theme.high,theme.accent,power);
@@ -33,25 +34,22 @@ void App::equalizer(){
         !active()?L"Play a song to remix it":mixState.resolve().overrideBass?L"Remix · Speed and bass resume on Original":mixState.choice.enabled?L"Remix · Global speed applies after Original":L"Remix",
         mixState.choice.enabled,Tone::Soft,true,1,!active()}});
     y+=52;
-    // The selected chip stretches and contracts independently of its
-    // neighbours. Two rows keep all presets available beside the player.
+    // Each row keeps its outside contour as the selected preset changes.
     int cols=compact?4:8;
     for(int row=0;row<8/cols;++row){
-        float slot=(w+6)/cols;
+        float slot=(w+3)/cols;
         for(int j=0;j<cols;++j){
             int i=j+row*cols;
-            auto chip=Rect{x+j*slot,y+10*(1-entryProgress(i*.63f)),slot-6,40};
+            auto chip=Rect{x+j*slot,y+10*(1-entryProgress(i*.63f)),slot-3,40};
             auto chipMotion=motion(chip,entryProgress(i*.63f));
             auto& n=node({A::Preset,Id(i)},chip,presets[i],preset==i);
             float t=n.select.unit(),press=n.press.unit();
-            auto face=chip.inset(1.8f*press).move(0,-1.25f*n.hover.unit());
             auto fill=mix(theme.low,theme.accent,n.color.unit());
             auto fg=mix(theme.ink,theme.onAccent,n.color.unit());
-            float radius=std::lerp(15.f,20.f,t)-7*press;
-            canvas.box(face,radius,fill);state(n,face,radius,fg);
-            canvas.text(presets[i],face,slot<86?13.f:14.5f,fg,590+int(110*t),Mid);
+            groupCell(chip,groups::ends(j,cols,20,6+2*n.hover.unit()-2*press),fill,&n,fg,false);
+            canvas.text(presets[i],chip.move(0,press-n.hover.unit()),slot<86?13.f:14.5f,fg,590+int(110*t),Mid);
         }
-        y+=shortPane?43.f:47.f;
+        y+=43;
     }
     y+=6;
     float speedH=compact?116.f:72.f;
@@ -154,12 +152,12 @@ void App::equalizer(){
         canvas.text(rateText,{right-110,cy-18,72,36},18,normal?theme.sub:theme.accent,710,Mid);
         y=card.b()+13;
     }
-    float cardW=(w-24)/3;
+    float cardW=(w-6)/3;
     float cardH=std::clamp(mainRect.b()-y-24,170.f,209.f);
     auto dial=[&](int index,View label,Action action,Action toggleAction,Spring& motionValue,float v,float max,View suffix){
-        Rect card{x+(cardW+12)*index,y,cardW,cardH};
+        Rect card{x+(cardW+3)*index,y,cardW,cardH};
         auto dialMotion=motion(card,entryProgress(float(index+2)));
-        canvas.box(card,28,theme.low);
+        groupCell(card,groups::ends(index,3,28,8),theme.low,nullptr,{},false);
         float d=std::min({cardW-36,cardH-68,121.f});
         auto face=card.center(d,d).move(0,-20);
         auto& n=node(action,face.inset(-8),label);
@@ -188,12 +186,12 @@ void App::equalizer(){
     };
     dial(0,L"Bass boost",A::Bass,A::ToggleBass,eq.bass,fx.bass,12,L" dB");
     dial(1,L"Crossfade",A::Fade,A::ToggleFade,eq.fade,float(fx.fade),15,L" s");
-    auto card=Rect{x+2*(cardW+12),y,cardW,cardH};
+    auto card=Rect{x+2*(cardW+3),y,cardW,cardH};
     {
         auto levelMotion=motion(card,entryProgress(4));
         auto& normalize=node(A::Normalize,card,L"ReplayGain",fx.normalize);
         auto f=normalize.select.unit();
-        canvas.box(card,28,mix(theme.low,theme.tint,f*.63f));
+        groupCell(card,groups::ends(2,3,28,8),mix(theme.low,theme.tint,f*.63f),&normalize,theme.ink,false);
         auto seal=card.center(std::min(cardW-31,91.f),std::min(cardW-31,91.f)).move(0,-22);
         canvas.form(seal,mix(theme.high,theme.accent,normalize.color.unit()),shape::Form::Sunny,
             .26f+.74f*f,-16+f*47+normalize.hover.unit()*14);
@@ -203,7 +201,6 @@ void App::equalizer(){
         }
         toggle({card.cx()-24,card.b()-62,48,27},normalize);
         canvas.text(L"ReplayGain",{card.x+4,card.b()-33,card.w-8,25},14.5f,theme.ink,640,Mid);
-        state(normalize,card,28,theme.ink);
     }
     endScroll(card.b());
 }

@@ -14,12 +14,39 @@ Source App::playSource(const Track& track){
     return source;
 }
 Source App::nextSong(){
-    if(pulse.active())return {};
+    if(pulse.active()||together.guest())return {};
     auto next=playback.next();
     if(next)if(auto t=song(playback.queue[*next])){auto src=playSource(*t);src.remix=initialMix(t->id);src.repeatOne=playback.repeat==2;return src;}
     return {};
 }
-void App::syncNext(){if(current)audio->setNext(current,nextSong());}
+void App::syncNext(){if(current&&!together.guest())audio->setNext(current,nextSong());}
+void App::prepareResume(){
+    if(!restored||resumeHandled||together.guest())return;
+    auto t=active();
+    if(!t&&!loaded)return;
+    if(t&&t->music()&&accountBusy)return;
+    resumeHandled=true;
+    if(!t||playing||readyToPlay||!cfg.paths.empty()){playPending=false;return;}
+    if(std::exchange(playPending,false)){play();return;}
+    // Only prime an actual previous listen. Don't open links, launch files,
+    // search results, snapshots, or the rest of the queue speculatively.
+    if(cfg.preview||cfg.listen||cfg.startTrack>=0||cfg.startPosition>0||cfg.page==Page::Search||
+       (!t->plays&&position<=0))return;
+    if(t->music()){
+        if(cfg.page!=Page::Home||!cacheMb)return;
+    }else if(t->path.size()<3||t->path[1]!=L':'||t->path.contains(L"://"))return;
+    if(!SetTimer(hwnd,primeTimer,30000,nullptr))return;
+    auto from=length>0&&position>=length-.05?0:position;
+    audio->prime(playSource(*t),from);
+    primedGeneration=audio->generation;
+}
+void App::releasePrime(){
+    primeRequest.request_stop();
+    KillTimer(hwnd,primeTimer);
+    if(!primedGeneration||std::exchange(primedGeneration,0u)!=audio->generation||readyToPlay||playing)return;
+    audio->stop();
+    if(audio->retryAt<=now())locations.erase(current);
+}
 void App::startRadio(Id id){
     if(!available(id))return;
     start({id});
@@ -28,17 +55,28 @@ void App::startRadio(Id id){
 void App::start(Ids order,size_t index,bool random){
     if(order.empty())return;
     Id selected=order[std::min(index,order.size()-1)];
+    if(together.guest()){
+        suggestTrack(selected,together.status.can(lan::SkipSongs)?lan::Placement::Now:lan::Placement::End);return;
+    }
     std::erase_if(order,[&](Id id){return !available(id);});if(order.empty())return;
     if(index>=order.size()||order[index]!=selected)index=std::min(size_t(std::find(order.begin(),order.end(),selected)-order.begin()),order.size()-1);
+    if(together.hosting){
+        together.ledger.rows.clear();together.published.reset();
+        roomActivity(roomActor()+L" started a new queue");
+    }
     playback.reset(std::move(order),index,random,rng);
     moveTo(playback.cursor);saveQueue();libraryDirty=true;
 }
 void App::moveTo(size_t index,double from,bool playNow){
     if(index>=playback.queue.size())return;
+    if(together.guest()){sendRoomEdit(lan::Change::Jump,index,SIZE_MAX,from);return;}
     auto t=song(playback.queue[index]);if(!t)return;
     if(pulse.active())leavePulse(false);
     cancelRecovery();
     bool different=current!=t->id;
+    if(different)releasePrime();
+    else if(primedGeneration){KillTimer(hwnd,primeTimer);primedGeneration=0;}
+    if(playNow&&!metrics.playIntent)metrics.playIntent=now();
     if(different){
         previousCover=current;
         trackDirection=index<playback.cursor?-1:1;
@@ -60,7 +98,7 @@ void App::markPlayed(){
     }
     if(t->music()&&std::ranges::find(all,current)==all.end())all.push_back(current);
     ++t->plays;t->last=std::time(nullptr);saveTrack(current);
-    extendRadio();
+    if(loaded)extendRadio();else playedEarly=true;
     if(dest.page==Page::History||dest.page==Page::Stats||dest.page==Page::Home||t->music())libraryDirty=true;
     request();
 }
@@ -135,7 +173,7 @@ void App::recoverPlayback(){
     }
     // The first song may fail before its radio response arrives. Resolve
     // the next index from the live queue, including edits during the wait.
-    if(extendingRadio&&SetTimer(hwnd,recoveryTimer,180,nullptr))return;
+    if((extendingRadio||(!loaded&&loadError.empty()))&&SetTimer(hwnd,recoveryTimer,180,nullptr))return;
     if(!finished){reportPlaybackError();return;}
     cancelRecovery();playing=readyToPlay=false;position=0;leaveMix();mixState=initialMix(current);mediaUpdate();request();
 }
@@ -153,14 +191,32 @@ void App::reportPlaybackError(){
     messageError(reason);request();
 }
 void App::play(){
+    if(together.guest()){roomCommand(playing?lan::Command::Pause:lan::Command::Play);return;}
+    if(!playing&&!metrics.playIntent)metrics.playIntent=now();
+    if((!current&&!loaded)||(active()&&active()->music()&&!resumeHandled&&accountBusy)){
+        playPending=!playPending;
+        if(!playPending)metrics.playIntent=0;
+        request();
+        return;
+    }
     if(!current){show(Dialog::Add);return;}
     if(playing){
         // Pause always wins, including between a decoder failure and the
         // delivery of its window message, or during the retry delay.
         cancelRecovery();playing=false;audio->pause(true);
         if(audio->current==current)position=audio->position.load();
+    }else if(primedGeneration&&primedGeneration==audio->generation&&audio->current==current&&SUCCEEDED(audio->error)){
+        KillTimer(hwnd,primeTimer);primedGeneration=0;
+        cancelRecovery();playing=readyToPlay=recordPlay=true;playbackProblem.clear();
+        position=audio->position.load();
+        audio->pause(false);
+        // A ready notification for a paused prefetch is deliberately silent.
+        // Consume its actual duration now if the decoder already reported it.
+        if(auto duration=audio->duration.load();duration>0)active()->duration=length=duration;
+        syncNext();
+        if(!loaded&&!textWaiting)readLines();
     }else if(!readyToPlay||audio->current!=current||FAILED(audio->error)){
-        if(active()&&mixState.track==current&&(mixState.choice.enabled||mixState.choice.dirty||mixState.choice.version)){
+        if(active()&&mixState.track==current&&(!loaded||mixState.choice.enabled||mixState.choice.dirty||mixState.choice.version)){
             cancelRecovery();playing=recordPlay=readyToPlay=true;playbackProblem.clear();
             if(length>0&&position>=length-.05)position=0;
             audio->load(playSource(*active()),nextSong(),position,true);switched(false);request();
@@ -173,6 +229,11 @@ void App::play(){
     if(playing&&!textWaiting&&active()->music()&&lyrics.needsLookup())lookupMusicLyrics(*active());
 }
 void App::skip(int delta,bool natural){
+    if(together.guest()){
+        if(!natural)roomCommand(delta>0?lan::Command::Next:lan::Command::Previous);
+        return;
+    }
+    if(!loaded&&natural){endedEarly=true;return;}
     if(playback.queue.empty())return;
     if(delta<0&&position>3&&!natural){seek(0);return;}
     if(natural){
@@ -188,7 +249,11 @@ void App::skip(int delta,bool natural){
     moveTo(i);trackDirection=delta<0?-1:1;
 }
 void App::seek(double at){
+    if(together.guest()){
+        scrub=-1;sendRoomEdit(lan::Change::Seek,playback.cursor,SIZE_MAX,at);return;
+    }
     if(!active()||length<=0)return;
+    if(primedGeneration){KillTimer(hwnd,primeTimer);primedGeneration=0;recordPlay=true;}
     cancelRecovery();
     lyricClock={};
     position=std::clamp(at,0.,std::max(0.,length-.02));scrub=-1;
@@ -206,7 +271,8 @@ void App::readLines(){
     setLyrics({});textWaiting=lookup=lyricsNeedLength=false;
     if(auto t=active()){
         textWaiting=true;
-        pictures.enqueue([this,t=*t,token=lyricRequest.get_token()]{
+        pictures.enqueueInteractive([this,t=*t,token=lyricRequest.get_token()]{
+            if(token.stop_requested())return;
             auto text=readLyrics(t,cfg.root);
             post([this,text=std::move(text),id=t.id,token]()mutable{
                 if(token.stop_requested()||current!=id)return;
@@ -244,9 +310,23 @@ void App::onlineLyrics(){
         });
     });
 }
-void App::applyFx(){audio->update(fx);request();}
+void App::applyFx(){
+    if(together.guest()){
+        if(!together.status.can(lan::EditSound)){
+            applyRoomSound(together.status.music.sound,true,false);roomNotice(L"Ask the host to enable sound controls");return;
+        }
+        together.sendFx=true;together.soundUntil=now()+.48;request();return;
+    }
+    if(primedGeneration)releasePrime(); // Discard pre-rendered PCM with old effects.
+    audio->update(fx);request();
+}
 void App::setVolume(float v){
-    volume=std::clamp(v,0.f,1.f);muted=volume==0;audio->volume=cfg.hidden?0:volume;request();
+    float next=std::clamp(v,0.f,1.f);
+    bool muteChanged=muted!=(next==0);
+    if(next==volume&&!muteChanged)return;
+    volume=next;muted=volume==0;audio->volume=cfg.hidden?0:volume;
+    if(muteChanged)request();else requestLevel();
+    if(together.guest()&&!pulse.active())together.room->volume(cfg.hidden?0:volume);
 }
 void App::adjust(Action a,double value,bool final){
     switch(a.type){
@@ -268,7 +348,7 @@ void App::adjust(Action a,double value,bool final){
         break;
     }
     case A::Seek:scrub=value;if(final)seek(value);break;
-    case A::Volume:setVolume(float(value));break;
+    case A::Volume:setVolume(float(value));return; // setVolume invalidates only the fader when possible.
     case A::Band:fx.bands[a.arg]=float(std::round(value));fx.enabled=true;preset=-1;applyFx();break;
     case A::Bass:fx.bass=float(std::round(value));applyFx();break;
     case A::Fade:fx.fade=int(std::round(value));applyFx();break;
@@ -277,6 +357,7 @@ void App::adjust(Action a,double value,bool final){
         if(final)persist();
         break;
     case A::Cache:cacheMb=int(std::round(value/8)*8);
+        if(!cacheMb&&primedGeneration&&active()&&active()->music())releasePrime();
         if(final)files.enqueue([this,n=cacheMb]{trimCache(cfg.root/L"cache",n-n/2);provider->cacheLimit(n/2);});break;
     case A::Scroll:setScroll(value,false);break;
     case A::Offset:if(auto t=active()){

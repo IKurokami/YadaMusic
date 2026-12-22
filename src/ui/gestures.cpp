@@ -203,10 +203,10 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
     if(remixPointer(msg,x,y))return true;
     if(msg==WM_LBUTTONDOWN){
         if(auto n=at(x,y);n&&n->action.type==A::Compare){
-            focus=n->key;compareMix(true);if(!touching)SetCapture(hwnd);return true;
+            focus=n->key;compareMix(true);if(together.localCompare&&!touching)SetCapture(hwnd);return true;
         }
     }
-    if(msg==WM_LBUTTONUP&&mixState.compare){compareMix(false);if(GetCapture()==hwnd)ReleaseCapture();return true;}
+    if(msg==WM_LBUTTONUP&&together.localCompare){compareMix(false);if(GetCapture()==hwnd)ReleaseCapture();return true;}
     if(previewHold(msg,x,y))return true;
     if(msg==WM_LBUTTONUP&&dwell.hold)closePreview(true);
     if(msg==WM_LBUTTONDOWN){
@@ -462,7 +462,7 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
         return;
     }
     if(!modal&&(pages.menu||searchFocus||(!coverLyrics&&!immersive&&island.shell.has(mx,my))))return;
-    if(!modal){
+    if(!modal||dialog()==Dialog::Together){
         if(auto n=at(mx,my);!horizontalAxis&&n&&n->action.type==A::Volume){
             setVolume((muted?0:volume)+delta/120.f*.04f);return;
         }

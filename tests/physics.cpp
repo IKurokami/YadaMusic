@@ -390,6 +390,8 @@ int main(){
         for(size_t i=0;i<n;i++){
             auto b=layout[i];VERIFY(b.size>35.99f);
             VERIFY(std::min(b.leading,b.trailing)>=2&&std::max(b.leading,b.trailing)<=21);
+            if(i>0)VERIFY(b.leading<=groups::inner+1);
+            if(i+1<n)VERIFY(b.trailing<=groups::inner+1);
             if(i)VERIFY(b.start-(layout[i-1].start+layout[i-1].size)>=1.24f);
         }
         VERIFY(std::abs(layout[n-1].start+layout[n-1].size-size)<.001f);

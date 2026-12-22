@@ -6,7 +6,7 @@ namespace pm {
 class Cadence {
     Handle timer;
     HMONITOR monitor=nullptr;
-    double period=1./60.,deadline=0;
+    double period=1./60.,deadline=0,lastSubmit=0;
     bool armed=false,granted=false;
     HANDLE prior=nullptr;
 public:
@@ -23,13 +23,20 @@ public:
         DEVMODEW mode{};mode.dmSize=sizeof(mode);
         if(GetMonitorInfoW(active,&info)&&EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode)&&mode.dmDisplayFrequency>1)
             period=1./std::clamp(double(mode.dmDisplayFrequency),24.,360.);
-        monitor=active;deadline=0;
+        monitor=active;deadline=lastSubmit=0;
+        if(armed){CancelWaitableTimer(timer);armed=false;}
     }
     HANDLE wait(HANDLE latency,bool draw,bool animate){
         if(latency!=prior){granted=false;prior=latency;}
-        if(!draw){deadline=0;return nullptr;}
+        if(!draw)return nullptr;
         if(latency&&!granted)return latency;
-        if(!animate)deadline=0;
+        // Coalesce high-frequency pointer events into the next display
+        // frame. Interactive input can pre-empt an idle animation wait without
+        // submitting multiple full scenes within the same refresh.
+        if(!animate&&deadline>lastSubmit+period){
+            deadline=lastSubmit+period;
+            if(armed){CancelWaitableTimer(timer);armed=false;}
+        }
         auto delay=deadline-now();
         if(delay<=.00015)return nullptr;
         if(!armed){
@@ -43,13 +50,14 @@ public:
         if(event==timer.h)armed=false;
         else granted=true;
     }
-    void submitted(double timestamp,bool animated,bool steadyPlayback=false){
+    void submitted(double timestamp,bool animated,double minimumPeriod=0){
         if(armed){CancelWaitableTimer(timer);armed=false;}
-        granted=false;
-        if(!animated){deadline=0;return;}
+        granted=false;lastSubmit=timestamp;
+        if(!animated){deadline=timestamp+period;return;}
         if(deadline<=0||timestamp-deadline>period*.65)deadline=timestamp;
-        // The meter and progress wave need fewer frames than active input.
-        deadline+=steadyPlayback?std::max(period,1./30.):period;
+        // Loading placeholders and progress meters need fewer frames than
+        // direct manipulation. Input restores native refresh in wait().
+        deadline+=std::max(period,minimumPeriod);
     }
 };
 }

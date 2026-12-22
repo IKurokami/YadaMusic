@@ -52,7 +52,10 @@ void App::loadMusic(bool append,bool refresh){
         auto status=provider->status();
         post([this,page,token,sent,append,status=std::move(status),result=std::move(result),failure=std::move(failure)]()mutable{
             if(token.stop_requested()||dest.music!=page)return;
-            if(!accountBusy)account=std::move(status);
+            if(!accountBusy){
+                account=std::move(status);
+                if(dialog()==Dialog::Together&&!together.room)roomProfile();
+            }
             page->busy=false;page->received=true;page->error=std::move(failure);
             if(page->query.page==yt::Page::Search&&!append)searchMs=1000*(now()-sent);
             if(!page->error.empty())return;
@@ -157,10 +160,18 @@ void App::musicCover(Id id,View url,Rect r,float radius,bool full,bool browse){
     int size=artworkSize(std::max(r.w,r.h)*scale,full);
     if(canvas.imageSize(key)>=size&&drawArt(key,r,radius))return;
     if(!full&&drawArt(id|0x8000000000000000ull,r,radius))return;
+    queueMusicCover(id,url,size,full,browse);
+    if(drawArt(key,r,radius)||(full&&drawArt(id,r,radius)))return;
+    if(pending.contains(key))loadingArt(r,radius,key);
+    else substituteArt(id,r,radius);
+}
+void App::queueMusicCover(Id id,View url,int size,bool full,bool browse){
+    auto key=full?(id|0x8000000000000000ull):id;
     if(!previewScope&&!url.empty()&&!pending.contains(key)&&!noArt.contains(key)&&pending.size()<32){
         pending.insert(key);
         auto token=browse?pageRequest.get_token():operations.get_token();
-        artworkWorkers[id%artworkWorkers.size()].enqueue([this,key,id,url=Str(url),token,size]{
+        auto& worker=artworkWorkers[id%artworkWorkers.size()];
+        auto loadCover=[this,key,id,url=Str(url),token,size]{
             auto pix=fetchArtwork(url,size,token,[&](View source){return provider->artwork(source,token);});
             post([this,key,id,token,size,pix=std::move(pix)]{
                 pending.erase(key);
@@ -171,11 +182,10 @@ void App::musicCover(Id id,View url,Rect r,float radius,bool full,bool browse){
                 seeds[id]=pix.seed;
                 if(current==id&&dynamic&&seed!=pix.seed)updateTheme();
             });
-        },full);
+        };
+        if(id==current)worker.enqueueInteractive(std::move(loadCover),true);
+        else worker.enqueue(std::move(loadCover),full);
     }
-    if(drawArt(key,r,radius)||(full&&drawArt(id,r,radius)))return;
-    if(pending.contains(key))loadingArt(r,radius,key);
-    else substituteArt(id,r,radius);
 }
 Id App::rememberMusic(const yt::Entry& entry){
     if(!entry.track()||!entry.valid())return 0;
@@ -215,6 +225,7 @@ std::vector<Track> App::musicUpdates(const Ids& ids){
 void App::pruneMusic(){
     if(musicRecords.empty())return;
     std::unordered_set<Id> retained(playback.queue.begin(),playback.queue.end());
+    if(together.saved)retained.insert(together.saved->playback.queue.begin(),together.saved->playback.queue.end());
     retained.insert(quick.begin(),quick.end());
     retained.insert(dest.members.begin(),dest.members.end());
     for(auto& d:backstack)retained.insert(d.members.begin(),d.members.end());
@@ -240,7 +251,7 @@ void App::playMusic(size_t index,StartMode mode,bool toggle){
     if(index>=rows.size())return;
     auto selected=rows[index];
     if(!selected.track()||!selected.valid())return;
-    if(auto t=active();toggle&&!random&&t&&t->music()&&t->path.substr(4)==selected.id&&(readyToPlay||playing)){play();return;}
+    if(auto t=active();toggle&&!random&&t&&t->music()&&t->path.substr(4)==selected.id&&(readyToPlay||playing||together.guest())){play();return;}
     size_t first=0,end=rows.size();
     bool station=page->query.page==yt::Page::Radio||page->query.source.kind==yt::Kind::Radio;
     bool collection=(page->query.source.kind==yt::Kind::Playlist&&page->query.source.id!=L"LM")||
@@ -263,8 +274,9 @@ void App::playMusic(size_t index,StartMode mode,bool toggle){
         auto b=node->bounds;setFlight(ids[at],node->artwork.w>0?node->artwork:Rect{b.x+9,b.cy()-22,44,44});
     }
     if(singleStation){startRadio(ids[at]);return;}
+    if(together.guest()&&mode!=StartMode::Single&&suggestCollection(std::move(ids),random))return;
     start(std::move(ids),at,random);
-    if(station){
+    if(station&&!together.guest()){
         radio=page->query;radio->token=page->result.more;
         radioChips=page->result.chips;
     }
@@ -274,6 +286,11 @@ void App::cancelRadio(){
     radioChips.clear();filterSeed=0;fetchingChips=false;tuning=-1;upNext.filters.reset();upNext.chips={};
 }
 void App::offerRadio(){
+    if(together.guest()){
+        if(current&&active()&&active()->music()&&together.requestedFilters!=current&&radioChips.empty()&&
+           together.status.can(lan::EditQueue)&&sendRoomEdit(lan::Change::Radio))together.requestedFilters=current;
+        return;
+    }
     // A restored or manually built queue has no live station token. Fetch
     // choices only. The listener must select one before we replace any songs.
     if(accountBusy||radio||extendingRadio||!autoplayRadio||!active()||!active()->music()||filterSeed==current)return;
@@ -296,6 +313,11 @@ void App::offerRadio(){
     },true);
 }
 void App::extendRadio(int chip,bool fresh){
+    if(together.guest()){
+        if(chip>=0&&size_t(chip)<radioChips.size()&&!radioChips[chip].selected)
+            sendRoomEdit(lan::Change::Radio,playback.cursor,SIZE_MAX,chip+1.);
+        return;
+    }
     if(playback.queue.empty())return;
     if(chip>=0){
         if(size_t(chip)>=radioChips.size()||tuning==chip)return;
@@ -327,7 +349,8 @@ void App::extendRadio(int chip,bool fresh){
         stationQuery.token.clear();
     }
     extendingRadio=true;radioRequest=std::stop_source{};
-    radioWorker.enqueue([this,q=std::move(stationQuery),chip,token=radioRequest.get_token()]{
+    auto actor=together.hosting?roomActor():Str{};
+    radioWorker.enqueue([this,q=std::move(stationQuery),chip,token=radioRequest.get_token(),actor,session=together.session]{
         yt::Result next;Str error;
         try{
             next=provider->get(q,token);
@@ -349,7 +372,7 @@ void App::extendRadio(int chip,bool fresh){
         catch(const std::exception& e){error=wide(e.what());}
         catch(...){error=L"YouTube Music radio is unavailable";}
         if(token.stop_requested())return;
-        post([this,token,chip,page=std::move(next),error=std::move(error)]()mutable{
+        post([this,token,chip,page=std::move(next),error=std::move(error),actor,session]()mutable{
             if(token.stop_requested()||!radio)return;
             extendingRadio=false;tuning=-1;
             if(!error.empty()){showToast(error);return;}
@@ -371,6 +394,11 @@ void App::extendRadio(int chip,bool fresh){
                 if(dest.page==Page::Queue)scroll.to(std::max(0.,double(playback.cursor)*68-70));
             }else if(radioChips.empty()&&!page.chips.empty())radioChips=std::move(page.chips);
             radio->token=std::move(page.more);
+            if(together.hosting&&session==together.session&&!actor.empty()){
+                if(together.ledger.sync(playback.queue,actor))together.published.reset();
+                roomActivity(chip>=0?actor+L" switched radio to "+radioChips[chip].label:
+                    std::format(L"Radio added {} songs",count));
+            }
             if(radio->token.empty()&&radioChips.empty())radio.reset();
             saveQueue(true);libraryDirty=true;request();
         });

@@ -80,26 +80,6 @@ void App::pageLayer(){
     }
     canvas.unmask();
 }
-void App::launchLayer(){
-    float t=opening.unit(),unfold=range(t,.05f,1.f),reveal=range(t,.28f,.92f);
-    Rect full{0,0,canvas.w(),canvas.h()};
-    auto origin=full.center(110,86).move(0,full.h*.16f);
-    Rect shell=mix(origin,full,unfold);
-    shell.y-=std::sin(t*3.141593f)*full.h*.08f;
-    float radius=std::min(shell.h*.5f,54.f*(1-range(t,.76f,1)));
-    auto bg=mix(theme.tint,theme.bg,.52f+.48f*t);
-    canvas.reveal(shell,radius,bg,reveal);
-    float a=1-range(t,.38f,.79f);
-    if(a>0){
-        canvas.box(shell,radius,theme.bg.alpha(.8f*a));
-        float d=95+28*std::sin(t*4.f);
-        auto mark=shell.center(d,d);
-        canvas.form(mark,theme.tint.alpha(a),shape::Form::Cookie,range(t,.03f,.54f),-33+160*t);
-        auto logo=mark.center(d*.86f,d*.86f);
-        if(!canvas.logo(logo,reduce?0:range(t,.06f,.61f),a))
-            canvas.rotatingIcon(ic::music_note,logo,38,theme.onTint.alpha(a),-22+50*t,true);
-    }
-}
 void App::toggleControls(bool show){
     if(show){
         if(pages.menu)toggleDrawer(false);
@@ -231,9 +211,9 @@ void App::controlContent(Rect target,float t){
         // The column nearest the trigger leads each pair.
         float stage=controls::reveal(t,.21f+.115f*(i/2)+.045f*(1-i%2));
         if(stage<=0)return;
-        float width=(inner-8)*.5f;
+        float width=(inner-3)*.5f;
         float rowY=y+(i/2)*72;
-        Rect b{x+(i%2)*(width+8),rowY,width,65};
+        Rect b{x+(i%2)*(width+3),rowY,width,69};
         b=b.move((1-stage)*(i%2?-6.f:34.f),-32*(1-stage));
         if(stage<1)canvas.mask({},0,stage);
         auto tileMotion=motion(b,stage,0,flow::Axis::None);
@@ -241,9 +221,8 @@ void App::controlContent(Rect target,float t){
         auto pressedAmount=n.press.unit(),u=n.select.unit();
         auto ink=mix(theme.ink,theme.onTint,n.color.unit());
         auto fill=mix(theme.high,theme.tint,n.color.unit()).alpha(.73f);
-        auto corner=std::lerp(32.f,17.f,u)-6*pressedAmount;
-        b=b.inset(1.4f*pressedAmount);
-        canvas.box(b,corner,fill);state(n,b,corner,ink);
+        auto corners=groups::grid(i/2,i%2,3,2,25,7+2*n.hover.unit()-2*pressedAmount);
+        groupTile(b,corners,fill,n,ink);
         auto mark=Rect{b.x+11,b.cy()-20,40,40};
         canvas.form(mark,mix(theme.surface,theme.accent,n.color.unit()).alpha(disabled?.55f:1.f),
             i%2?shape::Form::Cookie:shape::Form::SoftSquare,.42f+.58f*u,-19+19*u+n.hover.get()*16);
@@ -266,18 +245,7 @@ void App::controlContent(Rect target,float t){
     if(volumeStage<1)canvas.mask({},0,volumeStage);
     {
         auto volumeMotion=motion(volumeRow,volumeStage,0,flow::Axis::None);
-        auto& control=node(A::Volume,volumeRow,L"Volume");
-        control.range=control.hideTooltip=true;control.value=muted?0:volume;
-        control.track=screen({x+45,volumeRow.y,inner-58,50});
-        float u=keyboard&&focus==control.key?1.f:std::max(control.hover.unit(),control.press.unit());
-        float thickness=std::lerp(6.f,18.f,u);
-        canvas.box(volumeRow,25,theme.high.alpha(.72f));
-        canvas.icon(control.value?ic::volume_up:ic::volume_off,{x+7,volumeRow.y,36,50},21,theme.ink);
-        Rect track{x+49,volumeRow.cy()-thickness*.5f,inner-66,thickness};
-        canvas.mask(track,thickness*.5f);
-        canvas.box(track,0,theme.muted);
-        canvas.box({track.x,track.y,track.w*float(control.value),track.h},0,theme.accent);
-        canvas.unmask();
+        volumeBar(volumeRow.center(inner-16,volumeRow.h));
     }
     if(volumeStage<1)canvas.unmask();
     float mediaStage=range(t,.78f,.98f);

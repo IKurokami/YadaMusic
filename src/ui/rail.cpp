@@ -210,9 +210,16 @@ void App::navigation(){
         canvas.icon(icon,stateRect.move(0,(room*2-1)*influence),24+selection*2+3*influence-n.press.get()*1.4f,ink,highlighted);
         canvas.text(label,{0,r.y+36+(room*5-3)*influence,w,20},12,mix(theme.sub,theme.ink,tone),int(550+180*tone),Mid);
     }
-    if(canvas.h()>585){
-        Rect r{w*.5f-23,canvas.h()-69,46,46};
-        button(A::CycleTheme,r,dark?ic::light_mode:ic::dark_mode,dark?L"Light theme":L"Dark theme",theme.high,theme.ink,22);
+    Rect listen{w*.5f-23,canvas.h()-66,46,46};
+    bool live=together.status.live;
+    if(launchingFrom(RoomEntry::Rail)){
+        // Keep the live anchor for a resize. The expanding layer owns the
+        // icon, its background and the notification dot until it lands.
+        node(A::Listen,listen,L"Listen together",live).hideTooltip=true;
+        return;
     }
+    button(A::Listen,listen,ic::headphones,L"Listen together",live?theme.accent:theme.high,
+        live?theme.onAccent:theme.ink,23,23,live,live);
+    if(live)roomCounter(listen,theme,1);
 }
 }

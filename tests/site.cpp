@@ -9,8 +9,26 @@ void require(bool value,const char* reason){if(!value)throw std::runtime_error(r
 void verify(){
     require(MusicSite::allowed(L"https://music.youtube.com/",true),"YouTube Music origin");
     require(MusicSite::allowed(L"https://accounts.google.com/",true),"Google sign-in origin");
+    require(MusicSite::allowed(L"https://ACCOUNTS.GOOGLE.COM:443/ServiceLogin",true),"Normalized Google origin");
+    for(auto uri:{L"https://accounts.google.com.vn/accounts/SetSID",
+        L"https://accounts.google.co.jp/accounts/SetSID",
+        L"https://accounts.google.de/accounts/SetSID",
+        L"https://gds.google.com/web/chip",
+        L"https://myaccount.google.com/",
+        L"https://consent.google.com.vn/",
+        L"https://www.google.com/",
+        L"https://www.google.com.vn/",
+        L"https://families.google.com/",
+        L"https://youtube.com/",
+        L"https://accounts.youtube.com/accounts/SetSID"}){
+        require(!MusicSite::allowed(uri,true),"Sign-in redirect must not be an initial URL");
+        require(MusicSite::allowed(uri,false),"Google sign-in redirect host rejected");
+    }
     for(auto uri:{L"https://music.youtube.com.evil.invalid/",L"https://evil.invalid@music.youtube.com/",
-        L"http://music.youtube.com/",L"file:///sample.txt",L"https://music.youtube.com:7000/",L"javascript:void(0)"})
+        L"http://music.youtube.com/",L"file:///sample.txt",L"https://music.youtube.com:7000/",L"javascript:void(0)",
+        L"https://accounts.google.com.evil.invalid/",L"https://accounts.google.co.evil/",
+        L"https://accounts.google.evil.com/",L"https://evilaccounts.google.com/",
+        L"https://google.com.evil.net/",L"https://notgoogle.com/"})
         require(!MusicSite::allowed(uri),"Unexpected website allowed");
 }
 void live(){

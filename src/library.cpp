@@ -8,28 +8,37 @@
 #include <cwctype>
 #include <cstddef>
 namespace pm {
-void Worker::enqueue(Call fn,bool priority){
+void Worker::push(Task task,bool front){
     std::scoped_lock lock(mutex);
     if(stopped)return;
     if(!thread.joinable())thread=std::thread(&Worker::run,this);
-    if(priority)tasks.emplace_front(std::move(fn));else tasks.emplace_back(std::move(fn));
+    if(front)tasks.emplace_front(std::move(task));else tasks.emplace_back(std::move(task));
     cv.notify_one();
 }
 void Worker::finish(bool discard){
-    {std::scoped_lock lock(mutex);stopped=true;if(discard)tasks.clear();}
+    {
+        std::scoped_lock lock(mutex);
+        stopped=true;
+        if(discard)tasks.clear();
+        // The UI now waits for cancellation or pending writes. A saturated
+        // machine can otherwise starve a below-normal worker during join.
+        if(thread.joinable())SetThreadPriority(thread.native_handle(),THREAD_PRIORITY_NORMAL);
+    }
     cv.notify_one();if(thread.joinable())thread.join();
 }
 void Worker::run(){
     CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-    SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
+    int priority=THREAD_PRIORITY_NORMAL;
     for(;;){
-        Call task;
+        Task task;
         {
             std::unique_lock lock(mutex);cv.wait(lock,[&]{return stopped||!tasks.empty();});
             if(tasks.empty())break;
             task=std::move(tasks.front());tasks.pop_front();
+            int desired=stopped||task.interactive?THREAD_PRIORITY_NORMAL:THREAD_PRIORITY_BELOW_NORMAL;
+            if(priority!=desired&&SetThreadPriority(GetCurrentThread(),desired))priority=desired;
         }
-        try{task();}catch(const std::exception& e){if(error)error(wide(e.what()));}
+        try{task.work();}catch(const std::exception& e){if(error)error(wide(e.what()));}
         catch(...){if(error)error(L"Unexpected background error");}
     }
     CoUninitialize();

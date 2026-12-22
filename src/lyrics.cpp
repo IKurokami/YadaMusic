@@ -562,7 +562,7 @@ Lyrics readLyrics(const Track& t,const fs::path& dir){
     // word spans to start-only LRC, and either one to unsynced text.
     auto chosen=parseLyrics(readText(dir/L"lyrics"/std::format(L"{}.lrc",t.id)));
     if(!chosen.lines.empty())return chosen;
-    if(!t.online()){
+    if(!t.online()&&!t.path.empty()){
         for(auto ext:{L".lrc",L".ttml",L".txt"}){
             auto data=readText(fs::path(t.path).replace_extension(ext));
             if(data.empty())continue;

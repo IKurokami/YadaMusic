@@ -14,6 +14,16 @@ int wmain(int argc,wchar_t** argv)try{
     VERIFY(!Http::audioOrigin(L"https://bad:secret@localhost/audio"));
     VERIFY(!Http::audioOrigin(L"http://example.com/no"));
     VERIFY(Http::audioOrigin(L"https://music.example.com/p"));
+    if(origin){
+        StreamLease lease;
+        lease.seconds=20;
+        lease.segments={{0,base+L"/cooldown.m4a"},{10,base+L"/audio.m4a"}};
+        HlsWindow window(std::move(lease),{},{});
+        Sleep(80); // Give a premature fetch of the wrong segment time to fail.
+        VERIFY(window.segmentStart(1)==10&&window.duration()==20);
+        VERIFY(window.readSegment(1).size()==origin->firstSize());
+        VERIFY(origin->cooldownRequests==0);
+    }
     if(base.starts_with(L"https://")){
         auto stats=std::make_shared<TransferStats>();double begin=now();
         StreamWindow w(base,{},stats);

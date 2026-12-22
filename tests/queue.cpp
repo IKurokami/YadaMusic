@@ -1,4 +1,5 @@
 #include "models/playback_queue.h"
+#include "models/room_queue.h"
 #include "models/playback_recovery.h"
 #include <cstdio>
 
@@ -6,6 +7,21 @@ using namespace pm;
 #define VERIFY(test) do{if(!(test)){printf("Failed line %d: %s\n",__LINE__,#test);return 1;}}while(false)
 
 int main(){
+    RoomQueue room;
+    VERIFY(room.sync({8,9},L"Host"));
+    VERIFY(room.edit({8,9,9},-1,2,L"Minh"));
+    unsigned added=room.rows[2].key;
+    VERIFY(room.edit({8,9,9},2,1,L"Mai"));
+    VERIFY(room.find(added)==1&&room.rows[1].addedBy==L"Minh"&&room.rows[1].editedBy==L"Mai");
+    VERIFY(!room.sync({8,9,9},L"Host"));
+    VERIFY(room.sync({9,8,9,12},L"Host")&&room.find(added)==0);
+    VERIFY(room.edit({8,9,12},0,-1,L"Minh")&&!room.find(added));
+    VERIFY(room.rows[1].addedBy==L"Host");
+    VERIFY(!room.edit({8,9,12},-1,1,L"Minh"));
+    auto prior=room.rows[1].key;
+    room.insert(1,{9,8,9},L"An");
+    VERIFY(!room.sync({8,9,8,9,9,12},L"Host")&&room.find(prior)==4);
+    VERIFY(room.rows[1].addedBy==L"An"&&room.rows[3].addedBy==L"An"&&room.rows[1].key!=room.rows[3].key);
     std::mt19937 rng(54321);
     std::vector<Track> tracks(2501);
     for(size_t i=1;i<tracks.size();++i){

@@ -1,6 +1,47 @@
 #include "ui/ui.h"
 #include "groups.h"
 namespace pm {
+void UI::groupCell(Rect b,groups::Ends ends,Color bg,Control* control,Color ink,bool vertical){
+    if(b.w<=0||b.h<=0)return;
+    auto paint=[&](float radius){
+        canvas.box(b,radius,bg);
+        if(!control||control->disabled)return;
+        auto& n=*control;
+        if(!n.connected){state(n,b,radius,ink);return;}
+        if(!reduce&&n.rippleAge<.46f){
+            float f=n.rippleAge/.46f;
+            canvas.mask(b,radius);
+            canvas.circle(b.x+n.rippleX,b.y+n.rippleY,std::hypot(b.w,b.h)*(1-std::pow(1-f,3.f)),ink.alpha(.16f*(1-f)));
+            canvas.unmask();
+        }
+        if(keyboard&&focus==n.key){
+            canvas.box(b.inset(2),std::max(1.f,radius-2),ink,2);
+            canvas.box(b.inset(4),std::max(1.f,radius-4),bg,1);
+        }
+    };
+    if(ends.leading==ends.trailing){paint(ends.leading);return;}
+    // Disjoint halves keep translucent fills, focus and ripples on the
+    // same outline without allocating a path for each moving list row.
+    for(bool leading:{true,false}){
+        Rect cut=vertical?Rect{b.x-4,leading?b.y-4:b.cy(),b.w+8,b.h*.5f+4}:
+            Rect{leading?b.x-4:b.cx(),b.y-4,b.w*.5f+4,b.h+8};
+        canvas.clip(cut);paint(leading?ends.leading:ends.trailing);canvas.unclip();
+    }
+}
+
+void UI::groupTile(Rect b,groups::Corners corners,Color bg,Control& control,Color ink){
+    auto [top,bottom]=corners;
+    if(top.leading==bottom.leading&&top.trailing==bottom.trailing){
+        groupCell(b,top,bg,&control,ink,false);
+        return;
+    }
+    for(bool upper:{true,false}){
+        canvas.clip({b.x-4,upper?b.y-4:b.cy(),b.w+8,b.h*.5f+4});
+        groupCell(b,upper?top:bottom,bg,&control,ink,false);
+        canvas.unclip();
+    }
+}
+
 void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float font,float opening){
     if(parts.empty()||parts.size()>groups::capacity||group.w<1||group.h<1)return;
     std::array<Control*,groups::capacity> controls{};
@@ -21,11 +62,6 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
     for(size_t i=0;i<parts.size();i++){
         auto& p=parts[i];auto& n=*controls[i];auto cell=cells[i];
         float hover=springs[i].hover,press=springs[i].down;
-        if(p.tone==Tone::Transport||p.tone==Tone::Play){
-            float round=std::min(cross,cell.size)*.5f;
-            float amount=p.tone==Tone::Play?std::lerp(.62f,1.f,n.select.unit()):.94f;
-            cell.leading=cell.trailing=round*std::clamp(amount-.3f*press+.06f*hover,.36f,1.f);
-        }
         Rect b=vertical?Rect{group.x,group.y+cell.start,group.w,cell.size}:Rect{group.x+cell.start,group.y,cell.size,group.h};
         bool preview=p.action.type==A::Peek;
         auto cellMotion=motion(b,opening,float(i),vertical?flow::Axis::Y:flow::Axis::None,!vertical&&!preview);
@@ -52,29 +88,7 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         bg=mix(bg,ink,std::clamp(hover*.085f+press*.095f,0.f,.22f));
         if(vertical&&modal&&p.tone!=Tone::Glass)bg=bg.alpha(.69f);
         if(p.disabled){bg=bg.alpha(.50f);ink=ink.alpha(.36f);}
-        // Clip two rounded-rect fills to disjoint halves. The GPU rounds the
-        // outside ends independently, without allocating a geometry per frame.
-        auto half=[&](bool leading){
-            float rad=leading?cell.leading:cell.trailing;
-            Rect cut=vertical?Rect{b.x-2,leading?b.y-2:b.cy(),b.w+4,b.h*.5f+2}:
-                Rect{leading?b.x-2:b.cx(),b.y-2,b.w*.5f+2,b.h+4};
-            canvas.clip(cut);
-            canvas.box(b,rad,bg);
-            if(!reduce&&n.rippleAge<.46f){
-                float f=n.rippleAge/.46f;
-                canvas.mask(b,rad);
-                canvas.circle(b.x+n.rippleX,b.y+n.rippleY,std::hypot(b.w,b.h)*(1-std::pow(1-f,3.f)),ink.alpha(.16f*(1-f)));
-                canvas.unmask();
-            }
-            if(keyboard&&focus==n.key){
-                canvas.box(b.inset(2),std::max(1.f,rad-2),ink,2);
-                canvas.box(b.inset(4),std::max(1.f,rad-4),bg,1);
-            }
-            canvas.unclip();
-        };
-        if(cell.leading==cell.trailing&&n.rippleAge>=.46f&&(!keyboard||focus!=n.key))
-            canvas.box(b,cell.leading,bg);
-        else{half(true);half(false);}
+        groupCell(b,{cell.leading,cell.trailing},bg,&n,ink,vertical);
         auto center=b.move(0,-.8f*hover+press);
         if(p.tone==Tone::Play){
             float d=std::min(45.f,.79f*std::min(b.w,b.h))*(1-.055f*press);

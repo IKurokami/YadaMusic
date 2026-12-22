@@ -17,27 +17,8 @@ void Canvas::initFonts(){
     auto dir=exeDir()/L"assets";
     add(dir/L"GoogleSansFlex.ttf");
     add(dir/L"Symbols0.ttf");add(dir/L"Symbols1.ttf");
-#if PIXEL_LYRIC_EFFECTS
-    add(dir/L"FurifontSansVF.ttf");
-    for(auto& font:lyricFonts)add(dir/L"lyrics"/font.file);
-#endif
     ComPtr<IDWriteFontSet> set;check(builder->CreateFontSet(&set));
     check(dw->CreateFontCollectionFromFontSet(set.Get(),&fonts));
-#if PIXEL_LYRIC_EFFECTS
-    for(size_t i=0;i<std::size(lyricFonts);++i){
-        auto alternate=lyricFonts[i].role==L"romaji"?View(L"Furifont Sans Romaji VF ExtraLight"):lyricFonts[i].label;
-        for(auto face:{lyricFonts[i].family,alternate}){
-            UINT32 index{};BOOL found{};
-            if(SUCCEEDED(fonts->FindFamilyName(face.data(),&index,&found))&&found){
-                lyricFamilies[i]=face;break;
-            }
-        }
-    }
-    for(auto face:{L"Furifont Sans VF",L"Furifont Sans VF ExtraLight"}){
-        UINT32 index{};BOOL found{};
-        if(SUCCEEDED(fonts->FindFamilyName(face,&index,&found))&&found){furigana=face;break;}
-    }
-#endif
     if(external){
         ComPtr<IDWriteFontFamily> f;
         ComPtr<IDWriteLocalizedStrings> names;
@@ -46,24 +27,73 @@ void Canvas::initFonts(){
            SUCCEEDED(names->GetString(0,name,256)))family=name;
     }
 }
-void Canvas::init(HWND hwnd) {
+bool Canvas::hasLyricFont(int selection){
+    if(selection<=0||selection>=lyricFontCount)return false;
+#if PIXEL_LYRIC_EFFECTS
+    // Most sessions use only the UI font. Keep the optional font sets out
+    // of startup, including when a particular file is absent on disk.
+    if(!std::exchange(lyricChecked[selection],true)){
+        auto dir=exeDir()/L"assets";
+        auto path=selection==1?dir/L"FurifontSansVF.ttf":dir/L"lyrics"/lyricFonts[selection-2].file;
+        ComPtr<IDWriteFontFile> file;
+        ComPtr<IDWriteFontSetBuilder1> builder;
+        ComPtr<IDWriteFontSet> set;
+        auto& collection=lyricCollections[selection];
+        if(FAILED(dw->CreateFontFileReference(path.c_str(),nullptr,&file))||
+           FAILED(dw->CreateFontSetBuilder(&builder))||FAILED(builder->AddFontFile(file.Get()))||
+           FAILED(builder->CreateFontSet(&set))||FAILED(dw->CreateFontCollectionFromFontSet(set.Get(),&collection)))return false;
+        View name=selection==1?L"Furifont Sans VF":lyricFonts[selection-2].family;
+        View alternate=selection==1?L"Furifont Sans VF ExtraLight":
+            selection==romajiFont?L"Furifont Sans Romaji VF ExtraLight":lyricFonts[selection-2].label;
+        for(auto face:{name,alternate}){
+            UINT32 index{};BOOL found{};
+            if(SUCCEEDED(collection->FindFamilyName(face.data(),&index,&found))&&found){
+                lyricFamilies[selection]=face;break;
+            }
+        }
+    }
+#endif
+    return !lyricFamilies[selection].empty();
+}
+void Canvas::init(HWND hwnd,bool quick) {
     window=hwnd;
     check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2.GetAddressOf()));
     auto spec=StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND);
     check(d2->CreateStrokeStyle(spec,nullptr,0,&round));
-    initFonts();initDevice();
+    initFonts();
+    try{initDevice({},quick);}
+    catch(const std::runtime_error&){
+        if(!initial)throw;
+        // A temporary flip chain may be unavailable on this display.
+        // Retry the normal device path before failing window creation.
+        releaseDevice();
+        initDevice();
+    }
 }
-void Canvas::initDevice(){
+ComPtr<ID3D11Device> Canvas::createHardware(){
+    ComPtr<ID3D11Device> result;
+    // Only device creation happens off the UI thread. All DXGI window
+    // operations and all immediate-context work stay on the window thread.
+    D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&result,nullptr,nullptr);
+    return result;
+}
+void Canvas::initDevice(ComPtr<ID3D11Device> ready,bool quick,bool fallback){
     auto create=[&](D3D_DRIVER_TYPE type){return D3D11CreateDevice(nullptr,type,nullptr,
         D3D11_CREATE_DEVICE_BGRA_SUPPORT|D3D11_CREATE_DEVICE_SINGLETHREADED,nullptr,0,
         D3D11_SDK_VERSION,&d3,nullptr,nullptr);};
-    software=GetEnvironmentVariableW(L"PIXELMUSIC_WARP",nullptr,0)!=0||FAILED(create(D3D_DRIVER_TYPE_HARDWARE));
-    if(software)check(create(D3D_DRIVER_TYPE_WARP));
-    if(d3->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0)optics.init(d3.Get());
+    d3=std::move(ready);
+    bool forceWarp=GetEnvironmentVariableW(L"PIXELMUSIC_WARP",nullptr,0)!=0;
+    // Give the first real frame a short-lived WARP device. Drawing and
+    // accessibility use the normal layout while the GPU driver starts.
+    initial=quick&&!forceWarp&&SUCCEEDED(create(D3D_DRIVER_TYPE_WARP));
+    software=initial||(!d3&&(fallback||forceWarp||FAILED(create(D3D_DRIVER_TYPE_HARDWARE))));
+    if(software&&!initial)check(create(D3D_DRIVER_TYPE_WARP));
+    if(!initial&&d3->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0)optics.init(d3.Get());
     ComPtr<IDXGIDevice> gi;check(d3.As(&gi));
     check(d2->CreateDevice(gi.Get(),&device));
     check(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&dc));
-    device->SetMaximumTextureMemory(16*1024*1024);
+    device->SetMaximumTextureMemory((initial?2:16)*1024*1024);
     dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     dc->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     check(dc->CreateSolidColorBrush(ColorF(0u),&brush));
@@ -85,13 +115,38 @@ void Canvas::initDevice(){
 Canvas::~Canvas(){
     if(factory&&occlusionCookie)factory->UnregisterOcclusionStatus(occlusionCookie);
 }
-void Canvas::recover(){
+void Canvas::releaseDevice(){
     if(occlusionCookie)factory->UnregisterOcclusionStatus(occlusionCookie);
     occlusionCookie=0;occluded=false;
     page={};prior={};pageX=pageY=0;
     images.clear();brand={};scene.Reset();gradients.clear();glows.clear();optics={};brush.Reset();target.Reset();
-    dc.Reset();device.Reset();latency.reset();swap.Reset();factory.Reset();d3.Reset();
-    width=height=0;initDevice();
+    dc.Reset();device.Reset();latency.reset();swap.Reset();factory.Reset();
+    if(d3){
+        // Retire deferred references to the flip chain before creating its
+        // successor on this HWND, then release the temporary render buffers.
+        ComPtr<ID3D11DeviceContext> ctx;d3->GetImmediateContext(&ctx);
+        ctx->ClearState();ctx->Flush();
+        if(initial){
+            ComPtr<IDXGIDevice3> dx;
+            if(SUCCEEDED(d3.As(&dx)))dx->Trim();
+        }
+    }
+    d3.Reset();
+    width=height=0;
+}
+void Canvas::recover(ComPtr<ID3D11Device> ready){
+    bool fallback=initial&&!ready;
+    releaseDevice();
+    try{initDevice(std::move(ready),false,fallback);}
+    catch(const std::runtime_error&){
+        // Creating a hardware device can succeed even though that adapter
+        // cannot present to this window. Leave a working software player.
+        if(software)throw;
+        releaseDevice();
+        initDevice({},false,true);
+    }
+    for(const auto& item:transfer)upload(item.key,item.pixels,item.requested);
+    transfer.clear();transferBytes=0;
 }
 void Canvas::resize(UINT x,UINT y,float scale){
     if(!swap||!x||!y||(x==width&&y==height&&scale==dpi&&target))return;
@@ -109,24 +164,54 @@ void Canvas::resize(UINT x,UINT y,float scale){
         check(d3->CreateRenderTargetView(optics.back.Get(),nullptr,&optics.windowView));
     }
 }
+void Canvas::selectScene(){
+    if(!scene){
+        auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+            D2D1_ALPHA_MODE_IGNORE),dpi,dpi);
+        if(optics.ps){
+            D3D11_TEXTURE2D_DESC desc{};optics.back->GetDesc(&desc);
+            desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;desc.MiscFlags=0;
+            check(d3->CreateTexture2D(&desc,nullptr,&optics.cache));
+            check(d3->CreateRenderTargetView(optics.cache.Get(),nullptr,&optics.cacheView));
+            ComPtr<IDXGISurface> s;check(optics.cache.As(&s));
+            check(dc->CreateBitmapFromDxgiSurface(s.Get(),&prop,&scene));
+        }else check(dc->CreateBitmap(SizeU(width,height),nullptr,0,&prop,&scene));
+    }
+    dc->SetTarget(scene.Get());
+}
 void Canvas::begin(Color c,bool record){
     recording=record;
-    if(record){
-        if(!scene){
-            auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
-                D2D1_ALPHA_MODE_IGNORE),dpi,dpi);
-            if(optics.ps){
-                D3D11_TEXTURE2D_DESC desc{};optics.back->GetDesc(&desc);
-                desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;desc.MiscFlags=0;
-                check(d3->CreateTexture2D(&desc,nullptr,&optics.cache));
-                check(d3->CreateRenderTargetView(optics.cache.Get(),nullptr,&optics.cacheView));
-                ComPtr<IDXGISurface> s;check(optics.cache.As(&s));
-                check(dc->CreateBitmapFromDxgiSurface(s.Get(),&prop,&scene));
-            }else check(dc->CreateBitmap(SizeU(width,height),nullptr,0,&prop,&scene));
-        }
-        dc->SetTarget(scene.Get());
-    }
+    if(record)selectScene();
     dc->BeginDraw();dc->Clear(ColorF(c.r,c.g,c.b,1));
+}
+void Canvas::swapLayer(Layer& layer){
+    scene.Swap(layer.bitmap);optics.cache.Swap(layer.texture);optics.cacheView.Swap(layer.view);
+}
+void Canvas::beginLayer(Layer& layer,Color background){
+    // Called on the window target outside all clips and D2D layers.
+    swapLayer(layer);recording=true;selectScene();
+    dc->Clear(ColorF(background.r,background.g,background.b,1));
+}
+void Canvas::beginOverlay(Layer& layer,bool clear){
+    // Transparent, native DPI text and icons for a travelling surface.
+    // This target is D2D only and never sampled by a glass pass.
+    if(!layer.bitmap){
+        auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,PixelFormat(
+            DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),dpi,dpi);
+        check(dc->CreateBitmap(SizeU(width,height),nullptr,0,&prop,&layer.bitmap));
+        clear=true;
+    }
+    swapLayer(layer);recording=true;dc->SetTarget(scene.Get());
+    if(clear)dc->Clear(ColorF(0,0.f));
+}
+void Canvas::endLayer(Layer& layer){
+    dc->SetTarget(target.Get());recording=false;swapLayer(layer);
+}
+void Canvas::drawLayer(const Layer& layer,Rect source,Rect dest,float alpha){
+    if(!layer.bitmap||alpha<=0||dest.w<1||dest.h<1)return;
+    const bool native=source.x==dest.x&&source.y==dest.y&&source.w==dest.w&&source.h==dest.h;
+    dc->DrawBitmap(layer.bitmap.Get(),dest.raw(),alpha,
+        native?D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR:D2D1_INTERPOLATION_MODE_LINEAR,source.raw());
 }
 void Canvas::replay(bool start){
     if(recording){dc->SetTarget(target.Get());recording=false;}
@@ -187,14 +272,6 @@ void Canvas::drawPreview(Rect r,ID2D1Bitmap1* bitmap){
     // revisited with the player docked alongside a much narrower viewport.
     Rect source{std::clamp((s.width-r.w*ratio)*.5f,0.f,1.f),0,r.w*ratio,r.h*ratio};
     dc->DrawBitmap(bitmap,r.raw(),1,D2D1_INTERPOLATION_MODE_CUBIC,source.raw());
-}
-void Canvas::reveal(Rect r,float radius,Color background,float opacity){
-    dc->SetTarget(target.Get());recording=false;
-    dc->Clear(ColorF(background.r,background.g,background.b,1));
-    if(opacity<=0)return;
-    mask(r,radius);
-    dc->DrawBitmap(scene.Get(),r.raw(),opacity,D2D1_INTERPOLATION_MODE_LINEAR);
-    unmask();
 }
 HRESULT Canvas::end(){
     HRESULT hr=dc->EndDraw();

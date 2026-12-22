@@ -9,7 +9,13 @@ void App::overlay(DialogLayer& layer,size_t level){
     auto& sheet=layer.reveal;
     auto& listScroll=layer.scroll;
     auto priorCount=visible.size();
-    if(layer.anchor){
+    if(showing==Dialog::Together){
+        // Rebind the same entry after a resize or a long stay in the
+        // room. Other badges are ordinary pixels under the moving clip.
+        for(auto n:visible)if(n->action==layer.subject&&n->bounds.w>0&&n->bounds.h>0){
+            layer.anchor=n->key;dialogSource=n->bounds;break;
+        }
+    }else if(layer.anchor){
         for(auto n:visible)if(n->key==layer.anchor&&n->bounds.w>0&&n->bounds.h>0){
             dialogSource=n->bounds;break;
         }
@@ -18,6 +24,17 @@ void App::overlay(DialogLayer& layer,size_t level){
     // level keeps its own control identities as children open and close.
     if(!exit)blockBelow();
     scope=40+int(level);
+    if(showing==Dialog::Shortcuts||showing==Dialog::Together){
+        if(showing==Dialog::Together)roomPanel(layer,active);
+        else shortcutPanel(layer,active);
+        if(exit&&showing==Dialog::Together&&sheet.unit()>.001f){
+            // Keep just the moving window controls live on the way back.
+            std::erase_if(visible,[](auto n){
+                return n->action.type!=A::Minimize&&n->action.type!=A::Maximize&&n->action.type!=A::Close;
+            });
+        }else if(exit)visible.resize(priorCount);
+        return;
+    }
     float w=std::min(422.f,canvas.w()-32.f);
     auto t=song(chosen);
     int rows=0;Str headline;
@@ -29,6 +46,9 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::Add:headline=L"Add music";rows=3;break;
     case Dialog::More:
         headline=t?t->title:L"Song options";
+        if(together.temporary.contains(chosen)){
+            rows=3+(chosen==current)+(layer.subject.type==A::Jump);break;
+        }
         rows=t&&t->music()?7+!t->album.empty()+!t->artist.empty():8;rows+=chosen==current;break;
     case Dialog::OnlineList:headline=pendingCommand.action==yt::Action::RenamePlaylist?L"Rename YouTube playlist":L"New private YouTube playlist";height=226;break;
     case Dialog::OnlineRemove:headline=L"Remove from YouTube playlist?";height=220;break;
@@ -43,7 +63,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::Timer:headline=L"Sleep timer";rows=stopAt?6:5;break;
     case Dialog::Sort:headline=L"Sort songs";rows=5;break;
     case Dialog::Edit:headline=L"Edit library details";height=406;break;
-    case Dialog::About:headline=L"Pixel Music";height=342;break;
+    case Dialog::About:headline=PIXEL_LYRIC_EFFECTS?L"Pixel Music Full":L"Pixel Music Lite";height=254;break;
     case Dialog::Source:headline=L"Add from a link";height=270;break;
     default:return;
     }
@@ -131,6 +151,21 @@ void App::overlay(DialogLayer& layer,size_t level){
         option(A::Service,ic::link,L"Open a YouTube Music link");break;
     case Dialog::More:if(t){
         if(chosen==current)option({A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Remix");
+        if(together.temporary.contains(chosen)){
+            const auto& item=layer.subject;
+            option({A::FindRecording,chosen},ic::search,L"Find recording in YouTube Music");
+            if(item.type==A::Jump){
+                auto slot=size_t(item.slot);
+                if(slot!=playback.cursor&&slot!=playback.cursor+1)
+                    option({A::AddNext,item.arg,item.slot},ic::queue_play_next,L"Play next");
+                else if(slot!=playback.cursor&&slot+1<playback.queue.size())
+                    option({A::Append,item.arg,item.slot},ic::queue_music,L"Move to end");
+                else option(A::Timer,ic::timer,L"Sleep timer");
+                option({A::RemoveQueue,item.arg,item.slot},ic::playlist_remove,L"Remove from queue");
+            }else option({A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue");
+            option(A::Details,ic::info,L"Track details");
+            break;
+        }
         if(t->music()){
             option({A::MusicOfficial,chosen},ic::open_in_new,L"Open in YouTube Music");
             option({A::MusicRadio,chosen},ic::radio,L"Song radio");
@@ -248,6 +283,14 @@ void App::overlay(DialogLayer& layer,size_t level){
         if(t->hz)formatLabel+=std::format(L"   ·   {} Hz",t->hz);
         if(t->bits)formatLabel+=std::format(L"   ·   {} bit",t->bits);
         canvas.text(formatLabel,{x,y,wide,25},15,theme.ink,630);
+        if(together.temporary.contains(t->id)){
+            auto slot=layer.subject.type==A::Jump?size_t(layer.subject.slot):playback.cursor;
+            if(slot>=playback.queue.size()||playback.queue[slot]!=t->id)
+                slot=std::ranges::find(playback.queue,t->id)-playback.queue.begin();
+            canvas.text(roomCredit(slot,L"Shared by the host"),{x,y+27,wide,50},13,theme.sub,450,Left,0,true);
+            pill({A::FindRecording,t->id},{x,body.b()-43,wide,43},ic::search,L"Find recording in YouTube Music",theme.tint,theme.onTint);
+            break;
+        }
         canvas.text(t->music()?t->album:t->online()?L"Protected HTTPS link · "+t->artist:t->path,{x,y+27,wide,50},13,theme.sub,450,Left,0,true);
         if(t->music()){
             if(account.canEdit()){
@@ -267,7 +310,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::About:
         canvas.text(L"Native Windows edition   ·   GPLv3",{x,y,wide,31},16,theme.accent,650);
         canvas.text(L"Based on Pixel Music by Anshul Yadav and PixelPlayerOSS.",{x,y+39,wide,84},15,theme.sub,490,Left,0,true);
-        canvas.text(L"Space  Play or pause       Ctrl K  Search\nCtrl O  Open music          Ctrl B  Bookmark\nCtrl J  Control center        Ctrl ,  Settings\nL  Lyrics      Q  Queue      E  Equalizer",{x,y+112,wide,115},15,theme.ink,540,Left,0,true);break;
+        pill(A::Shortcuts,{x,body.b()-44,wide,44},ic::keyboard,L"Keyboard shortcuts",theme.tint,theme.onTint);break;
     default:break;
     }
     flush();canvas.unmask();

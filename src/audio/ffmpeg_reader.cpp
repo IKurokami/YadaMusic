@@ -30,7 +30,8 @@ struct ReleaseIO {
 
 // Custom AVIO only. FFmpeg sees bytes, never a media URL or an additional protocol.
 class Input {
-    StreamWindow window;
+    std::unique_ptr<StreamWindow> window;
+    Handle file;
     std::stop_token stop;
     int64_t size,position{};
     std::exception_ptr failure;
@@ -41,7 +42,13 @@ class Input {
         if(count<=0)return AVERROR(EINVAL);
         if(input.position>=input.size)return AVERROR_EOF;
         try{
-            auto n=input.window.read(input.position,{reinterpret_cast<char*>(data),size_t(count)});
+            size_t n{};
+            if(input.window)n=input.window->read(input.position,{reinterpret_cast<char*>(data),size_t(count)});
+            else{
+                DWORD bytes{};
+                if(!ReadFile(input.file,data,DWORD(count),&bytes,nullptr))return AVERROR(EIO);
+                n=bytes;
+            }
             input.position+=int64_t(n);
             return n?int(n):AVERROR_EOF;
         }catch(...){
@@ -62,17 +69,33 @@ class Input {
         default:return AVERROR(EINVAL);
         }
         if(offset < -base||offset>input.size-base)return AVERROR(EINVAL);
+        if(!input.window){
+            LARGE_INTEGER target{};
+            target.QuadPart=base+offset;
+            if(!SetFilePointerEx(input.file,target,nullptr,FILE_BEGIN))return AVERROR(EIO);
+        }
         return input.position=base+offset;
     }
-public:
-    std::unique_ptr<AVIOContext,ReleaseIO> io;
-    Input(StreamLease lease,ResolveStream resolve,std::stop_token cancel)
-        :window(std::move(lease),std::move(resolve),cancel),stop(cancel),size(int64_t(window.size())){
+    void init(){
         constexpr int bufferSize=32768;
         auto buffer=static_cast<uint8_t*>(av_malloc(bufferSize));
         if(!buffer)throw std::bad_alloc();
         io.reset(avio_alloc_context(buffer,bufferSize,0,this,read,nullptr,seek));
         if(!io){av_free(buffer);throw std::bad_alloc();}
+    }
+public:
+    std::unique_ptr<AVIOContext,ReleaseIO> io;
+    Input(StreamLease lease,ResolveStream resolve,std::stop_token cancel)
+        :window(std::make_unique<StreamWindow>(std::move(lease),std::move(resolve),cancel)),stop(cancel),
+         size(int64_t(window->size())){init();}
+    Input(const Str& path,std::stop_token cancel):stop(cancel){
+        file.reset(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                               nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
+        LARGE_INTEGER length{};
+        if(file.h==INVALID_HANDLE_VALUE||GetFileType(file)!=FILE_TYPE_DISK||
+           !GetFileSizeEx(file,&length)||length.QuadPart<=0)throw MediaError{MF_E_INVALID_FILE_FORMAT};
+        size=length.QuadPart;
+        init();
     }
     static int interrupted(void* opaque) noexcept {
         return static_cast<Input*>(opaque)->stop.stop_requested();
@@ -175,9 +198,7 @@ class AVReader final:public StreamDecoder {
         input.check(result);
         input.check(swr_init(converter));
     }
-public:
-    AVReader(StreamLease lease,ResolveStream resolve,std::stop_token stop,AudioInfo& info,
-             int64_t& cursor,double from):input(std::move(lease),std::move(resolve),stop){
+    void init(AudioInfo& info,int64_t& cursor,double from){
         if(!frame||!packet)throw std::bad_alloc();
         openContainer();
         info.hz=unsigned(codec->sample_rate);
@@ -193,6 +214,11 @@ public:
             seek(cursor);
         }
     }
+public:
+    AVReader(StreamLease lease,ResolveStream resolve,std::stop_token stop,AudioInfo& info,
+             int64_t& cursor,double from):input(std::move(lease),std::move(resolve),stop){init(info,cursor,from);}
+    AVReader(const Str& path,std::stop_token stop,AudioInfo& info,
+             int64_t& cursor,double from):input(path,stop){init(info,cursor,from);}
     bool read(std::vector<float>& stereo,size_t& offset) override {
         for(;;){
             if(!eof)eof=!decode();
@@ -456,6 +482,23 @@ public:
         return true;
     }
 };
+}
+
+std::unique_ptr<StreamDecoder> StreamDecoder::tryFile(const Str& path,AudioInfo& info,int64_t& cursor,
+                                                     double from,std::stop_token stop){
+    // Use the already linked decoder for regular local music files. Keep
+    // URL handling, authorization and network access on the stream path.
+    if(path.size()<4||path[1]!=L':'||path.contains(L"://"))return {};
+    auto ext=fs::path(path).extension().wstring();
+    if(_wcsicmp(ext.c_str(),L".m4a")&&_wcsicmp(ext.c_str(),L".mp3")&&_wcsicmp(ext.c_str(),L".flac"))return {};
+    if(stop.stop_requested())throw MediaError{E_ABORT};
+    try{
+        return std::make_unique<AVReader>(path,stop,info,cursor,from);
+    }catch(const MediaError&){
+        if(stop.stop_requested())throw;
+        // Preserve the native reader for unsupported files or seek tables.
+        info={};cursor=0;return {};
+    }
 }
 
 std::unique_ptr<StreamDecoder> StreamDecoder::open(Source& source,AudioInfo& info,int64_t& cursor,

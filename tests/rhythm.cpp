@@ -1,4 +1,5 @@
 #include "rhythm/session.h"
+#include "rhythm/clock.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -66,7 +67,9 @@ void judgments(){
     s.key(c,0,true,2,{180,180});
     s.update(c,2.1,{180,180});
     s.key(c,0,false,2.3,{180,180});
-    require(s.next==3&&s.combo==0&&s.counts[0]==1,"early release");
+    require(s.next==2&&s.holding==0&&!s.tracking,"early release is recoverable");
+    s.update(c,2.44,c.notes[2].at(2.44));
+    require(s.next==3&&s.combo==0&&s.counts[0]==1,"abandoned slide");
     s={};
     s.key(c,0,true,1,{0,0});
     require(!s.next,"wrong aim");
@@ -76,6 +79,164 @@ void judgments(){
     require(s.counts[0]==3,"late notes and lost contact");
     s={};s.finish(c);
     require(s.accuracy()==0&&s.counts[0]==3,"end of playback");
+}
+void timing(){
+    constexpr Point a{210,240},b{330,240};
+    for(double speed:{.7,1.,1.5}){
+        Chart c;
+        c.radius=40;c.speed=speed;c.window=.14*speed;c.preview=speed;
+        auto at=[&](double ms){return 1+ms*.001*speed;};
+        c.notes={{1,1,a},{at(170),at(170),b},{at(340),at(340),a}};
+        for(int sign:{-1,1})for(double delta:{0.,46.,47.6,49.,94.,95.2,96.,140.,141.}){
+            Session s;
+            s.key(c,0,true,at(sign*delta),a);
+            if(delta>140){
+                require(s.next==(sign>0?1:0)&&s.recent().cue==(sign>0?Cue::Late:Cue::Early),
+                    "outside the window reports the right direction");
+                if(sign>0)require(s.recent(1).time<0&&s.counts[0]==1,"only one late badge and penalty");
+            }else{
+                auto grade=delta<=47.6?Grade::Perfect:delta<=95.2?Grade::Great:Grade::Good;
+                require(s.next==1&&s.last==grade&&s.recent().timed(),"symmetric grades and inclusive window");
+                require(std::abs(s.recent().error/speed-sign*delta*.001)<1e-7,"real timing error");
+            }
+        }
+        Session s;
+        s.key(c,0,true,at(-190),a);
+        s.key(c,1,true,at(-100),{});
+        require(s.next==0&&s.recent().cue==Cue::Aim,"off-target press is recoverable");
+        s.key(c,0,false,at(-90),a);
+        s.key(c,0,true,at(120),a);
+        require(s.next==1&&s.combo==1&&s.last==Grade::Good,"late re-aim after early and stray taps");
+        s.key(c,1,false,at(135),b);
+        s.key(c,1,true,at(165),b);
+        require(s.combo==2&&s.counts[3]==1&&s.recent(1).grade==Grade::Good,
+            "two hits have independent feedback");
+        s={};
+        s.key(c,0,true,at(-130),a);
+        require(s.canImprove(c,1.)&&s.score==40,"early hit already credited");
+        s.key(c,1,true,at(-72),a);
+        require(s.score==75&&s.combo==1&&s.last==Grade::Great,"correction credits only score difference");
+        s.key(c,0,false,at(-50),a);
+        s.key(c,0,true,at(2),a);
+        require(s.score==100&&s.combo==1&&s.best==1&&s.next==1&&s.accuracy()==100&&
+            s.counts==std::array{0,0,0,1}&&s.recent().cue==Cue::Improved,"correction replaces grade once");
+        s.key(c,0,false,at(9),a);
+        s.key(c,0,true,at(10),a);
+        require(s.next==1&&s.score==100&&!s.canImprove(c,at(10))&&s.recent().cue==Cue::Improved,
+            "extra press cannot farm points or call a perfect hit off target");
+        require(s.improvements==2&&std::abs(s.timingSum/speed-.002)<1e-7,"timing average replaces the old grade");
+        s={};
+        auto edge=a+Point{45,0};
+        s.key(c,0,true,at(128),edge);
+        s.key(c,0,false,at(143),a);
+        require(s.next==0&&s.retryUntil==c.notes[1].time,"late near miss gets a retry only until the next beat");
+        s.key(c,1,true,at(160),a);
+        require(s.last==Grade::Good&&s.score==40&&s.next==1&&s.retryUntil<0,"late correction is one good tap");
+        s.key(c,0,true,at(170),b);
+        require(s.next==2&&s.combo==2&&s.last==Grade::Perfect,"late correction does not block next target");
+        s={};
+        s.key(c,0,true,at(130),edge);
+        s.key(c,1,true,at(168),edge);
+        s.key(c,0,false,at(169),a);
+        s.key(c,0,true,at(175),a);
+        require(s.next==1&&s.counts[0]==1&&!s.score,"cannot refresh grace by spamming");
+        s={};
+        s.key(c,0,true,at(125),{});
+        s.key(c,1,true,at(155),a);
+        require(s.next==1&&s.counts[0]==1,"distant presses do not extend the timing window");
+        s={};
+        s.key(c,0,true,at(125),b);
+        require(s.next==2&&s.counts[0]==1&&s.counts[3]==1&&s.combo==1,"old window cannot block next target");
+        s.key(c,1,true,at(340),a);
+        require(s.combo==2&&s.score==201,"resume stream immediately");
+        s={};
+        c.notes.clear();
+        for(int i=0;i<256;++i)c.notes.push_back({at(i*112),at(i*112),i%2?b:a});
+        for(int i=0;i<256;++i){
+            int key=i%2;
+            double ms=i*112+(i%5-2)*12;
+            s.key(c,key,true,at(ms),c.notes[i].head);
+            s.key(c,key,true,at(ms+1),c.notes[i].head);
+            s.key(c,key,false,at(ms+8),c.notes[i].head);
+        }
+        require(s.next==256&&s.combo==256&&s.events==256&&s.accuracy()==100&&s.recent(23).note==232,
+            "alternating stream and bounded feedback history");
+    }
+}
+void holds(){
+    for(double speed:{.7,1.,1.5})for(auto kind:{Kind::Hold,Kind::Slide,Kind::Reverse}){
+        Chart c;
+        c.radius=35;c.window=.14*speed;c.speed=speed;
+        auto at=[&](double seconds){return 1+seconds*speed;};
+        Point a{240,230},b{440,180};
+        c.notes={{1,at(1),a,{330,120},kind==Kind::Slide?b:a,kind,1,b}};
+        auto& n=c.notes.front();
+        auto point=[&](double t){return n.at(at(t));};
+        require(distance(point(0),n.head)<.001&&distance(point(1),n.tail)<.001,"hold endpoints");
+        if(kind==Kind::Reverse)require(distance(point(.5),n.turn)<.001,"reverse turn");
+        for(int hz:{24,60,144,240}){
+            Session s;
+            auto edge=[&](int k,bool press,double t){s.key(c,k,press,at(t),point(t));};
+            edge(0,true,-.02);
+            for(int i=0;i<hz;++i){
+                if(i==hz/4){edge(0,false,.25);edge(1,true,.35);}
+                if(i==hz/2){s.suspend();s.down[1]=true;}
+                if(i==hz*3/4){edge(0,true,.75);edge(1,false,.75);}
+                double t=double(i)/hz;
+                if(t>=.25&&t<.35)continue;
+                s.update(c,at(t),point(t));
+            }
+            edge(0,false,.999);
+            require(s.next==1&&s.score==100&&s.counts[3]==1&&s.recent().cue==Cue::Tail,
+                "regrip, suspend, swap keys and complete at different rates");
+        }
+        Session s;
+        s.key(c,0,true,at(-.135),point(0));
+        s.key(c,1,true,at(-.01),point(0));
+        require(s.recent().cue==Cue::Improved&&s.next==0&&s.score==0,"can repair an early hold head");
+        s.key(c,0,false,at(.01),point(.01));
+        for(int i=2;i<=100;++i)s.update(c,at(.01*i),point(.01*i));
+        require(s.improvements==1&&s.combo==1&&s.score==100&&std::abs(s.timingSum/speed+.01)<1e-7,
+            "hold scores its final head once, including after handover");
+        s={};
+        s.key(c,0,true,at(0),point(0));
+        s.key(c,0,false,at(.25),point(.25));
+        s.key(c,0,true,at(.39),point(.39));
+        require(s.counts[0]==1&&s.next==1&&s.holding<0,"grace has a limit");
+        s={};
+        s.key(c,0,true,at(0),point(0));
+        for(int i=1;i<=100;++i)s.update(c,at(.01*i),i>=30&&i<38?Point{}:point(.01*i));
+        require(s.counts[3]==1,"short detour returns to the path");
+    }
+}
+void clocks(){
+    for(double speed:{.7,1.,1.5})for(int hz:{60,144,200,360}){
+        PlayClock clock;
+        double last=0,maxError=0,maxJitter=0;
+        int frozen=0;
+        for(int i=0;i<hz*30;++i){
+            double real=double(i)/hz;
+            int block=int(real*100);
+            double end=(block+3)*.01;
+            double jitter=(block%5-2)*.0006;
+            clock.sync(10+real,end*speed,10+end+jitter,speed);
+            double source=clock.advance(10+real,speed);
+            if(i>hz){
+                maxError=std::max(maxError,std::abs(source/speed-real));
+                maxJitter=std::max(maxJitter,std::abs((source-last)/speed-1./hz));
+                frozen+=source==last;
+                require(std::abs(clock.event(10+real-.047,speed)/speed-real+.047)<.002,
+                    "queued press preserves original timestamp");
+            }
+            last=source;
+        }
+        require(maxError<.002&&maxJitter<.001&&frozen==0,"continuous output between jittery audio blocks");
+        auto stopped=clock.advance(41,speed);
+        require(clock.advance(42,speed)==stopped&&clock.event(41.8,speed)==stopped&&
+            (stopped-last)/speed<=.031,"cannot run ahead of buffered sound");
+        clock.sync(43,stopped+.03*speed,43.03,speed);
+        require(std::abs(clock.advance(43.01,speed)-stopped-.01*speed)<1e-6,"resume without consuming silence");
+    }
 }
 void skills(const Analysis& song){
     auto compare=[&](Options opt,Skill skill){
@@ -209,7 +370,9 @@ int main(int argc,char** argv){
     auto easy=generate(input,{0,100,0,0}),hard=generate(input,{100,100,0,0});
     require(hard.notes.size()>easy.notes.size()*2&&hard.holds==0&&hard.doubles==0,"density control");
     require(generate(input,{40,0,100,0}).doubles>20,"double bias");
-    require(generate(input,{40,0,0,100}).holds>20,"sustained bias");
+    auto sustained=generate(input,{40,0,0,100});
+    require(sustained.holds>20&&sustained.stationary&&sustained.reverses&&
+        sustained.holds>sustained.stationary+sustained.reverses,"varied sustained gestures");
     skills(input);
     for(int level=0;level<=100;level+=5)for(double speed:{.7,.85,1.,1.5}){
         auto first=generate(input,{level},speed),second=generate(input,{level},speed);
@@ -224,5 +387,8 @@ int main(int argc,char** argv){
         playable(generate(input,extreme,speed));
     }
     judgments();
+    timing();
+    holds();
+    clocks();
     std::puts("Rhythm tests passed");
 }

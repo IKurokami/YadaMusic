@@ -27,7 +27,8 @@ struct Track {
     Str image,artistId,albumId;
     ArtistCredits credits;
     bool hasArtist(View name)const;
-    void prepare();
+    void prepare(bool describe=true);
+    View label();
     bool music()const{return path.starts_with(L"ytm:")&&path.size()==15;}
     bool online()const{return music()||path.starts_with(L"https://");}
 };

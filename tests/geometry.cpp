@@ -1,6 +1,8 @@
 #include "canvas.h"
 #include "choreography.h"
 #include "ui/control_center.h"
+#include "ui/room_motion.h"
+#include "groups.h"
 #include "ui/search_title.h"
 #include "ui/cover_frame.h"
 #include <cstdio>
@@ -8,6 +10,79 @@
 using namespace pm;
 #define VERIFY(cond) do{ if(!(cond)){printf("Failed line %d: %s\n",__LINE__,#cond);return 1;} }while(false)
 int wmain(int argc,wchar_t** argv) try {
+    for(float width:{620.f,1000.f,1440.f})for(float height:{565.f,900.f}){
+        Rect window{0,0,width,height},board=window.inset(32);
+        for(Rect trigger:{Rect{20,height-66,46,46},Rect{width-210,84,180,38},Rect{24,28,38,36}}){
+            // Opening and dismissal share a clip over stationary content.
+            // Room controls must be visible before the sheet finishes.
+            for(int i=0;i<=200;++i){
+                float u=i/200.f;
+                auto frame=roomMotion::at(trigger,board,window,u);
+                if(!i)VERIFY(frame.sheet.x==trigger.x&&frame.sheet.y==trigger.y&&frame.icon==1);
+                if(i==200)VERIFY(frame.sheet.w==board.w&&frame.caption==1&&frame.background==1);
+                if(frame.content>0)VERIFY(frame.icon==0);
+                if(i==80)VERIFY(frame.content==1&&frame.background<1);
+                if(i==130)VERIFY(frame.wallpaper.y==0&&frame.wallpaper.h==window.h&&frame.background<1);
+                if(frame.background==1){
+                    VERIFY(frame.wallpaper.w==window.w&&frame.wallpaper.h==window.h);
+                }
+                VERIFY(std::abs(frame.sheet.x-std::lerp(trigger.x,board.x,u))<.002f);
+                for(float scale:{.9f,1.f,1.45f}){
+                    Rect first{width-205*scale,20*scale,45.5f*scale,40*scale};
+                    float edge=first.r();
+                    if(i==165){
+                        VERIFY(frame.wallpaper.x<=first.x&&frame.wallpaper.r()>=first.r());
+                        VERIFY(frame.content==1&&frame.caption>0&&frame.caption<1);
+                        VERIFY(frame.sheet.w<board.w);
+                    }
+                    for(int j=0;j<3;j++){
+                        auto r=roomMotion::windowButton(j,width,first,frame.caption);
+                        VERIFY(r.x>edge&&r.r()<=width&&r.h>=36.f);
+                        if(!i)VERIFY(r.x==width-139+44*j&&r.y==13);
+                        if(i==200)VERIFY(std::abs(r.x-first.x-(j+1)*47.5f*scale)<.002f);
+                        edge=r.r();
+                    }
+                }
+            }
+        }
+    }
+    for(auto hz:{60.,90.,120.,144.,200.}){
+        Spring spring;
+        for(double target:{1.,0.,1.,0.}){
+            spring.to(target);
+            for(int i=0;spring.active();i++){
+                auto last=spring.unit();
+                roomMotion::advance(spring,i==7?.167:1/hz,false);
+                VERIFY(std::abs(spring.unit()-last)<.102f);
+                VERIFY((spring.unit()-last)*(target-last)>=0);
+                VERIFY(i<hz);
+            }
+            VERIFY(spring.unit()==target);
+        }
+        spring.to(1);roomMotion::advance(spring,1/hz,true);
+        VERIFY(spring.unit()==1&&!spring.active());
+    }
+    for(int count=1;count<17;++count)for(int i=0;i<count;++i){
+        auto ends=groups::ends(i,count,24,6);
+        VERIFY(ends.leading==(i?6:24)&&ends.trailing==(i+1==count?24:6));
+        auto floating=groups::ends(i,count,24,6,1);
+        VERIFY(floating.leading==24&&floating.trailing==24);
+    }
+    for(int rows=1;rows<=7;++rows)for(int cols=1;cols<=7;++cols){
+        groups::Stack mixed{rows};
+        for(int i=0;i<rows;++i){
+            auto ends=mixed.next(22,6);
+            VERIFY(ends.leading==(i==0?22:6)&&ends.trailing==(i+1==rows?22:6));
+            for(int j=0;j<cols;++j){
+                auto [top,bottom]=groups::grid(i,j,rows,cols,22,6);
+                VERIFY(top.leading==(i==0&&j==0?22:6));
+                VERIFY(top.trailing==(i==0&&j+1==cols?22:6));
+                VERIFY(bottom.leading==(i+1==rows&&j==0?22:6));
+                VERIFY(bottom.trailing==(i+1==rows&&j+1==cols?22:6));
+            }
+        }
+        VERIFY(mixed.count==1&&mixed.index==0);
+    }
     for(float width:{620.f,785.f,1440.f})for(float height:{565.f,900.f})
     for(float button:{44.f,54.f,64.f}){
         Rect from{TitleBar{width}.right()-button,16,button,44};
@@ -69,8 +144,14 @@ int wmain(int argc,wchar_t** argv) try {
     }
     auto cookie=shape::Morph(shape::star(9,.8f,.5f),shape::star(8,.8f,.15f));
     using Form=shape::Form;
+    shape::Path round;
+    shape::fromCircle(Form::SoftSquare).sample(0,round);
+    for(auto& curve:round)for(int j=0;j<=16;++j)
+        VERIFY(std::abs((curve.split(j/16.f).first.q-shape::P{.5f,.5f}).len()-.5f)<.001f);
     for(auto morph:{&shape::playLeft(),&shape::playRight(),static_cast<const shape::Morph*>(&cookie),
         &shape::fromPill(Form::SoftSquare),&shape::fromPill(Form::Cookie),&shape::fromPill(Form::Fan),
+        &shape::fromCircle(Form::SoftSquare),&shape::fromCircle(Form::Cookie),&shape::fromCircle(Form::Fan),
+        &shape::fromCircle(Form::Sunny),&shape::fromCircle(Form::Diamond),&shape::fromCircle(Form::Clover),
         &shape::fromPill(Form::Sunny),&shape::fromPill(Form::Diamond),&shape::fromPill(Form::Clover)}){
         shape::Path path;
         for(int n=0;n<=100;n++){

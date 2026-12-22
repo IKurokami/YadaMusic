@@ -36,7 +36,7 @@ void App::importDialog(bool folders,bool lyric){
     });
 }
 void App::exportDialog(){
-    for(auto id:items)if(auto t=song(id);t&&t->online()){
+    for(auto id:items)if(auto t=song(id);t&&(t->online()||t->path.empty())){
         messageError(L"Export only local files. Streaming links stay protected in this profile.");return;
     }
     ComPtr<IFileSaveDialog> dlg;
@@ -55,6 +55,7 @@ void App::exportDialog(){
 }
 Str& App::field(){
     if(searchFocus)return query;
+    if(dialog()==Dialog::Together)return editIndex==2?together.term:editIndex?together.invite:together.name;
     if(dialog()==Dialog::Edit)return editIndex==0?title:editIndex==1?artist:album;
     return input;
 }
@@ -62,6 +63,7 @@ void App::focusField(bool selectAll){
     if(!typing&&!searchFocus)return;
     const int id=searchFocus?1:10+int(dialog())*4+editIndex;
     editor.changed=[this]{textChanged();};
+    editor.scrollKeys=dialog()==Dialog::Shortcuts;
     if(!editor.bound())textOffset=0;
     editor.bind(hwnd,id,field(),selectAll);
     editor.focus();
@@ -76,6 +78,13 @@ void App::textChanged(){
     bool changed=s!=editor.contents;
     if(changed){
         s=editor.contents;
+        if(dialog()==Dialog::Shortcuts)menuScroll().jump(0);
+        if(dialog()==Dialog::Together&&editIndex==0)together.editedName=true;
+        if(dialog()==Dialog::Together&&editIndex==2){
+            together.lookup.request_stop();together.busy=false;
+            together.choices.clear();menuScroll().jump(0);
+            together.searchAt=onlineSuggestions&&s.size()>=2&&s.size()<=128&&!s.contains(L"://")?now()+.43:0;
+        }
         if(searchFocus){
             island.dirty=true;island.energyUntil=now()+2.5;
             remoteSuggestions={};suggestionRequest.request_stop();KillTimer(hwnd,14);
@@ -112,10 +121,13 @@ void App::editField(Rect r,View value,Action a,bool selected){
         canvas.box(r,15,theme.low);canvas.box(r,15,selected?theme.accent:theme.muted,selected?2.f:1.f);r=r.inset(12);
     }
     if(!selected){canvas.text(value,r,15,theme.ink,500);return;}
+    editText(r,value,theme.ink,theme.accent);
+}
+void App::editText(Rect r,View value,Color ink,Color accent){
     if(!editor.bound())focusField();
     textBox=screen(r);
     bool compose=editor.composing();
-    auto dx=canvas.edit(value,r,theme.ink,theme.accent.alpha(.26f),theme.accent,editor.lo,editor.hi,editor.active,
+    auto dx=canvas.edit(value,r,ink,accent.alpha(.26f),accent,editor.lo,editor.hi,editor.active,
         compose,(blink||compose)&&GetFocus()==editor.handle(),textOffset);
     RECT slot{LONG(std::round(textBox.x*scale)),LONG(std::round((textBox.cy()-11)*scale)),
               LONG(std::round(textBox.r()*scale)),LONG(std::round((textBox.cy()+12)*scale))};
@@ -144,7 +156,8 @@ void App::key(UINT vk,bool ctrl,bool shift){
         if(vk==VK_ESCAPE)cancelGesture();
         return;
     }
-    if(vk==VK_F11&&current&&!modal&&!typing&&!searchFocus&&!pages.active()&&!shade.active){
+    if(vk==VK_F11&&(dialog()==Dialog::Together||
+       (current&&!modal&&!typing&&!searchFocus&&!pages.active()&&!shade.active))){
         action(A::Fullscreen);return;
     }
     if(vk==VK_ESCAPE){
@@ -152,8 +165,29 @@ void App::key(UINT vk,bool ctrl,bool shift){
         if(!modal&&!immersive&&!coverLyrics&&!filter.empty()&&dest.page==Page::Library&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active)action(A::ClearFilter);
         else back();return;
     }
-    if(!loaded)return;
+    if(!loaded){
+        if((vk==VK_SPACE||vk==VK_MEDIA_PLAY_PAUSE)&&loadError.empty())play();
+        return;
+    }
+    if(vk==VK_F1&&!modal&&!searchFocus&&!typing&&!drag.active&&!mixDrag.held&&!pressed){
+        action(A::Shortcuts);return;
+    }
+    if(dialog()==Dialog::Shortcuts){
+        if(ctrl&&(vk=='F'||vk=='K')){
+            typing=true;focusField(true);return;
+        }
+        auto& list=menuScroll();
+        if(vk==VK_DOWN||vk==VK_UP||vk==VK_NEXT||vk==VK_PRIOR||vk==VK_HOME||vk==VK_END){
+            double step=vk==VK_DOWN||vk==VK_UP?48:list.page()*.9;
+            list.to(vk==VK_HOME?0:vk==VK_END?list.maximum():list.goal()+(vk==VK_DOWN||vk==VK_NEXT?step:-step));
+            request();return;
+        }
+    }
+    if(ctrl&&vk=='T'&&dialog()==Dialog::Together&&!drag.active){
+        roomAction({A::Listen,Together::Return});return;
+    }
     if(ctrl&&!modal&&!typing&&!searchFocus&&!drag.active){
+        if(vk=='T'){action(A::Listen);return;}
         if(vk=='G'&&!pages.active()&&!shade.active){openPulse();return;}
         if(vk=='D'){toggleDrawer(!pages.menu);return;}
         if(vk=='M'){toggleOverview(!pages.recent);return;}
@@ -201,6 +235,8 @@ void App::key(UINT vk,bool ctrl,bool shift){
             else if(dialog()==Dialog::NewList)action(A::Commit);
             else if(dialog()==Dialog::OnlineList)action(A::MusicCommit);
             else if(dialog()==Dialog::Source)action(A::StreamPlay);
+            else if(dialog()==Dialog::Together)action({A::Listen,editIndex==2?Together::Search:
+                editIndex?Together::Join:Together::Create});
         }
         request();return;
     }
@@ -222,6 +258,19 @@ void App::key(UINT vk,bool ctrl,bool shift){
             setValue(n->key,n->value+((vk==VK_UP||vk==VK_RIGHT)?step:-step));return;
         }
         if(vk==VK_APPS){context(n->action);return;}
+    }
+    if(dialog()==Dialog::Together&&!drag.active){
+        if(ctrl&&vk=='I')roomAction({A::Listen,Together::Copy});
+        else if(vk==VK_SPACE||vk==VK_MEDIA_PLAY_PAUSE)roomAction({A::Listen,Together::Toggle});
+        else if((ctrl&&vk==VK_LEFT)||vk==VK_MEDIA_PREV_TRACK)roomCommand(lan::Command::Previous);
+        else if((ctrl&&vk==VK_RIGHT)||vk==VK_MEDIA_NEXT_TRACK)roomCommand(lan::Command::Next);
+        else if(vk==VK_UP||vk==VK_DOWN)setVolume(volume+(vk==VK_UP?.05f:-.05f));
+        else if(vk=='M')action(A::Mute);
+        else if(vk==VK_NEXT||vk==VK_PRIOR){
+            auto& list=menuScroll();
+            list.to(list.goal()+(vk==VK_NEXT?.9:-.9)*list.page());request();
+        }
+        return;
     }
     if(modal||shade.active||pages.active()||drag.active)return;
     if(upNext.open&&(vk==VK_HOME||vk==VK_END||vk==VK_NEXT||vk==VK_PRIOR)){
@@ -250,7 +299,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
     case 'N':if(ctrl)action(A::CreateList);break;
     case 'F':action(A::Expand);break;
     case 'S':action(A::Shuffle);break;
-    case 'R':action(A::Repeat);break;
+    case 'R':if(ctrl)action({A::Nav,Id(Page::Remix)});else action(A::Repeat);break;
     case VK_BACK:back();break;
     default:break;
     }

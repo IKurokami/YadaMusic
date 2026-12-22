@@ -10,6 +10,20 @@ Dùng Tab, các phím mũi tên và Home/End để chỉnh thanh trượt. Giữ
 
 **Beat mix** trong Settings dùng thời lượng Crossfade và giữ nguyên cao độ của bài vào. Khi nhịp không đủ tin cậy, ứng dụng giữ chuyển bài Classic. 8D dùng chuyển động stereo. Karaoke giảm phần âm thanh ở giữa trong dải 150 Hz–8 kHz, có thể làm nhỏ cả nhạc cụ. Nguồn mono hoặc hai kênh giống nhau sẽ được bỏ qua.
 
+## Nghe chung
+
+Nhấn **Ctrl + T** hoặc chọn biểu tượng tai nghe để mở **Listen together**. Vùng hiển thị mở rộng từ vị trí vừa chọn rồi thu về cùng vị trí khi đóng. Các nút của phòng hiện theo mép vùng này. Ba nút thu nhỏ, phóng to và đóng cửa sổ di chuyển thành một nhóm. Bấm lại **Ctrl + T** giữa chuyển động để đổi chiều.
+
+Nhấn **F11** để bật hoặc tắt toàn màn hình. Đưa chuột lên thanh dưới các nút phát nhạc để mở rộng thanh âm lượng, nhấn **M** để bật hoặc tắt tiếng. Ảnh bìa đổi hình theo trạng thái phát. Bật **Reduce motion** để bỏ chuyển động.
+
+Các hàng trong cùng nhóm dùng chung đường bao ngoài. Khi kéo một bài hoặc chuyển lên **Play next**, hàng đang di chuyển nhô lên rồi khớp lại vào nhóm.
+
+Chọn đúng mạng và nhấn **Create room**. Bạn bè có thể chọn tên chủ phòng ở **Nearby rooms** và chờ duyệt. Tắt **Visible nearby** trước khi tạo nếu chỉ muốn mời bằng liên kết riêng. Bấm vào ảnh đại diện để đổi ảnh và hình dáng. Lựa chọn được lưu riêng theo từng hồ sơ.
+
+Trong **Up next**, chọn **Add a song** để tìm bài, xem nhạc đã thích hoặc mở kho nhạc bằng **Browse music**. Dòng thông tin bên dưới tên bài cho biết ai thêm và ai vừa chuyển bài. Xem các thay đổi gần đây trong **Room activity**. Chủ phòng có thể bật **Review songs**, duyệt từng bài ở **Requests** và chỉnh quyền từng người ở **Lobby**.
+
+Nhấn **Back to player** để trở lại trình phát mà vẫn ở trong phòng. Hàng đợi, lời bài hát, Remix và Equalizer vẫn dùng phiên nghe chung. Âm lượng và tắt tiếng chỉ áp dụng trên máy của bạn. Nhấn biểu tượng phòng để quay lại. Chọn **Leave room** để khôi phục hàng đợi cá nhân hoặc **End room** để kết thúc phòng nếu bạn là chủ phòng.
+
 ## Tìm nhạc
 
 Nhấn **Ctrl K** để mở bảng gợi ý. Nhập tên bài, nghệ sĩ hoặc album, dùng **↑** và **↓** để chọn, **Enter** để mở và **Esc** để đóng. Khi chưa nhập từ khóa, bảng hiển thị tìm kiếm gần đây và các lối tắt khám phá.

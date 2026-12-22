@@ -4,6 +4,7 @@
 mod innertube;
 mod jsc;
 mod policy;
+mod room;
 mod stream;
 mod stream_ffi;
 mod webmusic;

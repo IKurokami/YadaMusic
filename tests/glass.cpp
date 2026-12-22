@@ -116,6 +116,12 @@ int main()try{
     // Covers can be bright and nearly monochromatic. Encoded RGB intensity
     // can underestimate the luminance of a saturated primary behind a label.
     c.resize(960,580,96);
+    // The final spring frame when leaving Listen together used to
+    // quantize a small, positive icon size to zero in CreateTextFormat.
+    c.begin(Color::rgb(0x121212),false);
+    for(float progress:{.01f,.003f,.002f,.0001f,0.f})
+        c.rotatingIcon(0xe310,{20,20,44,44},43*progress,Color::rgb(0xffffff),180*progress,true);
+    check(c.end());
     uint64_t colourSamples=0,colourFailures=0;
     float worst=21;
     for(bool dark:{false,true})for(auto seed:{0x253ed5,0xd45417,0x05c071}){

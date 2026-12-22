@@ -5,6 +5,7 @@ namespace {
 constexpr float stride=68;
 }
 void App::queueEdit(int from,int to,int oldCursor){
+    noteQueueEdit(from,to);
     const int cursor=int(playback.cursor);
     if(dest.page==Page::Queue&&reorder.from<0)pageRows.edit(from,to,reduce);
     // Up next pins the current occurrence above the list. Account for the
@@ -26,11 +27,7 @@ void App::queueEdit(int from,int to,int oldCursor){
 void App::orderRows(int from,int to){
     if(!sortable()||from<0||to<0||from>=int(items.size())||to>=int(items.size())||from==to)return;
     if(dest.page==Page::Queue){
-        int cursor=int(playback.cursor);
-        if(playback.queue!=items||!playback.move(from,to))return;
-        queueEdit(from,to,cursor);
-        // A pending replacement must not undo the listener's edit.
-        saveQueue(tuning<0);
+        if(playback.queue!=items||!changeRoomQueue(from,to)||together.guest())return;
     }else{
         auto it=lists.find(dest.title);
         if(it==lists.end())return;

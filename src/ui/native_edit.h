@@ -21,6 +21,7 @@ class NativeEdit {
 public:
     static constexpr UINT command=WM_APP+80;
     std::function<void()> changed;
+    bool scrollKeys=false;
     Str contents;
     size_t lo=0,hi=0,active=0;
     NativeEdit();

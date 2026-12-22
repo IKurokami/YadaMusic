@@ -198,7 +198,7 @@ float App::speedDialView(float x,float y,float w){
         auto r=Rect{x+(i%cols)*slot,y+(i/cols)*72,slot-9,64};
         ItemScope rank(*this,rankedCard(r,id,i,true));
         auto tileMotion=motion(r);
-        auto& n=node({A::SpeedDial,id,i},r,track->description,id==current);
+        auto& n=node({A::SpeedDial,id,i},r,track->label(),id==current);
         LiftOrigin origin(*this,n);
         auto b=r.inset(1.5f*n.press.unit());
         float h=n.hover.unit(),radius=18+9*h;

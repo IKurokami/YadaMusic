@@ -8,6 +8,16 @@ target_compile_definitions(miniaudio PUBLIC MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_
     MA_NO_DECODING MA_NO_ENCODING MA_NO_RESOURCE_MANAGER MA_NO_NODE_GRAPH MA_NO_ENGINE MA_NO_GENERATION)
 target_link_libraries(miniaudio PRIVATE ole32 avrt)
 
+# The host encodes one music stream for the whole listening room. Use the
+# upstream library in both directions, independent of the FFmpeg decoder SDK.
+set(opus_hash 6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1)
+pixel_source(opus-1.6.1.tar.gz "${opus_hash}" "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz")
+FetchContent_Declare(pixel_opus URL "${PIXEL_SOURCE_CACHE}/opus-1.6.1.tar.gz" URL_HASH "SHA256=${opus_hash}" EXCLUDE_FROM_ALL)
+set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+set(OPUS_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(pixel_opus)
+
 # Only extract the DSP library. The example projects include symlinks that
 # require extra privileges to unpack on Windows.
 pixel_source(soundtouch-2.4.0.tar.gz 3dda3c9ab1e287f15028c010a66ab7145fa855dfa62763538f341e70b4d10abd
@@ -19,7 +29,6 @@ file(GLOB st_sources "${st_dir}/soundtouch/source/SoundTouch/*.cpp")
 add_library(soundtouch STATIC ${st_sources})
 target_include_directories(soundtouch SYSTEM PUBLIC "${st_dir}/soundtouch/include")
 target_compile_definitions(soundtouch PUBLIC SOUNDTOUCH_FLOAT_SAMPLES=1)
-install(FILES "${st_dir}/soundtouch/COPYING.TXT" DESTINATION licenses RENAME SoundTouch-LGPLv2.1.txt)
 
 set(PIXEL_FFMPEG_ROOT "" CACHE PATH "Optional x64 MSVC shared FFmpeg 9.1 SDK")
 function(pixel_build_ffmpeg out)

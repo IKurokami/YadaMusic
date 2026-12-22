@@ -16,6 +16,9 @@ int wmain()try{
         VERIFY(sample.folded==L"abc\nartist\nalbum");
         sample.title=L"Điện";sample.prepare();
         VERIFY(sample.folded==L"dien\nartist\nalbum"&&sample.description==L"Điện · Artist");
+        sample.artist=L"An; Bình";sample.credits.clear();sample.prepare(false);
+        VERIFY(sample.description.empty()&&sample.folded==L"dien\nan; binh\nalbum");
+        VERIFY(sample.label()==L"Điện · An; Bình"&&sample.hasArtist(L"Bình"));
         std::vector<Track> songs(1500);
         HomePicks picks;
         Ids dial,quick,expectedDial,expectedQuick;
@@ -42,6 +45,17 @@ int wmain()try{
     const auto dir=exeDir()/std::format(L"test-{}-{}",GetCurrentProcessId(),GetTickCount64());
     fs::create_directories(dir);
     auto art=artwork(Track{},128);
+    {
+        Pixels source{1280,853,std::vector<uint32_t>(1280*853)};
+        for(unsigned y=0;y<source.height;++y)for(unsigned x=0;x<source.width;++x)
+            source.data[y*source.width+x]=0xff000000u|((x%256)<<16)|((y%256)<<8)|(x+y)%256;
+        auto compressed=roomJpeg(source,true);
+        VERIFY(!compressed.empty()&&compressed.size()<2*1024*1024);
+        auto decoded=decodeArtwork(compressed,1280);
+        VERIFY(decoded.width==1280&&decoded.height==853);
+        VERIFY(decodeArtwork(compressed,192).width==192);
+        VERIFY(roomJpeg({},false).empty());
+    }
     VERIFY(art.width==128&&art.seed!=0);
     {
         constexpr View thumb=L"https://lh3.googleusercontent.com/album=w120-h120-l90-rj";
@@ -229,6 +243,7 @@ int wmain()try{
     {
         Store db;db.open(dir);
         VERIFY(db.read().tracks.empty());
+        VERIFY(!db.resume().track.id);
         Version item{0,~Id(10),L"  Sau nửa đêm  ",presetParams(1),0,0,true};
         auto saved=db.change(VersionOp::Save,item);
         VERIFY(saved.name==L"Sau nửa đêm"&&db.read().versions.front().pinned);
@@ -254,6 +269,9 @@ int wmain()try{
     }
     {
         Store db;db.open(dir);auto r=db.read();VERIFY(r.queue.size()==2&&r.settings[L"test"]==L"Nhạc");
+        auto resume=db.resume();
+        VERIFY(resume.track.id==r.tracks.back().id&&resume.track.plays==24&&resume.settings.at(L"test")==L"Nhạc");
+        VERIFY(!db.resume(1).track.id&&!db.resume(30000).track.id);
         VERIFY(r.versions.size()==2);
         VERIFY(std::ranges::any_of(r.versions,[](auto& v){return v.pinned&&v.params.orbit;}));
         VERIFY(r.tracks.back().liked&&r.tracks.back().plays==24);db.remove(r.tracks.back().id);
@@ -262,6 +280,9 @@ int wmain()try{
         t.path=L"https://example.org/sample.mp3?signature=sensitive-sample";
         t.id=stableId(t.path);db.put({t});
         VERIFY(db.read().tracks.back().path==t.path);
+        db.playlist(L"",{t.id});
+        LibraryIndex player;
+        VERIFY(!db.resume().track.id&&db.read(&player).tracks.empty()&&player.tracks.empty());
         auto secret=vault::protectLink(t.path);
         VERIFY(secret.starts_with(L"dpapi:")&&!secret.contains(L"sensitive-sample"));
         VERIFY(vault::recoverLink(secret)==t.path);
@@ -285,7 +306,22 @@ int wmain()try{
         b.artist=L"Single, Group";b.credits={{b.artist,b.artistId}};
         b.liked=true;c.plays=1;d.image=L"https://unapproved.invalid/image";
         db.playlist(L"",{a.id,a.id,b.id,c.id,d.id,e.id},false,{a,b,c,d,e});
+        db.save({{L"cursor",L"2"},{L"position",L"91746"},{L"marks1",L"1.25 "},{L"originalOrder",L"1 2 3 "}});
+        auto mix=db.change(VersionOp::Save,{0,b.id,L"Test resume",presetParams(3),0,0,true});
+        auto start=db.resume();
+        VERIFY(start.track.id==b.id&&start.track.credits==b.credits&&start.track.image==b.image);
+        VERIFY(start.settings.at(L"position")==L"91746"&&!start.settings.contains(L"marks1")&&!start.settings.contains(L"originalOrder"));
+        VERIFY(start.pinned.size()==1&&start.pinned.front().id==mix.id&&start.pinned.front().pinned);
+        auto duplicate=db.resume(1);
+        VERIFY(duplicate.track.id==a.id&&duplicate.track.credits==a.credits&&duplicate.pinned.empty());
+        VERIFY(db.resume(4).track.image.empty());
+        db.change(VersionOp::Delete,mix);
         auto queued=db.read();
+        LibraryIndex index;
+        auto indexed=db.read(&index);
+        VERIFY(indexed.queue==queued.queue&&indexed.tracks.empty()&&index.music.size()==5&&index.tracks.size()==5);
+        VERIFY(index.all.size()==2&&index.tracks.at(b.id).credits==b.credits&&index.tracks.at(a.id).description.empty());
+        VERIFY(indexed.settings.at(L"originalOrder")==L"1 2 3 "&&indexed.settings.at(L"marks1")==L"1.25 ");
         VERIFY(queued.queue.size()==6&&queued.queue[0]==queued.queue[1]);
         auto find=[](Library& lib,Id id){return std::ranges::find(lib.tracks,id,&Track::id);};
         auto stored=find(queued,a.id);
@@ -296,6 +332,8 @@ int wmain()try{
         VERIFY(find(queued,d.id)!=queued.tracks.end()&&find(queued,d.id)->image.empty());
         db.playlist(L"Keep",{d.id});db.save({{L"marks"+std::to_wstring(e.id),L"6.2 "}});
         db.playlist(L"",{});
+        db.save({{L"resumeTrack",std::to_wstring(c.id)}});
+        VERIFY(db.resume().track.id==c.id&&!db.resume(0).track.id);
         auto after=db.read();
         VERIFY(find(after,a.id)==after.tracks.end());
         a.credits.clear();a.artist=L"Replaced";db.put({a});

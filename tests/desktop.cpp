@@ -4,9 +4,14 @@
 #include "lyric_source.h"
 #include "vault.h"
 #include "innertube/youtube.h"
+#include "lan/room.h"
 #include <ole2.h>
 #include <uiautomation.h>
+#include <nlohmann/json.hpp>
+#include <psapi.h>
+#include <bit>
 #include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <unordered_set>
 using namespace pm;
@@ -15,6 +20,13 @@ int wmain(int argc,wchar_t** argv)try{
     if(argc<2||argc>3)return 2;
     setvbuf(stdout,nullptr,_IONBF,0);
     bool remix=argc==3&&View(argv[2])==L"--remix";
+    bool compactRemix=argc==3&&View(argv[2])==L"--remix-compact";
+    bool shortcuts=argc==3&&View(argv[2])==L"--shortcuts";
+    bool narrowListening=argc==3&&View(argv[2])==L"--listening-compact";
+    bool liveListening=argc==3&&View(argv[2])==L"--listening-online";
+    bool listening=narrowListening||liveListening||(argc==3&&View(argv[2])==L"--listening");
+    bool faders=argc==3&&View(argv[2])==L"--faders";
+    bool startup=argc==3&&View(argv[2])==L"--startup";
     bool music=argc==3&&View(argv[2])==L"--music";
     bool duet=argc==3&&View(argv[2])==L"--duet";
     bool signIn=argc==3&&View(argv[2])==L"--sign-in-page";
@@ -32,8 +44,23 @@ int wmain(int argc,wchar_t** argv)try{
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
     auto profile=exeDir()/std::format(L"interaction-state-{}-{}",GetCurrentProcessId(),GetTickCount64());
     Str command=std::format(L"\"{}\" --mute --test-hidden --seconds 55 --profile \"{}\" --report \"{}\"",
-        argv[1],profile.wstring(),(exeDir()/(music?L"catalog-interaction.json":signIn?L"sign-in-interaction.json":L"interaction-metrics.json")).wstring());
-    if(pulse){
+        argv[1],profile.wstring(),(exeDir()/(startup?L"startup-metrics.json":music?L"catalog-interaction.json":signIn?L"sign-in-interaction.json":L"interaction-metrics.json")).wstring());
+    if(startup){
+        Store db;db.open(profile);
+        // A duplicate tests the saved occurrence, not only the song ID.
+        auto file=(exeDir()/L"test-signals"/L"Sweep.m4a").wstring();
+        std::vector<Track> rows(30000);
+        for(size_t i=0;i<rows.size();++i){
+            auto& t=rows[i];t.id=i+10;t.path=file;t.artist=L"Test";t.duration=83;
+            t.title=std::format(L"Bài hát {:05}",rows.size()-i);
+        }
+        rows[1].plays=1;
+        db.playlist(L"",{11,14,12,11,13},false,rows);
+        db.remove(14); // A hole before the second occurrence must not change the live song.
+        db.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"},{L"cursor",L"3"},{L"position",L"42300"},
+                 {L"shuffle",L"1"},{L"originalOrder",L"11 11 12 13 "},{L"marks11",L"17.5 "}});
+        command+=L" --page settings --size 1248x760 --dpi 96";
+    }else if(pulse){
         Store store;store.open(profile);
         Track t;
         t.title=L"Rhythm";t.artist=L"Test";t.duration=6;
@@ -74,7 +101,7 @@ int wmain(int argc,wchar_t** argv)try{
     }
     else if(music)command+=L" --query \"Sơn Tùng M-TP\"";
     else if(duet)command+=L" --size 1280x800 --dpi 96 --query \""+test::lyricRecording().title+L"\" --seconds 90";
-    else if(gestures||remix){
+    else if(gestures||remix||compactRemix||shortcuts||listening||faders){
         Store store;store.open(profile);
         std::vector<Track> library;
         Ids order;
@@ -89,12 +116,20 @@ int wmain(int argc,wchar_t** argv)try{
         store.playlist(L"",order,false,library);
         for(int i=1;i<=12;++i)store.playlist(std::format(L"List {:02}",i),order);
         store.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"}});
-        command+=compactGestures?L" --page library --size 620x565 --dpi 144 --track 1 --seconds 115":
+        if(narrowListening){
+            auto key=L"room."+std::to_wstring(stableId(L"profile:"))+L".";
+            lan::Portrait portrait{};
+            portrait.fill(0xff183d9b);
+            std::ofstream out(profile/(key+L"bgra"),std::ios::binary);
+            out.write(reinterpret_cast<const char*>(portrait.data()),sizeof(portrait));
+            store.save({{key+L"photo",L"1"}});
+        }
+        command+=(compactGestures||compactRemix||narrowListening)?L" --page library --size 620x565 --dpi 144 --track 1 --seconds 115":
             L" --page library --size 1248x760 --dpi 96 --track 1 --seconds 115";
     }
     else if(accounts){
-        // Both profiles are synthetic. Stay on Settings and Accounts to
-        // exercise the local store without sending any account requests.
+        // Both profiles are synthetic. Check the same local identity in
+        // Settings, Accounts and a loopback-only listening room.
         vault::save(profile/L"ytm-session.dat",R"({"active":"pm_a","accounts":[
             {"profile":"pm_a","name":"First profile","cookie":"SAPISID=fixture-a"},
             {"profile":"pm_b","name":"Second profile","cookie":"SAPISID=fixture-b"}
@@ -115,10 +150,12 @@ int wmain(int argc,wchar_t** argv)try{
         command+=L" --page library --size 1248x760 --dpi 96 --at 13 --seconds 85";
     }
     else command+=L" \""+(exeDir()/L"test-signals").wstring()+L"\"";
-    if(remix)command+=L" --page remix --size 1250x900 --track 1 --dpi 96";
+    if(remix)command+=L" --size 1250x900";
+    if(shortcuts)command+=L" --page remix --size 1920x1080 --track 1 --dpi 96";
     if(compact)command+=L" --size 620x565 --dpi 144 --page eq";
     STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_SHOWNOACTIVATE;
     PROCESS_INFORMATION pi{};
+    auto started=now();
     if(!CreateProcessW(argv[1],command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi))return 3;
     Handle process(pi.hProcess),thread(pi.hThread);
     HWND hwnd=nullptr;
@@ -129,20 +166,24 @@ int wmain(int argc,wchar_t** argv)try{
             DWORD pid=0;GetWindowThreadProcessId(h,&pid);
             wchar_t cls[128]{};GetClassNameW(h,cls,128);
             if(pid==info.pid&&!wcscmp(cls,L"PixelMusic.Desktop")){info.value=h;return FALSE;}return TRUE;
-        },LPARAM(&info));hwnd=info.value;Sleep(40);
+        },LPARAM(&info));hwnd=info.value;if(!startup||!hwnd)Sleep(startup?10:40);
     }
     if(!hwnd)throw std::runtime_error("App window not found");
     struct Close {HWND hwnd;~Close(){if(hwnd)PostMessageW(hwnd,WM_CLOSE,0,0);}}close{hwnd};
     ComPtr<IUIAutomation> uia;check(CoCreateInstance(CLSID_CUIAutomation,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&uia)));
     ComPtr<IUIAutomationElement> root;check(uia->ElementFromHandle(hwnd,&root));
     if(!root)throw std::runtime_error("No UI Automation root for the app window");
+    // The hidden window is created before the first frame and before the
+    // initial music folder has finished importing on a cold start.
+    bool firstControl=true;
     auto find=[&](const wchar_t* label){
         VARIANT v{};v.vt=VT_BSTR;v.bstrVal=SysAllocString(label);
         ComPtr<IUIAutomationCondition> cond;check(uia->CreatePropertyCondition(UIA_NamePropertyId,v,&cond));VariantClear(&v);
         ComPtr<IUIAutomationElement> elem;
-        auto deadline=GetTickCount64()+(pulse?45000:signIn?28000:music||duet?14000:5000);
+        auto deadline=GetTickCount64()+(pulse?45000:signIn?28000:firstControl?20000:music||duet||liveListening?14000:5000);
+        firstControl=false;
         while(!elem&&GetTickCount64()<deadline){
-            if(WaitForSingleObject(process,65)!=WAIT_TIMEOUT)
+            if(WaitForSingleObject(process,startup?5:65)!=WAIT_TIMEOUT)
                 throw std::runtime_error("App exited while waiting for "+utf8(label));
             check(root->FindFirst(TreeScope_Children,cond.Get(),&elem));
         }
@@ -213,7 +254,420 @@ int wmain(int argc,wchar_t** argv)try{
         printf("Dragged %s from (%ld,%ld) by (%d, %d) at %d DPI\n",utf8(label).c_str(),start.x,start.y,dx,dy,dpi);
         Sleep(240);
     };
-    if(remix){
+    if(startup){
+        auto button=find(L"Play");
+        auto ready=(now()-started)*1000;
+        ComPtr<IUIAutomationInvokePattern> press;
+        check(button->GetCurrentPatternAs(UIA_InvokePatternId,IID_PPV_ARGS(&press)));
+        if(!press)throw std::runtime_error("Play is not actionable");
+        check(press->Invoke());
+        find(L"Pause");
+        ComPtr<IUIAutomationRangeValuePattern> timeline;
+        check(find(L"Seek")->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&timeline)));
+        if(!timeline)throw std::runtime_error("No playback position");
+        double seconds{};
+        for(auto until=now()+10;now()<until;Sleep(20)){
+            check(timeline->get_CurrentValue(&seconds));
+            if(seconds>42.5)break;
+        }
+        if(seconds<=42.5||seconds>55)throw std::runtime_error("Saved audio position did not advance");
+        find(L"Reduce motion"); // Available only after the rest of the library is ready.
+        invoke(L"Pause");find(L"Play");
+        invoke(L"Play");find(L"Pause");
+        invoke(L"Pause");find(L"Play");
+        PROCESS_MEMORY_COUNTERS_EX memory{sizeof(memory)};
+        FILETIME created{},exited{},kernel{},user{};
+        if(!GetProcessTimes(process,&created,&exited,&kernel,&user)||
+           !GetProcessMemoryInfo(process,reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory),sizeof(memory)))
+            throw std::runtime_error("Could not inspect the test player");
+        printf("Play available %.1f ms, CPU %.1f ms over %.1f ms, private %.1f MiB, peak working set %.1f MiB\n",
+            ready,(std::bit_cast<uint64_t>(kernel)+std::bit_cast<uint64_t>(user))/10000.,(now()-started)*1000,
+            memory.PrivateUsage/1048576.,memory.PeakWorkingSetSize/1048576.);
+    }else if(faders){
+        auto checkFader=[&](bool horizontal=false){
+            find(L"Volume");Sleep(790);
+            auto elem=find(L"Volume");
+            ComPtr<IUIAutomationRangeValuePattern> range;
+            check(elem->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&range)));
+            if(!range)throw std::runtime_error("Missing volume range");
+            RECT r{};check(elem->get_CurrentBoundingRectangle(&r));
+            MapWindowPoints(HWND_DESKTOP,hwnd,reinterpret_cast<POINT*>(&r),2);
+            bool vertical=r.bottom-r.top>r.right-r.left;
+            if(vertical==horizontal)throw std::runtime_error("Unexpected volume orientation");
+            auto at=[&](double v,int off=0){
+                int x=(r.left+r.right)/2,y=(r.top+r.bottom)/2;
+                if(vertical){y=r.bottom-5-int(v*(r.bottom-r.top-10));x+=off;}
+                else{x=r.left+4+int(v*(r.right-r.left-8));y+=off;}
+                return MAKELPARAM(x,y);
+            };
+            auto verify=[&](double target){
+                double level=0;
+                for(int n=0;n<80;++n){
+                    Sleep(16);check(range->get_CurrentValue(&level));
+                    if(std::abs(level-target)<.021)return;
+                }
+                printf("Target %.2f, actual %.3f\n",target,level);
+                throw std::runtime_error("Fader lost pointer capture or used stale geometry");
+            };
+            PostMessageW(hwnd,WM_MOUSEMOVE,0,at(.5));Sleep(350);
+            RECT hovered{};check(elem->get_CurrentBoundingRectangle(&hovered));
+            MapWindowPoints(HWND_DESKTOP,hwnd,reinterpret_cast<POINT*>(&hovered),2);
+            if(!EqualRect(&hovered,&r))throw std::runtime_error("Volume hover shifted the pointer target");
+            PostMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,at(.1));
+            verify(.1);
+            for(int i=1;i<=72;++i){
+                // Cross the neighbouring controls while holding the same
+                // thumb. The active axis should still map to the full range.
+                PostMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,at(.1+i/90.,i%2?0:-70));
+                if(i%18==0)verify(.1+i/90.);
+                Sleep(5);
+            }
+            PostMessageW(hwnd,WM_LBUTTONUP,0,at(.65));
+            verify(.65);
+            PostMessageW(hwnd,WM_MOUSEMOVE,0,at(.2));Sleep(280);verify(.65);
+        };
+        checkFader();
+        invoke(L"Control center");checkFader(true);
+        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);Sleep(600);
+        invoke(L"Listen together");checkFader(true);
+        expectHidden(L"Mute");expectHidden(L"Unmute");
+        invoke(L"Back to player");find(L"Library");
+        puts("Player, Control center and listening room faders followed the captured pointer.");
+    }else if(listening){
+        auto type=[&](const wchar_t* field,View content){
+            RECT r{};check(find(field)->get_CurrentBoundingRectangle(&r));
+            POINT pt{(r.left+r.right)/2,(r.top+r.bottom)/2};ScreenToClient(hwnd,&pt);
+            PostMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(pt.x,pt.y));
+            PostMessageW(hwnd,WM_LBUTTONUP,0,MAKELPARAM(pt.x,pt.y));
+            Sleep(165);
+            for(auto ch:content)PostMessageW(hwnd,WM_CHAR,ch,0);
+            Sleep(150);
+        };
+        auto awaitRoom=[](auto test,const char* problem){
+            for(int i=0;i<300;++i){if(test())return;Sleep(20);}
+            throw std::runtime_error(problem);
+        };
+        auto network=lan::networks(true).front();
+        // The title bar travels as a single set of native hit targets.
+        auto captions=[&]{
+            std::array<RECT,3> boxes{};
+            int index=0;
+            for(auto name:{L"Minimize",L"Maximize",L"Close"}){
+                VARIANT v{};v.vt=VT_BSTR;v.bstrVal=SysAllocString(name);
+                ComPtr<IUIAutomationCondition> match;check(uia->CreatePropertyCondition(UIA_NamePropertyId,v,&match));VariantClear(&v);
+                ComPtr<IUIAutomationElementArray> matches;check(root->FindAll(TreeScope_Children,match.Get(),&matches));
+                int count{};if(matches)check(matches->get_Length(&count));
+                if(count!=1)throw std::runtime_error("Missing or duplicate title bar button: "+utf8(name));
+                ComPtr<IUIAutomationElement> button;check(matches->GetElement(0,&button));
+                check(button->get_CurrentBoundingRectangle(&boxes[index++]));
+            }
+            return boxes;
+        };
+        find(L"Listen together");
+        auto playerCaption=captions();
+        invoke(L"Listen together");captions();find(L"This device");Sleep(490);
+        auto roomCaption=captions();
+        for(size_t i=0;i<roomCaption.size();++i){
+            if(EqualRect(&roomCaption[i],&playerCaption[i])||(i&&roomCaption[i-1].right>roomCaption[i].left))
+                throw std::runtime_error("Caption controls did not move into the room group");
+        }
+        expectHidden(L"Listen together");
+        RECT original{};GetWindowRect(hwnd,&original);
+        auto originalStyle=GetWindowLongPtrW(hwnd,GWL_STYLE);
+        auto roomWindow=[&](bool full){
+            find(full?L"Exit full screen":L"Full screen");
+            RECT actual{};GetWindowRect(hwnd,&actual);
+            if(!full){
+                if(!EqualRect(&actual,&original)||GetWindowLongPtrW(hwnd,GWL_STYLE)!=originalStyle)
+                    throw std::runtime_error("Room did not restore placement and window style");
+                find(L"Minimize");return;
+            }
+            MONITORINFO info{sizeof(info)};
+            GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info);
+            RECT client{};GetClientRect(hwnd,&client);
+            MapWindowPoints(hwnd,nullptr,reinterpret_cast<POINT*>(&client),2);
+            if(!EqualRect(&actual,&info.rcMonitor)||!EqualRect(&client,&actual)||
+               (GetWindowLongPtrW(hwnd,GWL_STYLE)&(WS_CAPTION|WS_THICKFRAME)))
+                throw std::runtime_error("Room did not occupy the monitor");
+            for(auto name:{L"Minimize",L"Maximize",L"Close",L"Mute",L"Unmute"})expectHidden(name);
+        };
+        invoke(L"Full screen");roomWindow(true);find(L"Create room");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);roomWindow(false);find(L"This device");
+        expectHidden(L"Mute");expectHidden(L"Unmute");
+        invoke(L"Change avatar and shape");find(L"Choose photo");invoke(L"Clover");invoke(L"Done");Sleep(360);
+        type(L"Display name",L"Minh");
+        lan::Discovery scan(network);
+        invoke(L"Create room");find(L"Minh (you)");find(L"Copy invite");
+        lan::Nearby nearRoom;
+        awaitRoom([&]{
+            for(auto& r:scan.poll())if(r.name==L"Minh"){nearRoom=r;return true;}
+            return false;
+        },"The desktop host did not advertise itself");
+        {
+            lan::AudioPipe sink;
+            auto listener=lan::Room::join({},L"An",0,true,&sink,{},0,nearRoom);
+            invoke(L"Allow listener");find(L"An");
+            awaitRoom([&]{auto s=listener->status();return s.live&&s.music.order&&s.music.order->size()==36&&
+                s.people.front().shape==3&&(!narrowListening||(s.people.front().photo&&
+                    s.people.front().photo->front()==0xff183d9b));},"Public admission, queue or avatar did not sync");
+            if(!listener->suggest({L"Shared song",L"Test",135},L"abc012345_9",lan::Placement::Next))
+                throw std::runtime_error("Cannot add a recording");
+            awaitRoom([&]{auto list=listener->status().music.order;return list&&list->size()==37&&
+                list->at(1).addedBy==L"An"&&list->at(1).video==L"abc012345_9";},"Host did not credit direct addition");
+            auto list=listener->status().music.order;
+            listener->edit({lan::Change::Move,list->at(1).key,list->at(2).key});
+            awaitRoom([&]{auto q=listener->status().music.order;return q&&q->size()==37&&
+                q->at(2).editedBy==L"An";},"Host did not credit a queue move");
+            listener->edit({lan::Change::Remove,list->at(1).key});
+            awaitRoom([&]{auto s=listener->status();return s.music.order&&s.music.order->size()==36&&
+                s.music.activity.size()>=3;},"Host did not apply remote removal");
+            invoke(narrowListening?L"Requests":L"Requests  0");invoke(L"Review songs");
+            awaitRoom([&]{return !listener->status().can(lan::AddSongs);},"Room moderation did not turn on");
+            if(!listener->suggest({L"Another request",L"Test",120},L"abc012345_8",lan::Placement::End))
+                throw std::runtime_error("Moderated selection failed");
+            find(L"Another request");invoke(L"Top votes");invoke(L"Another request");
+            find(L"Play now");find(L"Add to end");invoke(L"Back to requests");invoke(L"Accept and play next");
+            awaitRoom([&]{auto q=listener->status().music.order;return q&&q->size()==37&&
+                q->at(1).video==L"abc012345_8"&&q->at(1).addedBy==L"An";},"Approval lost the queue position or credit");
+            listener->edit({lan::Change::Remove,listener->status().music.order->at(1).key});
+            awaitRoom([&]{return listener->status().music.order->size()==36;},"Removal after approval failed");
+            invoke(L"Review songs");
+            awaitRoom([&]{return listener->status().can(lan::AddSongs);},"Moderation did not release direct adds");
+            if(!listener->enqueue({{L"Music A",L"T",135,0,L"abc012345_7"},{L"Music B",L"T",99,0,L"abc012345_6"}},
+                                  lan::Placement::End))throw std::runtime_error("Cannot add an album");
+            awaitRoom([&]{auto q=listener->status().music.order;return q->size()==38&&
+                q->at(36).addedBy==L"An"&&q->back().video==L"abc012345_6";},"Album order or attribution incorrect");
+            auto album=listener->status().music.order;
+            listener->edit({lan::Change::Remove,album->at(36).key});
+            listener->edit({lan::Change::Remove,album->at(37).key});
+            awaitRoom([&]{return listener->status().music.order->size()==36;},"Album removal failed");
+        }
+        invoke(narrowListening?L"Up next":L"Up next  35");
+        invoke(L"Song 02");find(L"Pause");
+        slider(L"Volume",.2);invoke(L"Pause");
+        if(narrowListening)invoke(L"Lobby");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_F11,1);roomWindow(true);find(L"Minh (you)");
+        slider(L"Volume",.73);invoke(L"Exit full screen");roomWindow(false);
+        RECT railEntry{},playerEntry{};
+        for(int i=0;i<3;++i){
+            if(i==2){invoke(L"Full screen");roomWindow(true);}
+            invoke(L"Back to player");captions();find(L"Library");expectHidden(L"Back to player");
+            auto returned=captions();
+            for(size_t j=0;j<returned.size();++j)if(!EqualRect(&returned[j],&playerCaption[j]))
+                throw std::runtime_error("Caption did not return to its original bounds");
+            RECT actual{};GetWindowRect(hwnd,&actual);
+            if(!EqualRect(&actual,&original)||GetWindowLongPtrW(hwnd,GWL_STYLE)!=originalStyle)
+                throw std::runtime_error("Back from full screen room did not restore the player");
+            auto entryBounds=[&](const wchar_t* name,RECT& initial){
+                RECT b{};check(find(name)->get_CurrentBoundingRectangle(&b));
+                if(!i)initial=b;
+                if(IsRectEmpty(&b)||!EqualRect(&initial,&b))
+                    throw std::runtime_error("Listening room shortcut changed bounds after returning");
+                POINT center{(b.left+b.right)/2,(b.top+b.bottom)/2};
+                ScreenToClient(hwnd,&center);return center;
+            };
+            auto launch=entryBounds(L"Listen together",railEntry);
+            if(!narrowListening){
+                auto badge=entryBounds(L"Return to listening room",playerEntry);
+                if(playerEntry.left<=railEntry.right||playerEntry.bottom>=railEntry.top)
+                    throw std::runtime_error("The two room shortcuts are not in their own positions");
+                if(i==1)launch=badge;
+            }
+            if(i==2)invoke(L"Listen together");
+            else{
+                auto point=MAKELPARAM(launch.x,launch.y);
+                PostMessageW(hwnd,WM_MOUSEMOVE,0,point);
+                PostMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,point);
+                PostMessageW(hwnd,WM_LBUTTONUP,0,point);
+            }
+            find(L"Minh (you)");expectHidden(L"Listen together");expectHidden(L"Return to listening room");
+        }
+        invoke(L"End room");find(L"Create room");
+        lan::AudioPipe source;
+        auto host=lan::Room::host(network,L"Mai",source,{},0,true);
+        lan::Music nowPlaying;
+        nowPlaying.order=std::make_shared<lan::Queue>(lan::Queue{
+            {L"Room track",L"Test",95,1,{},L"Mai"},{L"Another song",L"Test",70,2,{},L"An"},
+            {L"Second track",L"Test",70,3,{},L"Mai"}});
+        nowPlaying.playing=true;nowPlaying.shared=true;host->publish(nowPlaying);
+        invoke(L"Join Mai");
+        awaitRoom([&]{return !host->status().knocks.empty();},"Guest did not knock");
+        host->admit(host->status().knocks.front().id,true);
+        find(L"Mai");find(L"Minh (you)");find(L"Room track");expectHidden(L"Guest playback");
+        auto guestId=host->status().people.back().id;
+        if(narrowListening)invoke(L"Up next");
+        find(L"Another song");
+        std::unordered_set<unsigned> art;
+        awaitRoom([&]{
+            for(auto id:host->takeWanted()){art.insert(id);host->supply(id,{});}
+            return art.contains(1|lan::fullArt)&&art.contains(2)&&art.contains(3);
+        },"The guest did not request the full cover and visible queue thumbnails");
+        if(liveListening){
+            // Anonymous public search, with a local-only host. Select a
+            // result by artist so this check tolerates changes in ranking.
+            invoke(L"Add a song");find(L"Browse music");Sleep(250);
+            type(L"Song or link",L"Tycho A Walk");invoke(L"Search");
+            invoke(L"Play next");
+            ComPtr<IUIAutomationCondition> any;check(uia->CreateTrueCondition(&any));
+            Str publicTitle;
+            for(int i=0;i<140&&publicTitle.empty();i++){
+                ComPtr<IUIAutomationElementArray> all;check(root->FindAll(TreeScope_Children,any.Get(),&all));
+                int count=0;check(all->get_Length(&count));
+                for(int j=0;j<count&&publicTitle.empty();++j){
+                    ComPtr<IUIAutomationElement> item;
+                    if(FAILED(all->GetElement(j,&item))||!item)continue;
+                    BSTR by=nullptr;
+                    bool tycho=SUCCEEDED(item->get_CurrentItemStatus(&by))&&by&&View(by).contains(L"Tycho");
+                    SysFreeString(by);
+                    if(!tycho)continue;
+                    BSTR name=nullptr;
+                    if(SUCCEEDED(item->get_CurrentName(&name))&&name)publicTitle=name;
+                    SysFreeString(name);
+                }
+                if(publicTitle.empty())Sleep(100);
+            }
+            if(publicTitle.empty())throw std::runtime_error("Public song picker returned no Tycho recordings");
+            invoke(publicTitle.c_str());
+            awaitRoom([&]{return !host->status().requests.empty();},"Public song selection was not delivered");
+            auto received=host->status().requests.front();
+            if(!received.direct||received.member!=guestId||received.video.size()!=11||
+               received.song.title!=publicTitle||!received.song.artist.contains(L"Tycho")||
+               received.placement!=lan::Placement::Next)throw std::runtime_error("Public selection changed in transit");
+            printf("Selected %s by %s from the live song picker.\n",utf8(publicTitle).c_str(),utf8(received.song.artist).c_str());
+            host->decide(received.id,true);
+            awaitRoom([&]{return host->status().requests.empty();},"Public selection was not acknowledged");
+        }
+        auto pickTrack=[&](const wchar_t* button){
+            invoke(button);find(L"Browse music");Sleep(250);
+            type(L"Song or link",L"https://music.youtube.com/watch?v=abc012345_9");
+            invoke(L"Search");invoke(L"Video · abc012345_9");
+            awaitRoom([&]{return !host->status().requests.empty();},"No song selected");
+        };
+        pickTrack(L"Add a song");
+        auto pending=host->status().requests.front();
+        if(!pending.direct||pending.video!=L"abc012345_9"||pending.member!=guestId)
+            throw std::runtime_error("Incorrect recording or credit");
+        host->decide(pending.id,true);host->setAccess(guestId,lan::allAccess&~lan::AddSongs);
+        pickTrack(L"Request song");find(L"Withdraw request");
+        if(host->status().requests.front().direct)throw std::runtime_error("Moderation failed");
+        invoke(L"Withdraw request");
+        awaitRoom([&]{return host->status().requests.empty();},"Withdrawal not delivered");
+        invoke(narrowListening?L"Up next":L"Up next  2");find(L"Another song");
+        auto edit=[&](lan::Change kind){
+            lan::Edit result;
+            awaitRoom([&]{
+                for(auto& e:host->takeEdits())if(e.kind==kind){result=e;return true;}
+                return false;
+            },"Missing edit from desktop");
+            return result;
+        };
+        invoke(L"Play next");auto move=edit(lan::Change::Move);
+        if(move.key!=3||move.target!=2)throw std::runtime_error("Moved wrong occurrence");
+        invoke(L"Open queue");find(L"Another song · Test");invoke(L"Move down");edit(lan::Change::Move);
+        invoke(L"Return to listening room");find(L"Mai");
+        invoke(L"Remix");invoke(L"Nightcore");
+        if(edit(lan::Change::Remix).sound.remix.speed!=125)throw std::runtime_error("Missing room remix");
+        invoke(L"Equalizer");invoke(L"Rock");
+        if(edit(lan::Change::Equalizer).sound.preset!=1)throw std::runtime_error("Missing room EQ");
+        invoke(L"Listen together");find(L"Mai");invoke(L"Back to player");Sleep(590);invoke(L"Pause");
+        awaitRoom([&]{
+            for(auto c:host->takeCommands())if(c==lan::Command::Pause)return true;
+            return false;
+        },"Back to player discarded the room session");
+        if(!narrowListening){
+            // A local copy can be analysed without pausing anyone else.
+            auto order=std::make_shared<lan::Queue>(*nowPlaying.order);
+            order->front()={L"Song 03",L"Test",83,4,{},L"Mai"};
+            nowPlaying.order=order;host->publish(nowPlaying);find(L"Song 03");
+            invoke(L"Pulse · Play with Z / X  (Ctrl + G)");find(L"Hit sounds");invoke(L"Return to player");
+            find(L"Pause");
+            if(!host->takeCommands().empty())throw std::runtime_error("Local Pulse interrupted shared playback");
+        }
+        nowPlaying.playing=false;nowPlaying.cursor=2;host->publish(nowPlaying);
+        find(L"Play");
+        nowPlaying.position=33.5;host->publish(nowPlaying);
+        awaitRoom([&]{
+            ComPtr<IUIAutomationRangeValuePattern> range;
+            check(find(L"Seek")->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&range)));
+            double v=0;
+            return range&&SUCCEEDED(range->get_CurrentValue(&v))&&std::abs(v-33.5)<.1;
+        },"The paused player ignored a remote seek");
+        invoke(L"Listen together");find(L"Second track");find(L"Play");
+        invoke(L"Full screen");roomWindow(true);
+        host->publish({});find(L"Waiting for music");roomWindow(true);
+        host->publish(nowPlaying);find(L"Second track");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_F11,1);roomWindow(false);
+        invoke(L"Leave room");find(L"Create room");find(L"Song 02");Sleep(390);
+        invoke(L"Use an invite");type(L"Paste invite",host->status().invite);invoke(L"Join room");
+        find(L"Mai");find(L"Second track");invoke(L"Leave room");find(L"Song 02");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);find(L"Library");
+        puts("Discovery, admission, attribution, direct adds, moderation, shared player, sound and restoration passed.");
+    }else if(shortcuts){
+        auto bounds=[&](const wchar_t* name){
+            RECT r{};check(find(name)->get_CurrentBoundingRectangle(&r));return r;
+        };
+        auto click=[&](const wchar_t* name){
+            auto r=bounds(name);
+            POINT pt{(r.left+r.right)/2,(r.top+r.bottom)/2};ScreenToClient(hwnd,&pt);
+            PostMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(pt.x,pt.y));
+            PostMessageW(hwnd,WM_LBUTTONUP,0,MAKELPARAM(pt.x,pt.y));
+        };
+        auto type=[&](View input){
+            for(wchar_t ch:input)PostMessageW(hwnd,WM_CHAR,ch,0);
+        };
+        find(L"Speed");Sleep(520);
+        auto speed=bounds(L"Speed");
+        // UI Automation rounds each rectangle's fractional origin and width separately.
+        auto aligned=[&](const wchar_t* first,const wchar_t* last){
+            return std::abs(speed.left-bounds(first).left)<=1&&std::abs(speed.right-bounds(last).right)<=1;
+        };
+        if(!aligned(L"Compare",L"Save as")||!aligned(L"Slowed + Reverb",L"Bass Boost"))
+            throw std::runtime_error("Remix controls have different margins");
+        expectHidden(L"Next presets");
+        invoke(L"Equalizer");find(L"Turn equalizer on");Sleep(600);
+        if(!aligned(L"Back",L"Turn equalizer on"))
+            throw std::runtime_error("Remix and Equalizer have different widths");
+        auto help=bounds(L"Keyboard shortcuts");
+        if(help.left<bounds(L"Expand Up next").right)throw std::runtime_error("Help overlaps Up next");
+        expectHidden(L"Dark theme");expectHidden(L"Light theme");
+        click(L"Keyboard shortcuts");
+        find(L"Search shortcuts");find(L"Open Pulse");expectHidden(L"Turn equalizer on");
+        type(L"Ctrl+Shift+O");
+        find(L"Clear shortcut search");Sleep(140);
+        auto result=find(L"Add a folder");
+        CONTROLTYPEID role{};check(result->get_CurrentControlType(&role));
+        if(role!=UIA_TextControlTypeId)throw std::runtime_error("Shortcut exposed as an action");
+        expectHidden(L"Open Pulse");expectHidden(L"Open music files");
+        type(L"???");find(L"No shortcuts found");
+        invoke(L"Clear shortcut search");find(L"Volume up 5%");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);
+        find(L"Turn equalizer on");expectHidden(L"Search shortcuts");
+        type(L"?");find(L"Search shortcuts");
+        type(L"remix");find(L"Open Remix");find(L"Cancel cover drag");expectHidden(L"Open Pulse");
+        invoke(L"Close shortcuts");find(L"Turn equalizer on");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_F1,1);
+        find(L"Open Pulse");expectHidden(L"Clear shortcut search");
+        PostMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(20,100));
+        PostMessageW(hwnd,WM_LBUTTONUP,0,MAKELPARAM(20,100));
+        find(L"Turn equalizer on");
+        invoke(L"Open navigation drawer");invoke(L"Shortcuts");find(L"Search shortcuts");
+        puts("Remix margins, shortcut search, modal input and dismissal passed.");
+    }else if(compactRemix){
+        find(L"Expand player");Sleep(500);
+        RECT next{},button{},lyrics{};
+        check(find(L"Next song")->get_CurrentBoundingRectangle(&next));
+        check(find(L"Remix")->get_CurrentBoundingRectangle(&button));
+        check(find(L"Lyrics")->get_CurrentBoundingRectangle(&lyrics));
+        if(button.left<next.right||button.right>lyrics.left||button.right-button.left<54)
+            throw std::runtime_error("Compact Remix button is too small or overlaps playback");
+        POINT pt{(button.left+button.right)/2,(button.top+button.bottom)/2};
+        ScreenToClient(hwnd,&pt);
+        PostMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(pt.x,pt.y));
+        PostMessageW(hwnd,WM_LBUTTONUP,0,MAKELPARAM(pt.x,pt.y));
+        find(L"Compare");find(L"Save as");find(L"Drag horizontally for speed, vertically for reverb");
+        puts("Remix opened from the compact player at 150%.");
+    }else if(remix){
+        find(L"Minimize player");Sleep(450);invoke(L"Remix");
         invoke(L"Slowed + Reverb");find(L"Play");
         auto read=[&](const wchar_t* label){
             ComPtr<IUIAutomationRangeValuePattern> p;
@@ -233,15 +687,28 @@ int wmain(int argc,wchar_t** argv)try{
             PostMessageW(hwnd,escape?WM_KEYDOWN:WM_CAPTURECHANGED,escape?VK_ESCAPE:0,0);Sleep(200);
             if(read(L"Speed")!=82||read(L"Reverb")!=32)throw std::runtime_error("Drag cancellation lost draft");
         }
+        // Focus is posted to the UI thread. Wait for its acknowledgement
+        // and for the next presented state instead of guessing a frame time.
+        auto waitFor=[](auto ready,const char* message){
+            auto limit=GetTickCount64()+2500;
+            while(!ready()){
+                if(GetTickCount64()>=limit)throw std::runtime_error(message);
+                Sleep(20);
+            }
+        };
         auto compare=find(L"Compare");check(compare->SetFocus());
-        PostMessageW(hwnd,WM_KEYDOWN,VK_SPACE,1);Sleep(250);
+        waitFor([&]{
+            BOOL focused{};check(compare->get_CurrentHasKeyboardFocus(&focused));return focused;
+        },"Compare did not receive focus");
         auto comparing=[&]{
             BSTR status{};check(compare->get_CurrentItemStatus(&status));
             bool on=status&&View(status)==L"Selected";SysFreeString(status);return on;
         };
-        if(!comparing())throw std::runtime_error("Compare did not start");
-        PostMessageW(hwnd,WM_KILLFOCUS,0,0);Sleep(250);
-        if(comparing()||read(L"Speed")!=82)throw std::runtime_error("Compare did not restore draft");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_SPACE,1);
+        waitFor(comparing,"Compare did not start");
+        PostMessageW(hwnd,WM_KILLFOCUS,0,0);
+        waitFor([&]{return !comparing();},"Compare did not stop on focus loss");
+        if(read(L"Speed")!=82)throw std::runtime_error("Compare did not restore draft");
         invoke(L"Save as");find(L"Version name");
         for(auto ch:View(L"Sau nửa đêm"))PostMessageW(hwnd,WM_CHAR,ch,0);
         Sleep(240);invoke(L"Use by default for this song");invoke(L"Save");Sleep(380);
@@ -250,13 +717,14 @@ int wmain(int argc,wchar_t** argv)try{
     }else if(pulse){
         invoke(L"Pulse · Play with Z / X  (Ctrl + G)");
         expectHidden(L"Seek");
+        invoke(L"Hit sounds");
         slider(L"Difficulty",55);
         slider(L"Singles",70);slider(L"Doubles",18);slider(L"Holds",30);
         slider(L"Timing offset",12);
         invoke(L"Skills");slider(L"Jumps",32);slider(L"Flow aim",75);
         slider(L"Bursts",46);slider(L"Stamina",62);
         slider(L"Finger control",24);slider(L"Slider tech",70);
-        invoke(L"Scene");find(L"Choose image");invoke(L"Twilight");
+        invoke(L"Display");expectHidden(L"Choose image");expectHidden(L"Twilight");
         invoke(L"Dark");
         ComPtr<IUIAutomationRangeValuePattern> dim;
         check(find(L"Background dim")->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&dim)));
@@ -268,12 +736,30 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Start round");find(L"Pause");
         PostMessageW(hwnd,WM_KEYDOWN,VK_SPACE,0);
         find(L"Resume");slider(L"Background dim",62);invoke(L"Resume");
-        find(L"Pause");Sleep(2200);
+        auto pause=find(L"Pause");
+        auto status=[&]{
+            BSTR value{};
+            check(pause->get_CurrentItemStatus(&value));
+            Str text=value?value:L"";SysFreeString(value);
+            return text;
+        };
+        auto limit=GetTickCount64()+25000;
+        while(!status().starts_with(L"Playing")){
+            if(GetTickCount64()>limit)throw std::runtime_error("Pulse did not start the output clock");
+            Sleep(10);
+        }
+        // The first attack in the fixture is at 0.5 s. Hit it twice.
+        // Keyboard repeat and a redundant second key must not add combo.
+        Sleep(500);
         for(int vk:{'Z','X'}){
-            PostMessageW(hwnd,WM_MOUSEMOVE,0,MAKELPARAM(560,400));
+            PostMessageW(hwnd,WM_MOUSEMOVE,0,MAKELPARAM(543,404));
             PostMessageW(hwnd,WM_KEYDOWN,vk,0);
+            PostMessageW(hwnd,WM_KEYDOWN,vk,1u<<30);
             PostMessageW(hwnd,WM_KEYUP,vk,0);
         }
+        Sleep(110);
+        if(status()!=L"Playing · 1 combo")throw std::runtime_error("Z/X did not score exactly one target");
+        find(L"Hit sounds");
         find(L"Play again");invoke(L"Play again");find(L"Pause");
         PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
         invoke(L"Exit");find(L"Play");
@@ -873,6 +1359,12 @@ int wmain(int argc,wchar_t** argv)try{
             if(found)throw std::runtime_error("The title bar includes Settings");
         };
         invoke(L"Pause");expectNoGear();
+        invoke(L"Keyboard shortcuts");
+        find(L"Search shortcuts");find(L"Back 5 seconds");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_END,1);Sleep(650);
+        expectHidden(L"Back 5 seconds");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_HOME,1);
+        find(L"Back 5 seconds");invoke(L"Close shortcuts");find(L"Expand player");
         invoke(L"Expand player");Sleep(500);
         drag(L"Expand Up next",0,-235);find(L"Collapse Up next");
         invoke(L"Queue, Sweep · Test");Sleep(500);expectHidden(L"Seek");find(L"Collapse Up next");
@@ -898,7 +1390,9 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Control center");invoke(L"Settings");find(L"Reduce motion");
         find(L"Sign in to YouTube Music");find(L"Manage accounts");
     }else if(accounts){
-        find(L"Add account");find(L"Sign out");invoke(L"Switch account");
+        find(L"Add account");find(L"Sign out");
+        invoke(L"Listen together");invoke(L"Create room");find(L"First profile (you)");
+        invoke(L"End room");invoke(L"Back to player");invoke(L"Switch account");
         find(L"Add YouTube Music account");find(L"First profile");invoke(L"Second profile");
         auto saved=[&]{
             auto service=yt::connect(profile);
@@ -1062,7 +1556,35 @@ int wmain(int argc,wchar_t** argv)try{
     // Pulse exits immediately after restarting. The media reader may still
     // be opening the new stream when shutdown joins the decoder.
     if(WaitForSingleObject(process,pulse?28000:6500)!=WAIT_OBJECT_0)throw std::runtime_error("Close timed out");
+    if(listening){
+        Store reader;reader.open(profile);
+        auto data=reader.read();
+        bool shape=false,name=false;
+        for(auto& [k,v]:data.settings)if(k.starts_with(L"room.")){
+            shape|=k.ends_with(L".shape")&&v==L"3";
+            name|=k.ends_with(L".name")&&v==L"Minh";
+        }
+        if(!shape||!name||data.queue.size()!=36||data.settings.at(L"cursor")!=L"1")
+            throw std::runtime_error("The local queue or room profile did not survive");
+    }
     DWORD code=1;GetExitCodeProcess(process,&code);
+    if(startup){
+        Store reader;reader.open(profile);
+        auto state=reader.resume();
+        if(state.track.id!=11||state.track.plays!=2||state.settings.at(L"cursor")!=L"3"||
+           state.settings.at(L"shuffle")!=L"1"||_wtoi(state.settings.at(L"position").c_str())<42500)
+            throw std::runtime_error("Resume lost the queue position or counted a speculative play");
+        auto data=reader.read();
+        if(data.queue!=Ids{11,12,11,13}||data.settings.at(L"originalOrder")!=L"11 11 12 13 "||
+           std::stod(data.settings.at(L"marks11"))!=17.5)throw std::runtime_error("Incomplete queue or bookmarks");
+        auto metrics=nlohmann::json::parse(utf8(readText(exeDir()/L"startup-metrics.json")));
+        auto ms=[&](const char* key){return metrics.at(key).get<double>();};
+        printf("First frame %.1f ms, index %.1f ms, Play to signal %.1f ms, estimated output %.1f ms\n",
+            ms("firstPresentMs"),ms("indexReadyMs"),ms("playToAudioMs"),ms("estimatedPlayToOutputMs"));
+        if(ms("playButtonMs")<=0||ms("launchToAudioMs")<=ms("playRequestMs")||ms("playToAudioMs")<=0||
+           ms("estimatedPlayToOutputMs")<ms("playToAudioMs")||ms("audioFrames")<=0)
+            throw std::runtime_error("Missing onset signal from the output callback");
+    }
     if(remix){
         Store reader;reader.open(profile);
         auto state=reader.read();
@@ -1073,10 +1595,8 @@ int wmain(int argc,wchar_t** argv)try{
     if(pulse){
         Store reader;reader.open(profile);
         auto state=reader.read();
-        auto id=stableId((exeDir()/L"test-signals-rhythm.wav").wstring());
-        if(state.settings.at(std::format(L"pulseScene{}",id))!=L"twilight"||
-           state.settings.at(L"pulseDim")!=L"62"||state.settings.at(L"pulseDifficulty")!=L"55"||
-           state.settings.at(L"pulseOffset")!=L"12"||
+        if(state.settings.at(L"pulseDim")!=L"62"||state.settings.at(L"pulseDifficulty")!=L"55"||
+           state.settings.at(L"pulseOffset")!=L"12"||state.settings.at(L"pulseSounds")!=L"0"||
            state.settings.at(L"pulseWeight0")!=L"32"||state.settings.at(L"pulseWeight5")!=L"70")
             throw std::runtime_error("Pulse preferences were not saved");
     }

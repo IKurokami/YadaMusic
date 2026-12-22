@@ -29,7 +29,7 @@ void evaluate(Chart& chart){
     size_t first=0,visible=0;
     for(size_t i=0;i<notes.size();++i){
         auto& n=notes[i];
-        bool slide=n.kind==Kind::Slide;
+        bool slide=n.path();
         double dt=i?(n.time-notes[i-1].time)/chart.speed:2.;
         double travel=i?(n.time-notes[i-1].end)/chart.speed:2.;
         auto move=i?n.head-notes[i-1].tail:Point{};
@@ -44,13 +44,14 @@ void evaluate(Chart& chart){
             unit(std::abs(std::log2(dt/previousGap))):0;
         double follow=0;
         if(slide){
-            auto mid=(n.head+n.tail)*.5f;
-            auto chord=distance(n.head,n.tail);
+            auto mid=(n.head+n.tip())*.5f;
+            auto chord=distance(n.head,n.tip());
             double curve=distance(n.bend,mid)/std::max(1.f,chord);
-            follow=unit(chord*chart.speed/(std::max(.01,n.end-n.time)*820)+curve);
+            double legs=n.kind==Kind::Reverse?2:1;
+            follow=unit(legs*chord*chart.speed/(std::max(.01,n.end-n.time)*820)+curve);
         }
-        if(slide||dt>.29)finishRun();
-        if(!slide)++taps;
+        if(n.sustained()||dt>.29)finishRun();
+        if(!n.sustained())++taps;
         sum[Jumps]+=jump;sum[Flow]+=flow;
         sum[Fingers]+=variation;sum[Sliders]+=follow;
         // Reading load depends on concurrent objects. Precision depends on
@@ -67,7 +68,7 @@ void evaluate(Chart& chart){
         average+=section;
         if(section>peak){peak=section;chart.peakAt=notes[first].time;}
         lastMove=slide?n.tail-n.bend:move;
-        previousGap=slide?0:dt;
+        previousGap=n.sustained()?0:dt;
     }
     finishRun();
     // Normalise across the entire chart. A single difficult slide should

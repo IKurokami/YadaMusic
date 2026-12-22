@@ -3,11 +3,31 @@
 #include "ui/lift.h"
 namespace pm {
 void App::transport(Rect r){
-    connected(r,{
-        {A::Previous,ic::skip_previous,L"Previous song",false,Tone::Transport,false,1,false,true},
-        {A::Play,ic::play_arrow,playing?L"Pause":L"Play",playing,Tone::Play,false,1.09f},
-        {A::Next,ic::skip_next,L"Next song",false,Tone::Transport,false,1,false,true}
-    });
+    bool pause=playing||playPending;
+    bool noSkip=together.guest()&&!together.status.can(lan::SkipSongs);
+    bool noPlay=together.guest()&&!together.status.can(lan::PlayPause);
+    const Part buttons[]{
+        {A::Previous,ic::skip_previous,L"Previous song",false,Tone::Transport,false,1,noSkip,true},
+        {A::Play,ic::play_arrow,pause?L"Pause":L"Play",pause,Tone::Play,false,1.09f,noPlay},
+        {A::Next,ic::skip_next,L"Next song",false,Tone::Transport,false,1,noSkip,true}
+    };
+    connected(r,buttons);
+}
+void App::volumeBar(Rect hit,float s){
+    // Keep both the pointer mapping and the surrounding layout still.
+    // Only the thickness of the line changes under the pointer.
+    auto& control=node(A::Volume,hit,L"Volume");
+    control.range=control.hideTooltip=true;
+    control.vertical=false;control.lo=0;control.hi=1;control.value=muted?0:volume;
+    control.track=screen(hit);
+    const bool focused=keyboard&&focus==control.key;
+    const float u=focused?1.f:std::max(control.hover.unit(),control.press.unit());
+    const float thickness=std::lerp(4.5f,11.f,u)*s;
+    auto track=hit.center(std::max(1.f,hit.w-8),thickness);
+    if(fader.recording&&pressed==control.key){
+        fader.kind=Fader::Panel;fader.track=screen(track);
+    }else drawFader({Fader::Panel,track},volumeFill.unit());
+    if(focused)canvas.box(track.inset(-4),thickness*.5f+4,theme.ink,1.5f);
 }
 void App::seekBar(Rect r){
     auto pos=scrub>=0?scrub:position;
@@ -59,18 +79,27 @@ PlayerPlacement bigPlacement(Rect r,bool full){
     p.actions={x,y,w,tight?40.f:48.f};
     return p;
 }
-PlayerPlacement smallPlacement(Rect r){
+PlayerPlacement smallPlacement(Rect r,float controlsWidth){
     PlayerPlacement p;
     float d=std::min(r.h-26.f,68.f);
     p.album={r.x+15,r.cy()-d*.5f,d,d};
-    bool medium=r.w>=740;
-    float tx=medium?r.cx()-100:r.r()-std::min(300.f,r.w*.54f);
-    float tw=medium?200.f:std::min(182.f,r.w*.32f);
+    // Reserve the whole action row before distributing the remaining
+    // space. Keep the transport usable at the minimum window width.
+    float available=r.w-controlsWidth;
+    bool medium=available>=550;
+    float tw=medium?200.f:std::clamp(available*.39f,144.f,182.f);
+    float tx=r.x+(medium?available*.55f-tw*.5f:available-tw);
     p.buttons={tx,r.cy()-23,tw,46};
     float x=p.album.r()+33;
     p.title={x,r.cy()-26,tx-x-14,26};
     p.byline={x,r.cy()+1,tx-x-14,23};
-    p.seek={p.buttons.r()+18,r.cy()-18,medium?r.r()-124-p.buttons.r():0,36};
+    p.seek={p.buttons.r()+18,r.cy()-18,medium?r.r()-controlsWidth-p.buttons.r()-18:0,36};
+    if(p.seek.w<112){
+        // At narrow widths put the timeline under the caption and controls.
+        // It remains the same accessible range as the player expands.
+        p.seek={x-3,r.b()-21,r.r()-x-19,19};
+        p.buttons.y-=7;p.title.y-=7;p.byline.y-=7;
+    }
     p.font=17;
     return p;
 }
@@ -96,7 +125,10 @@ void App::player(Rect bottom,Rect side,Rect full){
     canvas.mask(r,outerRadius);hitClip=r;
     // Derive all three resting geometries before interpolation. Changing
     // orientation while the player expands must not change its target midway.
-    const auto docked=smallPlacement(bottom);
+    constexpr float helpSlot=44;
+    const float remixWidth=bottom.w>=660?100.f:40.f;
+    const float remixLeft=92+helpSlot+remixWidth+4;
+    const auto docked=smallPlacement(bottom,remixLeft+10);
     const auto normal=bigPlacement(side,false);
     const auto big=bigPlacement(full,true);
     auto path=[&](Rect a,Rect b,Rect c){return mix(mix(a,b,split),c,grown);};
@@ -114,7 +146,8 @@ void App::player(Rect bottom,Rect side,Rect full){
         button({A::Expand,1},{r.x+17,top,38,38},large?ic::close_fullscreen:ic::keyboard_arrow_down,
             large?L"Collapse player":L"Minimize player",theme.surface.alpha(.68f),ink,22);
         float edge=r.r()-(large?157:111);
-        canvas.text(L"Now playing",{r.x+63,top,edge-r.x-127,38},15,ink,680);
+        if(together.status.live)roomBadge({r.x+63,top,std::min(180.f,edge-r.x-127),38},RoomEntry::Player);
+        else canvas.text(L"Now playing",{r.x+63,top,edge-r.x-127,38},15,ink,680);
         auto& game=node(A::Pulse,{edge-59,top,56,38},L"Pulse · Play with Z / X  (Ctrl + G)");
         auto pad=game.unclipped.inset(game.press.unit()*1.5f);
         canvas.box(pad,18,theme.accent);
@@ -236,7 +269,7 @@ void App::player(Rect bottom,Rect side,Rect full){
     float captionWidth=w-reserve;
     float font=std::lerp(std::lerp(docked.font,normal.font,split),big.font,grown);
     float shift=trackDirection*19*(1-nowArt.unit())+15*artSwipe.get();
-    float readability=enter(captionWidth,40,124)*(1-enter(open,.13f,.36f)+enter(open,.55f,.84f));
+    float readability=enter(captionWidth,40,80)*(1-enter(open,.13f,.36f)+enter(open,.55f,.84f));
     layer(readability,[&]{
         auto opacity=nowArt.unit();
         auto titleBox=titleRect;auto byBox=artistRect;
@@ -248,26 +281,47 @@ void App::player(Rect bottom,Rect side,Rect full){
                 canvas.text(last->artist,byBox.move(prevShift*.62f,0),14+1.5f*open,sub.alpha(1-opacity),520);
             }
         }
-        auto& songTitle=node({A::OpenAlbum,current},titleBox,t->title);
+        auto& songTitle=node({together.temporary.contains(current)?A::FindRecording:A::OpenAlbum,current},titleBox,t->title);
         titleLine(songTitle,t->title,titleBox.move(shift,0),font,mix(ink,theme.accent,songTitle.hover.unit()*.72f).alpha(opacity),700+int(60*open));
         if(keyboard&&focus==songTitle.key)canvas.box(titleBox,9,theme.accent,2);
         auto subtitle=mixState.choice.enabled?std::format(L"{:.2f}× · {} · {}",resolveSpeed(fx.speed,mixState).ratio(),mixTitle(),t->artist):t->artist;
+        if(together.status.live)subtitle=roomCredit(playback.cursor,subtitle,false);
         if(playing&&audio->transition)subtitle=(audio->transition==2?L"Beat mix · ":L"Crossfade · ")+subtitle;
-        auto& by=node({A::OpenArtist,current},byBox,subtitle);
-        titleLine(by,subtitle,byBox.move(shift*.55f,0),14+1.5f*open,mix(sub,theme.accent,by.hover.unit()).alpha(opacity),520);
+        auto& by=node({together.temporary.contains(current)?A::FindRecording:A::OpenArtist,current},byBox,subtitle);
+        auto byInk=mix(sub,theme.accent,by.hover.unit()).alpha(opacity);
+        auto activeSong=together.status.music.current();
+        if(together.status.live&&captionWidth<164&&activeSong&&!activeSong->addedBy.empty()){
+            // The compact dock has space for the contributor's name or
+            // the lead-in, but rarely both. Keep the full label in UIA.
+            auto compact=byBox.move(shift*.55f,0);
+            canvas.icon(ic::playlist_add,{compact.x,compact.y,16,compact.h},15,byInk,true);
+            compact.x+=19;compact.w=std::max(0.f,compact.w-19);
+            titleLine(by,activeSong->addedBy,compact,13.5f+open,byInk,620);
+        }else titleLine(by,subtitle,byBox.move(shift*.55f,0),14+1.5f*open,byInk,520);
         if(keyboard&&focus==by.key)canvas.box(byBox,9,theme.accent,2);
     });
     layer(detail*enter(w,97,220),[&]{
         auto y=titleRect.y+7;
+        bool remote=together.temporary.contains(current);
         if(w>258)connected({titleRect.r()-86,y,86,42},{
-            {{A::Like,current},ic::favorite,t->liked?L"Unlike":L"Like",t->liked,Tone::Track},
+            {{remote?A::FindRecording:A::Like,current},remote?ic::search:ic::favorite,remote?L"Find recording":t->liked?L"Unlike":L"Like",t->liked,Tone::Track},
             {{A::More,current},ic::more_vert,L"Song options",false,Tone::Track}
         });else button({A::More,current},{titleRect.r()-41,y,41,42},ic::more_vert,L"Song options",theme.surface,ink);
     });
     float dockVisible=1-enter(open,.08f,.36f);
     layer(dockVisible,[&]{
-        button(A::Lyrics,{r.r()-92,r.cy()-20,40,40},ic::lyrics,L"Lyrics",{},ink);
-        button({A::Expand,0,2},{r.r()-50,r.cy()-20,40,40},ic::keyboard_arrow_up,L"Expand player",theme.surface.alpha(.6f),ink);
+        const float cy=r.cy()+(docked.buttons.cy()-bottom.cy());
+        Rect remix{r.r()-remixLeft,cy-20,remixWidth,40};
+        bool selected=dest.page==Page::Remix;
+        auto bg=selected?theme.accent:theme.surface.alpha(.6f);
+        auto fg=selected?theme.onAccent:ink;
+        if(remixWidth>40)pill({A::Nav,Id(Page::Remix)},remix,ic::auto_awesome,L"Remix",bg,fg,selected);
+        else button({A::Nav,Id(Page::Remix)},remix,ic::auto_awesome,L"Remix",bg,fg,22,20,selected,selected);
+        connected({r.r()-92-helpSlot,cy-20,82,40},{
+            {A::Lyrics,ic::lyrics,L"Lyrics",false,Tone::Track},
+            {{A::Expand,0,2},ic::keyboard_arrow_up,L"Expand player",false,Tone::Track}
+        });
+        shortcutButton({r.r()-50,cy-20,40,40});
     });
     if(!fullTray)layer((dockVisible+detail)*enter(sliderRect.w,46,112),[&]{seekBar(sliderRect);});
     layer(detail*enter(sliderRect.w,147,205),[&]{
@@ -284,7 +338,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         canvas.box(badge,11,ink.alpha(.07f));canvas.text(formatLabel,badge,11,sub,650,Mid);
         canvas.text(timeText(length),{sliderRect.r()-62,y,62,21},12.5f,sub,620,Right);
     });
-    layer(enter(buttons.w,100,165),[&]{transport(buttons);});
+    layer(enter(buttons.w,100,144),[&]{transport(buttons);});
     layer(detail*enter(extra.w,163,228),[&]{
         auto group=extra.move(0,23*(1-detail));
         canvas.box(group,25,theme.surface.alpha(.58f));
@@ -328,8 +382,6 @@ void App::coverGlass(Rect crop,float radius,float open,bool onStage,float visibi
     bool over=hot==sliderControl.key||(keyboard&&focus==sliderControl.key);
     volumeWidth.to(held||over);
     tick(volumeWidth,{485,.84});
-    if(held)volumeFill.jump(sliderControl.value);
-    else{volumeFill.to(sliderControl.value);tick(volumeFill,fastEffect);}
     auto u=volumeWidth.unit();
     auto width=std::lerp(3.5f+fit*1.5f,11.f+fit*10.f,u);
     auto bowl=std::lerp(18.f+fit*10.f,22.f+fit*14.f,u);
@@ -347,10 +399,9 @@ void App::coverGlass(Rect crop,float radius,float open,bool onStage,float visibi
     opacity*=visibility;
     if(opacity<=.001f)return;
     Rect track{centre-width*.5f,crop.cy()-height*.5f,width,height};
-    canvas.mask(track,width*.5f,opacity);
-    canvas.box(track,0,Color::rgb(0x05060a).alpha(.5f+.07f*u));
-    auto amount=height*volumeFill.unit();
-    canvas.box({track.x,track.b()-amount,width,amount},0,Color::rgb(0xffffff).alpha(.94f));
-    canvas.unmask();
+    Fader level{Fader::Cover,track,opacity,u};
+    if(fader.recording&&held){
+        fader.track=track;fader.kind=level.kind;fader.opacity=opacity;fader.emphasis=u;
+    }else drawFader(level,volumeFill.unit());
 }
 }

@@ -3,6 +3,7 @@
 #include "innertube/youtube.h"
 #include <winsqlite/winsqlite3.h>
 #include <sstream>
+#include <numeric>
 #include <icu.h>
 #pragma comment(lib,"icu.lib")
 namespace pm {
@@ -62,6 +63,12 @@ void Store::open(const fs::path& dir){
         CREATE INDEX IF NOT EXISTS by_song ON entries(id);
         CREATE INDEX IF NOT EXISTS by_last ON songs(last);
         CREATE INDEX IF NOT EXISTS legacy_samples ON songs(sample) WHERE sample>=0;)");
+    // Avoid acquiring a write lock on every launch of an up-to-date library.
+    {
+        Query old(sql,"SELECT 1 FROM songs WHERE sample>=0 UNION ALL "
+            "SELECT 1 FROM prefs WHERE k IN ('samples','sessions-installed') LIMIT 1");
+        if(!old.step())return;
+    }
     // Upgrade old libraries without affecting any imported files.
     BatchWrite tx(sql);
     exec(R"(DELETE FROM entries WHERE id IN (SELECT id FROM songs WHERE sample>=0);
@@ -118,11 +125,16 @@ Str versionError(View name,Id track,Id except,const Versions& rows){
     for(auto& v:rows)if(v.track==track&&v.id!=except&&versionKey(v.name)==key)return L"Name already used for this song";
     return {};
 }
-Versions Store::versions(bool& invalid){
+Versions Store::versions(bool& invalid,Id pinnedFor){
     Versions rows;
-    Query q(sql,"SELECT v.version_id,v.track_id,name,params,created_at,updated_at,d.version_id,schema_version "
+    Query q(sql,pinnedFor?
+        "SELECT v.version_id,v.track_id,name,params,created_at,updated_at,d.version_id,schema_version "
+        "FROM remix_defaults d JOIN remix_versions v ON v.version_id=d.version_id AND v.track_id=d.track_id "
+        "WHERE d.track_id=?":
+        "SELECT v.version_id,v.track_id,name,params,created_at,updated_at,d.version_id,schema_version "
         "FROM remix_versions v LEFT JOIN remix_defaults d ON v.track_id=d.track_id AND v.version_id=d.version_id "
         "ORDER BY updated_at DESC,v.version_id DESC");
+    if(pinnedFor)q.bind(1,pinnedFor);
     while(q.step()){
         Version v{Id(q.num(0)),Id(q.num(1)),q.text(2),{},q.num(4),q.num(5),q.num(6)!=0};
         auto data=q.text(3);
@@ -175,45 +187,133 @@ Version Store::change(VersionOp op,Version v){
     }
     tx.commit();return v;
 }
-Library Store::read(){
+namespace {
+// Keep the resume lookup and the bulk read on the same validation path.
+bool readSong(Query& s,Track& t,bool forPlayer){
+    t.id=s.num(0);t.path=s.text(1);
+    if(t.path.starts_with(L"dpapi:")){
+        // Direct links are deliberately never restored into the player.
+        if(forPlayer)return false;
+        try{t.path=vault::recoverLink(t.path);}catch(...){return false;}
+        if(!t.online())return false;
+    }
+    if(t.path.starts_with(L"ytm:")){
+        if(!t.music()||!yt::Entry{yt::Kind::Song,t.path.substr(4)}.valid()||stableId(t.path)!=t.id)return false;
+        t.image=s.text(17);t.artistId=s.text(18);t.albumId=s.text(19);
+        if(!yt::artworkUrl(t.image))t.image.clear();
+    }else if(forPlayer&&t.online())return false;
+    t.title=s.text(2);t.artist=s.text(3);t.album=s.text(4);
+    t.genre=s.text(5);t.format=s.text(6);t.duration=sqlite3_column_double(s.st,7);
+    t.hz=unsigned(s.num(8));t.bits=unsigned(s.num(9));t.modified=s.num(10);
+    t.last=s.num(11);t.plays=unsigned(s.num(12));t.liked=s.num(13)!=0;
+    t.gain=float(sqlite3_column_double(s.st,15));t.offset=int(s.num(16));
+    return true;
+}
+void readCredit(Query& q,ArtistCredits& group){
+    if(group.size()>=48)return;
+    auto name=q.text(1),channel=q.text(2);
+    if(name.empty())return;
+    if(!yt::Entry{yt::Kind::Channel,channel}.valid())channel.clear();
+    group.push_back({std::move(name),std::move(channel)});
+}
+}
+ResumeState Store::resume(int startTrack){
+    ResumeState state;
+    // Bookmarks and the serialized shuffle order may be as large as the
+    // library. Defer both until the complete queue is available.
+    // Two index ranges also skip the keys themselves in bookmark-heavy profiles.
+    Query p(sql,"SELECT k,v FROM prefs WHERE k<'marks' UNION ALL "
+                "SELECT k,v FROM prefs WHERE k>='markt' AND k<>'originalOrder'");
+    while(p.step())state.settings.emplace(p.text(0),p.text(1));
+    auto cursor=state.settings.find(L"cursor");
+    int slot=startTrack>=0?startTrack:cursor==state.settings.end()?0:std::max(0,_wtoi(cursor->second.c_str()));
+    // A library with no explicit queue uses the title-sorted library. Its
+    // previous song can still be read by primary key without sorting first.
+    auto remembered=state.settings.find(L"resumeTrack");
+    Id fallback=startTrack<0&&remembered!=state.settings.end()?std::wcstoull(remembered->second.c_str(),nullptr,10):0;
+    Query s(sql,"SELECT songs.*,m.image,m.artist,m.album FROM songs LEFT JOIN music_meta m ON m.id=songs.id "
+        "WHERE songs.id=COALESCE((SELECT id FROM entries WHERE name='' AND slot=?),"
+        "(SELECT NULLIF(?,0) WHERE NOT EXISTS(SELECT 1 FROM entries WHERE name='')))");
+    s.bind(1,slot);
+    s.bind(2,fallback);
+    Track t;
+    if(!s.step()||!readSong(s,t,true))return state;
+    if(t.music()){
+        Query credits(sql,"SELECT id,name,channel FROM music_artists WHERE id=? ORDER BY slot LIMIT 48");
+        credits.bind(1,t.id);
+        while(credits.step())readCredit(credits,t.credits);
+    }
+    bool invalid=false; // Report any damaged versions once, during the full read.
+    state.pinned=versions(invalid,t.id);
+    t.prepare();
+    state.track=std::move(t);
+    return state;
+}
+Library Store::read(LibraryIndex* index,std::stop_token stop){
+    if(index){index->tracks.clear();index->music.clear();index->all.clear();index->queueSlots.clear();}
+    struct Interrupt {
+        sqlite3* db;
+        ~Interrupt(){sqlite3_progress_handler(db,0,nullptr,nullptr);}
+    } interrupt{sql};
+    if(stop.stop_possible())sqlite3_progress_handler(sql,2048,[](void* token)->int{
+        return static_cast<std::stop_token*>(token)->stop_requested();
+    },&stop);
     Library result;result.versions=versions(result.invalidMix);
-    // Avoid relocating every Track as the library grows during startup.
+    // Build the live map in place, without retaining a second array of songs
+    // or doing one allocation per song on the UI thread.
     Query count(sql,"SELECT count(*) FROM songs");
-    if(count.step())result.tracks.reserve(size_t(count.num(0)));
+    if(count.step()){
+        auto size=size_t(count.num(0));
+        if(index){index->tracks.reserve(size);index->all.reserve(size);}
+        else result.tracks.reserve(size);
+    }
     std::unordered_map<Id,ArtistCredits> credits;
     Query namesBySong(sql,"SELECT id,name,channel FROM music_artists ORDER BY id,slot");
-    while(namesBySong.step()){
-        auto name=namesBySong.text(1),channel=namesBySong.text(2);
-        if(name.empty())continue;
-        if(!yt::Entry{yt::Kind::Channel,channel}.valid())channel.clear();
-        auto& group=credits[namesBySong.num(0)];
-        if(group.size()<48)group.push_back({std::move(name),std::move(channel)});
-    }
+    while(namesBySong.step())readCredit(namesBySong,credits[namesBySong.num(0)]);
     Query p(sql,"SELECT k,v FROM prefs");while(p.step())result.settings[p.text(0)]=p.text(1);
-    Query s(sql,"SELECT songs.*,m.image,m.artist,m.album FROM songs LEFT JOIN music_meta m ON m.id=songs.id ORDER BY title COLLATE NOCASE");
+    Query s(sql,index?
+        "SELECT songs.*,m.image,m.artist,m.album FROM songs LEFT JOIN music_meta m ON m.id=songs.id":
+        "SELECT songs.*,m.image,m.artist,m.album FROM songs LEFT JOIN music_meta m ON m.id=songs.id ORDER BY title COLLATE NOCASE");
     while(s.step()){
-        Track t;t.id=s.num(0);t.path=s.text(1);t.title=s.text(2);t.artist=s.text(3);t.album=s.text(4);
-        t.genre=s.text(5);t.format=s.text(6);t.duration=sqlite3_column_double(s.st,7);
-        t.hz=unsigned(s.num(8));t.bits=unsigned(s.num(9));t.modified=s.num(10);
-        t.last=s.num(11);t.plays=unsigned(s.num(12));t.liked=s.num(13)!=0;
-        t.gain=float(sqlite3_column_double(s.st,15));t.offset=int(s.num(16));
-        if(t.path.starts_with(L"dpapi:")){
-            try{t.path=vault::recoverLink(t.path);}catch(...){continue;}
-            if(!t.online())continue;
+        Track t;if(!readSong(s,t,index!=nullptr))continue;
+        if(t.music())if(auto it=credits.find(t.id);it!=credits.end()){
+            t.credits=std::move(it->second);credits.erase(it);
         }
-        if(t.path.starts_with(L"ytm:")){
-            if(!t.music()||!yt::Entry{yt::Kind::Song,t.path.substr(4)}.valid()||stableId(t.path)!=t.id)continue;
-            t.image=s.text(17);t.artistId=s.text(18);t.albumId=s.text(19);
-            if(auto it=credits.find(t.id);it!=credits.end())t.credits=std::move(it->second);
-            if(!yt::artworkUrl(t.image))t.image.clear();
+        if(index){
+            t.prepare(false);
+            if(t.music())index->music.insert(t.id);
+            index->tracks.emplace(t.id,std::move(t));
+        }else result.tracks.push_back(std::move(t));
+    }
+    if(index){
+        // Sort only IDs and titles. Sorting wide rows with artwork URLs can
+        // otherwise spill the entire metadata table to a temporary file.
+        Query order(sql,"SELECT id FROM songs ORDER BY title COLLATE NOCASE");
+        while(order.step()){
+            auto it=index->tracks.find(order.num(0));if(it==index->tracks.end())continue;
+            auto& t=it->second;
+            if(!t.music()||t.liked||t.plays)index->all.push_back(t.id);
         }
-        result.tracks.push_back(std::move(t));
     }
     Query names(sql,"SELECT name FROM lists WHERE name<>''");while(names.step())result.lists[names.text(0)]={};
-    Query rows(sql,"SELECT name,id FROM entries ORDER BY name,slot");
+    Query rows(sql,"SELECT name,id,slot FROM entries ORDER BY name,slot");
     while(rows.step()){
         auto name=rows.text(0);
-        if(name.empty())result.queue.push_back(rows.num(1));else result.lists[name].push_back(rows.num(1));
+        Id id=rows.num(1);
+        if(!name.empty()){result.lists[name].push_back(id);continue;}
+        if(index){
+            if(!index->tracks.contains(id))continue;
+            int slot=int(rows.num(2));
+            auto& slots=index->queueSlots;
+            if(!slots.empty()||slot!=int(result.queue.size())){
+                if(slots.empty()){
+                    slots.resize(result.queue.size());
+                    std::iota(slots.begin(),slots.end(),0);
+                }
+                slots.push_back(slot);
+            }
+        }
+        result.queue.push_back(id);
     }
     return result;
 }

@@ -15,6 +15,7 @@ log = "0.4"
 rquickjs = "0.14.0"
 serde_json = "1"
 sha1 = "0.10.7"
+snow = { version = "0.10.3", default-features = false, features = ["use-chacha20poly1305", "use-blake2", "use-curve25519", "use-getrandom"] }
 url = "2.5.8"
 
 [profile.release]

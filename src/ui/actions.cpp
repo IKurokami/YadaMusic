@@ -8,10 +8,28 @@ void App::show(Dialog d,Control* previewButton){
     if(!modal&&!previewButton)closePreview(true);
     auto source=previewButton?previewButton:invoking?byKey(invoking):keyboard?byKey(focus):at(mx,my);
     DialogLayer layer{d,source?source->bounds:Rect{},source?source->key:0,keyboard};
+    if(d==Dialog::Together&&(!source||source->action.type!=A::Listen||source->action.arg!=Together::Open)){
+        // Keyboard invocation uses the same origin as the rail button.
+        layer.source={20,canvas.h()-66,46,46};layer.anchor=0;
+        for(auto control:visible)if(control->action.type==A::Listen&&control->action.arg==Together::Open){
+            source=control;layer.source=control->bounds;layer.anchor=control->key;break;
+        }
+    }
+    if(d==Dialog::Together){
+        layer.subject={A::Listen,Together::Open,int(RoomEntry::Rail)};
+        if(source&&source->action.type==A::Listen&&source->action.arg==Together::Open)
+            layer.subject=source->action;
+        if(dialogs.size()>dialogDepth&&dialogs[dialogDepth].kind==d){
+            // Reverse the same spring, including its current velocity.
+            auto& prior=dialogs[dialogDepth];
+            layer.reveal=prior.reveal;layer.anchor=prior.anchor;layer.scroll=prior.scroll;
+            layer.source=prior.source;layer.subject=prior.subject;
+        }
+    }
     if(d==Dialog::More)layer.subject=previewButton?peek.action:source?source->action:Action{};
     // Right-clicks on a wide row are anchored at the pointer. Buttons
     // in a preview or menu always open a child from their live bounds.
-    if(!modal&&!previewButton&&!keyboard&&!invoking&&layer.source.has(mx,my)&&
+    if(d!=Dialog::Together&&!modal&&!previewButton&&!keyboard&&!invoking&&layer.source.has(mx,my)&&
        (layer.source.w>180||layer.source.h>125)){
         layer.source={mx-10,my-10,20,20};layer.anchor=0;
     }
@@ -26,13 +44,19 @@ void App::show(Dialog d,Control* previewButton){
     menuList={};modal=true;typing=false;focus=pressed=0;keyboard=false;
     input.clear();caret=0;selectText=false;editIndex=0;
     request();
-    if(d==Dialog::VersionName||d==Dialog::NewList||d==Dialog::OnlineList)typing=true;
+    if(d==Dialog::VersionName||d==Dialog::NewList||d==Dialog::OnlineList||d==Dialog::Shortcuts)typing=true;
     if(d==Dialog::Edit&&song(chosen)){
         auto& t=*song(chosen);title=t.title;artist=t.artist;album=t.album;
         typing=true;caret=title.size();
     }
 }
 void App::hide(bool backOneLevel){
+    if(dialog()==Dialog::Together){
+        if(together.enteredFullscreen)fullscreen(false);
+        together.lookup.request_stop();together.busy=false;
+        ++together.scanEpoch;together.scanning=false;together.discovery.reset();
+        if(!together.room)saveRoomProfile();
+    }
     if(modal&&drag.type!=Drag::Type::None)cancelGesture();
     lostFocus();focus=pressed=0;
     if(modal){
@@ -73,6 +97,8 @@ void App::action(Action a){
     auto t=song(id);
     auto selected=song(chosen);
     switch(a.type){
+    case A::Listen:roomAction(a);return;
+    case A::FindRecording:findRoomRecording(id);return;
     case A::VersionAction:versionAction(a);request();break;
     case A::MixEdit:remixAction(a);break;
     case A::Minimize:ShowWindow(hwnd,SW_MINIMIZE);break;
@@ -141,7 +167,10 @@ void App::action(Action a){
     case A::IslandPlay:play();break;
     case A::IslandNext:skip(1);break;
     case A::IslandPrevious:skip(-1);break;
-    case A::ClearSearch:if(!searchFocus)action(A::Search);editor.replace(L"");break;
+    case A::ClearSearch:
+        if(dialog()==Dialog::Shortcuts){typing=true;focusField();}
+        else if(!searchFocus)action(A::Search);
+        editor.replace(L"");break;
     case A::Tab:
         if(dest.tab!=Tab(id)){
             tabDirection=int(id)>int(dest.tab)?1:-1;
@@ -153,9 +182,12 @@ void App::action(Action a){
     case A::Previous:skip(-1);break;
     case A::Next:skip(1);break;
     case A::Mute:
-        muted=!muted;if(!muted&&volume<.01f)volume=.55f;audio->volume=cfg.hidden||muted?0:volume;break;
+        muted=!muted;if(!muted&&volume<.01f)volume=.55f;audio->volume=cfg.hidden||muted?0:volume;
+        if(together.guest())together.room->volume(audio->volume);
+        break;
     case A::Like:
         if(t){
+            if(together.temporary.contains(id)){findRoomRecording(id);break;}
             if(modal&&dialog()==Dialog::More)hide();
             t->liked=!t->liked;
             if(t->music()&&t->liked&&std::ranges::find(all,id)==all.end())all.push_back(id);
@@ -179,7 +211,7 @@ void App::action(Action a){
             if(size_t(a.slot)>=playback.queue.size()||playback.queue[a.slot]!=id)break;
             if(size_t(a.slot)==playback.cursor)play();else moveTo(a.slot);
         }
-        else if(id==current&&(readyToPlay||playing))play();
+        else if(id==current&&(readyToPlay||playing||together.guest()))play();
         else if(t->music()&&autoplayRadio&&
                 (a.type==A::SpeedDial||a.type==A::Quick||dest.page==Page::Search||dest.page==Page::History||
                  dest.page==Page::Liked||dest.page==Page::Library)){
@@ -194,16 +226,24 @@ void App::action(Action a){
     }
     case A::Daily:open({Page::Daily,Tab::Songs,L"Daily mix",daily});break;
     case A::AllPicks:open({Page::Collection,Tab::Songs,L"Quick picks",quick});break;
-    case A::Mix:case A::ShuffleAll:start(items,0,true);break;
-    case A::PlayAll:start(items);break;
+    case A::Mix:case A::ShuffleAll:
+        if(!together.guest()||!suggestCollection(items,true))start(items,0,true);
+        break;
+    case A::PlayAll:
+        if(!together.guest()||!suggestCollection(items,false))start(items);
+        break;
     case A::Shuffle:{
         if(playback.queue.empty())break;
+        if(together.guest()){sendRoomEdit(lan::Change::Shuffle);break;}
         playback.toggle(rng);
+        roomActivity(roomActor()+(playback.shuffled?L" turned on shuffle":L" restored the order"));
         saveQueue(true);libraryDirty=true;showToast(playback.shuffled?L"Shuffle on":L"Shuffle off",1.4);
         break;
     }
     case A::Repeat:
+        if(together.guest()){sendRoomEdit(lan::Change::Repeat);break;}
         playback.repeat=(playback.repeat+1)%3;
+        roomActivity(roomActor()+(playback.repeat==2?L" set repeat one":playback.repeat?L" set repeat all":L" turned off repeat"));
         if(!playback.repeat&&playing)extendRadio();
         syncNext();
         showToast(playback.repeat==2?L"Repeat one":playback.repeat?L"Repeat all":L"Repeat off",1.5);break;
@@ -272,7 +312,9 @@ void App::action(Action a){
     case A::Order:if(int(id)==sort)descending=!descending;else{sort=int(id);descending=false;}
         hide();libraryDirty=true;scroll.jump(0);break;
     case A::More:chosen=id;show(Dialog::More);break;
-    case A::Cancel:hide(true);break;
+    case A::Cancel:
+        if(dialog()==Dialog::Together&&backInRoom())break;
+        hide(true);break;
     case A::Details:show(Dialog::Details);break;
     case A::Reveal:
         hide();if(selected&&!selected->online()){
@@ -289,16 +331,16 @@ void App::action(Action a){
             auto next=playback.nextPosition(from);
             if(!next||playback.queue[from]!=id)break;
             auto to=a.type==A::AddNext?*next:playback.queue.size()-1;
-            int cursor=int(playback.cursor);
-            if(!playback.move(from,to))break;
-            queueEdit(int(from),int(to),cursor);
-            libraryDirty=true;saveQueue(tuning<0);
+            if(!changeRoomQueue(from,to))break;
             showToast(a.type==A::Append?L"Moved to end":L"Playing next");
         }else if(selected){
+            if(together.guest()){
+                suggestTrack(chosen,a.type==A::AddNext?lan::Placement::Next:lan::Placement::End);break;
+            }
             bool empty=playback.queue.empty();
             int to=int(a.type==A::AddNext&&!empty?playback.cursor+1:playback.queue.size());
             playback.insert(chosen,a.type==A::AddNext);
-            if(!empty)queueEdit(-1,to,int(playback.cursor));
+            if(!empty||together.hosting)queueEdit(-1,to,int(playback.cursor));
             if(empty)moveTo(0,0,false);
             libraryDirty=true;saveQueue();showToast(a.type==A::Append?L"Added to queue":L"Playing next");
         }break;
@@ -307,27 +349,34 @@ void App::action(Action a){
         if(modal)hide();
         size_t i=size_t(a.slot);
         if(i>=playback.queue.size()||playback.queue[i]!=id)break;
-        int cursor=int(playback.cursor);
-        auto currentRemoved=playback.erase(i);
-        queueEdit(int(i),-1,cursor);
-        if(playback.queue.empty()){cancelRecovery();leaveMix();audio->stop();current=0;playing=false;readyToPlay=false;mediaUpdate();}
-        else if(currentRemoved)moveTo(playback.cursor,0,playing);
-        libraryDirty=true;saveQueue();break;
+        removeQueued(i);break;
     }
-    case A::ClearQueue:if(current){playback.queue={current};playback.cursor=0;playback.edited();libraryDirty=true;saveQueue();}break;
+    case A::ClearQueue:clearQueued();break;
     case A::SaveQueue:pendingList=true;chosen=0;show(Dialog::NewList);break;
     case A::CreateList:pendingList=false;chosen=0;show(Dialog::NewList);break;
     case A::NewList:pendingList=false;show(Dialog::NewList);break;
     case A::Commit:{
         auto name=trim(input);
         if(name.empty()||lists.contains(name)){showToast(name.empty()?L"Enter a playlist name":L"Choose a different name");break;}
+        if(together.guest()){
+            if(!pendingList&&together.temporary.contains(chosen)){findRoomRecording(chosen);break;}
+            if(pendingList){
+                auto unavailable=std::ranges::count_if(playback.queue,[&](Id item){return together.temporary.contains(item);});
+                if(unavailable&&size_t(unavailable)==playback.queue.size()){findRoomRecording(current);break;}
+                if(unavailable)showToast(std::format(L"{} host-only tracks left out of this local playlist",unavailable));
+            }
+        }
         auto& list=lists[name];if(pendingList)list=playback.queue;else if(chosen)list.push_back(chosen);
         saveList(name);hide();libraryDirty=true;
         if(!chosen)open({Page::Collection,Tab::Songs,name,list,true});else showToast(L"Added to "+name);
         break;
     }
-    case A::AddTo:show(Dialog::AddTo);break;
+    case A::AddTo:
+        if(together.temporary.contains(chosen))findRoomRecording(chosen);
+        else show(Dialog::AddTo);
+        break;
     case A::SaveList:if(id<lists.size()){
+        if(together.temporary.contains(chosen)){findRoomRecording(chosen);break;}
         auto it=std::next(lists.begin(),id);auto& v=it->second;
         if(std::find(v.begin(),v.end(),chosen)==v.end())v.push_back(chosen);
         saveList(it->first);libraryDirty=true;hide();showToast(L"Added to "+it->first);
@@ -344,15 +393,24 @@ void App::action(Action a){
         break;
     case A::Export:exportDialog();break;
     case A::Remove:show(Dialog::Remove);break;
-    case A::ConfirmRemove:if(selected){
-        std::erase(all,chosen);std::erase(playback.original,chosen);std::erase(playback.queue,chosen);
+    case A::ConfirmRemove:if(selected&&!together.temporary.contains(chosen)){
+        std::erase(all,chosen);
         for(auto& [name,v]:lists)std::erase(v,chosen);
-        if(current==chosen){
-            if(playback.queue.empty()){cancelRecovery();leaveMix();playing=readyToPlay=false;current=playback.cursor=0;audio->stop();mediaUpdate();}
-            else moveTo(std::min(playback.cursor,playback.queue.size()-1),0,playing);
-        }else if(current)playback.cursor=std::find(playback.queue.begin(),playback.queue.end(),current)-playback.queue.begin();
-        tracks.erase(chosen);files.enqueue([this,id=chosen]{store.remove(id);});
-        musicRecords.erase(chosen);dirtyMusic.erase(chosen);locations.erase(chosen);cancelRadio();
+        if(together.guest())removeLocalInRoom(chosen);
+        else{
+            std::erase(playback.original,chosen);std::erase(playback.queue,chosen);
+            if(current==chosen){
+                if(playback.queue.empty()){cancelRecovery();leaveMix();playing=readyToPlay=false;current=playback.cursor=0;audio->stop();mediaUpdate();}
+                else moveTo(std::min(playback.cursor,playback.queue.size()-1),0,playing);
+            }else if(current)playback.cursor=std::find(playback.queue.begin(),playback.queue.end(),current)-playback.queue.begin();
+        }
+        if(together.guest()&&together.keys.contains(chosen)){
+            selected->liked=false;selected->plays=0;selected->last=0;dirtyMusic.insert(chosen);
+        }else{
+            tracks.erase(chosen);musicRecords.erase(chosen);dirtyMusic.erase(chosen);
+        }
+        files.enqueue([this,id=chosen]{store.remove(id);});
+        locations.erase(chosen);cancelRadio();
         libraryDirty=true;hide();syncNext();showToast(L"Removed from library");
     }break;
     case A::Edit:show(Dialog::Edit);break;
@@ -360,6 +418,7 @@ void App::action(Action a){
     case A::SaveEdit:if(selected&&!trim(title).empty()){
         selected->title=trim(title);selected->artist=trim(artist);selected->credits.clear();
         selected->album=trim(album);selected->prepare();
+        if(together.hosting)together.published.reset();
         saveTrack(chosen);hide();libraryDirty=true;mediaUpdate();
     }break;
     case A::Bookmark:addBookmark();break;
@@ -368,7 +427,13 @@ void App::action(Action a){
     }break;
     case A::Bookmarks:
         if(a.slot>=0&&size_t(a.slot)<marks[id].size()){
-            start({id});seek(marks[id][a.slot]);
+            auto at=marks[id][a.slot];
+            if(together.guest()){
+                if(id==current)seek(at);
+                else if(auto it=std::ranges::find(playback.queue,id);it!=playback.queue.end())
+                    moveTo(size_t(it-playback.queue.begin()),at);
+                else roomNotice(L"Add this song to the room before jumping to a bookmark");
+            }else{start({id});seek(at);}
         }break;
     case A::Timer:
         if(!id)show(Dialog::Timer);
@@ -391,6 +456,7 @@ void App::action(Action a){
     case A::Service:show(Dialog::Source);typing=true;break;
     case A::StreamPlay:streamLink();break;
     case A::About:show(Dialog::About);break;
+    case A::Shortcuts:show(Dialog::Shortcuts);break;
     case A::ToggleEQ:fx.enabled=!fx.enabled;applyFx();break;
     case A::GraphEQ:eq.curve=!eq.curve;break;
     case A::ToggleBass:

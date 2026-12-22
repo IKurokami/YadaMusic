@@ -96,6 +96,8 @@ int wmain(int argc,wchar_t** argv) try {
         std::vector<float> reference(6*rate);
         auto sourceFrames=plain.pull(reference.data(),3*rate);
         VERIFY(sourceFrames>2*rate);
+        std::array<float,64> tail{};
+        VERIFY(!plain.prime()&&!plain.pull(tail.data(),32)&&!plain.pull(tail.data(),1));
         for(auto mode:{SpeedMode::Normal,SpeedMode::Nightcore,SpeedMode::SpeedUp}){
             PlaybackReader reader(b,from);
             PlaybackSpeed speed{mode,125};
@@ -108,6 +110,7 @@ int wmain(int argc,wchar_t** argv) try {
                 n+=got;
                 VERIFY(std::abs(reader.frame()-start-n*speed.ratio())<1);
             }
+            printf("Source frames %u, output %u, ratio %.4f\n",sourceFrames,n,speed.ratio());
             VERIFY(std::abs(sourceFrames-n*speed.ratio())<1);
             if(mode==SpeedMode::Normal)VERIFY(std::equal(samples.begin(),samples.begin()+2*n,reference.begin()));
             int cycles=0;
@@ -160,19 +163,40 @@ int wmain(int argc,wchar_t** argv) try {
         order.toggle(rng);
         VERIFY(order.appendRadio({16,17,18},rng,8)==2&&order.original.size()==8);
         order.toggle(rng);VERIFY(order.cursor==3&&order.queue.back()==17&&!order.shuffled);
+        {
+            Audio standby(nullptr);standby.volume=0;
+            standby.prime(a,12.25);
+            for(int i=0;i<200&&standby.duration==0&&SUCCEEDED(standby.error);++i)Sleep(10);
+            Sleep(90);
+            VERIFY(standby.duration>12.25&&standby.position==12.25&&standby.frames==0&&!standby.playing);
+            VERIFY(!standby.firstSignal&&!standby.firstAudioMs&&!standby.presentation().wall);
+            auto before=now();auto serial=standby.generation.load();
+            standby.pause(false);
+            for(int i=0;i<200&&standby.frames<2400&&SUCCEEDED(standby.error);++i)Sleep(10);
+            VERIFY(standby.frames>=2400&&standby.position>12.25&&standby.generation==serial);
+            VERIFY(standby.firstSignal>=before&&standby.firstPresentation>standby.firstSignal&&standby.firstAudioMs>0);
+            standby.stop();VERIFY(!standby.playing&&!standby.current);
+        }
         Audio engine(nullptr);engine.volume=0;
         auto dur=probe(a.path).duration;Effects fx;fx.fade=1;engine.update(fx);
         engine.load(a,b,dur-1.8);
         for(int i=0;i<120&&engine.frames<10000&&SUCCEEDED(engine.error);i++)Sleep(20);
         printf("WASAPI status %08X frames %lld\n",unsigned(engine.error.load()),engine.frames.load());
         VERIFY(SUCCEEDED(engine.error)&&engine.frames>=10000);
+        auto output=engine.presentation();
+        for(int i=0;i<20&&!output.wall;++i){Sleep(1);output=engine.presentation();}
+        VERIFY(std::abs(output.wall-now())<.25&&std::abs(output.sourceEnd-engine.position.load())<.1);
         engine.pause(true);Sleep(120);auto pos=engine.position.load();Sleep(100);VERIFY(pos==engine.position);
+        auto paused=engine.presentation();
+        VERIFY(paused.wall>=output.wall&&paused.sourceEnd>=pos);
         engine.pause(false);
         for(int i=0;i<160&&engine.current==10;++i)Sleep(20);
         printf("Next id %llu, position %.3f, underruns %u\n",engine.current.load(),engine.position.load(),engine.underruns.load());
         VERIFY(engine.current==11&&engine.position>.8);
         VERIFY(engine.transitions==1&&engine.prepared==1);
         engine.update({});
+        engine.load(a,{},0,false);
+        VERIFY(!engine.presentation().wall);
         engine.load(a,a,dur-1.2);
         for(int i=0;i<140&&engine.transitions<2&&SUCCEEDED(engine.error);++i)Sleep(20);
         VERIFY(engine.transitions==2&&engine.current==10&&engine.position<1);

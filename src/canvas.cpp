@@ -98,11 +98,12 @@ int Canvas::lyricFace(View text,View language,int selection,bool japanese){
     if(!hasLyricFont(selection))return VietnameseFace;
     auto& font=lyricCoverage[selection];
     if(!font){
-        auto& name=selection==1?furigana:lyricFamilies[selection-2];
+        auto& name=lyricFamilies[selection];
+        auto& collection=lyricCollections[selection];
         UINT32 index{};BOOL found{};
         ComPtr<IDWriteFontFamily> group;
-        if(FAILED(fonts->FindFamilyName(name.c_str(),&index,&found))||!found||
-           FAILED(fonts->GetFontFamily(index,&group))||FAILED(group->GetFont(0,&font)))return VietnameseFace;
+        if(FAILED(collection->FindFamilyName(name.c_str(),&index,&found))||!found||
+           FAILED(collection->GetFontFamily(index,&group))||FAILED(group->GetFont(0,&font)))return VietnameseFace;
     }
     for(auto c:text)if(accent(c)){
         BOOL supported{};
@@ -112,24 +113,29 @@ int Canvas::lyricFace(View text,View language,int selection,bool japanese){
 }
 IDWriteTextLayout* Canvas::typeset(View str,float widthDip,float heightDip,float size,int weight,Align align,int symbol,bool wrap,float spacing){
     Rect r{0,0,widthDip,heightDip};
-    size=std::round(size*4)*.25f;
+    // A spring can still be positive on its final frame and round to 0.
+    // DirectWrite requires a positive em size, even for invisible glyphs.
+    size=std::max(.25f,std::round(size*4)*.25f);
     auto fk=keyOf({quant(size),size_t(weight),size_t(symbol),size_t(wrap)});
     size_t key=keyOf({fk,std::hash<View>{}(str),quant(r.w),quant(r.h),size_t(align),quant(spacing)});
     auto p=layouts.find(key);
     if(!p){
-        bool phonetic=symbol==FuriganaFace&&!furigana.empty();
         bool icon=symbol==1||symbol==2;
         auto format=formats.find(fk);
         if(!format){
             ComPtr<IDWriteTextFormat> f;
             bool systemFamily=symbol==SerifFace||symbol==MonoFace;
-            auto name=symbol==1?L"PixelSymbols0":symbol==2?L"PixelSymbols1":phonetic?furigana.c_str():
+            auto name=symbol==1?L"PixelSymbols0":symbol==2?L"PixelSymbols1":
                 symbol==SerifFace?L"Georgia":symbol==MonoFace?L"Consolas":family.c_str();
+            auto collection=systemFamily?nullptr:fonts.Get();
+            int selection=symbol==FuriganaFace?1:symbol>=FirstLyricFace?symbol-FirstLyricFace+2:0;
             if(symbol==VietnameseFace)name=googleSansFamily;
-            else if(symbol>=FirstLyricFace&&hasLyricFont(symbol-FirstLyricFace+2))
-                name=lyricFamilies[symbol-FirstLyricFace].c_str();
+            else if(hasLyricFont(selection)){
+                name=lyricFamilies[selection].c_str();
+                collection=lyricCollections[selection].Get();
+            }
             auto locale=symbol==VietnameseFace?L"vi-VN":isReadingFace(symbol)?L"ja-JP":L"en-US";
-            check(dw->CreateTextFormat(name,systemFamily?nullptr:fonts.Get(),DWRITE_FONT_WEIGHT(weight),DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,locale,&f));
+            check(dw->CreateTextFormat(name,collection,DWRITE_FONT_WEIGHT(weight),DWRITE_FONT_STYLE_NORMAL,DWRITE_FONT_STRETCH_NORMAL,size,locale,&f));
             f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             f->SetWordWrapping(wrap?DWRITE_WORD_WRAPPING_WRAP:DWRITE_WORD_WRAPPING_NO_WRAP);
             if(!wrap&&!icon){
@@ -279,27 +285,28 @@ void Canvas::rotatingIcon(wchar_t code,Rect r,float size,Color c,float angle,boo
     dc->SetTransform(Matrix3x2F::Rotation(angle,{r.cx(),r.cy()})*old);
     icon(code,r,size,c,filled);dc->SetTransform(old);
 }
-ID2D1Geometry* Canvas::outline(shape::Form form,float amount){
+ID2D1Geometry* Canvas::outline(shape::Form form,float amount,shape::Start origin){
     const size_t step=size_t(std::round(std::clamp(amount,0.f,1.f)*96));
-    auto key=keyOf({8,size_t(form),step});
+    auto key=keyOf({8,size_t(form),step,size_t(origin)});
     if(auto p=paths.find(key))return p->Get();
     shape::Path curves;
-    shape::fromPill(form).sample(step/96.f,curves);
+    const auto& morph=origin==shape::Start::Circle?shape::fromCircle(form):shape::fromPill(form);
+    morph.sample(step/96.f,curves);
     return path(key,curves);
 }
 static auto formTransform(Rect r,float angle){
     return Matrix3x2F::Scale(r.w,r.h)*Matrix3x2F::Translation(r.x,r.y)*
         Matrix3x2F::Rotation(angle,{r.cx(),r.cy()});
 }
-void Canvas::form(Rect r,Color c,shape::Form form,float amount,float angle){
+void Canvas::form(Rect r,Color c,shape::Form form,float amount,float angle,shape::Start origin){
     if(c.a<=0||r.w<=0||r.h<=0)return;
-    auto geometry=outline(form,amount);
+    auto geometry=outline(form,amount,origin);
     D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
     dc->SetTransform(formTransform(r,angle)*old);
     dc->FillGeometry(geometry,pen(c));dc->SetTransform(old);
 }
-void Canvas::maskForm(Rect r,shape::Form form,float amount,float angle){
-    dc->PushLayer(LayerParameters1(InfiniteRect(),outline(form,amount),
+void Canvas::maskForm(Rect r,shape::Form form,float amount,float angle,shape::Start origin){
+    dc->PushLayer(LayerParameters1(InfiniteRect(),outline(form,amount,origin),
         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,formTransform(r,angle)),nullptr);
 }
 void Canvas::maskEdge(Rect r,bool bottom){
@@ -318,6 +325,10 @@ void Canvas::maskEdge(Rect r,bool bottom){
 }
 void Canvas::arc(float cx,float cy,float radius,float start,float sweep,float stroke,Color ink,float wave,float phase){
     if(radius<=0||std::abs(sweep)<.001f||stroke<=0||ink.a<=0)return;
+    if(wave==0&&std::abs(std::abs(sweep)-2*std::numbers::pi_v<float>)<.00001f){
+        dc->DrawEllipse(Ellipse({cx,cy},radius,radius),pen(ink),stroke);
+        return;
+    }
     // Radians, clockwise. Taper the wave at either end so the thumb always
     // lands on the control's real value, including at minimum and maximum.
     auto point=[&](float t){
@@ -333,6 +344,21 @@ void Canvas::arc(float cx,float cy,float radius,float start,float sweep,float st
     for(int i=1;i<=steps;++i)s->AddLine(point(float(i)/steps));
     s->EndFigure(D2D1_FIGURE_END_OPEN);check(s->Close());
     dc->DrawGeometry(g.Get(),pen(ink),stroke,round.Get());
+}
+void Canvas::quadratic(shape::P from,shape::P control,shape::P to,float stroke,Color ink){
+    if(stroke<=0||ink.a<=0)return;
+    // One path per visible slider, shared by every stroke and frame.
+    size_t key=keyOf({16,quant(from.x),quant(from.y),quant(control.x),quant(control.y),quant(to.x),quant(to.y)});
+    auto path=paths.find(key);
+    if(!path){
+        ComPtr<ID2D1PathGeometry> g;check(d2->CreatePathGeometry(&g));
+        ComPtr<ID2D1GeometrySink> s;check(g->Open(&s));
+        s->BeginFigure({from.x,from.y},D2D1_FIGURE_BEGIN_HOLLOW);
+        s->AddQuadraticBezier({{control.x,control.y},{to.x,to.y}});
+        s->EndFigure(D2D1_FIGURE_END_OPEN);check(s->Close());
+        path=std::addressof(paths.add(key,g));
+    }
+    dc->DrawGeometry(path->Get(),pen(ink),stroke,round.Get());
 }
 void Canvas::curve(std::span<const shape::P> points,float stroke,Color ink){
     if(points.size()<2||ink.a<=0)return;
@@ -408,7 +434,8 @@ void Canvas::wave(Rect r,float f,float amp,float phase,Color c,Color rest){
             dc->DrawGeometry(p->Get(),pen(c),4,fixed.Get());dc->SetTransform(old);unclip();
         }
     }
-    box({x-2.5f,y-12,5,24},3,c);
+    const float handle=std::min(24.f,r.h*.85f);
+    box({x-2.5f,y-handle*.5f,5,handle},3,c);
 }
 void Canvas::upload(size_t key,const Pixels& img,int requested){
     if(!img.width||!img.height||img.data.size()!=size_t(img.width)*img.height)return;
@@ -423,6 +450,12 @@ void Canvas::upload(size_t key,const Pixels& img,int requested){
     auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
     ComPtr<ID2D1Bitmap1> b;
     check(dc->CreateBitmap({img.width,img.height},img.data.data(),img.width*4,&prop,&b));
+    // A few initial covers and the wordmark can move to the GPU without
+    // a second file read or network request. Bound transient CPU storage.
+    if(initial&&transferBytes+img.data.size()*sizeof(uint32_t)<=4*1024*1024){
+        transfer.push_back({key,img,requested});
+        transferBytes+=img.data.size()*sizeof(uint32_t);
+    }
     if(!key)brand={std::move(b),requested};
     else images.add(key,{std::move(b),requested},img.data.size()*sizeof(uint32_t));
 }

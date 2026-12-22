@@ -115,7 +115,7 @@ float App::homeSection(float x,float y,float w,size_t section){
         if(kind==Layout::Spotlight){
             float split=w*(narrow?.414f:.455f);
             if(hero)r.w=split-gap;
-            else r={x+split,y+(i-1)*unit,w-split,unit-5};
+            else r={x+split,y+(i-1)*unit,w-split,unit-3};
         }else if(kind==Layout::Cinema){
             float split=w*(narrow?.61f:.503f);
             if(hero)r.w=split-gap;
@@ -134,10 +134,10 @@ float App::homeSection(float x,float y,float w,size_t section){
             if(at==count-1)r.w-=shift;
         }else if(trackList){
             auto dx=(w+gap)/cols;
-            r={x+i/4*dx,y+i%4*unit,dx-gap,unit-5};
+            r={x+i/4*dx,y+i%4*unit,dx-gap,unit-3};
         }else{
             auto dx=(w+gap)/cols;
-            r={x+i%cols*dx,y+i/cols*unit,dx-gap,row?unit-5:height};
+            r={x+i%cols*dx,y+i/cols*unit,dx-gap,row?unit-3:height};
             if(row&&i==limit-1&&i%cols+1<cols)r.w=x+w-r.x;
         }
         ItemScope rank(*this,local?rankedCard(r,id,slot,false):pose);
@@ -164,9 +164,10 @@ float App::homeSection(float x,float y,float w,size_t section){
             canvas.play(mark.center(mark.w*.76f,mark.h*.76f),selected?morph.unit():0,theme.onAccent);
         };
         if(row){
-            float rad=12+10*h;
-            canvas.box(b,rad,mix(theme.low,theme.tint,card.color.unit()));
-            state(card,b,rad,theme.ink);
+            auto outline=kind==Layout::Spotlight?groups::ends(i-1,limit-1,21,6):
+                trackList?groups::ends(i%4,std::min(4,limit-i/4*4),21,6):
+                groups::ends(i/cols,(limit-i%cols+cols-1)/cols,21,6);
+            groupCell(b,outline,mix(theme.low,theme.tint,card.color.unit()),&card,theme.ink);
             float lead=!trackList&&kind==Layout::Chart&&b.w>272?38.f:7.f;
             if(lead>10)canvas.text(std::to_wstring(i+1),{b.x,b.y,lead,b.h},16,theme.accent,735,Mid);
             float d=b.h-13;

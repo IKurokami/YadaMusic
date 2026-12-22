@@ -48,23 +48,24 @@ float App::searchHeading(bool local){
     float widths[6]{},sum=0;
     for(int j=0;j<6;++j){
         widths[j]=canvas.text(labels[j],{0,0,118,28},font,{},635)+(compact?26:49);
-        sum+=widths[j]+(j?6:0);
+        sum+=widths[j]+(j?3:0);
     }
     float left=x;
     for(int j=0;j<6;++j){
-        if(wrap&&j==3){y+=41;left=x;}
+        if(wrap&&j==3){y+=38;left=x;}
         bool checked=F(j)==category||(playlists&&j==int(F::Playlists));
-        auto width=wrap?(w-12)/3:widths[j]*std::min(1.f,(w-30)/(sum-30));
+        auto width=wrap?(w-6)/3:widths[j]*std::min(1.f,(w-15)/(sum-15));
         Rect r{left,y,width,35};
         auto& n=node({A::MusicFilter,Id(j)},r,labels[j],checked);
         float sel=n.color.unit();
-        float radius=std::clamp(12+6*sel+4*n.hover.unit()-5*n.press.unit(),7.f,17.5f);
         auto ink=mix(theme.sub,theme.onAccent,sel);
-        canvas.box(r,radius,mix(theme.low,theme.accent,sel));state(n,r,radius,ink);
+        int cols=wrap?3:6;
+        groupTile(r,groups::grid(j/cols,j%cols,6/cols,cols,17.5f,5+2*n.hover.unit()-n.press.unit()),
+                  mix(theme.low,theme.accent,sel),n,ink);
         if(!compact)canvas.icon(icons[j],{r.x+11,r.y,21,r.h},18,ink,checked);
         float pad=compact?2.f:34.f;
         canvas.text(labels[j],{r.x+pad,y,width-pad-(compact?2:11),35},font,ink,635,Mid);
-        left=r.r()+6;
+        left=r.r()+3;
     }
     page.playlistTypes.to(playlists);
     tick(page.playlistTypes,{410,.92});
@@ -99,7 +100,7 @@ void App::searchHero(Rect r,size_t index,bool local){
     auto meta=local?track->artist:byline(*entry);
     if(!local&&!artistResult&&meta!=catalogKind(entry->kind))meta=Str(catalogKind(entry->kind))+L"  ·  "+meta;
     auto& n=node({local?A::Select:A::MusicRow,id,slot},r,
-        local?track->description:label+L" · "+Str(catalogKind(entry->kind)),selected);
+        local?track->label():label+L" · "+Str(catalogKind(entry->kind)),selected);
     LiftOrigin origin(*this,n);
     float hotness=n.hover.unit(),down=n.press.unit();
     float rad=std::min(34.f,r.h*.18f)+5*hotness-6*down;
@@ -153,7 +154,7 @@ void App::searchHero(Rect r,size_t index,bool local){
     }
 }
 
-void App::searchTrack(Rect r,size_t index,int rank){
+void App::searchTrack(Rect r,size_t index,int rank,groups::Ends outline){
     auto& entry=dest.music->result.rows[index];
     auto id=resultId(entry);
     bool selected=current==id;
@@ -162,9 +163,7 @@ void App::searchTrack(Rect r,size_t index,int rank){
     LiftOrigin origin(*this,n);
     float hover=n.hover.unit();
     auto ink=selected?theme.onTint:theme.ink;
-    auto radius=17+6*hover+7*n.color.unit()-5*n.press.unit();
-    canvas.box(r,radius,mix(theme.low.alpha(.74f),theme.tint,n.color.unit()));
-    state(n,r,radius,ink);
+    groupCell(r,outline,mix(theme.low.alpha(.74f),theme.tint,n.color.unit()),&n,ink);
     float left=r.x+9;
     if(rank&&r.w>=416){
         canvas.text(std::to_wstring(rank),{left-3,r.y,27,r.h},13,selected?ink:theme.sub,610,Mid);
@@ -264,10 +263,10 @@ float App::searchResults(float x,float y,float w){
         auto left=lead.split?r.r()+15:x;
         auto top=lead.split?y:r.b()+12;
         for(size_t j=1;j<hits.size();++j){
-            Rect line{left,top,w+x-left,63};
-            if(visibleAt(top,63)){
+            Rect line{left,top,w+x-left,65};
+            if(visibleAt(top,65)){
                 auto animation=motion(line,arrivals[j].unit());
-                searchTrack(line,hits[j],int(j));
+                searchTrack(line,hits[j],int(j),groups::ends(int(j-1),int(hits.size()-1),22,6));
             }
             top+=68;
         }
@@ -311,8 +310,8 @@ float App::searchGroup(size_t g,float x,float y,float w){
     int cols=G::columns(G::Group(g),w,int(group.size()),allResults);
     float stride=(w+15)/cols,width=stride-15;
     float d=video?width*9/16:g==G::Albums?width*.875f:g==G::Artists?width*.86f:width;
-    float height=songs?63.f:d+57;
-    float step=height+(songs?5.f:14.f);
+    float height=songs?65.f:d+57;
+    float step=height+(songs?3.f:14.f);
     int count=int(group.size());
     int lines=(count+cols-1)/cols;
     int compact=allResults?std::min(lines,songs?4:1):lines;
@@ -354,7 +353,10 @@ float App::searchGroup(size_t g,float x,float y,float w){
                 Rect tile{x+stride*col,y+line*step,width,height};
                 auto progress=std::min(line<compact?1.f:u,arrivals[std::min(size_t(j+1),arrivals.size()-1)].unit());
                 auto animation=motion(tile,progress,float(j-compact*cols));
-                if(songs)searchTrack(tile,group[j],allResults?0:j+1);
+                if(songs){
+                    auto inColumn=std::min(u>0?lines:compact,(count-col+cols-1)/cols);
+                    searchTrack(tile,group[j],allResults?0:j+1,groups::ends(line,inColumn,22,6));
+                }
                 else searchTile(tile,group[j]);
             }
         }
@@ -389,7 +391,7 @@ void App::searchLibrary(){
     for(size_t i=1+line;i<items.size();++i){
         float top=y+68*(i-1);
         if(top+offsetY>scroller.b())break;
-        row({x,top,w,63},items[i],i,false,false,arrivals[std::min(i+1,arrivals.size()-1)].unit());
+        row({x,top,w,65},items[i],i,false,false,arrivals[std::min(i+1,arrivals.size()-1)].unit());
     }
     endScroll(y+68*(items.size()-1));
 }

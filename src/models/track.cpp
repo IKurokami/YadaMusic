@@ -39,15 +39,28 @@ static void foldSearchKey(Str& folded){
     // Reuse the original string instead of retaining the normalization buffer.
     folded.assign(result);
 }
-void Track::prepare(){
-    if(credits.empty()&&!artist.empty())credits=artistNames(artist,artistId,music());
+void Track::prepare(bool describe){
+    // A single local artist is already represented by artist. Only allocate
+    // another list when the tag can contain one of the credit separators.
+    constexpr View spaces=L" \r\n\t\ufeff";
+    if(credits.empty()&&!artist.empty()&&(music()||artist.find_first_of(L";fF")!=Str::npos||
+       spaces.contains(artist.front())||spaces.contains(artist.back()))){
+        auto names=artistNames(artist,artistId,music());
+        if(music()||names.size()!=1||names[0].name!=artist)credits=std::move(names);
+    }
     folded.clear();
     folded.reserve(title.size()+artist.size()+album.size()+2);
     folded.append(title).append(L"\n").append(artist).append(L"\n").append(album);
     foldSearchKey(folded);
     description.clear();
-    description.reserve(title.size()+artist.size()+3);
-    description.append(title).append(L" · ").append(artist);
+    if(describe)label();
+}
+View Track::label(){
+    if(description.empty()){
+        description.reserve(title.size()+artist.size()+3);
+        description.append(title).append(L" · ").append(artist);
+    }
+    return description;
 }
 Str searchKey(View text){
     Str key(text);

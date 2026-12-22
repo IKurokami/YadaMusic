@@ -10,12 +10,15 @@
 #include "overview.h"
 #include "scroll.h"
 #include "art.h"
+#include "lan/room.h"
 #include "online.h"
 #if PIXEL_LYRIC_EFFECTS
 #include "kinetic/renderer.h"
 #endif
 #include "rhythm/session.h"
+#include "rhythm/clock.h"
 #include "models/playback_queue.h"
+#include "models/room_queue.h"
 #include "models/playback_recovery.h"
 #include "innertube/youtube.h"
 #include <random>
@@ -27,7 +30,7 @@ constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
     return {};
 }
-enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,About,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut};
+enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,About,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together};
 enum class Tab {Songs,Albums,Artists,Folders,Genres};
 struct Group {Str title;Ids ids;};
 struct Carousel {
@@ -75,7 +78,7 @@ struct Config {
     Page page=Page::Home;
     yt::Page section=yt::Page::Explore;
     bool exercise=false,focusSearch=false,controls=false,drawer=false,overview=false;
-    bool preview=false,fullPlayer=false,showQueue=false,coverLyrics=false;
+    bool preview=false,fullPlayer=false,showQueue=false,coverLyrics=false,listen=false;
     int motionStyle=-1,motionGroup=-1;
     float previewScroll{};
     Str searchText;
@@ -84,6 +87,7 @@ struct Config {
 };
 struct Metrics {
     double hz=0,start=now(),interactive{},first{},meaningful{};
+    double playable{},playIntent{},graphics{},accelerated{},resume{},indexed{};
     std::vector<double> intervals,inputs,draws;
     unsigned presents{};
     void write(const fs::path&,const Audio&,bool,double,const yt::Statistics&);
@@ -126,6 +130,8 @@ class App final:public UI,private PageContent {
     static constexpr UINT mediaMessage=WM_APP+2;
     Config cfg;
     Metrics metrics;
+    std::jthread graphics;
+    void resetGraphics(ComPtr<ID3D11Device> readyDevice={});
     std::unique_ptr<MediaKeys> media;
     std::unique_ptr<MusicSite> site;
     MusicSite& musicSite();
@@ -139,7 +145,7 @@ class App final:public UI,private PageContent {
     Worker catalogWorker,suggestionWorker,lyricWorker,accountWorker,radioWorker;
     std::array<Worker,3> artworkWorkers;
     std::stop_source pageRequest,suggestionRequest,lyricRequest,accountRequest;
-    std::stop_source radioRequest;
+    std::stop_source radioRequest,primeRequest;
     std::optional<yt::Query> radio;
     bool extendingRadio{},autoplayRadio=true,automaticQueue{};
     std::vector<yt::RadioChip> radioChips;
@@ -186,6 +192,7 @@ class App final:public UI,private PageContent {
     void suggestMusic();
     void musicAction(Action);
     void musicCover(Id,View,Rect,float,bool,bool browse=false);
+    void queueMusicCover(Id,View,int size,bool full,bool browse=false);
     enum class StartMode { Single, All, Shuffle };
     void playMusic(size_t index,StartMode mode=StartMode::Single,bool toggle=true);
     void cancelRadio();
@@ -201,10 +208,17 @@ class App final:public UI,private PageContent {
     std::deque<Call> ready;
     std::atomic<bool> closing{};
     bool initialized=false,loaded=false,libraryDirty=true;
+    bool restored{},playPending{},resumeHandled{},playedEarly{},endedEarly{};
+    double lastInteraction{};
+    unsigned primedGeneration{};
+    static constexpr UINT_PTR primeTimer=18;
+    void prepareResume();
+    void releasePrime();
     bool dark=false,dynamic=true,systemReduced=false,userReduced=false,muted=false;
     int themeMode=0,cacheMb=64,preset=0;
     float volume=.68f;
     PlaybackQueue playback;
+    std::vector<int> savedQueueSlots;
     Settings settings;
     std::unique_ptr<Audio> audio;
     Effects fx;
@@ -276,7 +290,153 @@ class App final:public UI,private PageContent {
     std::vector<DialogLayer> dialogs;
     size_t dialogDepth{};
     Dialog dialog()const{return dialogDepth?dialogs[dialogDepth-1].kind:Dialog::None;}
+    bool roomInFlight()const{
+        return !dialogs.empty()&&dialogs.front().kind==Dialog::Together&&dialogs.front().reveal.unit()>.001f;
+    }
+    // A control's UI key expires when a covered player stops painting.
+    // Keep the actual entry point for the entire life of the room view.
+    enum class RoomEntry:int { Rail,Player,Queue,Lyrics };
+    bool launchingFrom(RoomEntry entry)const{
+        return roomInFlight()&&dialogs.front().subject.slot==int(entry);
+    }
     ScrollMotion& menuScroll(){return dialogs[dialogDepth-1].scroll;}
+    struct Together {
+        enum Op:Id { Open,Return,Create,Join,Copy,Stop,Refresh,Choose,Share,Previous,Toggle,Next,Jump,
+                      Library,Queue,Members,Upcoming,PeoplePage,NetworksPage,NearbyPage,JoinNearby,Manual,Visible,
+                      Avatar,Photo,RemovePhoto,UseProfile,Shape,Manage,Permission,Inbox,Compose,Search,Local,
+                      Likes,Pick,Accept,AcceptNext,Reject,Withdraw,Vote,ClosePicker,BackToList,Allow,Decline,
+                      Place,History,PlayNext,Remove,MoveDown,Remix,Equalizer,Catalog,Approval,SortVotes,Lyrics,
+                      RequestDetail,AcceptEnd,AcceptNow };
+        std::unique_ptr<lan::Room> room;
+        lan::Status status;
+        std::vector<lan::Network> networks;
+        std::shared_ptr<lan::Discovery> discovery;
+        unsigned scanEpoch{};
+        bool scanning{};
+        std::vector<lan::Nearby> nearby;
+        Str name,invite,error;
+        int network{},peoplePage{},networkPage{},nearbyPage{};
+        bool hosting{},shared=true,upcoming{},manual{},discoverable=true,sortVotes=true;
+        bool enteredFullscreen{};
+        // Reuse the static pixels only. Playback, artwork, participants
+        // and controls remain live and keep their own independent springs.
+        Canvas::Pane wallpaper;
+        Canvas::Layer glass,foreground;
+        int prepared{};
+        Id wallId{};
+        unsigned wallSeed{};
+        int wallQuality{},wallBlur{};
+        bool wallDark{},solid{},frozenPlayer{};
+        void discardSurfaces(){wallpaper={};glass={};foreground={};prepared=0;frozenPlayer=false;}
+        // Suspend local playback only after the host actually accepts us.
+        // The ordinary player, queue, lyrics and mix views stay mounted.
+        struct Suspended {
+            PlaybackQueue playback;
+            Id current{};
+            double position{},length{};
+            bool playing{};
+            RemixSnapshot mix;
+            std::optional<RemixChoice> undo;
+            Effects fx;
+            int preset{};
+            std::optional<yt::Query> radio;
+            std::vector<yt::RadioChip> chips;
+            bool automatic{};
+            Id seed{};
+        };
+        std::optional<Suspended> saved;
+        RoomQueue ledger;
+        std::shared_ptr<const lan::Queue> published;
+        std::unordered_set<Id> temporary;
+        std::unordered_map<Id,unsigned> keys;
+        std::unordered_map<unsigned,Id> downloading;
+        std::unordered_set<unsigned> decoding;
+        unsigned session{},currentKey{},compareOwner{};
+        Id requestedFilters{};
+        Str actor;
+        std::vector<Str> activity;
+        double soundUntil{},lastFrame{},searchAt{};
+        bool sendFx{},sendRemix{},localCompare{};
+        lan::Photo photo;
+        bool choosingPhoto{},avatarOpen{};
+        Rect avatarBox{};
+        unsigned shape{},priorShape{},photoMode{};
+        bool editedName{};
+        Str profileKey,profilePicture,term,feedback;
+        bool busy{},discoveryAvailable{};
+        unsigned selected{},photoEpoch{},requestDetail{};
+        enum class Panel { Queue,Requests,Picker,Activity } panel{};
+        lan::Placement placement{};
+        struct Choice { Id local{};yt::Entry track; };
+        std::vector<Choice> choices;
+        std::stop_source lookup,artRequest;
+        double copied{},feedbackUntil{};
+        struct Presence { lan::Member person; Spring slot,appear; };
+        std::vector<Presence> presence;
+        Spring tab{1},detail{1},arrival{1},queueSlide{1},badge{1},color{1},sleeve{1};
+        Spring avatar,shapeMotion{1},playShape,nearbyMotion{1},connection{1};
+        Theme palette{},before{};
+        bool paletteReady{},paletteDark{};
+        unsigned paletteSeed{};
+        int firstRow{};
+        lan::Song lastSong,priorSong;
+        Id priorCover{},rendered{};
+        RowMotion rows;
+        Ids visibleKeys;
+        unsigned lastReceipt{};
+        bool guest()const{return saved.has_value();}
+    } together;
+    static constexpr UINT_PTR roomTimer=47;
+    void roomAction(Action);
+    void roomTick();
+    void leaveRoom();
+    void roomCommand(lan::Command);
+    void roomPanel(DialogLayer&,bool active);
+    void roomLobby(Rect,float s,float open,bool active);
+    void roomList(DialogLayer&,Rect,float s,float open,bool active,bool narrow);
+    void roomPlayer(Rect,float s,float open);
+    void roomField(Rect,int index,View hint,float s,bool active);
+    void avatarPanel(float s);
+    void roomArtwork();
+    bool requestRoomArt(Id,bool full);
+    void roomVisuals();
+    void roomProfile(bool restore=false);
+    void saveRoomProfile(bool writePhoto=false);
+    void roomNotice(Str);
+    void roomPage(Together::Panel);
+    void roomLookup(Together::Op,bool incremental=false);
+    bool queueRequest(const lan::Suggestion&,std::optional<lan::Placement> overridePlacement={});
+    void roomRequestDetail(const lan::Suggestion&,Rect,float s);
+    void requestAction(Action);
+    bool backInRoom();
+    void pickRoomPhoto();
+    void drawRoomPhoto(const lan::Photo&,Rect,unsigned,View,float progress=1);
+    void scanRooms(bool refresh=false);
+    lan::Music roomMusic();
+    lan::Sound roomSound()const;
+    void applyRoomSound(const lan::Sound&,bool eq,bool remix);
+    void followRoom(const lan::Status&);
+    void restoreLocalPlayer();
+    void removeLocalInRoom(Id);
+    void findRoomRecording(Id,View prompt=L"Choose the recording to save on this device");
+    void roomActivity(Str);
+    Str roomActor()const;
+    Str roomCredit(size_t index,View artist,bool detail=true)const;
+    void noteQueueEdit(int from,int to);
+    void processRoomEdit(const lan::Edit&);
+    bool sendRoomEdit(lan::Change,size_t index=SIZE_MAX,size_t target=SIZE_MAX,double at=0);
+    bool suggestTrack(Id,lan::Placement);
+    bool suggestCollection(Ids,bool shuffle);
+    void queueCollection(const lan::Collection&);
+    bool addRoomSong(Id,lan::Placement,View actor);
+    void removeQueued(size_t);
+    void clearQueued();
+    bool changeRoomQueue(size_t,size_t);
+    void roomDestination(Page);
+    void roomBadge(Rect,RoomEntry);
+    void roomCounter(Rect,const Theme&,float);
+    void roomMark(Rect,Color,float);
+    void myRoomPhoto(Rect);
     // Pointer dwell may already belong to the next item while the previous
     // preview is animating out. Their lifetimes are independent.
     struct Dwell {
@@ -353,7 +513,7 @@ class App final:public UI,private PageContent {
     float searchResults(float x,float y,float w);
     float searchGroup(size_t group,float x,float y,float w);
     void searchHero(Rect,size_t index,bool local);
-    void searchTrack(Rect,size_t index,int rank);
+    void searchTrack(Rect,size_t index,int rank,groups::Ends outline);
     void searchTile(Rect,size_t index);
     void searchLibrary();
     void islandPointer(float,float,bool leaving=false);
@@ -371,22 +531,21 @@ class App final:public UI,private PageContent {
         bool live()const{return phase==Phase::CountIn||phase==Phase::Running;}
         Worker worker;
         std::stop_source request;
-        Id track{};
+        Id track{},recording{};
         bool resumeMusic{},analyzing{},prepared{};
         int progress{},offset{},tab{},dim=58;
-        enum class Scene {Twilight,Artwork,File};
-        static constexpr size_t twilight=0x8000000000000000ull;
-        static constexpr size_t custom=0xffffffffffffffffull;
-        Scene scene=Scene::Twilight;
-        bool automatic{},readingImage{};
-        Str imageFile,imageError;
-        unsigned imageRequest{};
-        uint32_t imageSeed{},paletteSeed{};
+        size_t coverKey{};
+        uint32_t paletteSeed{};
         bool night{};
         Theme colors;
         Spring reveal,page,shade,art;
         Str error;
-        double countdown{};
+        double countdown{},resumeAfter{},queueEmpty{};
+        bool synced{},backdrop{},sounds=true;
+        pm::rhythm::PlayClock timeline;
+        struct Trace {pm::rhythm::Point p;double time;};
+        std::array<Trace,16> trace{};
+        size_t traces{};
         pm::rhythm::Analysis analysis;
         pm::rhythm::Options options;
         pm::rhythm::Chart chart;
@@ -399,14 +558,14 @@ class App final:public UI,private PageContent {
     void pausePulse();
     void endPulse(bool failed);
     void drawPulse();
-    void pulseImage(Str file);
     void pulseBackground(Rect);
     void pulseSlider(Action,Rect,View,int,Color,bool wide=false);
-    void pulseScene(Rect);
+    void pulseDisplay(Rect);
     void pulseSummary(Rect);
     void pulseSetup(Rect);
-    void pulseField(Rect);
-    double pulseTime()const;
+    void pulseField(Rect,double time);
+    double pulseTime(double eventWall=0);
+    double pulseEventWall()const;
     Rect pulseBounds()const;
     pm::rhythm::Point pulsePointer()const;
     bool inSearch=false;
@@ -432,7 +591,7 @@ class App final:public UI,private PageContent {
     LyricClock lyricClock;
     unsigned lastUnderrun{};
     double lyricPosition()const{return scrub>=0?scrub:lyricClock.shown;}
-    double untilCrossfade()const{return (length-position)/audio->playbackRate.load()-fx.fade;}
+    double untilCrossfade()const{return (length-position)/(together.guest()?together.status.music.rate:audio->playbackRate.load())-fx.fade;}
     struct LyricStage {
         Spring reveal,ratio{1},panel,controls{1};
         bool wasExpanded{},wasImmersive{};
@@ -468,7 +627,7 @@ class App final:public UI,private PageContent {
     Theme previous{},desired{};
     uint32_t seed=0x5268bd;
     Spring palette{1},morph,panel{1},expand,flight{1},lyricFocus,amplitude,nowArt{1},marker;
-    Spring opening,backDrag,markerMorph,markerAngle;
+    Spring backDrag,markerMorph,markerAngle;
     bool returningPage=false,backPreview=false,previewReady=false;
     Spring artSwipe;
     Id previousCover{};
@@ -607,10 +766,13 @@ class App final:public UI,private PageContent {
     Rect waveBounds{},meterBounds{},meterClip{};
     void animatedLayer();
     void post(Call);
-    void drain();
+    void drain(bool firstFrame=false);
     void loadBrand();
     void load();
-    void hydrate(Library);
+    struct Hydration;
+    void restore(ResumeState);
+    void hydrate(Hydration);
+    void restorePosition();
     void shutdown();
     void scan(Paths paths,bool play);
     void saveTrack(Id);
@@ -652,6 +814,7 @@ class App final:public UI,private PageContent {
     void mediaUpdate();
     void applyFx();
     void setVolume(float value);
+    void volumeBar(Rect hit,float s=1);
     void setScroll(double value,bool animate=true);
     void wheel(int delta,bool fine=false,bool horizontalAxis=false);
     void scrollSettings();
@@ -665,7 +828,9 @@ class App final:public UI,private PageContent {
     void dragOrder(float y);
     void reorderMotion();
     void finishOrder(bool commit);
-    bool sortable()const{return dest.page==Page::Queue||dest.playlist;}
+    bool sortable()const{
+        return dest.page==Page::Queue?(!together.guest()||together.status.can(lan::EditQueue)):dest.playlist;
+    }
     void dragThumb(int message,float y) override;
     Carousel* carousel(int);
     int carouselAt(float x,float y);
@@ -677,7 +842,6 @@ class App final:public UI,private PageContent {
     float mixTiles(float x,float y,float w);
     Rect presentedPage()const;
     void pageLayer();
-    void launchLayer();
     void controlMotion();
     void controlCenter();
     void controlTrigger(Control&);
@@ -691,6 +855,7 @@ class App final:public UI,private PageContent {
     Rect brandRect()const;
     void drawBrand();
     void chrome();
+    void windowButtons(Rect first,float progress,Color playerInk);
     void navigation();
     void body();
     void tuner();
@@ -710,17 +875,21 @@ class App final:public UI,private PageContent {
     void transport(Rect r);
     void seekBar(Rect r);
     void cover(Id,Rect,float radius,bool full=false);
+    void queueCover(Id,int size,bool full);
     bool drawArt(size_t,Rect,float);
     void substituteArt(Id,Rect,float);
     void uploadArt(size_t,const Pixels&,int requested);
     void overlay(DialogLayer&,size_t level);
+    void shortcutPanel(DialogLayer&,bool active);
+    void shortcutButton(Rect);
     void streamLink();
     void openMusicSite(Str url);
     std::stop_source operations;
     void editField(Rect,View,Action,bool selected);
+    void editText(Rect,View,Color ink,Color accent);
     void addBookmark();
     void validateScenario();
-    void beginScroll(float y);
+    void beginScroll(float y,float bottomInset=0);
     void endScroll(float bottom);
     void guideScroll();
     static LRESULT CALLBACK proc(HWND,UINT,WPARAM,LPARAM);

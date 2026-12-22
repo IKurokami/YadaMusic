@@ -14,6 +14,30 @@ struct State {
 struct Cell {
     float start{},size{},leading{},trailing{};
 };
+// Connected lists keep the silhouette of the group when a middle row is
+// selected. A lifted item can temporarily round off as it clears its peers.
+struct Ends {float leading,trailing;};
+inline Ends ends(int index,int count,float outer,float seam,float lift=0){
+    auto inside=std::lerp(std::min(seam,outer),outer,std::clamp(lift,0.f,1.f));
+    return {index==0?outer:inside,index+1==count?outer:inside};
+}
+// Mixed switches, sliders and text rows can have different heights.
+// Advance before culling so scrolling never rounds off a middle item.
+struct Stack {
+    int count=1,index=0;
+    Ends next(float outer=22,float seam=6){
+        auto outline=ends(index++,count,outer,seam);
+        if(index==count)*this={};
+        return outline;
+    }
+};
+// Only the four exposed corners of a rectangular grid get the large radius.
+struct Corners {Ends top,bottom;};
+inline Corners grid(int row,int col,int rows,int cols,float outer,float seam){
+    auto outside=ends(col,cols,outer,seam);
+    Ends inside{seam,seam};
+    return {row==0?outside:inside,row+1==rows?outside:inside};
+}
 // The distance transferred across each seam is antisymmetric, so the outside
 // frame never moves. Only immediate neighbors lend width. Simultaneous inputs
 // share the lender's available padding instead of shifting its hit target away.
@@ -66,11 +90,12 @@ inline void distribute(float main,float cross,bool vertical,std::span<const Stat
         float width=size[i]+give[i]-(i?give[i-1]:0);
         if(i+1==count)width=main-x;
         float full=std::min(cross,width)*.5f;
-        float hover=std::clamp(a.hover,0.f,1.f);
-        float base=std::min(full,inner+(vertical?2.f:3.f)*hover);
-        float active=std::lerp(base,full,std::clamp(a.checked,0.f,1.f));
-        float radius=std::clamp(std::lerp(active,pressed,a.down),2.f,std::max(2.f,full));
-        cells[i]={x,width,i==0?full:radius,i+1==count?full:radius};
+        // Selection lends width and colour, never four independent corners.
+        // The inside edge can soften on hover and tighten under pressure.
+        float base=std::min(inner,full*(vertical?.34f:.28f));
+        float seam=std::clamp(std::lerp(base+1.8f*a.hover,pressed,a.down),2.f,inner+1);
+        auto outline=ends(int(i),int(count),full,seam);
+        cells[i]={x,width,outline.leading,outline.trailing};
         x+=width+gaps[i];
     }
 }

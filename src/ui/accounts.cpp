@@ -18,11 +18,7 @@ void App::profileAvatar(Rect b,View picture,View name){
         // Profile photos are displayed from memory. Avoid the shared public
         // album cache, and never attach account information to image requests.
         artworkWorkers[id%artworkWorkers.size()].enqueue([this,id,url=Str(picture),token,resolution]{
-            auto image=fetchArtwork(url,resolution,token,[&](View src){
-                if(!yt::profilePhotoUrl(src))return std::string{};
-                auto reply=pm::request(src,L"GET",L"Accept: image/jpeg,image/png,image/webp\r\n",{},2*1024*1024,token);
-                return reply.status==200?std::move(reply.data):std::string{};
-            });
+            auto image=profileArtwork(url,resolution,token);
             post([this,id,url,token,resolution,image=std::move(image)]{
                 pending.erase(id);
                 if(token.stop_requested())return;
@@ -59,6 +55,7 @@ void App::accounts(){
     auto who=account.signedIn()?&account.channels[account.active]:nullptr;
     beginScroll(y);
     float order=1;
+    groups::Stack rows;
     auto section=[&](View title){
         y+=12;
         auto titleMotion=motion({x,y,w,38});
@@ -68,14 +65,14 @@ void App::accounts(){
                  const yt::Channel* profile=nullptr){
         float u=entryProgress(order++);
         float h=sub.empty()?56.f:73.f;
-        Rect r{x,y+17*(1-u),w,h};y+=h+5;
+        Rect r{x,y+17*(1-u),w,h};y+=h+3;
+        auto outline=rows.next();
         if(screen(r).b()<=scroller.y||screen(r).y>=scroller.b())return;
         auto accountMotion=motion(r,u);
         auto& n=node(cmd,r,label,selected);
         float p=n.press.unit(),over=n.hover.unit();
         auto b=r.inset(1.7f*p);
-        float radius=19+7*over-5*p;
-        canvas.box(b,radius,mix(theme.low,theme.tint,n.color.unit()));
+        groupCell(r,outline,mix(theme.low,theme.tint,n.color.unit()),&n,theme.ink);
         auto mark=Rect{b.x+13,b.cy()-20,40,40};
         if(profile)profileAvatar(mark,profile->picture,profile->name);
         else{
@@ -88,7 +85,6 @@ void App::accounts(){
         if(!sub.empty())canvas.text(sub,{b.x+67,b.cy()+2,b.w-121,22},13.5f,theme.sub,510);
         canvas.icon(selected?ic::check:ic::chevron_right,{b.r()-51+over*3,b.y,40,b.h},21,
             selected?theme.accent:theme.sub,true);
-        state(n,b,radius,theme.ink);
     };
     // Keep the primary action in the first viewport even with a mini-player.
     float t=entryProgress(order++);
@@ -147,6 +143,7 @@ void App::accounts(){
     if(accountBusy)row(A::AccountCancel,ic::cancel,L"Cancel account request",L"Waiting for Google…");
     else if(!account.channels.empty()){
         section(L"Saved accounts");
+        rows={int(account.channels.size())+1};
         if(who)row({A::MusicAccount,Id(Op::SelectChannel),account.active},ic::person,who->name,
             L"Connected to Pixel Music",true,who);
         for(size_t i=0;i<account.channels.size();++i){
@@ -166,28 +163,27 @@ void App::accounts(){
         {P::Albums,ic::album,L"Albums",shape::Form::Clover},
         {P::History,ic::history,L"History",shape::Form::Sunny}
     };
-    float slot=(w+9)/4;
+    float slot=(w+3)/4;
     for(int i=0;i<4;++i){
         auto& item=links[i];
         float u=entryProgress(order++);
-        Rect b{x+i*slot,y+16*(1-u),slot-9,compact?95.f:108.f};
+        Rect b{x+i*slot,y+16*(1-u),slot-3,compact?95.f:108.f};
         if(screen(b).intersect(scroller).h<=0)continue;
         auto linkMotion=motion(b,u);
         auto& n=node({account.webSignedIn()?A::Catalog:A::MusicWeb,Id(item.page)},b,Str(item.name)+L" on YouTube Music");
         float over=n.hover.unit(),p=n.press.unit();
-        b=b.inset(p*2);auto alt=i==1||i==2;
-        float radius=std::lerp(22.f,31.f,over)-7*p;
-        canvas.box(b,radius,mix(theme.low,alt?theme.alt:theme.tint,.21f*over));
+        auto alt=i==1||i==2;
+        groupCell(b,groups::ends(i,4,25,7+2*over-2*p),mix(theme.low,alt?theme.alt:theme.tint,.21f*over),&n,theme.ink,false);
         auto emblem=b.center(46,46).move(0,-13-3*over);
         canvas.form(emblem,alt?theme.alt:theme.tint,item.form,u*(1-.66f*p),-15+32*over-73*(1-u));
         canvas.rotatingIcon(item.icon,emblem,23,alt?theme.onAlt:theme.onTint,11*p,true);
         canvas.text(item.name,{b.x+3,b.cy()+13,b.w-6,28},compact?14.f:16.f,theme.ink,660,Mid);
-        state(n,b,radius,theme.ink);
     }
     y+=compact?105:118;
     if(!accountBusy){
         if(who){
             section(L"Connected library");
+            rows={7};
             row({A::Catalog,Id(P::Discover)},ic::home,L"Your home feed");
             row({A::Catalog,Id(P::Library)},ic::library_music,L"Songs");
             row({A::Catalog,Id(P::MyPlaylists)},ic::queue_music,L"Playlists");
@@ -210,20 +206,22 @@ void App::accounts(){
     });y+=53;
     canvas.text(L"Some tracks require the YouTube Music player.",{x+6,y,w-12,30},14,theme.sub,500);y+=32;
     section(L"Account settings");
+    const bool edits=!accountBusy&&account.client&&who&&!account.webSignedIn()&&!account.canEdit();
+    const bool signOut=!accountBusy&&!who&&account.active>=0;
+    const bool config=!accountBusy&&account.client&&std::ranges::none_of(account.channels,[](auto& p){return !p.web;});
+    int extra=int(edits)+int(signOut)+int(config);
+    rows={1+int(who!=nullptr)+(confirmSiteClear?0:1+extra)};
     row(A::MusicSiteOpen,ic::language,L"Open YouTube Music website");
     if(who)row(A::MusicBrowser,ic::open_in_new,L"Open in browser",L"Uses your browser’s own Google account");
     if(confirmSiteClear){
         canvas.text(L"Sign out of this profile and clear its website data?",{x+5,y,w-10,36},15,theme.ink,600);y+=43;
         connected({x,y,w,46},{{A::MusicSiteClear,ic::close,L"Cancel",false,Tone::Surface,true},
             {A::MusicClearConfirm,ic::logout,L"Clear website data",false,Tone::Danger,true}});y+=55;
+        rows={extra};
     }else row(A::MusicSiteClear,ic::logout,L"Clear YouTube Music website data");
-    if(!accountBusy){
-        if(account.client&&who&&!account.webSignedIn()&&!account.canEdit())
-            row({A::MusicAccount,Id(Op::EnableEdits)},ic::edit,L"Allow online playlist and rating changes");
-        if(!who&&account.active>=0)row({A::MusicAccount,Id(Op::SignOut)},ic::logout,L"Sign out and remove this account");
-        if(account.client&&std::ranges::none_of(account.channels,[](auto& p){return !p.web;}))
-            row({A::MusicAccount,Id(Op::RemoveConfig)},ic::delete_,L"Remove saved sign-in settings");
-    }
+    if(edits)row({A::MusicAccount,Id(Op::EnableEdits)},ic::edit,L"Allow online playlist and rating changes");
+    if(signOut)row({A::MusicAccount,Id(Op::SignOut)},ic::logout,L"Sign out and remove this account");
+    if(config)row({A::MusicAccount,Id(Op::RemoveConfig)},ic::delete_,L"Remove saved sign-in settings");
     endScroll(y+6);
 }
 }

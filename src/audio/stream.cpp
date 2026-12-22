@@ -328,12 +328,11 @@ struct HlsWindow::Impl {
         if(lease.segments.empty())throw MediaError{MF_E_UNSUPPORTED_BYTESTREAM_TYPE};
         if(parentStop.stop_requested())throw MediaError{E_ABORT};
         stopHook.emplace(parentStop,[this]{cancel();});
-        worker=std::jthread([this]{run();});
     }
     ~Impl(){
         stopHook.reset();
         cancel();
-        worker.join();
+        if(worker.joinable())worker.join();
     }
     void cancel(){
         std::scoped_lock lock(mutex);
@@ -350,7 +349,7 @@ struct HlsWindow::Impl {
     }
     std::optional<size_t> nextClaim()const{
         size_t n=lease.segments.size();
-        for(size_t i=want;i<std::min(n,want+4);++i){
+        for(size_t i=want;i<std::min(n,want+3);++i){
             if(!segments.contains(i)&&inFlight!=i)return i;
         }
         return std::nullopt;
@@ -458,23 +457,40 @@ struct HlsWindow::Impl {
     }
     std::vector<uint8_t> readSegment(size_t idx){
         std::unique_lock lock(mutex);
+        if(closed)throw MediaError{E_ABORT};
+        if(idx>=lease.segments.size())throw MediaError{MF_E_INVALID_FILE_FORMAT};
+        // The decoder knows the saved offset. Do not start at segment zero
+        // and race a second request for the actual resume point.
         want=idx;
-        if(inFlight&&(*inFlight<idx||*inFlight>=idx+4))active.request_stop();
+        if(!worker.joinable())worker=std::jthread([this]{run();});
+        if(inFlight&&(*inFlight<idx||*inFlight>=idx+3))active.request_stop();
         cv.notify_all();
         cv.wait(lock,[&]{return closed||failed||segments.contains(idx);});
         if(closed)throw MediaError{E_ABORT};
         if(failed)throw error;
-        return segments.at(idx);
+        // A sequential decoder owns the current segment. Transfer its bytes
+        // instead of keeping a duplicate behind three prefetched segments.
+        auto bytes=std::move(segments.at(idx));
+        segments.erase(idx);want=idx+1;
+        cv.notify_all();
+        return bytes;
     }
 };
 
 HlsWindow::HlsWindow(StreamLease initial,ResolveStream resolver,std::stop_token stop)
     :impl(std::make_unique<Impl>(std::move(initial),std::move(resolver),stop)){}
 HlsWindow::~HlsWindow()=default;
-size_t HlsWindow::segmentCount()const{return impl->lease.segments.size();}
+size_t HlsWindow::segmentCount()const{
+    std::scoped_lock lock(impl->mutex);
+    return impl->lease.segments.size();
+}
 double HlsWindow::segmentStart(size_t index)const{
+    std::scoped_lock lock(impl->mutex);
     return index<impl->lease.segments.size()?impl->lease.segments[index].start:0.0;
 }
-double HlsWindow::duration()const{return impl->lease.seconds;}
+double HlsWindow::duration()const{
+    std::scoped_lock lock(impl->mutex);
+    return impl->lease.seconds;
+}
 std::vector<uint8_t> HlsWindow::readSegment(size_t index){return impl->readSegment(index);}
 }

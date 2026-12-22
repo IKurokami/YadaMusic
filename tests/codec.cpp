@@ -9,7 +9,8 @@ using namespace pm;
 
 int wmain(int argc,wchar_t** argv)try{
     if(argc>2)return 1;
-    StreamOrigin server(argc==1?fs::path(L"Sweep.m4a"):fs::absolute(argv[1]));
+    auto file=argc==1?exeDir()/L"test-signals"/L"Sweep.m4a":fs::absolute(argv[1]);
+    StreamOrigin server(file);
     Source src{63,{},0,[&](std::stop_token){
         return StreamLease{server.base+L"/audio.m4a",L"test",server.firstSize(),now()+120,0,0,-2.f};
     }};
@@ -28,6 +29,13 @@ int wmain(int argc,wchar_t** argv)try{
         VERIFY(reference.pull(expected.data(),window+2*margin)==window+2*margin);
         Reader jumped(src,seconds);
         VERIFY(jumped.cursor==at&&jumped.pull(part.data(),window)==window);
+        // Resuming a local file must deliver the same samples and timestamps
+        // as the independently seeked byte stream, including decoder preroll.
+        if(auto ext=lower(file.extension().wstring());ext==L".m4a"||ext==L".mp3"||ext==L".flac"){
+            Reader local(Source{65,file.wstring()},seconds);
+            std::vector<float> pcm(part.size());
+            VERIFY(local.cursor==at&&local.pull(pcm.data(),window)==window&&pcm==part);
+        }
         PlaybackReader bypass(src,seconds);
         std::vector<float> pcm(part.size());
         VERIFY(bypass.pull(pcm.data(),window,{})==window);

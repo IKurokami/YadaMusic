@@ -34,5 +34,7 @@ const Morph& playRight();
 // Normalized Material-style silhouettes. Every outline starts as the same
 // horizontal capsule so a gesture can change its shape and angle independently.
 enum class Form { SoftSquare, Sunny, Clover, Diamond, Cookie, Fan };
+enum class Start { Pill, Circle };
 const Morph& fromPill(Form);
+const Morph& fromCircle(Form);
 }

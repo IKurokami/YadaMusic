@@ -15,16 +15,20 @@ using Lists=std::map<Str,Ids>;
 using Paths=std::vector<fs::path>;
 using Call=std::function<void()>;
 class Worker {
+    struct Task {Call work;bool interactive;};
     std::mutex mutex;
     std::condition_variable cv;
-    std::deque<Call> tasks;
+    std::deque<Task> tasks;
     std::thread thread;
     std::atomic<bool> stopped=false;
     void run();
+    void push(Task task,bool front);
 public:
     std::function<void(Str)> error;
     bool cancelled()const{return stopped.load();}
-    void enqueue(Call work,bool priority=false);
+    void enqueue(Call work,bool front=false){push({std::move(work),false},front);}
+    // Keep FIFO order, e.g. resolving a song must follow account restore.
+    void enqueueInteractive(Call work,bool front=false){push({std::move(work),true},front);}
     void finish(bool discard=false);
     ~Worker(){finish();}
 };
@@ -45,6 +49,20 @@ struct Library {
     Settings settings;
     Lists lists;
     Ids queue;
+};
+// The player only needs this small, indexed slice before its first frame.
+// The full library is assembled by the file worker while the player is live.
+struct ResumeState {
+    Settings settings;
+    Track track;
+    Versions pinned;
+};
+struct LibraryIndex {
+    std::unordered_map<Id,Track> tracks;
+    std::unordered_set<Id> music;
+    Ids all;
+    // Allocated only for a queue with missing or unsupported entries.
+    std::vector<int> queueSlots;
 };
 struct Batch {
     std::vector<Track> tracks;
@@ -67,8 +85,9 @@ class Store {
 public:
     ~Store();
     void open(const fs::path&);
-    Library read();
-    Versions versions(bool& invalid);
+    ResumeState resume(int startTrack=-1);
+    Library read(LibraryIndex* index=nullptr,std::stop_token stop={});
+    Versions versions(bool& invalid,Id pinnedFor=0);
     Version change(VersionOp,Version);
     void put(const std::vector<Track>& tracks);
     void remove(Id id);

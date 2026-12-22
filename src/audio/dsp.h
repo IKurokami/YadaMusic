@@ -3,6 +3,37 @@
 #include <numbers>
 #include <cmath>
 namespace pm {
+// Two short, original percussion voices. Construct off the device callback
+// and add them just before limiting, bypassing the decoder and effect queue.
+class HitSounds {
+    static constexpr unsigned frames=Audio::rate/25;
+    std::array<std::array<float,frames>,2> sounds{};
+    std::array<unsigned,2> cursor{frames,frames};
+public:
+    HitSounds(){
+        for(int key=0;key<2;++key)for(unsigned i=0;i<frames;++i){
+            double t=double(i)/Audio::rate;
+            double phase=2*std::numbers::pi*(key?988:740)*t;
+            double attack=std::min(1.,t*3600);
+            sounds[key][i]=float(attack*(.11*std::sin(phase)*std::exp(-165*t)+
+                .055*std::sin(phase*2.67)*std::exp(-355*t)));
+        }
+    }
+    void reset(){cursor.fill(frames);}
+    void trigger(unsigned keys){
+        for(int i=0;i<2;++i)if(keys&(1u<<i))cursor[i]=0;
+    }
+    void mix(float* stereo,unsigned count,float gain)noexcept{
+        for(int key=0;key<2;++key){
+            auto n=std::min(count,frames-cursor[key]);
+            for(unsigned i=0;i<n;++i){
+                float tap=sounds[key][cursor[key]++]*gain;
+                stereo[2*i]+=tap;stereo[2*i+1]+=tap;
+            }
+        }
+    }
+};
+
 // RBJ peaking filters, transposed direct form II. Runs on the decoder thread.
 class Equalizer {
     static constexpr float bandQ=1.6f;

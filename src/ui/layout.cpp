@@ -1,17 +1,24 @@
 #include "ui/windows.h.inl"
 #include "ui/lift.h"
+#include "ui/room_motion.h"
 #include <numbers>
 namespace pm {
 void App::render(){
     if(!initialized||IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd)))return;
-    if(immersive&&(!expanded||!current||searchFocus||shade.active||pages.active()))fullscreen(false);
+    if(immersive&&dialog()!=Dialog::Together&&
+       (!expanded||!current||searchFocus||shade.active||pages.active()))fullscreen(false);
     if(coverLyrics&&(searchFocus||shade.active||pages.active()))toggleCoverLyrics();
     bool wasMoving=moving,invalidated=dirty||libraryDirty;
+    bool levelOnly=std::exchange(fader.onlyLevel,false);
     paintStart();
-    if(libraryDirty)rebuild();
+    if(libraryDirty&&loaded)rebuild();
     if(peek.key)previewMotion();
     if(upNext.open||dest.page==Page::Queue)offerRadio();
-    if(playing){
+    if(together.guest()){
+        auto& t=together;
+        position=t.status.music.position+(playing?std::clamp(clock-t.status.updated,0.,.6)*t.status.music.rate:0.);
+        if(length>0)position=std::min(length,position);
+    }else if(playing){
         if(audio->current==current){
             position=audio->position.load();
             if(audio->duration>0)length=audio->duration;
@@ -23,18 +30,21 @@ void App::render(){
     // seek. Otherwise follow the same smoothed media clock in every view.
     bool buffered=playing&&!cfg.preview&&audio->current==current&&audio->playing&&audio->firstAudioMs>0;
     auto underruns=audio->underruns.load();
-    if(playing&&mediaRate!=audio->playbackRate.load())mediaUpdate();
-    lyricClock.tick(position,buffered&&lastUnderrun==underruns,clock,audio->playbackRate.load());
+    auto rate=together.guest()?together.status.music.rate:audio->playbackRate.load();
+    if(playing&&mediaRate!=rate)mediaUpdate();
+    lyricClock.tick(position,together.guest()?playing:buffered&&lastUnderrun==underruns,clock,rate);
     lastUnderrun=underruns;
     morph.to(playing);amplitude.to(playing&&!reduce&&scrub<0);
     tick(morph,fast);tick(amplitude,slowEffect);
-    // A cold decoder or first shader compilation must not consume the entire
-    // reveal. Begin with the mark while the library preferences are loaded.
-    opening.to(loaded||!loadError.empty()?1:0);
-    moving|=opening.step(std::min(dt,1./30.),{172,.88},reduce,.0015);
+    // All volume surfaces follow the same value. Pointer drags are direct,
+    // wheel and keyboard steps settle using the player's effects spring.
+    auto held=byKey(pressed);
+    bool onVolume=held&&held->action.type==A::Volume;
+    if(onVolume)volumeFill.jump(muted?0:volume);
+    else{volumeFill.to(muted?0:volume);tick(volumeFill,fastEffect);}
     tick(nav,{280,.94},.0006);
     if(reduce||dest.page==Page::Home)pageEntry=1;
-    else if(loaded&&opening.unit()>.34f&&pageEntry<1){
+    else if(loaded&&pageEntry<1){
         pageEntry=std::min(1.f,pageEntry+float(std::min(.04,dt)/.55));
         moving=true;
     }
@@ -51,14 +61,23 @@ void App::render(){
     controlMotion();reorderMotion();
     if(modal)moving|=menuScroll().advanceTo(clock);
     islandMotion();tick(nowArt,{305,.89});tick(artSwipe,spatial);
-    for(auto& layer:dialogs)tick(layer.reveal,spatial);
+    for(auto& layer:dialogs){
+        if(layer.kind==Dialog::Together)moving|=roomMotion::advance(layer.reveal,dt,reduce);
+        else tick(layer.reveal);
+    }
     while(dialogs.size()>dialogDepth&&(!dialogs.back().reveal.active()||shade.active||searchFocus))
         dialogs.pop_back();
+    const bool roomOverlay=dialogs.size()==1&&roomInFlight()&&loaded;
+    const bool coveredByRoom=roomOverlay&&dialogs.front().reveal.unit()>=roomMotion::coveredAt;
+    if(!roomOverlay||coveredByRoom)together.frozenPlayer=false;
+    if((dialogs.empty()||dialogs[0].kind!=Dialog::Together)&&(together.wallpaper.bitmap||together.foreground.bitmap))
+        together.discardSurfaces();
+    const bool reusePlayer=roomOverlay&&together.frozenPlayer&&canvas.stored();
+    const bool capturePlayer=roomOverlay&&!coveredByRoom&&!reusePlayer;
     tick(tabArrival,{355,.88});
     if(!nowArt.active())previousCover=0;
     // Reuse the composed scene between events, redrawing just the wave and meter.
     // Animation, a new lyric, or a change to the visible controls invalidates it.
-    bool launching=!reduce&&opening.unit()<.9995f;
     bool lifting=peek.key&&!peek.removed&&!peek.retarget&&peek.open.active()&&lift::separation(peek.open.unit())==1&&
         !loading.waiting&&loading.progress>=1&&(!dest.music||!dest.music->busy);
     if(lifting){
@@ -68,27 +87,45 @@ void App::render(){
         lifting=n&&(n->hover.goal>0)==(hot==peek.key)&&!n->hover.active()&&
             !n->tiltX.active()&&!n->tiltY.active()&&n->press.unit()==0;
     }
-    bool stable=(peek.key?lifting:playing)&&!reduce&&!moving&&!launching&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
+    bool stable=!roomOverlay&&(peek.key?lifting:playing)&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
         &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
     if(dest.page==Page::Remix&&mixState.choice.enabled&&!expanded)stable=false;
     if(auto n=byKey(hot);n&&n->action.type==A::Seek)stable=false;
     if((dest.page==Page::Lyrics&&lyrics.timed&&!expanded)||coverLyrics||stage.reveal.active())stable=false;
     bool reuse=stable&&!invalidated&&(lifting?peek.cached:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);
-    if(pulse.active()){
+    // During a sustained drag the underlying glass, artwork, library rows
+    // and Control center are identical. Refresh ambient motion independently
+    // of pointer updates. A real scene change always wins over this cache.
+    bool faderLive=onVolume&&!modal&&!pulse.active()&&!peek.key&&!pages.visible()&&!sidebar.active&&
+        !coverLyrics&&!stage.reveal.active()&&!upNext.open&&!upNext.lift.active()&&!expand.active()&&!panel.active()&&
+        (!shade.visible()||(shade.active&&!shade.open.active()&&!shade.entering&&!shade.returning))&&
+        canvas.w()*canvas.h()*scale*scale<9000000;
+    bool justLevel=faderLive&&fader.key==pressed&&fader.kind!=Fader::None&&canvas.stored()&&
+        !libraryDirty&&(!invalidated||levelOnly)&&!moving&&clock-fader.stamp<(fader.animating||playing?1./30.:.5);
+    fader.recording=faderLive&&!justLevel;
+    if(!justLevel)fader.kind=Fader::None;
+    if(!faderLive)fader.key=0;
+    if(justLevel){
+        canvas.replay(true);
+        held->value=muted?0:volume;
+        drawFader(fader,float(held->value));
+        for(auto control:accessible)retain(*control);
+        if(automation)automation->sync(*this,scale);
+        moving=fader.animating||playing;
+    }else if(pulse.active()){
         cachedFrame=recordFrame=false;
-        canvas.begin(theme.bg);
         drawPulse();
         paintEnd();
         if(automation)automation->sync(*this,scale);
-    }else if(launching&&!loaded&&loadError.empty()){
-        // The launch mark fully covers the scene until hydration starts the reveal.
+    }else if(coveredByRoom||reusePlayer){
+        // Keep a single copy of the player with the launch control omitted.
+        // Once the wallpaper is opaque even that copy is unnecessary.
         cachedFrame=recordFrame=false;
-        canvas.begin(theme.bg,false);
-        blockBelow();
+        if(reusePlayer)canvas.replay(true);
+        else canvas.begin(theme.bg,false);
+        overlay(dialogs[0],0);
         paintEnd();
-        launchLayer();
-        // Brand and library workers post a redraw when their data arrives.
-        moving=false;
+        if(automation)automation->sync(*this,scale);
     }else if(reuse){
         canvas.replay(true);
         animatedLayer();
@@ -106,9 +143,13 @@ void App::render(){
             if(automation)automation->sync(*this,scale);
         }
     }else{
+    // Replaying the unchanged part of the scene must not slow the full
+    // controls' springs. Advance those by elapsed time on the next redraw.
+    if(fader.recording&&fader.key==pressed&&fader.stamp>0)
+        dt=std::max(dt,std::min(.05,clock-fader.stamp));
     recordFrame=stable;
     meterBounds=waveBounds=island.indicator=island.activeLyric={};
-    canvas.begin(theme.bg,recordFrame||launching);
+    canvas.begin(theme.bg,recordFrame||fader.recording||capturePlayer);
     bool cursorWasIdle=stage.controls.unit()<.01f;
     shade.trigger={};
     layout();
@@ -138,9 +179,25 @@ void App::render(){
         }
         drawPreview();
     }
+    if(capturePlayer){
+        canvas.replay(false);together.frozenPlayer=true;
+    }
     for(size_t i=0;i<dialogs.size();++i)overlay(dialogs[i],i);
-    if(!loaded||(launching&&opening.unit()<.75f))blockBelow();
+    if(!loaded){
+        // Let the real player, navigation and window chrome work immediately.
+        // Keep mutations of lists and queue entries out of the partial model.
+        std::erase_if(visible,[this](auto n){
+            switch(n->action.type){
+            case A::Close:case A::Minimize:case A::Maximize:return false;
+            case A::Nav:case A::Back:case A::Play:case A::IslandPlay:
+            case A::Volume:case A::Mute:return !restored;
+            case A::Seek:return !restored||(accountBusy&&active()&&active()->music());
+            default:return true;
+            }
+        });
+    }
     if(!loaded&&!loadError.empty()){
+        blockBelow();
         Rect full{0,0,canvas.w(),canvas.h()};
         canvas.box(full,0,theme.bg);
         Rect card=full.center(480,230);
@@ -160,13 +217,19 @@ void App::render(){
     if(automation)automation->sync(*this,scale);
     cachedFrame=recordFrame&&!moving;
     cachedSecond=int(position);
-    if(launching)launchLayer();
-    else if(recordFrame){
+    if(fader.recording){
+        fader.recording=false;
+        canvas.replay(false);
+        if(fader.kind!=Fader::None){
+            fader.key=pressed;fader.stamp=clock;fader.animating=moving;
+            drawFader(fader,muted?0:volume);
+        }
+    }else if(recordFrame){
         canvas.replay(false);animatedLayer();
-    }else if(!playing&&!peek.key&&canvas.stored())canvas.clearScene();
+    }else if(!playing&&!peek.key&&!capturePlayer&&canvas.stored())canvas.clearScene();
     }
     moving|=peek.open.active();
-    if(playing&&!reduce)moving=true;
+    if(playing&&!reduce&&dialog()!=Dialog::Together)moving=true;
     if(!island.presenting()&&island.delayedNotice>0&&!modal){dismissSearch();}
     bool onlinePending=(!expanded&&dest.music&&dest.music->busy)||extendingRadio||fetchingChips||
         ((dest.page==Page::Lyrics||coverLyrics)&&textWaiting);
@@ -175,11 +238,16 @@ void App::render(){
         if(std::abs(scroll.get()-target)>1){scroll.jump(target);request();moving=true;}
         if(target>=cfg.previewScroll||!dest.music||dest.music->result.more.empty())cfg.previewScroll=0;
     }
-    if(!cfg.snapshot.empty()&&loaded&&!launching&&metrics.meaningful){
+    if(!cfg.snapshot.empty()&&loaded&&metrics.meaningful){
         // First-run shader compilation and library IO can take longer than
         // the capture timeout. Count from the first usable library frame.
         double wait=clock-metrics.start-metrics.meaningful;
-        bool settled=!onlinePending&&pending.empty()&&wait>.65&&(!moving||playing);
+        // A remote cover is decoded off the UI thread after admission.
+        // Keep the same finite deadline even if a peer never supplies it.
+        bool waitingRoom=together.room&&(!together.status.live||!together.downloading.empty()||
+            std::ranges::any_of(artArrival,[&](auto& a){return clock-a.second<.25;})||
+            (dialog()==Dialog::Together&&(together.connection.active()||together.color.active()||together.arrival.active())));
+        bool settled=!importing&&!onlinePending&&pending.empty()&&!waitingRoom&&wait>.65&&(!moving||playing);
         if(settled||wait>(dest.music?12.:2.8)){
             canvas.capture(cfg.snapshot);cfg.snapshot.clear();PostMessageW(hwnd,WM_CLOSE,0,0);
         }
@@ -187,13 +255,15 @@ void App::render(){
     auto draw=now()-clock;
     auto hr=canvas.end();
     if(FAILED(hr)){
-        for(auto& d:backstack)d.preview.Reset();
-        for(auto& card:pages.order)card.preview.Reset();
         cancelGesture();sidebar={};
-        canvas.recover();loadBrand();noArt.clear();request();return;
+        resetGraphics();return;
     }
     auto stamp=now();
     if(!metrics.first)metrics.first=stamp-metrics.start;
+    if(restored&&!metrics.interactive)metrics.interactive=stamp-metrics.start;
+    if(!metrics.playable&&current&&std::ranges::any_of(accessible,[](auto n){
+        return n->action.type==A::Play&&!n->disabled;
+    }))metrics.playable=stamp-metrics.start;
     if(loaded&&!metrics.meaningful)metrics.meaningful=stamp-metrics.start;
     ++metrics.presents;
     if(!cfg.report.empty()){
@@ -262,7 +332,9 @@ void App::layout(){
     Rect full{gap,top,w-gap*2,h-top-gap};
     if(immersive)full={0,0,w,h};
     else full=mix(full,Rect{0,0,w,h},stage.reveal.unit());
-    mainRect={rail,top,w-rail-gap-(pw+gap)*split,h-top-gap-(current?(dock+gap)*(1-split):0.f)};
+    // Without a player the shortcut button needs its own space below the page.
+    float bottomSpace=current?gap+(dock+gap)*(1-split):56.f;
+    mainRect={rail,top,w-rail-gap-(pw+gap)*split,h-top-bottomSpace};
     // The glass shader samples the actual page. Keep it at native scale
     // behind overlays so text and thin rules stay on the same pixel grid.
     playerRect=mix(mix(bottom,side,split),full,grown);
@@ -331,11 +403,13 @@ void App::layout(){
         if(grown>.5f&&visible.size()>topControls)visible.resize(topControls);
         if(!immersive&&!blending&&!coverLyrics)canvas.box({0,69,w,h-69},0,theme.ink.alpha(.13f*grown));
     }
-    scope=5;if(current)player(bottom,side,full);
+    scope=5;
+    if(current)player(bottom,side,full);
+    else shortcutButton({w-gap-40,h-48,40,40});
     hitClip={0,0,w,h};
     advanceFlight();
     if(!expanded&&grown<.01f&&loaded)homeIndicator();
-    if(importing||(!loaded&&loadError.empty())){
+    if(importing){
         auto r=Rect{mainRect.x+32,mainRect.b()-21,mainRect.w-64,16};
         canvas.wave(r,.9f,reduce?0.f:2.6f,float(std::fmod(clock*60,32.)),theme.accent,theme.high);
         moving|=!reduce;
@@ -398,9 +472,32 @@ void App::chrome(){
         shade.trigger=trigger;
         if(!shade.visible())controlTrigger(node(A::Controls,trigger,L"Control center"));
     }
-    button(A::Minimize,{w-139,13,42,44},ic::remove,L"Minimize",{},theme.ink,19);
-    button(A::Maximize,{w-95,13,42,44},IsZoomed(hwnd)?ic::filter_none:ic::crop_square,IsZoomed(hwnd)?L"Restore":L"Maximize",{},theme.ink,17);
-    button(A::Close,{w-51,13,42,44},ic::close,L"Close",{},theme.ink,19);
+    // These three controls are drawn on top by the room during the
+    // hand-off. They must never be baked into either cached image.
+    if(!roomInFlight())windowButtons({},0,theme.ink);
+}
+void App::windowButtons(Rect first,float progress,Color playerInk){
+    bool zoomed=IsZoomed(hwnd);
+    const Part buttons[]{
+        {A::Minimize,ic::remove,L"Minimize"},
+        {A::Maximize,zoomed?ic::filter_none:ic::crop_square,zoomed?L"Restore":L"Maximize"},
+        {A::Close,ic::close,L"Close"}
+    };
+    auto oldScope=std::exchange(scope,0);
+    auto ink=mix(playerInk,theme.onTint,progress);
+    for(int i=0;i<3;i++){
+        const auto& part=buttons[i];
+        auto r=roomMotion::windowButton(i,canvas.w(),first,progress);
+        auto& n=node(part.action,r,part.name);
+        float down=n.press.unit(),over=n.hover.unit();
+        float seam=std::lerp(20.f,.15f*r.h,progress)+1.6f*over-2*down;
+        auto ends=groups::ends(i+1,4,r.h*.5f,seam);
+        groupCell(r,ends,theme.surface.alpha(.64f*progress),&n,ink,false);
+        auto size=std::lerp(i==1?17.f:19.f,i==1?first.h*.47f:first.h*.54f,progress);
+        canvas.rotatingIcon(part.icon,r.move(0,down-.7f*over),size*(1-.095f*down+.045f*over),
+            ink,i==2?down*34:0);
+    }
+    scope=oldScope;
 }
 void App::uploadArt(size_t key,const Pixels& pixels,int requested){
     bool upgrade=canvas.imageSize(key)>0;
@@ -451,15 +548,27 @@ void App::substituteArt(Id id,Rect r,float radius){
 }
 void App::cover(Id id,Rect r,float radius,bool full){
     if(r.w<1||r.h<1||!id)return;
-    if(auto t=song(id);t&&t->music()){musicCover(id,t->image,r,radius,full);return;}
     size_t key=full?(id|0x8000000000000000ull):id;
     int size=artworkSize(std::max(r.w,r.h)*scale,full);
     if(canvas.imageSize(key)>=size&&drawArt(key,r,radius))return;
     if(!full&&drawArt(id|0x8000000000000000ull,r,radius))return;
+    queueCover(id,size,full);
+    if(drawArt(key,r,radius)||(full&&drawArt(id,r,radius)))return;
+    auto remote=together.keys.find(id);
+    if(pending.contains(key)||(remote!=together.keys.end()&&
+        together.downloading.contains(remote->second|(full?lan::fullArt:0))))loadingArt(r,radius,key);
+    else substituteArt(id,r,radius);
+}
+// Request pixels independently of the normal player's placeholders.
+// Pulse shares the same cache and background workers for both sources.
+void App::queueCover(Id id,int size,bool full){
+    if(requestRoomArt(id,full))return;
+    size_t key=full?(id|0x8000000000000000ull):id;
     if(!pending.contains(key)&&!noArt.contains(key)&&pending.size()<32){
         if(auto t=song(id)){
+            if(t->music()){queueMusicCover(id,t->image,size,full);return;}
             pending.insert(key);
-            pictures.enqueue([this,key,size,t=*t]{
+            auto loadCover=[this,key,size,t=*t]{
                 auto result=artwork(t,size);
                 post([this,key,id=t.id,size,p=std::move(result)]{
                     pending.erase(key);
@@ -472,15 +581,14 @@ void App::cover(Id id,Rect r,float radius,bool full){
                         }
                     }
                 });
-            },full);
+            };
+            if(id==current)pictures.enqueueInteractive(std::move(loadCover),true);
+            else pictures.enqueue(std::move(loadCover),full);
         }
     }
-    if(drawArt(key,r,radius)||(full&&drawArt(id,r,radius)))return;
-    if(pending.contains(key))loadingArt(r,radius,key);
-    else substituteArt(id,r,radius);
 }
-void App::beginScroll(float y){
-    scroller={mainRect.x+10,y,mainRect.w-20,mainRect.b()-y};
+void App::beginScroll(float y,float bottomInset){
+    scroller={mainRect.x+10,y,mainRect.w-20,mainRect.b()-y-bottomInset};
     canvas.clip(scroller);hitClip=scroller;canScroll=true;
     translate(0,-scroll.get()+12*(1-entryProgress(1)));
 }

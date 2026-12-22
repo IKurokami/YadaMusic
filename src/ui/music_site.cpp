@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/music_site.h"
 #include <WebView2.h>
+#include <WebView2EnvironmentOptions.h>
 #include <wrl/event.h>
 #include <wrl/implements.h>
 #include <shellapi.h>
@@ -19,45 +20,67 @@ constexpr UINT_PTR waitId=1;
 constexpr auto loginStartUrl=L"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
 // Disable DeviceBoundSessions so Google issues portable session cookies instead of
 // binding __Secure-1PSIDRTS to the WebView2 profile key (mirrors ytm-rs proxy.rs).
-constexpr auto unboundArgs=L"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,DeviceBoundSessions,EnableBoundSessionCredentials";
-View origin(View uri){
+constexpr auto unboundArgs=L"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,DeviceBoundSessions,EnableBoundSessionCredentials,DeviceBoundSessionsFederatedRegistration,DeviceBoundSessionsForRestrictedSites,EnableBoundSessionCredentialsContinuity";
+Str hostOf(View uri){
     if(!uri.starts_with(L"https://")||uri.find_first_of(L" \t\n\r\\")!=uri.npos||uri.contains(wchar_t(0)))return {};
     auto end=uri.find_first_of(L"/?#",8);
-    return uri.substr(8,end==uri.npos?uri.npos:end-8);
+    auto authority=uri.substr(8,end==uri.npos?uri.npos:end-8);
+    if(authority.empty()||authority.contains(L'@'))return {};
+    if(authority.ends_with(L":443"))authority.remove_suffix(4);
+    if(authority.empty()||authority.front()==L'.'||authority.back()==L'.'||authority.contains(L".."))return {};
+    Str out;
+    out.reserve(authority.size());
+    for(wchar_t c:authority){
+        if(c>=L'A'&&c<=L'Z')out.push_back(wchar_t(c-L'A'+L'a'));
+        else if((c>=L'a'&&c<=L'z')||(c>=L'0'&&c<=L'9')||c==L'.'||c==L'-')out.push_back(c);
+        else return {};
+    }
+    return out;
 }
-
-class EnvironmentOptions final:public RuntimeClass<RuntimeClassFlags<ClassicCom>,ICoreWebView2EnvironmentOptions>{
-    Str args{unboundArgs},lang,target;
-    BOOL sso=FALSE;
-    static HRESULT copyOptional(const Str& src,LPWSTR* out,bool nullable){
-        if(!out)return E_POINTER;
-        if(nullable&&src.empty()){*out=nullptr;return S_OK;}
-        auto bytes=(src.size()+1)*sizeof(wchar_t);
-        auto* p=static_cast<LPWSTR>(CoTaskMemAlloc(bytes));
-        if(!p)return E_OUTOFMEMORY;
-        std::memcpy(p,src.c_str(),bytes);
-        *out=p;return S_OK;
+bool isCountryCode(View label){
+    return label.size()==2&&label[0]>=L'a'&&label[0]<=L'z'&&label[1]>=L'a'&&label[1]<=L'z';
+}
+// Matches official Google sign-in domains including regional ccTLDs (e.g.
+// accounts.google.com.vn, google.co.jp, google.de), modeled on ytm-rs proxy.rs.
+bool isGoogleBase(View domain){
+    if(domain==L"google.com")return true;
+    if(!domain.starts_with(L"google."))return false;
+    auto rest=domain.substr(7);
+    if(isCountryCode(rest))return true;
+    if(rest.starts_with(L"com.")&&isCountryCode(rest.substr(4)))return true;
+    if(rest.starts_with(L"co.")&&isCountryCode(rest.substr(3)))return true;
+    return false;
+}
+bool isGoogleSignInHost(View host){
+    if(host==L"families.google.com")return true;
+    for(View prefix:{L"accounts.",L"consent.",L"myaccount.",L"gds.",L"www."}){
+        if(host.starts_with(prefix)&&isGoogleBase(host.substr(prefix.size())))return true;
     }
-public:
-    HRESULT STDMETHODCALLTYPE get_AdditionalBrowserArguments(LPWSTR* outValue)override{return copyOptional(args,outValue,false);}
-    HRESULT STDMETHODCALLTYPE put_AdditionalBrowserArguments(LPCWSTR inValue)override{args=inValue?inValue:L"";return S_OK;}
-    HRESULT STDMETHODCALLTYPE get_Language(LPWSTR* outValue)override{return copyOptional(lang,outValue,true);}
-    HRESULT STDMETHODCALLTYPE put_Language(LPCWSTR inValue)override{lang=inValue?inValue:L"";return S_OK;}
-    HRESULT STDMETHODCALLTYPE get_TargetCompatibleBrowserVersion(LPWSTR* outValue)override{return copyOptional(target,outValue,true);}
-    HRESULT STDMETHODCALLTYPE put_TargetCompatibleBrowserVersion(LPCWSTR inValue)override{target=inValue?inValue:L"";return S_OK;}
-    HRESULT STDMETHODCALLTYPE get_AllowSingleSignOnUsingOSPrimaryAccount(BOOL* allow)override{
-        if(!allow)return E_POINTER;*allow=sso;return S_OK;
+    return false;
+}
+Str safeHostLabel(View uri){
+    auto h=hostOf(uri);
+    if(!h.empty()){
+        if(h.size()>80)h.resize(80);
+        return h;
     }
-    HRESULT STDMETHODCALLTYPE put_AllowSingleSignOnUsingOSPrimaryAccount(BOOL allow)override{sso=allow;return S_OK;}
-};
-
+    auto end=uri.find_first_of(L":/?#",0);
+    auto scheme=uri.substr(0,end==uri.npos?std::min<size_t>(uri.size(),24):std::min<size_t>(end,24));
+    Str out;
+    for(wchar_t c:scheme){
+        if((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||c==L'-'||c==L'+'||c==L'.')out.push_back(c);
+    }
+    return out;
+}
 }
 bool MusicSite::allowed(View url,bool initial){
-    auto host=origin(url);
+    auto host=hostOf(url);
+    if(host.empty())return false;
     if(host==L"music.youtube.com"||host==L"accounts.google.com")return true;
     if(initial)return false;
-    return host==L"www.youtube.com"||
-           host==L"accounts.youtube.com"||host==L"consent.youtube.com"||host==L"consent.google.com";
+    return host==L"www.youtube.com"||host==L"youtube.com"||
+           host==L"accounts.youtube.com"||host==L"consent.youtube.com"||
+           isGoogleSignInHost(host);
 }
 
 struct MusicSite::State:std::enable_shared_from_this<State>{
@@ -278,9 +301,9 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
         if(auto code=clearable->ClearBrowsingDataAll(completed.Get());FAILED(code))failure(L"clearing website data",code);
     }
     void checkLoginCookies(){
-        if(!signingIn||signedDone||!web||hostname!=L"music.youtube.com")return;
+        if(!signingIn||signedDone||!web)return;
         LPWSTR src{};
-        bool onMusic=SUCCEEDED(web->get_Source(&src))&&src&&origin(src)==L"music.youtube.com";
+        bool onMusic=SUCCEEDED(web->get_Source(&src))&&src&&hostOf(src)==L"music.youtube.com";
         CoTaskMemFree(src);
         if(!onMusic)return;
         ComPtr<ICoreWebView2_2> v2;
@@ -343,18 +366,29 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
           [weak,id](ICoreWebView2*,ICoreWebView2NavigationStartingEventArgs* args)->HRESULT{
             auto self=weak.lock();
             LPWSTR uri{};
-            if(!self||id!=self->generation||FAILED(args->get_Uri(&uri))||!uri||!MusicSite::allowed(uri)){
+            HRESULT uriHr=args->get_Uri(&uri);
+            if(!self||id!=self->generation||FAILED(uriHr)||!uri||!MusicSite::allowed(uri)){
                 args->put_Cancel(TRUE);
-                if(self&&id==self->generation&&!self->shown)
-                    self->failure(L"This page must open in your browser.");
+                if(self&&id==self->generation){
+                    BOOL redirected=FALSE,userInitiated=TRUE;
+                    args->get_IsRedirected(&redirected);
+                    args->get_IsUserInitiated(&userInitiated);
+                    if(!self->shown){
+                        self->failure(L"This page must open in your browser.");
+                    }else if(self->signingIn&&(redirected||!userInitiated)){
+                        auto label=(SUCCEEDED(uriHr)&&uri)?safeHostLabel(uri):Str{};
+                        self->failure(label.empty()
+                            ?Str(L"Sign-in was redirected to an unsupported page. Try again or use your browser.")
+                            :std::format(L"Sign-in was redirected to an unsupported page ({}). Try again or use your browser.",label));
+                    }
+                }
             }else{
                 args->get_NavigationId(&self->navigation);
-                self->hostname=origin(uri);
+                auto name=hostOf(uri);
+                self->hostname=name;
                 if(!self->shown)self->opening();
-                wchar_t title[128]{};
-                auto name=origin(uri);
-                swprintf_s(title,L"%.*s  —  YouTube Music  ·  Pixel Music",int(name.size()),name.data());
-                SetWindowTextW(self->window,title);
+                auto title=std::format(L"{}  —  YouTube Music  ·  Pixel Music",name);
+                SetWindowTextW(self->window,title.c_str());
             }
             CoTaskMemFree(uri);return S_OK;
           }).Get(),&token));
@@ -374,10 +408,16 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
                     UINT64 nav{};
                     if(auto s=weak.lock();s&&s->generation==id&&SUCCEEDED(args->get_NavigationId(&nav))&&nav==s->navigation){
                         s->reveal();
+                        s->checkLoginCookies();
                     }
                     return S_OK;
                 }).Get(),&token));
         }
+        check(web->add_SourceChanged(Callback<ICoreWebView2SourceChangedEventHandler>(
+          [weak,id](ICoreWebView2*,ICoreWebView2SourceChangedEventArgs*)->HRESULT{
+              if(auto s=weak.lock();s&&id==s->generation)s->checkLoginCookies();
+              return S_OK;
+          }).Get(),&token));
         check(web->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>(
           [weak,id](ICoreWebView2*,ICoreWebView2ProcessFailedEventArgs* args)->HRESULT{
             COREWEBVIEW2_PROCESS_FAILED_KIND kind{};
@@ -406,8 +446,9 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
                     s->reveal();
                     LPWSTR current{};
                     if(SUCCEEDED(page->get_Source(&current))&&current){
-                        if(s->shown&&MusicSite::allowed(current))s->send(Event::Ready,origin(current));
-                        if(origin(current)==L"music.youtube.com")s->checkLoginCookies();
+                        auto host=hostOf(current);
+                        if(s->shown&&MusicSite::allowed(current))s->send(Event::Ready,host);
+                        if(host==L"music.youtube.com")s->checkLoginCookies();
                     }
                     CoTaskMemFree(current);
                 }else if(error!=COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED)
@@ -491,10 +532,10 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
             if(FAILED(code))self->failure(L"Couldn’t open the YouTube Music profile",code);
             return S_OK;
           });
-        auto options=Make<EnvironmentOptions>();
+        auto options=Make<CoreWebView2EnvironmentOptions>();
+        options->put_AdditionalBrowserArguments(unboundArgs);
+        options->put_AllowSingleSignOnUsingOSPrimaryAccount(FALSE);
         auto code=CreateCoreWebView2EnvironmentWithOptions(nullptr,folder.c_str(),options.Get(),ready.Get());
-        if(code==E_INVALIDARG)
-            code=CreateCoreWebView2EnvironmentWithOptions(nullptr,folder.c_str(),nullptr,ready.Get());
         if(FAILED(code))failure(L"Couldn’t open YouTube Music",code);
     }
     void GetMonitorInfoForWindow(RECT& area){

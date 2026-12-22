@@ -34,6 +34,8 @@ Reader::Reader(Source value,double from,std::stop_token stop):source(std::move(v
         stream=StreamDecoder::open(source,info,cursor,from,stop);
         return;
     }
+    stream=StreamDecoder::tryFile(source.path,info,cursor,from,stop);
+    if(stream)return;
     reader=openLocal(source.path);
     info=describe(reader.Get());
     mfcheck(reader->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS),FALSE));
@@ -54,7 +56,14 @@ Reader::Reader(Source value,double from,std::stop_token stop):source(std::move(v
     }
 }
 bool Reader::read(){
-    if(stream)return stream->read(pending,offset);
+    if(stream){
+        if(done)return false;
+        if(stream->read(pending,offset))return true;
+        // A resampler can reserve a final output block and return zero.
+        // Never replay that scratch space on a smaller, subsequent pull.
+        pending.clear();offset=0;done=true;
+        return false;
+    }
     while(!done){
         DWORD flags=0;LONGLONG tick=0;
         ComPtr<IMFSample> sample;

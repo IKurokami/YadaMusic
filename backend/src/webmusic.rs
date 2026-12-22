@@ -218,6 +218,25 @@ pub fn parse_session_from_html(cookie: &str, html: &str, set_cookies: &str) -> R
 }
 
 pub fn is_premium(http: &Http, cookie: &str, session_index: u32, page_id: &str) -> Result<bool> {
+    let youtube = is_youtube_premium(http, cookie, session_index, page_id);
+    if matches!(youtube, Ok(true)) {
+        return Ok(true);
+    }
+    match has_music_premium(http, cookie, session_index, page_id) {
+        Ok(true) => Ok(true),
+        Ok(false) => youtube,
+        Err(e) => {
+            log::warn!("YouTube Music Premium check failed: {e:#}");
+            match youtube {
+                Ok(false) => Ok(false),
+                Err(yt_err) => Err(yt_err),
+                Ok(true) => Ok(true),
+            }
+        }
+    }
+}
+
+fn is_youtube_premium(http: &Http, cookie: &str, session_index: u32, page_id: &str) -> Result<bool> {
     const YOUTUBE: &str = "https://www.youtube.com";
     let body = json!({
         "context": {
@@ -247,6 +266,79 @@ pub fn is_premium(http: &Http, cookie: &str, session_index: u32, page_id: &str) 
             .to_string()
             .to_lowercase()
             .contains("premium"))
+}
+
+// Ported from ytm-rs 922601b (#1241): read YouTube Music's own account menu so
+// YouTube Music Premium-only accounts count as Premium.
+fn has_music_premium(http: &Http, cookie: &str, session_index: u32, page_id: &str) -> Result<bool> {
+    const ORIGIN: &str = "https://music.youtube.com";
+    let body = json!({
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": VERSION,
+                "hl": "en",
+                "gl": "US"
+            }
+        }
+    });
+    let req = http
+        .post("https://music.youtube.com/youtubei/v1/account/account_menu?prettyPrint=false")
+        .header("User-Agent", UA)
+        .header("X-YouTube-Client-Name", "67")
+        .header("X-YouTube-Client-Version", VERSION)
+        .header("Origin", ORIGIN)
+        .header("X-Origin", ORIGIN);
+    let raw = sign(req, cookie, session_index, page_id, ORIGIN)?
+        .json(&body)
+        .send()?;
+    let resp: Value = serde_json::from_slice(raw)?;
+    music_premium_in_menu(&resp).ok_or_else(|| anyhow::anyhow!("no account menu"))
+}
+
+fn music_premium_in_menu(menu: &Value) -> Option<bool> {
+    fn all<'a>(v: &'a Value, key: &str, out: &mut Vec<&'a Value>) {
+        match v {
+            Value::Object(o) => {
+                for (k, v) in o {
+                    if k == key {
+                        out.push(v);
+                    }
+                    all(v, key, out);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| all(v, key, out)),
+            _ => {}
+        }
+    }
+    let find = |key: &str| {
+        let mut out = Vec::new();
+        all(menu, key, &mut out);
+        out
+    };
+    if find("multiPageMenuRenderer").is_empty() {
+        return None;
+    }
+    if find("activeAccountHeaderRenderer").is_empty() {
+        return Some(false);
+    }
+    let links = find("compactLinkRenderer");
+    let icon = |name: &str| links.iter().any(|l| l["icon"]["iconType"] == name);
+    let browse = find("browseEndpoint");
+    let urls = find("url");
+    let page = |id: &str, path: &str| {
+        browse.iter().any(|b| {
+            b["browseId"] == id
+                || b["canonicalBaseUrl"]
+                    .as_str()
+                    .is_some_and(|u| u.starts_with(path))
+        }) || urls
+            .iter()
+            .any(|u| u.as_str().is_some_and(|u| u.contains(path)))
+    };
+    let upgrade = icon("UNLIMITED") || page("SPunlimited", "/music_premium");
+    let member = icon("MONETIZATION_ON") || page("SPmemberships", "/paid_memberships");
+    Some(!upgrade && member)
 }
 
 pub fn audio_stream(
@@ -412,4 +504,49 @@ fn pick_format(formats: &[Value], want: Want) -> Option<&Value> {
         }
         Some(f)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::music_premium_in_menu;
+    use serde_json::{Value, json};
+
+    fn account_menu(header: bool, links: &[(&str, &str, &str)]) -> Value {
+        let items: Vec<Value> = links
+            .iter()
+            .map(|(icon, id, path)| {
+                json!({"compactLinkRenderer": {
+                    "icon": {"iconType": icon},
+                    "title": {"runs": [{"text": "translated"}]},
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": id, "canonicalBaseUrl": path}},
+                }})
+            })
+            .collect();
+        let mut menu = json!({
+            "sections": [{"multiPageMenuSectionRenderer": {"items": items}}],
+            "style": "MULTI_PAGE_MENU_STYLE_TYPE_ACCOUNT",
+        });
+        if header {
+            menu["header"] = json!({"activeAccountHeaderRenderer": {"accountName": {"runs": [{"text": "Someone"}]}}});
+        }
+        json!({"actions": [{"openPopupAction": {"popup": {"multiPageMenuRenderer": menu}, "popupType": "DROPDOWN"}}]})
+    }
+
+    #[test]
+    fn music_premium_is_read_from_the_account_menu() {
+        const CHANNEL: (&str, &str, &str) = ("ACCOUNT_BOX", "UCabc", "/channel/UCabc");
+        const UPGRADE: (&str, &str, &str) = ("UNLIMITED", "SPunlimited", "/music_premium");
+        const MEMBERSHIPS: (&str, &str, &str) = ("MONETIZATION_ON", "SPmemberships", "/paid_memberships");
+        const SETTINGS: (&str, &str, &str) = ("SETTINGS", "", "");
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, MEMBERSHIPS, SETTINGS])), Some(true));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, UPGRADE, SETTINGS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, UPGRADE, MEMBERSHIPS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[("UNLIMITED", "", ""), MEMBERSHIPS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[("", "", "/music_premium"), MEMBERSHIPS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[("MONETIZATION_ON", "", "")])), Some(true));
+        assert_eq!(music_premium_in_menu(&account_menu(true, &[CHANNEL, SETTINGS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(false, &[UPGRADE, SETTINGS])), Some(false));
+        assert_eq!(music_premium_in_menu(&account_menu(false, &[MEMBERSHIPS])), Some(false));
+        assert_eq!(music_premium_in_menu(&json!({"responseContext": {}})), None);
+    }
 }

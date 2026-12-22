@@ -11,19 +11,25 @@ void App::post(Call work){
     ready.push_back(std::move(work));
     if(ready.size()==1)PostMessageW(hwnd,dispatchMessage,0,0);
 }
-void App::drain(){
+void App::drain(bool firstFrame){
     auto until=now()+.002;
+    bool changed=false;
     for(;;){
         Call next;
         {
             std::scoped_lock lock(mailbox);
             if(ready.empty())break;
-            if(now()>=until){PostMessageW(hwnd,dispatchMessage,0,0);break;}
+            // Present the restored player before processing a full library
+            // that happened to finish at the same time. A preview needs
+            // the complete layout, including any requested page or queue.
+            if(changed&&(now()>=until||(firstFrame&&restored&&current&&!cfg.preview))){
+                PostMessageW(hwnd,dispatchMessage,0,0);break;
+            }
             next=std::move(ready.front());ready.pop_front();
         }
-        next();
+        next();changed=true;
     }
-    request();
+    if(changed)request();
 }
 void App::showToast(Str text,double seconds){
     island.problem=false;
@@ -38,24 +44,109 @@ void App::loadBrand(){
         auto p=artwork(logo,384);post([this,p=std::move(p)]{canvas.upload(0,p);});
     });
 }
+struct App::Hydration {
+    Library data;
+    LibraryIndex index;
+    std::map<Id,std::vector<double>> marks;
+    Ids original;
+    size_t cursor{};
+    void build(Store& store,int startTrack,std::stop_token stop){
+        data=store.read(&index,stop);
+        auto& queue=data.queue;
+        bool implicitQueue=queue.empty();
+        if(queue.empty())queue=index.all;
+        if(!queue.empty()){
+            auto value=std::max(0,_wtoi(data.settings[L"cursor"].c_str()));
+            cursor=std::min(queue.size()-1,size_t(value));
+            if(startTrack>=0&&size_t(startTrack)<queue.size())cursor=startTrack;
+            else if(!index.queueSlots.empty()){
+                auto slot=std::ranges::lower_bound(index.queueSlots,value);
+                cursor=std::min(queue.size()-1,size_t(slot-index.queueSlots.begin()));
+            }
+            else if(implicitQueue&&data.settings.contains(L"resumeTrack")){
+                auto id=std::wcstoull(data.settings.at(L"resumeTrack").c_str(),nullptr,10);
+                if(id&&queue[cursor]!=id){
+                    auto found=std::ranges::find(queue,id);
+                    if(found!=queue.end())cursor=size_t(found-queue.begin());
+                }
+            }
+        }
+        if(_wtoi(data.settings[L"shuffle"].c_str())){
+            std::wistringstream saved(std::move(data.settings[L"originalOrder"]));
+            Id id;while(saved>>id)if(index.tracks.contains(id))original.push_back(id);
+            auto a=original,b=queue;
+            std::sort(a.begin(),a.end());std::sort(b.begin(),b.end());
+            if(a!=b)original.clear();
+        }
+        // Work proportional to saved bookmarks, not the number of songs.
+        for(auto& [key,value]:data.settings){
+            if(!key.starts_with(L"marks")||value.empty())continue;
+            auto id=std::wcstoull(key.c_str()+5,nullptr,10);
+            if(!index.tracks.contains(id)||key!=L"marks"+std::to_wstring(id))continue;
+            std::wistringstream times(value);double at;
+            while(times>>at)marks[id].push_back(at);
+        }
+        data.settings.clear();
+    }
+};
 void App::load(){
-    loadBrand();
     pictures.error=network.error=[this](Str s){post([this,s]{lookup=false;importing=0;messageError(s);});};
     files.error=[this](Str s){post([this,s]{
         if(!loaded)loadError=s.empty()?L"Try opening Pixel Music again.":s;
         else{lookup=false;importing=0;messageError(s);}
     });};
-    files.enqueue([this]{
+    // Restore the protected account in parallel with the indexed lookup.
+    // Neither the web catalog nor the complete queue gates the first frame.
+    accountAction({yt::Action::Restore});
+    bool warmHome=cfg.page==Page::Home&&!cfg.preview&&!cfg.listen&&cfg.paths.empty()
+        &&cfg.startTrack<0&&cfg.startPosition<=0;
+    files.enqueueInteractive([this,startTrack=cfg.startTrack,stop=operations.get_token(),warmHome,prime=primeRequest.get_token()]{
         store.open(cfg.root);
-        auto lib=store.read();for(auto& t:lib.tracks)t.prepare();
-        post([this,lib=std::move(lib)]()mutable{hydrate(std::move(lib));});
+        auto state=store.resume(startTrack);
+        auto stamp=now();
+        ResolveStream stream;
+        if(warmHome&&state.track.music()&&!prime.stop_requested()){
+            auto number=[&](const wchar_t* key,int fallback=0){
+                auto it=state.settings.find(key);
+                return it==state.settings.end()?fallback:_wtoi(it->second.c_str());
+            };
+            if(number(L"cache",64)>0&&(state.track.plays||number(L"position")>0)){
+                // FIFO after account restoration. Start the same expiring
+                // lease the decoder will use while D3D is still starting.
+                auto mode=yt::Quality(std::clamp(number(L"musicQuality"),0,2));
+                stream=provider->resolver(state.track.path.substr(4),mode);
+                accountWorker.enqueueInteractive([stream,prime]{
+                    if(prime.stop_requested())return;
+                    try{stream(prime);}catch(...){/* The decoder handles failures on Play. */}
+                });
+            }
+        }
+        post([this,state=std::move(state),stream=std::move(stream),stamp]()mutable{
+            metrics.resume=stamp-metrics.start;
+            if(stream)locations.emplace(state.track.id,std::move(stream));
+            restore(std::move(state));
+        });
+        // drain(true) presents the restored player before this second message.
+        // Use a normal-priority worker once the controls are available. During
+        // heavy CPU load even a tiny list can starve at background priority.
+        post([this,startTrack,stop]{
+            files.enqueueInteractive([this,startTrack,stop]{
+                if(stop.stop_requested())return;
+                Hydration lib;
+                lib.build(store,startTrack,stop);
+                post([this,lib=std::move(lib),stamp=now()]()mutable{
+                    metrics.indexed=stamp-metrics.start;
+                    hydrate(std::move(lib));
+                });
+            });
+        });
     });
+    loadBrand();
 }
 Track* App::song(Id id){auto i=tracks.find(id);return i==tracks.end()?nullptr:&i->second;}
 bool App::available(Id id){return tracks.contains(id);}
-void App::hydrate(Library lib){
-    versions=std::move(lib.versions);
-    if(lib.invalidMix)messageError(L"Some remix versions are damaged or need a newer app");
+void App::restore(ResumeState lib){
+    versions=std::move(lib.pinned);
     settings=std::move(lib.settings);
     auto num=[&](Str name,int fallback){
         auto it=settings.find(name);return it==settings.end()?fallback:_wtoi(it->second.c_str());
@@ -66,6 +157,7 @@ void App::hydrate(Library lib){
     pulse.options.holds=std::clamp(num(L"pulseHolds",25),0,100);
     pulse.offset=std::clamp(num(L"pulseOffset",0),-200,200);
     pulse.dim=std::clamp(num(L"pulseDim",58),0,100);
+    pulse.sounds=num(L"pulseSounds",1)!=0;
     for(int i=0;i<pm::rhythm::SkillCount;++i)
         pulse.options.weights[i]=std::clamp(num(std::format(L"pulseWeight{}",i),50),0,100);
     volume=std::clamp(num(L"volume",68)*.01f,0.f,1.f);muted=cfg.muted||num(L"muted",0);
@@ -94,10 +186,7 @@ void App::hydrate(Library lib){
     onlineSuggestions=num(L"onlineSuggestions",1)!=0;
     compactHome=num(L"compactHome",0)!=0;
     saveSearches=num(L"saveSearches",1)!=0;
-    files.enqueue([this,n=cacheMb]{provider->cacheLimit(n/2);});
-    // The protected account store owns the active selection, including guest mode.
-    // An outdated settings snapshot must not start Home as a guest.
-    accountAction({yt::Action::Restore});
+    network.enqueue([this,n=cacheMb]{provider->cacheLimit(n/2);});
     mini=num(L"mini",0)!=0;sort=std::clamp(num(L"sort",0),0,4);descending=num(L"descending",0)!=0;
     fx.enabled=num(L"eq",0)!=0;fx.bass=float(std::clamp(num(L"bass",0),0,12));
     fx.beatMix=num(L"beatMix",0)!=0;
@@ -109,53 +198,74 @@ void App::hydrate(Library lib){
     for(int i=0;i<10;i++)fx.bands[i]=float(std::clamp(num(L"band"+std::to_wstring(i),0),-12,12));
     audio->volume=cfg.hidden||muted?0:volume;audio->update(fx);
     volumeFill.jump(muted?0:volume);
-    tracks.reserve(lib.tracks.size());
-    all.reserve(lib.tracks.size());
-    const bool hasMarks=std::ranges::any_of(settings,[](const auto& entry){return entry.first.starts_with(L"marks");});
-    for(auto& t:lib.tracks){
-        if(t.online()&&!t.music())continue;
-        auto id=t.id;
-        if(t.music())musicRecords.insert(id);
-        if(!t.music()||t.liked||t.plays)all.push_back(id);
-        tracks.emplace(id,std::move(t));
-        if(!hasMarks)continue;
-        auto value=settings.find(L"marks"+std::to_wstring(id));
-        if(value!=settings.end()){
-            std::wistringstream s(value->second);double at;
-            while(s>>at)marks[id].push_back(at);
-        }
-    }
-    lists=std::move(lib.lists);playback.queue=std::move(lib.queue);
-    std::erase_if(playback.queue,[&](Id id){return !available(id);});
-    if(playback.queue.empty())for(auto id:all)if(available(id))playback.queue.push_back(id);
-    if(playback.shuffled){
-        std::wistringstream saved(settings[L"originalOrder"]);
-        Id id;while(saved>>id)if(available(id))playback.original.push_back(id);
-        auto a=playback.original,b=playback.queue;
-        std::sort(a.begin(),a.end());std::sort(b.begin(),b.end());
-        if(a.empty()||a!=b)playback.edited();
-    }
-    if(!playback.queue.empty()){
-        playback.cursor=std::min(playback.queue.size()-1,size_t(std::max(0,num(L"cursor",0))));
-        if(cfg.startTrack>=0&&size_t(cfg.startTrack)<playback.queue.size())playback.cursor=cfg.startTrack;
-        current=playback.queue[playback.cursor];mixState=initialMix(current);length=active()->duration;
-        position=std::clamp(cfg.startPosition>0?cfg.startPosition:num(L"position",0)*.001,0.,length);
+    restored=true;
+    if(lib.track.id){
+        current=lib.track.id;
+        tracks.emplace(current,std::move(lib.track));
+        restorePosition();
     }
     for(int j=0;j<10;j++){
         auto key=L"recentSearch"+std::to_wstring(j);
         if(!settings[key].empty())island.history.push_back(settings[key]);
     }
-    dest.page=cfg.page;libraryDirty=true;loaded=true;
+    dest.page=cfg.page;pageEntry=1;libraryDirty=true;
     if(dest.page==Page::Music){
         dest.music=std::make_shared<CatalogPage>();
         dest.music->query.page=cfg.section;
     }
     if(!cfg.searchText.empty())query=cfg.searchText;
     if(dest.page==Page::Search){island.submitted=query;dest.title=query;}
-    if(dest.page==Page::Home||dest.page==Page::Music||dest.page==Page::Search||accountSection(dest.page))loadMusic();
+    updateTheme(true);panel.jump(current&&!mini&&canvas.w()>=1030);
+    if(cfg.paths.empty()&&cfg.autoplay&&cfg.page!=Page::Search)playPending=true;
+    prepareResume();
+    if(dest.page==Page::Home)loadMusic();
+    request();
+}
+void App::restorePosition(){
+    mixState=initialMix(current);
+    length=std::max(0.,active()->duration);
+    auto saved=cfg.startPosition>0?cfg.startPosition:_wtoi(settings[L"position"].c_str())*.001;
+    position=std::clamp(saved,0.,length);
+}
+void App::hydrate(Hydration lib){
+    // Playback may already be running, paused, or seeked. Install the worker's
+    // containers in constant time and keep the live clock and decoder intact.
+    auto& data=lib.data;
+    if(data.invalidMix)messageError(L"Some remix versions are damaged or need a newer app");
+    versions=std::move(data.versions);
+    marks=std::move(lib.marks);lists=std::move(data.lists);
+    playback.queue=std::move(data.queue);playback.cursor=lib.cursor;
+    savedQueueSlots=std::move(lib.index.queueSlots);
+    playback.original=std::move(lib.original);playback.shuffled=!playback.original.empty();
+    if(current&&lib.index.tracks.contains(current)){
+        auto& t=lib.index.tracks.at(current);
+        if(length>0)t.duration=length;
+        if(playedEarly){
+            t.plays=active()->plays;t.last=active()->last;
+            if(t.music()&&std::ranges::find(lib.index.all,current)==lib.index.all.end())lib.index.all.push_back(current);
+        }
+    }
+    tracks.swap(lib.index.tracks);musicRecords.swap(lib.index.music);all.swap(lib.index.all);
+    auto selected=playback.queue.empty()?Id{}:playback.queue[playback.cursor];
+    if(current!=selected){
+        // The saved slot itself was unavailable or the selected ID changed.
+        if(current){
+            playPending|=playing;resumeHandled=false;
+            releasePrime();cancelRecovery();audio->stop();playing=readyToPlay=recordPlay=false;
+        }
+        current=selected;
+        if(current)restorePosition();
+        panel.jump(current&&!mini&&canvas.w()>=1030);
+    }
+    libraryDirty=loaded=true;
+    if(readyToPlay)syncNext();
+    if(playedEarly)extendRadio();
+    if(endedEarly)skip(1,true);
+    prepareResume();
+    if((dest.page==Page::Music||dest.page==Page::Search||accountSection(dest.page))&&
+       (!dest.music||(!dest.music->busy&&!dest.music->received)))loadMusic();
     if(cfg.focusSearch)action(A::Search);
     if(cfg.hidden&&cfg.hoverX>=0){mx=float(cfg.hoverX);my=float(cfg.hoverY);islandPointer(mx,my);}
-    updateTheme(true);panel.jump(current&&!mini&&canvas.w()>=1030);
     if(cfg.preview&&current){
         expanded=cfg.fullPlayer||(cfg.showQueue&&!panel.goal);
         expand.jump(expanded);
@@ -170,13 +280,12 @@ void App::hydrate(Library lib){
 #endif
         if(cfg.showQueue)toggleUpNext(true);
     }
-    arriveHome();
-    if(cfg.controls)toggleControls(true);
+    if(cfg.listen)roomAction(A::Listen);
+    else if(cfg.controls)toggleControls(true);
     else if(cfg.drawer)toggleDrawer(true);
     else if(cfg.overview)toggleOverview(true);
-    readLines();
+    if(!textWaiting&&lyrics.lines.empty())readLines();
     if(!cfg.paths.empty())scan(std::move(cfg.paths),true);
-    else if(cfg.autoplay&&current&&dest.page!=Page::Search)play();
     if(cfg.hidden&&cfg.startTrack>=0)island.announceUntil=0;
     if(cfg.seconds>0)SetTimer(hwnd,8,UINT(cfg.seconds*1000),nullptr);
     if(cfg.exercise)SetTimer(hwnd,9,460,nullptr);
@@ -186,7 +295,7 @@ void App::scan(Paths paths,bool launch){
     if(paths.empty())return;
     if(!loaded){cfg.paths.insert(cfg.paths.end(),paths.begin(),paths.end());return;}
     ++importing;request();
-    files.enqueue([this,paths=std::move(paths),launch]{
+    auto scanFiles=[this,paths=std::move(paths),launch]{
         auto status=MFStartup(MF_VERSION);
         auto ids=std::make_shared<Ids>();
         store.scan(paths,[this,launch,ids](Batch batch){
@@ -205,7 +314,7 @@ void App::scan(Paths paths,bool launch){
                     importing=std::max(0,importing-1);
                     if(!ids->empty()){
                         if(launch)start(*ids);
-                        else if(!current){playback.queue=*ids;moveTo(0,0,false);saveQueue();}
+                        else if(!current&&!together.guest()){playback.queue=*ids;moveTo(0,0,false);saveQueue();}
                         if(!launch)go(Page::Library);
                     }
                     if(!importing){
@@ -218,33 +327,53 @@ void App::scan(Paths paths,bool launch){
             });
         },[this]{return closing.load();});
         if(SUCCEEDED(status))MFShutdown();
-    });
+    };
+    if(launch)files.enqueueInteractive(std::move(scanFiles));
+    else files.enqueue(std::move(scanFiles));
 }
 void App::saveTrack(Id id){
+    if(together.temporary.contains(id))return;
     dirtyMusic.erase(id);
     if(auto t=song(id))files.enqueue([this,value=*t]{store.put({value});});
 }
 void App::saveList(const Str& name){
     auto& list=lists[name];
+    if(together.guest())std::erase_if(list,[&](auto id){return together.temporary.contains(id);});
     files.enqueue([this,name,v=list,metadata=musicUpdates(list)]{store.playlist(name,v,false,metadata);});
     pruneMusic();
 }
 void App::saveQueue(bool keepRadio){
+    if(together.guest())return;
+    savedQueueSlots.clear(); // Store::playlist serializes contiguous slots.
     if(!keepRadio)cancelRadio();
     files.enqueue([this,q=playback.queue,metadata=musicUpdates(playback.queue)]{store.playlist(L"",q,false,metadata);});
     pruneMusic();syncNext();
 }
 void App::persist(){
-    if(!loaded||cfg.preview)return;
+    if(cfg.preview)return;
+    if(!loaded){
+        // Closing during hydration must not replace the real queue or saved
+        // shuffle order with an incomplete one.
+        if(restored&&current)files.enqueue([this,at=int(position*1000),v=int(std::round(volume*100)),m=muted]{
+            store.save({{L"position",std::to_wstring(at)},{L"volume",std::to_wstring(v)},{L"muted",m?L"1":L"0"}});
+        });
+        return;
+    }
     auto set=[&](Str key,int val){settings[key]=std::to_wstring(val);};
+    // A guest may save preferences, including while closing the app.
+    // Only the suspended local player belongs in this device's resume data.
+    auto local=together.saved?&*together.saved:nullptr;
+    const auto& orderToSave=local?local->playback:playback;
+    const auto& sound=local?local->fx:fx;
     set(L"pulseDifficulty",pulse.options.difficulty);
     set(L"pulseSingles",pulse.options.singles);set(L"pulseDoubles",pulse.options.doubles);
     set(L"pulseHolds",pulse.options.holds);set(L"pulseOffset",pulse.offset);
     set(L"pulseDim",pulse.dim);
+    set(L"pulseSounds",pulse.sounds);
     for(int i=0;i<pm::rhythm::SkillCount;++i)
         set(std::format(L"pulseWeight{}",i),pulse.options.weights[i]);
     set(L"volume",int(std::round(volume*100)));set(L"muted",muted);
-    set(L"repeat",playback.repeat);set(L"shuffle",playback.shuffled);set(L"theme",themeMode);set(L"dynamic",dynamic);
+    set(L"repeat",orderToSave.repeat);set(L"shuffle",orderToSave.shuffled);set(L"theme",themeMode);set(L"dynamic",dynamic);
     set(L"musicQuality",int(quality));set(L"onlineSuggestions",onlineSuggestions);set(L"autoplayRadio",autoplayRadio);
     set(L"syncSources",syncSources);
     set(L"compactHome",compactHome);set(L"saveSearches",saveSearches);
@@ -260,17 +389,21 @@ void App::persist(){
         settings[std::format(L"lyricPart{}",i)]=pin&&pin<=parts.size()?parts[pin-1].key:View{};
     }
 #endif
-    Str order;for(auto id:playback.original)order+=std::to_wstring(id)+L" ";
+    Str order;for(auto id:orderToSave.original)order+=std::to_wstring(id)+L" ";
     settings[L"originalOrder"]=std::move(order);
     set(L"glassBlur",canvas.glassBlur);
-    set(L"reduced",userReduced);set(L"cache",cacheMb);set(L"mini",mini);set(L"cursor",int(playback.cursor));
-    set(L"sort",sort);set(L"descending",descending);set(L"position",int(position*1000));
-    set(L"eq",fx.enabled);set(L"bass",int(fx.bass));set(L"normalize",fx.normalize);set(L"fade",fx.fade);set(L"preset",preset);
-    set(L"beatMix",fx.beatMix);
-    set(L"speedMode",int(fx.speed.mode));set(L"speedPercent",fx.speed.percent);
+    set(L"reduced",userReduced);set(L"cache",cacheMb);set(L"mini",mini);
+    auto cursor=orderToSave.cursor;
+    set(L"cursor",cursor<savedQueueSlots.size()?savedQueueSlots[cursor]:int(cursor));
+    settings[L"resumeTrack"]=std::to_wstring(local?local->current:current);
+    set(L"sort",sort);set(L"descending",descending);set(L"position",int((local?local->position:position)*1000));
+    set(L"eq",sound.enabled);set(L"bass",int(sound.bass));set(L"normalize",sound.normalize);set(L"fade",sound.fade);set(L"preset",local?local->preset:preset);
+    set(L"beatMix",sound.beatMix);
+    set(L"speedMode",int(sound.speed.mode));set(L"speedPercent",sound.speed.percent);
     set(L"eqCurve",eq.curve);set(L"lastBass",eq.lastBass);set(L"lastFade",eq.lastFade);
-    for(int i=0;i<10;i++)set(L"band"+std::to_wstring(i),int(fx.bands[i]));
+    for(int i=0;i<10;i++)set(L"band"+std::to_wstring(i),int(sound.bands[i]));
     for(auto& [id,values]:marks){
+        if(together.temporary.contains(id))continue;
         Str value;for(auto at:values)value+=std::to_wstring(at)+L" ";
         settings[L"marks"+std::to_wstring(id)]=value;
     }
@@ -303,6 +436,14 @@ void App::rebuild(){
         previousRows.assign(rows.begin(),rows.end());
     }
     items.clear();groups.clear();quick.clear();daily.clear();speedDial.clear();
+    // No local list or ranking is visible on these pages. Changing to an
+    // on-device tab invalidates the view and rebuilds the appropriate list.
+    if(dest.page==Page::Settings||dest.page==Page::Accounts||dest.page==Page::Equalizer||
+       dest.page==Page::Remix||dest.page==Page::Lyrics||dest.page==Page::Bookmarks||
+       dest.page==Page::Music||(dest.page==Page::Home&&account.signedIn()&&dest.music&&!dest.music->local)){
+        collectionSeconds=0;
+        return;
+    }
     Str search=searchKey(island.submitted);
     bool groupBy=dest.page==Page::Library&&dest.tab!=Tab::Songs;
     bool libraryGroup=dest.page==Page::Collection&&!dest.playlist&&dest.tab!=Tab::Songs;
@@ -504,6 +645,7 @@ void App::go(Page page){
 void App::back(){
     compareMix(false);
     if(drag.type!=Drag::Type::None){cancelGesture();return;}
+    if(dialog()==Dialog::Together&&backInRoom())return;
     if(modal){hide(true);return;}
     if(peek.shown()){closePreview();return;}
     if(pages.menu){toggleDrawer(false);return;}

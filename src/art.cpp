@@ -1,11 +1,21 @@
 #include "art.h"
 #include "models/catalog.h"
+#include "models/profile_photo.h"
+#include "http.h"
 #include <wincodec.h>
 #include <shobjidl.h>
 #include <shlobj.h>
 #include <propkey.h>
 #include "cpp/cam/hct.h"
 namespace pm {
+Pixels profileArtwork(View url,int size,std::stop_token token){
+    if(!yt::profilePhotoUrl(url))return {};
+    return fetchArtwork(url,size,token,[&](View src){
+        if(!yt::profilePhotoUrl(src))return std::string{};
+        auto reply=pm::request(src,L"GET",L"Accept: image/jpeg,image/png,image/webp\r\n",{},2*1024*1024,token);
+        return reply.status==200?std::move(reply.data):std::string{};
+    });
+}
 int artworkSize(float edge,bool player){
     if(player)return edge<=960?1280:2048;
     if(edge<=100)return 128;
@@ -109,6 +119,44 @@ static Pixels convert(IWICImagingFactory* wic,IWICBitmapSource* raw,int maxSize)
     check(converter->CopyPixels(nullptr,w*4,w*h*4,reinterpret_cast<BYTE*>(result.data.data())));
     result.seed=dominant(result.data);return result;
 }
+// Re-encode only the decoded pixels. No original container, EXIF, path or
+// stream URL crosses the room boundary. Run on an artwork worker.
+std::string roomJpeg(const Pixels& image,bool full)try{
+    auto w=image.width,h=image.height;
+    if(!w||!h||w>2048||h>2048||image.data.size()!=size_t(w)*h)return {};
+    ComPtr<IWICImagingFactory> wic;
+    check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)));
+    ComPtr<IStream> stream;
+    check(CreateStreamOnHGlobal(nullptr,TRUE,&stream));
+    ComPtr<IWICBitmapEncoder> encoder;
+    check(wic->CreateEncoder(GUID_ContainerFormatJpeg,nullptr,&encoder));
+    check(encoder->Initialize(stream.Get(),WICBitmapEncoderNoCache));
+    ComPtr<IWICBitmapFrameEncode> frame;
+    ComPtr<IPropertyBag2> options;
+    check(encoder->CreateNewFrame(&frame,&options));
+    PROPBAG2 property{};property.pstrName=const_cast<wchar_t*>(L"ImageQuality");
+    VARIANT quality{};quality.vt=VT_R4;quality.fltVal=full?.93f:.88f;
+    check(options->Write(1,&property,&quality));
+    check(frame->Initialize(options.Get()));
+    check(frame->SetSize(w,h));
+    auto format=GUID_WICPixelFormat24bppBGR;
+    check(frame->SetPixelFormat(&format));
+    if(format!=GUID_WICPixelFormat24bppBGR)return {};
+    std::vector<BYTE> rgb(size_t(w)*h*3);
+    for(size_t i=0;i<image.data.size();++i){
+        auto p=image.data[i];
+        rgb[3*i]=BYTE(p);rgb[3*i+1]=BYTE(p>>8);rgb[3*i+2]=BYTE(p>>16);
+    }
+    check(frame->WritePixels(h,w*3,ULONG(rgb.size()),rgb.data()));
+    check(frame->Commit());check(encoder->Commit());
+    STATSTG stat{};check(stream->Stat(&stat,STATFLAG_NONAME));
+    if(!stat.cbSize.QuadPart||stat.cbSize.QuadPart>3*1024*1024)return {};
+    std::string bytes(size_t(stat.cbSize.QuadPart),'\0');
+    check(stream->Seek({},STREAM_SEEK_SET,nullptr));
+    ULONG copied{};
+    check(stream->Read(bytes.data(),ULONG(bytes.size()),&copied));
+    return copied==bytes.size()?std::move(bytes):std::string{};
+}catch(...){return {};}
 Pixels decodeArtwork(std::string_view encoded,int size)try{
     if(encoded.empty()||encoded.size()>3*1024*1024||size<=0||size>2048)return {};
     ComPtr<IWICImagingFactory> wic;check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)));
@@ -126,12 +174,10 @@ static ComPtr<IWICBitmapFrameDecode> open(IWICImagingFactory* wic,const fs::path
     if(FAILED(wic->CreateDecoderFromFilename(file.c_str(),nullptr,GENERIC_READ,WICDecodeMetadataCacheOnDemand,&decoder)))return {};
     ComPtr<IWICBitmapFrameDecode> frame;check(decoder->GetFrame(0,&frame));return frame;
 }
-Pixels artworkFile(const fs::path& path,int size)try{
-    if(size<=0||size>2048)return {};
-    ComPtr<IWICImagingFactory> wic;
-    check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)));
-    if(auto frame=open(wic.Get(),path))return convert(wic.Get(),frame.Get(),size);
-    return {};
+Pixels artworkFile(const fs::path& file,int size)try{
+    ComPtr<IWICImagingFactory> wic;check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)));
+    auto image=open(wic.Get(),file);
+    return image?convert(wic.Get(),image.Get(),size):Pixels{};
 }catch(...){return {};}
 static Pixels embeddedCover(IWICImagingFactory* wic,const Str& path,int size)try{
     // Ask the media property handler for the stored image before using the

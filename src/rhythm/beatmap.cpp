@@ -8,9 +8,10 @@ float distance(Point a,Point b){
     return std::sqrt(d.x*d.x+d.y*d.y);
 }
 Point Note::at(double t)const{
-    if(end<=time)return head;
+    if(!path()||end<=time)return head;
     float u=float(std::clamp((t-time)/(end-time),0.,1.));
-    return head*((1-u)*(1-u))+bend*(2*u*(1-u))+tail*(u*u);
+    if(kind==Kind::Reverse)u=1-std::abs(2*u-1);
+    return head*((1-u)*(1-u))+bend*(2*u*(1-u))+tip()*(u*u);
 }
 
 namespace {
@@ -118,9 +119,9 @@ Point place(const Chart& chart,Point from,float& angle,float travel,double time,
                     if(slide)clearance=std::min(clearance,distance((from+p)*.5f,prev));
                 };
                 check(it->head);
-                if(it->kind==Kind::Slide){
-                    check(it->tail);
-                    check(it->at((it->time+it->end)*.5));
+                if(it->path()){
+                    check(it->tip());
+                    check(it->at(std::lerp(it->time,it->end,it->kind==Kind::Reverse?.25:.5)));
                 }
             }
             float cost=std::max(0.f,chart.radius*2.28f-clearance);
@@ -139,7 +140,9 @@ Chart generate(const Analysis& input,Options options,double speed){
     const double d=std::clamp(options.difficulty,0,100)*.01;
     auto bias=[&](Skill skill){return std::clamp(options.weights[skill],0,100)*.02-1;};
     chart.radius=float(48-20*d);
-    chart.window=(.165-.076*d)*speed;
+    // A symmetric outer window, still shorter than the closest possible
+    // pair. Adjacent windows can overlap so aim also matters in a stream.
+    chart.window=(.195-.090*d)*speed;
     chart.preview=(1.34-.69*d)*speed;
     const double gap=(.55-.43*d)*speed;
     const double pairGap=(.235-.125*d)*speed;
@@ -176,18 +179,22 @@ Chart generate(const Analysis& input,Options options,double speed){
         n.head=first?Point{width*.43f,height*.51f}:
             place(chart,chart.notes.back().tail,angle,travel,a.time,false);
         n.tail=n.bend=n.head;
-        if(kind==Kind::Slide){
+        if(n.path()){
             angle+=turn*.38f;
             float tech=float(bias(Sliders));
-            float length=std::clamp(float((end-a.time)/speed*(310+155*d))*(1+.35f*tech),
+            bool reverse=kind==Kind::Reverse;
+            double span=(end-a.time)/speed/(reverse?2:1);
+            float length=std::clamp(float(span*(310+155*d))*(1+.35f*tech),
                                     chart.radius*2.3f,315.f);
-            n.tail=place(chart,n.head,angle,length,a.time,true);
-            Point delta=n.tail-n.head;
-            n.bend=(n.head+n.tail)*.5f+Point{-delta.y,delta.x}*(turn*(.23f+.2f*tech));
-            if(!inside(n.bend))n.bend=(n.head+n.tail)*.5f;
+            auto tip=place(chart,n.head,angle,length,a.time,true);
+            Point delta=tip-n.head;
+            n.bend=(n.head+tip)*.5f+Point{-delta.y,delta.x}*(turn*(.23f+.2f*tech));
+            if(!inside(n.bend))n.bend=(n.head+tip)*.5f;
+            if(reverse){n.turn=tip;angle+=3.14159265f;}
+            else n.tail=tip;
         }
-        if(available>.29||kind==Kind::Slide)rapid=0;
-        if(kind!=Kind::Slide)++rapid;
+        if(available>.29||n.sustained())rapid=0;
+        if(!n.sustained())++rapid;
         chart.notes.push_back(n);
     };
     double runStart=-10;
@@ -197,6 +204,7 @@ Chart generate(const Analysis& input,Options options,double speed){
     // interrupts a run. Preserve a slot for an upcoming main beat.
     const auto budget=size_t(std::round((10+14*d)*(1+.53*stamina)));
     size_t window=0;
+    double holdCredit=0,returnCredit=0;
     for(size_t index=0;index<chosen.size();++index){
         size_t start=chosen[index];
         auto& a=points[start];
@@ -231,6 +239,7 @@ Chart generate(const Analysis& input,Options options,double speed){
         // to the next pronounced accent. Prefer a beat or half-beat ending.
         double minimum=.36*speed;
         double hold=std::min({a.sustain,(1.22+.2*d)*speed,input.duration-a.time-.28});
+        double returnSpan=0;
         for(size_t j=index+1;j<chosen.size();++j){
             auto& b=points[chosen[j]];
             if(b.time-a.time>hold+recovery)break;
@@ -239,6 +248,8 @@ Chart generate(const Analysis& input,Options options,double speed){
                 // A close accent can mark the end of a slide instead of
                 // forcing another tap before the gesture has begun.
                 if(b.time-a.time<minimum)continue;
+                double roundTrip=2*(b.time-a.time);
+                if(b.pulse>.48f&&roundTrip<=hold+.001)returnSpan=roundTrip;
                 hold=space>=minimum?space:std::min(hold,b.time-a.time);
                 break;
             }
@@ -257,7 +268,24 @@ Chart generate(const Analysis& input,Options options,double speed){
         if(weights[2]&&hold>=minimum&&credit[2]+hold*.16+.12*bias(Sliders)>priority)type=2;
         if(weights[type])credit[type]-=1;
         if(type==2){
-            append(a,Kind::Slide,a.time+hold);
+            // Favour stationary holds on short sounds. A strong accent
+            // can mark the turn instead of the exit if the sound lasts
+            // through the return trip. Otherwise use a long even division.
+            auto kind=Kind::Slide;
+            holdCredit+=(.27-.17*bias(Sliders))*(hold<.67*speed?1.35:.72);
+            bool room=returnSpan>0||hold>=.76*speed;
+            if(room)returnCredit+=.37+.18*bias(Sliders);
+            if(room&&returnCredit>=1){
+                kind=Kind::Reverse;
+                if(returnSpan>0)hold=returnSpan;
+                returnCredit-=1;
+                ++chart.reverses;
+            }else if(holdCredit>=1){
+                kind=Kind::Hold;
+                holdCredit-=1;
+                ++chart.stationary;
+            }
+            append(a,kind,a.time+hold);
             ++chart.holds;
         }else if(type==1){
             append(a,Kind::PairStart,a.time);
