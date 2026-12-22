@@ -253,6 +253,35 @@ int main()try{
             if(green(lines.pixels[n])-green(lines.pixels[n+lines.w])!=255)++softened;
         }
     }
+    // Verify rotated panelGlass follows the card angle without leaking outside
+    // its rotated rounded silhouette.
+    uint64_t rotInside=0,rotOutside=0,rotLeaked=0;
+    {
+        c.resize(960,580,96);
+        auto t=Theme::make(0x486fc5,true);
+        Rect card{280,140,400,260};
+        constexpr float angle=-18.f,rad=angle*.017453292519943295f;
+        const float cs=std::cos(rad),sn=std::sin(rad);
+        auto paint=[&](bool drawGlass){
+            c.begin(t.bg,false);
+            for(int i=0;i<60;++i)c.box({i*16.f,0,16,580},0,Color::rgb(i%2?0xf4763b:0x0829f4));
+            if(drawGlass)c.panelGlass(card,32,t,card.cx()-120,card.y+30,1,{},0,angle);
+            c.capture(file);check(c.end());return Frame(file);
+        };
+        auto baseRot=paint(false),tilted=paint(true);
+        for(UINT y=0;y<tilted.h;y++)for(UINT x=0;x<tilted.w;x++){
+            float px=(x+.5f)-card.cx(),py=(y+.5f)-card.cy();
+            float lx=px*cs+py*sn,ly=-px*sn+py*cs;
+            float qx=std::abs(lx)+32-card.w*.5f,qy=std::abs(ly)+32-card.h*.5f;
+            float d=std::hypot(std::max(qx,0.f),std::max(qy,0.f))+std::min(std::max(qx,qy),0.f)-32;
+            auto n=size_t(y)*tilted.w+x;
+            bool changed=tilted.pixels[n]!=baseRot.pixels[n];
+            if(d>2.f){++rotOutside;if(changed)++rotLeaked;}
+            else if(d<-2.f&&d>-18.f&&changed)++rotInside;
+        }
+    }
+    printf("Rotated glass (-18 deg): %llu exterior pixels, %llu leaks, %llu refracted rim pixels.\n",
+        rotOutside,rotLeaked,rotInside);
     printf("Lifted glass: %llu exterior pixels, %llu leaks, %llu plate and %llu tray pixels changed, %llu pointer responses.\n",
         outside,leaked,plateChanges,trayChanges,tracking);
     printf("Flat interior: %llu pixels, %llu colour changes.\n",flat,recoloured);
@@ -260,6 +289,7 @@ int main()try{
     printf("Control center vs UI panel: %llu pixel comparisons, %llu differences. Full frame restored on release.\n",panelChecked,panelChanged);
     printf("Clear glass, one-pixel line pairs: %llu, softened or inverted: %llu.\n",panelLines,softened);
     DestroyWindow(window);fs::remove(file);
+    if(rotOutside<200000||rotLeaked||rotInside<5000)return 1;
     if(panelChecked<1500000||panelChanged||panelLines<90000||softened)return 1;
     if(flat<450000||recoloured||leaked||outside<500000||plateChanges<250000||trayChanges<150000||tracking<1000||bandSamples<100000||seam>1)return 1;
     printf("Saturated colours, minimum contrast %.3f:1, below 4.5:1 at %llu of %llu\n",worst,colourFailures,colourSamples);

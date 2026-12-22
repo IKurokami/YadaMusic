@@ -17,7 +17,7 @@ Extract the entire ZIP and run **PixelMusic.exe**. Choose **Add music** to impor
 
 ## Listen together
 
-Press **Ctrl + T** or select the headphones on the navigation rail. Opening the room plays a Liquid Glass reveal with a subtle parallax background clip, a 360° spin-and-burst inner card, and a real-time **NCS-style FFT visualizer** that morphs the center album artwork to the music.
+Press **Ctrl + T** or select the headphones on the navigation rail. The parallax wallpaper expands from the center of the window in `0.27s` while the Liquid Glass room launches from the button over `0.40s` with a **360° headphones spin** and settle. A real-time **NCS-style FFT visualizer** animates the center album artwork to the music.
 
 Choose your network and **Create room**, or select a host in **Nearby rooms** and wait for approval. A private invite (`Ctrl + I`) also works when discovery is unavailable. Request or add songs from YouTube Music, see who added or moved each track, manage lobby permissions, and keep the room connected via **Back to player** — including Remix and Equalizer. Full and Lite use the same room protocol. See [room controls and connection help](LISTEN_TOGETHER.md).
 

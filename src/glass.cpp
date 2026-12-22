@@ -8,8 +8,9 @@ struct alignas(16) Surface {
     Row bounds,other,sampleBox,optics,interaction;
     Color tint;
     Row animation;
+    Row rotation;
 };
-static_assert(sizeof(Surface)==112);
+static_assert(sizeof(Surface)==128);
 }
 void GlassPipeline::init(ID3D11Device* d){
     d->GetImmediateContext(&gpu);
@@ -45,10 +46,11 @@ void GlassPipeline::reserve(ID3D11Device* d,UINT x,UINT y){
 }
 // Zero tint selects clear optics. Keep the theme RGB for the solid
 // high-contrast fallback. Opacity only fades the optical effect.
-void Canvas::panelGlass(Rect r,float radius,const Theme& theme,float x,float y,float opacity,Rect anchor,float join){
+void Canvas::panelGlass(Rect r,float radius,const Theme& theme,float x,float y,float opacity,Rect anchor,float join,float angle){
     if(opacity<=0)return;
     Lens pane{radius,.08f,0,0,x,y,anchor,join};
     pane.opacity=std::min(opacity,1.f);
+    pane.angle=angle;
     glass(r,theme.surface.alpha(0),pane);
 }
 // Finish the D2D batch before interop. Call outside of a clip/layer. No Map of a
@@ -66,11 +68,17 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
         return;
     }
     const float s=dpi/96.f;
+    const float rad=l.angle*.017453292519943295f;
+    const float cosA=l.angle!=0?std::cos(rad):1.f;
+    const float sinA=l.angle!=0?std::sin(rad):0.f;
     auto b=r;
     bool joined=l.joined.w>0&&l.joined.h>0&&l.softness>0;
     if(joined){
         auto x=std::min(b.x,l.joined.x),y=std::min(b.y,l.joined.y);
         b={x,y,std::max(b.r(),l.joined.r())-x,std::max(b.b(),l.joined.b())-y};
+    }else if(l.angle!=0){
+        const float ac=std::abs(cosA),as=std::abs(sinA);
+        b=r.center(ac*r.w+as*r.h,as*r.w+ac*r.h);
     }
     // The read apron is independent of the raster footprint. A smooth union
     // extends by at most k/4; a single pill needs only its AA fringe.
@@ -85,7 +93,8 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
         {float(source.left),float(source.top),1.f/g.capacityX,1.f/g.capacityY},
         {std::min({l.radius,r.w*.5f,r.h*.5f})*s,joined?l.softness*s:0,s,float(l.material)},
         {l.pointerX*s,l.pointerY*s,l.energy,l.material==Lens::Material::Cover?l.rimExtension:l.audio},tint,
-        {glassBlur*.01f,float(source.right-source.left),float(source.bottom-source.top),l.opacity}};
+        {glassBlur*.01f,float(source.right-source.left),float(source.bottom-source.top),l.opacity},
+        {cosA,sinA,0,0}};
     auto c=g.gpu.Get();
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check(c->Map(g.constants.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));

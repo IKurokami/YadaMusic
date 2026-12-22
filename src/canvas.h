@@ -65,6 +65,7 @@ struct Lens {
     enum class Material { Clear, Cover } material=Material::Clear;
     float rimExtension=0;
     float opacity=1;
+    float angle=0;
 };
 struct GlassPipeline {
     ComPtr<ID3D11DeviceContext> gpu;
@@ -167,7 +168,7 @@ public:
     bool solidMaterials=false;
     int glassBlur=0;
     void glass(Rect,Color tint,const Lens&);
-    void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0);
+    void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0,float angle=0);
     HRESULT end();
     void recover(ComPtr<ID3D11Device> ready={});
     void translate(float x,float y,float zoom=1){

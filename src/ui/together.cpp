@@ -39,6 +39,7 @@ void App::scanRooms(bool refresh){
             t.discovery=std::move(scanner);
             t.discoveryAvailable=t.discovery&&t.discovery->available();
             t.scanning=false;
+            t.prepared=0; // Refresh the opening snapshot with the actual adapter.
             request();
         });
     },true);
@@ -97,7 +98,8 @@ void App::roomVisuals(){
         if(found==t.presence.end()){
             bool fromKnock=t.admittedId!=0&&person.id==t.admittedId;
             if(fromKnock)t.admittedId=0;
-            t.presence.push_back({person,double(i),0,fromKnock,fromKnock?t.knockOrigin.y:0.f});
+            const bool hostRow=t.hosting&&person.id==t.status.me;
+            t.presence.push_back({person,double(i),hostRow?1.:0.,fromKnock,fromKnock?t.knockOrigin.y:0.f});
             found=t.presence.end()-1;
             t.badge.jump(0);t.badge.to(1);
         }else if(found->person.shape!=person.shape||found->person.photo!=person.photo)found->appear.jump(.42);
@@ -143,7 +145,6 @@ void App::leaveRoom(){
     t.decoding.clear();t.downloading.clear();t.sendFx=t.sendRemix=false;
     t.rows={};t.visibleKeys.clear();
     t.actionOrigin=t.lastStopRect.w>0?t.lastStopRect:Rect{};
-    t.roomMorph=Together::Morph::Leave;
     t.admittedId=0;t.lastPeopleCount=0;
     t.knockReveal.jump(0);t.livePill.to(0);t.countPulse.jump(1);
     t.connection.jump(0);t.connection.to(1);
@@ -167,10 +168,9 @@ void App::roomTick(){
                 if(t.status.knocks.size()<state.knocks.size()&&!visibleRoom)
                     showToast(state.knocks.back().name+L" wants to join · Ctrl + T");
                 if(arrived){
-                    if(t.roomMorph!=Together::Morph::Create&&t.lastBeaconRect.w>0)
-                        t.actionOrigin=t.lastBeaconRect;
-                    t.roomMorph=Together::Morph::Live;
-                    t.connection.jump(0);t.connection.to(1);
+                    // Creating the room is one transition, even when the host
+                    // becomes ready between two presents.
+                    if(!t.hosting){t.connection.jump(0);t.connection.to(1);}
                     t.livePill.jump(0);t.livePill.to(1);
                 }
                 request();
@@ -280,7 +280,7 @@ void App::roomAction(Action a){
             t.sleeve.jump(1);t.arrival.jump(1);t.queueSlide.jump(1);t.connection.jump(1);
             t.tab.jump(1);t.detail.jump(1);t.badge.jump(1);t.color.jump(1);
             t.playShape.jump(t.status.music.playing);
-            t.roomMorph=T::Morph::None;t.admittedId=0;
+            t.admittedId=0;
             t.lastPeopleCount=t.status.people.size();
             t.knockReveal.jump(t.hosting&&!t.status.knocks.empty()?1:0);
             t.livePill.jump(t.status.live?1:0);t.countPulse.jump(1);
@@ -323,10 +323,7 @@ void App::roomAction(Action a){
         t.name=trim(t.name).substr(0,24);
         lostFocus();saveRoomProfile();
         focus=pressed=0;keyboard=false;t.hosting=host;t.peoplePage=0;t.upcoming=false;
-        t.roomMorph=host?T::Morph::Create:T::Morph::Join;
-        t.actionOrigin=host?t.lastCreateRect:a.arg==T::JoinNearby?Rect{}:t.lastJoinRect;
-        t.subtitleOrigin=t.lastSubtitleRect;
-        t.lastBeaconRect={};
+        t.actionOrigin=a.arg==T::Join?t.lastJoinRect:Rect{};
         t.connection.jump(0);t.connection.to(1);
         ++t.scanEpoch;t.scanning=false;t.discovery.reset();t.nearby.clear();
         ++t.session;t.artRequest=std::stop_source{};t.ledger={};t.published.reset();t.status={};

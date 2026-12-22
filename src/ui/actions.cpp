@@ -20,7 +20,7 @@ void App::show(Dialog d,Control* previewButton){
         if(source&&source->action.type==A::Listen&&source->action.arg==Together::Open)
             layer.subject=source->action;
         if(dialogs.size()>dialogDepth&&dialogs[dialogDepth].kind==d){
-            // Reverse the same spring, including its current velocity.
+            // Reverse from the current zoom and keep the same launcher.
             auto& prior=dialogs[dialogDepth];
             layer.reveal=prior.reveal;layer.anchor=prior.anchor;layer.scroll=prior.scroll;
             layer.source=prior.source;layer.subject=prior.subject;

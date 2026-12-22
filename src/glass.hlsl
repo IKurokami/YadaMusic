@@ -9,7 +9,14 @@ cbuffer Surface : register(b0) {
     float4 interaction;
     float4 tint;
     float4 animation; // blur strength, copy dimensions, opacity
+    float4 rotation;  // cos(angle), sin(angle), unused, unused
 };
+float2 rotateToLocal(float2 v) {
+    return float2(v.x*rotation.x+v.y*rotation.y,-v.x*rotation.y+v.y*rotation.x);
+}
+float2 rotateToWorld(float2 v) {
+    return float2(v.x*rotation.x-v.y*rotation.y,v.x*rotation.y+v.y*rotation.x);
+}
 float4 vsMain(uint i:SV_VertexID):SV_Position {
     float2 p=float2((i<<1)&2, i&2);
     return float4(p*float2(2,-2)+float2(-1,1),0,1);
@@ -19,7 +26,7 @@ float roundBox(float2 p,float2 dimensions,float radius) {
     return length(max(q,0))+min(max(q.x,q.y),0)-radius;
 }
 float distanceAt(float2 pos) {
-    float a=roundBox(pos-bounds.xy,bounds.zw,optics.x);
+    float a=roundBox(rotateToLocal(pos-bounds.xy),bounds.zw,optics.x);
     if(optics.y<=0)return a;
     float b=roundBox(pos-other.xy,other.zw,min(other.z,other.w));
     // Keep the SDF exact outside the join. Evaluating b+(a-b) there
@@ -45,7 +52,8 @@ float2 foldedOffset(float2 p,float2 halfSize,float scale) {
 float4 psMain(float4 vertex:SV_Position):SV_Target {
     float2 pos=vertex.xy;
     float2 halfSize=bounds.zw;
-    float2 p=pos-bounds.xy;
+    float2 pWorld=pos-bounds.xy;
+    float2 p=rotateToLocal(pWorld);
     float d=distanceAt(pos);
     float2 dd=float2(ddx(d),ddy(d));
     float aa=max(.45,abs(dd.x)+abs(dd.y));
@@ -106,8 +114,9 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float proximity=exp2(-dot(delta,delta)/9300.);
     float bend=1.+proximity*interaction.z*.086+interaction.w*.012;
     offset*=77.75*scale*bend;
-    float2 q=pos+offset;
-    float2 split=offset*(.63*.032);
+    float2 worldOffset=rotateToWorld(offset);
+    float2 q=pos+worldOffset;
+    float2 split=worldOffset*(.63*.032);
     float3 base=scene.Load(int3(int2(pos-sampleBox.xy),0)).rgb;
     float3 lens=base;
     [branch] if(dot(offset,offset)>.00001)

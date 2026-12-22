@@ -27,7 +27,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     if(showing==Dialog::Shortcuts||showing==Dialog::Together){
         if(showing==Dialog::Together)roomPanel(layer,active);
         else shortcutPanel(layer,active);
-        if(exit&&showing==Dialog::Together&&sheet.unit()>.001f){
+        if(exit&&showing==Dialog::Together&&sheet.unit()>0){
             // Keep just the moving window controls live on the way back.
             std::erase_if(visible,[](auto n){
                 return n->action.type!=A::Minimize&&n->action.type!=A::Maximize&&n->action.type!=A::Close;

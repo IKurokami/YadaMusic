@@ -291,7 +291,7 @@ class App final:public UI,private PageContent {
     size_t dialogDepth{};
     Dialog dialog()const{return dialogDepth?dialogs[dialogDepth-1].kind:Dialog::None;}
     bool roomInFlight()const{
-        return !dialogs.empty()&&dialogs.front().kind==Dialog::Together&&dialogs.front().reveal.unit()>.001f;
+        return !dialogs.empty()&&dialogs.front().kind==Dialog::Together&&dialogs.front().reveal.unit()>0;
     }
     // A control's UI key expires when a covered player stops painting.
     // Keep the actual entry point for the entire life of the room view.
@@ -373,9 +373,7 @@ class App final:public UI,private PageContent {
         double copied{},feedbackUntil{};
         struct Presence { lan::Member person; Spring slot,appear; bool fromKnock{}; float startY{}; };
         std::vector<Presence> presence;
-        enum class Morph { None, Create, Join, Live, Leave } roomMorph{};
-        Rect actionOrigin{},subtitleOrigin{},knockOrigin{},lastCreateRect{},lastJoinRect{},lastSubtitleRect{};
-        Rect lastStopRect{},lastKnockRect{},lastBeaconRect{};
+        Rect actionOrigin{},knockOrigin{},lastJoinRect{},lastStopRect{},lastKnockRect{};
         lan::Member lastKnock{};
         unsigned admittedId{};
         size_t lastPeopleCount{};
