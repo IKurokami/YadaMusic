@@ -201,6 +201,8 @@ public:
     void rotatingIcon(wchar_t code,Rect r,float size,Color c,float angle,bool filled=false);
     void form(Rect r,Color c,shape::Form shape,float amount=1,float angle=0,shape::Start origin=shape::Start::Pill);
     void maskForm(Rect r,shape::Form shape,float amount=1,float angle=0,shape::Start origin=shape::Start::Pill);
+    void blob(Rect r,std::span<const float> radii,Color fill,Color stroke={},float strokeWidth=0);
+    void maskBlob(Rect r,std::span<const float> radii);
     void maskEdge(Rect,bool bottom=false);
     void arc(float cx,float cy,float radius,float start,float sweep,float stroke,Color ink,float wave=0,float phase=0);
     void quadratic(shape::P from,shape::P control,shape::P to,float stroke,Color ink);

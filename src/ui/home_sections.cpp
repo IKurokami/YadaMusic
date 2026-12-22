@@ -50,7 +50,7 @@ float App::homeSection(float x,float y,float w,size_t section){
             else kind=Layout::Mosaic;
         }
     }
-    float gap=12,unit=std::clamp(w*.092f,65.f,80.f);
+    float gap=3,unit=std::clamp(w*.092f,65.f,80.f);
     // A short personalized collection should use the whole row. Determine
     // the number of occupied slots before sizing the art and its hit area.
     int cols=std::min(total,std::clamp(int((w+gap)/220),2,5));
@@ -164,10 +164,29 @@ float App::homeSection(float x,float y,float w,size_t section){
             canvas.play(mark.center(mark.w*.76f,mark.h*.76f),selected?morph.unit():0,theme.onAccent);
         };
         if(row){
-            auto outline=kind==Layout::Spotlight?groups::ends(i-1,limit-1,21,6):
-                trackList?groups::ends(i%4,std::min(4,limit-i/4*4),21,6):
-                groups::ends(i/cols,(limit-i%cols+cols-1)/cols,21,6);
-            groupCell(b,outline,mix(theme.low,theme.tint,card.color.unit()),&card,theme.ink);
+            auto sb=screen(b);
+            if(kind==Layout::Spotlight){
+                auto outline=groups::clipEnds(groups::ends(i-1,limit-1,24,6),sb.y,sb.b(),scroller.y,scroller.b(),24);
+                groupTile(b,{{7.f,outline.leading},{7.f,outline.trailing}},mix(theme.low,theme.tint,card.color.unit()),card,theme.ink);
+            }else if(trackList){
+                int rowIdx=i%4,colIdx=i/4,colCount=std::min(4,limit-colIdx*4);
+                int rows=(std::min(limit,4));
+                int topCols=(limit+rows-1)/rows;
+                int rowCols=(limit-rowIdx+rows-1)/rows;
+                bool isBottom=rowIdx+1==colCount;
+                groups::Corners corners{
+                    {rowIdx==0&&colIdx==0?22.f:6.f,rowIdx==0&&colIdx+1==topCols?22.f:6.f},
+                    {isBottom&&colIdx==0?22.f:6.f,isBottom&&colIdx+1==rowCols?22.f:6.f}
+                };
+                corners=groups::clipCorners(corners,sb.y,sb.b(),scroller.y,scroller.b(),22.f,colIdx==0,colIdx+1==rowCols);
+                groupTile(b,corners,mix(theme.low,theme.tint,card.color.unit()),card,theme.ink);
+            }else{
+                int rowIdx=i/cols,colIdx=i%cols;
+                int inRow=std::min(cols,std::max(0,limit-rowIdx*cols));
+                auto corners=groups::gridCell(rowIdx,colIdx,limit,cols,22.f,6.f);
+                corners=groups::clipCorners(corners,sb.y,sb.b(),scroller.y,scroller.b(),22.f,colIdx==0,colIdx+1==inRow);
+                groupTile(b,corners,mix(theme.low,theme.tint,card.color.unit()),card,theme.ink);
+            }
             float lead=!trackList&&kind==Layout::Chart&&b.w>272?38.f:7.f;
             if(lead>10)canvas.text(std::to_wstring(i+1),{b.x,b.y,lead,b.h},16,theme.accent,735,Mid);
             float d=b.h-13;
@@ -183,70 +202,91 @@ float App::homeSection(float x,float y,float w,size_t section){
             canvas.text(byline,{tx,b.cy()+1,tw,21},13.5f,theme.sub,510);
             menu(b.r()-2,b.cy(),theme.sub);
         }else if(kind==Layout::Folders){
-            // Two sleeves tuck behind the front pocket. Keep the cover
-            // upright even as the backing and the tab flex on hover.
-            float tab=27+h*4,lip=b.b()-67;
-            canvas.box({b.x,b.y,b.w*.46f,tab+30},20,color);
-            canvas.box({b.x,b.y+tab-7,b.w,b.h-tab+7},24,color);
+            // Group folder cards horizontally while keeping each tab silhouette crisp.
+            auto outline=groups::ends(i,limit,24.f,7.f+2*h-2*p);
+            groupCell(b,outline,mix(theme.low.alpha(.58f),theme.tint,card.color.unit()),&card,theme.ink,false);
+            auto inner=b.inset(8);
+            float tab=23+h*3,lip=inner.b()-63;
+            canvas.box({inner.x,inner.y,inner.w*.46f,tab+26},17,color);
+            canvas.box({inner.x,inner.y+tab-6,inner.w,inner.h-tab+6},20,color);
             auto backing=mix(color,ink,.135f);
-            canvas.box({b.x+9,b.y+tab+3,b.w-18,b.h-tab-18},19,backing);
-            float d=std::min(b.w-39,b.h-76);
-            Rect coverBox{b.cx()-d/2,lip-d+18-8*h+4*p,d,d};
-            canvas.form(coverBox.inset(-3).move(5,2),ink.alpha(.2f),Form::SoftSquare,1,6+h*6);
-            image(coverBox,17+h*7);
-            canvas.box({b.x,lip,b.w,67},21,color);
-            canvas.box({b.x,lip,b.w*.42f,40},14,color);
-            float tw=b.w-(playable?53:45);
-            titleLine(card,label,{b.x+14,lip+9,tw,25},16,ink,710);
-            canvas.text(byline,{b.x+14,lip+33,b.w-28,22},13.5f,ink.alpha(.78f),525);
-            if(playable)menu(b.r()-4,lip+23,ink);
-            else canvas.rotatingIcon(ic::arrow_forward,{b.r()-39,lip+9,30,28},18,ink,-40+40*h);
-            state(card,{b.x,b.y+tab-6,b.w,b.h-tab+6},23,ink,false);
+            canvas.box({inner.x+8,inner.y+tab+3,inner.w-16,inner.h-tab-16},16,backing);
+            float d=std::min(inner.w-32,inner.h-72);
+            Rect coverBox{inner.cx()-d/2,lip-d+16-7*h+3*p,d,d};
+            canvas.form(coverBox.inset(-3).move(4,2),ink.alpha(.2f),Form::SoftSquare,1,6+h*6);
+            image(coverBox,15+h*6);
+            canvas.box({inner.x,lip,inner.w,63},18,color);
+            canvas.box({inner.x,lip,inner.w*.42f,36},12,color);
+            float tw=inner.w-(playable?50:42);
+            titleLine(card,label,{inner.x+12,lip+8,tw,24},15.5f,ink,710);
+            canvas.text(byline,{inner.x+12,lip+31,inner.w-24,20},13.f,ink.alpha(.78f),525);
+            if(playable)menu(inner.r()-3,lip+21,ink);
+            else canvas.rotatingIcon(ic::arrow_forward,{inner.r()-36,lip+8,28,26},18,ink,-40+40*h);
         }else if(kind==Layout::Portraits||kind==Layout::Albums){
-            float d=std::min(b.w,b.h-62);
-            Rect art{b.cx()-d*.5f,b.y,d,d};
+            auto outline=groups::ends(i,limit,24.f,7.f+2*h-2*p);
+            auto cardInk=selected?theme.onTint:theme.ink;
+            groupCell(b,outline,mix(theme.low.alpha(.62f),theme.tint,card.color.unit()),&card,cardInk,false);
+            auto inner=b.inset(9);
+            float d=std::min(inner.w,inner.h-54);
+            Rect art{inner.cx()-d*.5f,inner.y,d,d};
             if(kind==Layout::Portraits){
                 canvas.form(art,color,Form::Cookie,1,7+24*h);
-                image(art.inset(9-6*h),d*.5f);
+                image(art.inset(8-5*h),d*.5f);
             }else{
                 auto sleeve=art.inset(d*.058f).move(-d*.055f,0);
                 canvas.circle(art.r()-d*.395f,art.cy(),d*.395f,theme.ink);
                 for(int j=0;j<3;++j)canvas.box(art.center(d*.75f,d*.75f).move(d*.105f,0).inset(j*5.f),d,theme.surface.alpha(.24f),1);
-                image(sleeve.move(-5*h,0),16+10*h);
+                image(sleeve.move(-4*h,0),14+8*h);
             }
-            state(card,art,20,theme.ink,false);
             auto align=kind==Layout::Portraits?Mid:Left;
-            float start=kind==Layout::Portraits?b.x:art.x;
-            Rect caption{start+3,art.b()+6,b.r()-start-6,24};
-            float measured=canvas.text(label,caption,16,theme.ink,680,align);
+            float start=kind==Layout::Portraits?inner.x:art.x;
+            Rect caption{start+2,art.b()+6,inner.r()-start-4,23};
+            float measured=canvas.text(label,caption,15.5f,cardInk,680,align);
             if(align==Mid&&measured<caption.w)caption=caption.center(measured,caption.h);
-            card.caption=screen(caption);card.captionSize=16*pose.scale;
-            canvas.text(byline,{start+3,art.b()+31,b.r()-start-6,21},13,theme.sub,510,align);
+            card.caption=screen(caption);card.captionSize=15.5f*pose.scale;
+            canvas.text(byline,{start+2,art.b()+29,inner.r()-start-4,20},13,selected?cardInk.alpha(.82f):theme.sub,510,align);
         }else if(kind==Layout::Spotlight){
-            float radius=31+7*h;
-            canvas.box(b,radius,theme.tint);canvas.mask(b,radius);
+            groups::Corners corners{{28.f,7.f},{28.f,7.f}};
             float d=std::min(b.w*.90f,b.h-65);
             Rect disc{b.cx()-d/2,b.y+(b.h-64-d)*.5f,d,d};
-            canvas.form(disc.inset(-29),theme.onTint.alpha(.085f),Form::Sunny,1,7+h*25);
-            canvas.maskForm(disc,Form::Cookie,.92f+.08f*h,-12+h*20);
-            image(disc,0);canvas.unmask();
+            groupClip(b,corners,[&]{
+                canvas.box(b,0,theme.tint);
+                canvas.form(disc.inset(-29),theme.onTint.alpha(.085f),Form::Sunny,1,7+h*25);
+                canvas.maskForm(disc,Form::Cookie,.92f+.08f*h,-12+h*20);
+                image(disc,0);canvas.unmask();
+            },&card);
             if(playable)playMark({b.r()-64,b.y+16,48,48});
             float tw=b.w-32-(playable?27:0);
             titleLine(card,label,{b.x+17,b.b()-64,tw,29},19,theme.onTint,740);
             canvas.text(byline,{b.x+18,b.b()-35,tw,22},14,theme.onTint.alpha(.8f),530);
-            canvas.unmask();state(card,b,radius,theme.onTint);
+            groupTile(b,corners,{},card,theme.onTint);
             menu(b.r()-7,b.b()-40,theme.onTint);
         }else{
-            // Full-bleed poster tiles: varying aspect ratios keep video
-            // thumbnails legible. The mask crops instead of stretching them.
-            float radius=hero?31.f:kind==Layout::Mosaic?(i%3==0?b.h*.5f:23.f):19.f;
-            radius=std::max(9.f,radius-9*p+5*h);
-            canvas.mask(b,radius);
-            image(b,0);
-            canvas.gradient(b,0,Color::rgb(0x090719).alpha(.02f),Color::rgb(0x080412).alpha(.91f),true);
-            canvas.unmask();state(card,b,radius,theme.ink);
+            // Full-bleed poster tiles grouped with rounded outer corners and tight inner seams.
+            float seam=7.f+2*h-2*p;
+            groups::Corners corners{{28,28},{28,28}};
+            if(kind==Layout::Cinema){
+                if(hero)corners={{28,seam},{28,seam}};
+                else{
+                    int sideCols=limit<=3?1:2;
+                    int sideRows=(limit-1+sideCols-1)/sideCols;
+                    int sr=(i-1)/sideCols,sc=(i-1)%sideCols;
+                    bool fullLast=limit==4&&i==3;
+                    corners={{sr==0&&sideCols==1?seam:seam,sr==0&&(fullLast||sc+1==sideCols)?28:seam},
+                             {seam,sr+1==sideRows&&(fullLast||sc+1==sideCols)?28:seam}};
+                }
+            }else if(kind==Layout::Mosaic){
+                int line=i%2,at=i/2,rowCount=(limit+1-line)/2;
+                corners={{line==0&&at==0?28:seam,line==0&&at+1==rowCount?28:seam},
+                         {line==1&&at==0?28:seam,line==1&&at+1==rowCount?28:seam}};
+            }
+            groupClip(b,corners,[&]{
+                image(b,0);
+                canvas.gradient(b,0,Color::rgb(0x090719).alpha(.02f),Color::rgb(0x080412).alpha(.91f),true);
+            },&card);
+            groupTile(b,corners,{},card,theme.ink);
             auto white=Color::rgb(0xffffff);
-            float inset=hero?20.f:radius>=b.h*.44f?26.f:13.f;
+            float inset=hero?20.f:14.f;
             float tw=b.w-inset-(playable?37:inset);
             auto ty=b.b()-(hero?72:55);
             titleLine(card,label,{b.x+inset,ty,tw,hero?33.f:24.f},hero?22.f:15.f,white,720);

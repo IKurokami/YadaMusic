@@ -56,7 +56,7 @@ struct Control {
     float captionSize{};
     int captionWeight{};
     double value{},lo{},hi{1};
-    Spring hover,press,select,color,tiltX,tiltY;
+    Spring hover,press,select,color,shape,tiltX,tiltY;
     double pulseEnd{};
     float rippleAge=2,rippleX{},rippleY{};
     unsigned frame{};
@@ -128,6 +128,37 @@ protected:
     void toggle(Rect r,Control& n);
     void groupCell(Rect,groups::Ends,Color,Control* control=nullptr,Color ink={},bool vertical=true);
     void groupTile(Rect,groups::Corners,Color,Control&,Color ink);
+    template<class Fn>
+    void groupClip(Rect b,groups::Corners corners,Fn&& draw,const Control* control=nullptr){
+        if(control&&!control->connected&&!control->disabled)
+            corners=groups::morphCorners(corners,b.w,b.h,control->shape.unit());
+        auto [top,bottom]=corners;
+        auto emit=[&](groups::Ends ends,float clipTop,float clipH){
+            if(ends.leading==ends.trailing){
+                canvas.mask(b,ends.leading);
+                draw();
+                canvas.unmask();
+                return;
+            }
+            for(bool leading:{true,false}){
+                canvas.clip({leading?b.x-4:b.cx(),clipTop,b.w*.5f+4,clipH});
+                canvas.mask(b,leading?ends.leading:ends.trailing);
+                draw();
+                canvas.unmask();
+                canvas.unclip();
+            }
+        };
+        if(top.leading==bottom.leading&&top.trailing==bottom.trailing){
+            emit(top,b.y-4,b.h+8);
+            return;
+        }
+        for(bool upper:{true,false}){
+            float ct=upper?b.y-4:b.cy(),ch=b.h*.5f+4;
+            canvas.clip({b.x-4,ct,b.w+8,ch});
+            emit(upper?top:bottom,ct,ch);
+            canvas.unclip();
+        }
+    }
     void connected(Rect r,std::span<const Part> parts,bool vertical=false,float size=14,float opening=1);
     void connected(Rect r,std::initializer_list<Part> parts,bool vertical=false,float size=14,float opening=1){
         connected(r,std::span<const Part>{parts.begin(),parts.size()},vertical,size,opening);

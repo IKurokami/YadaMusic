@@ -309,6 +309,42 @@ void Canvas::maskForm(Rect r,shape::Form form,float amount,float angle,shape::St
     dc->PushLayer(LayerParameters1(InfiniteRect(),outline(form,amount,origin),
         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,formTransform(r,angle)),nullptr);
 }
+static ComPtr<ID2D1PathGeometry> buildBlob(ID2D1Factory1* factory,Rect r,std::span<const float> radii){
+    const size_t n=radii.size();
+    if(n<3||r.w<=0||r.h<=0)return {};
+    const float cx=r.cx(),cy=r.cy(),base=std::min(r.w,r.h)*.5f;
+    constexpr float pi=std::numbers::pi_v<float>;
+    auto pt=[&](size_t idx)->D2D1_POINT_2F{
+        idx%=n;
+        float ang=-pi*.5f+2.f*pi*float(idx)/float(n);
+        float rad=base*std::max(.05f,radii[idx]);
+        return {cx+rad*std::cos(ang),cy+rad*std::sin(ang)};
+    };
+    ComPtr<ID2D1PathGeometry> g;check(factory->CreatePathGeometry(&g));
+    ComPtr<ID2D1GeometrySink> s;check(g->Open(&s));
+    s->BeginFigure(pt(0),D2D1_FIGURE_BEGIN_FILLED);
+    for(size_t i=0;i<n;++i){
+        auto p0=pt(i+n-1),p1=pt(i),p2=pt(i+1),p3=pt(i+2);
+        D2D1_POINT_2F c1{p1.x+(p2.x-p0.x)/6.f,p1.y+(p2.y-p0.y)/6.f};
+        D2D1_POINT_2F c2{p2.x-(p3.x-p1.x)/6.f,p2.y-(p3.y-p1.y)/6.f};
+        s->AddBezier({c1,c2,p2});
+    }
+    s->EndFigure(D2D1_FIGURE_END_CLOSED);
+    check(s->Close());
+    return g;
+}
+void Canvas::blob(Rect r,std::span<const float> radii,Color fill,Color stroke,float strokeWidth){
+    if((fill.a<=0&&stroke.a<=0)||r.w<=0||r.h<=0)return;
+    auto g=buildBlob(d2.Get(),r,radii);
+    if(!g)return;
+    if(fill.a>0)dc->FillGeometry(g.Get(),pen(fill));
+    if(strokeWidth>0&&stroke.a>0)dc->DrawGeometry(g.Get(),pen(stroke),strokeWidth,round.Get());
+}
+void Canvas::maskBlob(Rect r,std::span<const float> radii){
+    auto g=buildBlob(d2.Get(),r,radii);
+    if(g)dc->PushLayer(LayerParameters1(InfiniteRect(),g.Get(),D2D1_ANTIALIAS_MODE_PER_PRIMITIVE),nullptr);
+    else dc->PushLayer(LayerParameters1(r.raw()),nullptr);
+}
 void Canvas::maskEdge(Rect r,bool bottom){
     // Two tangent quarters at each end turn the outside edge into a
     // straight wall. Clip the complete control against this one silhouette.

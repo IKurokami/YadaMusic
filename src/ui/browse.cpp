@@ -67,7 +67,9 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     int count=dest.page==Page::Search&&!index?1:int(items.size())-first;
     int slot=reorder.from>=0&&sortable()?int(movedIndex(int(index),reorder.from,reorder.to)):int(index);
     float lift=moved?pageRows.emphasis.unit():lifted?reorder.lift.unit():0;
-    groupCell(r,groups::ends(slot-first,count,22,6,lift),fill,&n,theme.ink);
+    auto sr=screen(r);
+    auto outline=groups::clipEnds(groups::ends(slot-first,count,22,6,lift),sr.y,sr.b(),scroller.y,scroller.b(),22);
+    groupCell(r,outline,fill,&n,theme.ink);
     float x=r.x+9;
     Rect thumb{x,r.cy()-22,44,44};
     auto thumbRadius=11+8*n.select.unit()+3*n.hover.unit();
@@ -168,20 +170,29 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
 void App::collections(float y){
     beginScroll(y);scope=4;
     int col=std::max(2,int((mainRect.w-30)/170));
-    float gap=14,d=(mainRect.w-48-(col-1)*gap)/col,stride=d+67;
+    float gap=3,pad=8,d=(mainRect.w-48-(col-1)*gap)/col,artSide=std::max(16.f,d-2*pad),cardH=artSide+53+2*pad,stride=cardH+gap;
+    int total=int(groups.size());
     int top=std::max(0,int(scroll.get()/stride)-1)*col;
-    int end=std::min(int(groups.size()),top+(int(scroller.h/stride)+4)*col);
+    int end=std::min(total,top+(int(scroller.h/stride)+4)*col);
     for(int i=top;i<end;i++){
-        auto& g=groups[i];Rect r{mainRect.x+24+(i%col)*(d+gap),y+(i/col)*stride,d,d+52};
+        auto& g=groups[i];
+        int rowIdx=i/col,colIdx=i%col;
+        Rect r{mainRect.x+24+colIdx*(d+gap),y+rowIdx*stride,d,cardH};
         float lag=std::min(i-top,9)*.042f;
         float enter=std::min(entryProgress(float(i-top)+1),std::clamp((tabArrival.unit()-lag)/(1-lag),0.f,1.f));
         r.x+=tabDirection*(1-enter)*53;r.y+=(1-enter)*18;
         auto tileMotion=motion(r,enter,float(i-top));
         auto& n=node({A::Collection,Id(i)},r,g.title);
         LiftOrigin origin(*this,n);
-        float rad=dest.tab==Tab::Artists?d/2:23+n.hover.unit()*11;
-        Rect art{r.x,r.y,d,d};
-        art=art.inset(3*n.press.unit());
+        float h=n.hover.unit(),p=n.press.unit();
+        int inRow=std::min(col,std::max(0,total-rowIdx*col));
+        auto corners=groups::gridCell(rowIdx,colIdx,total,col,24.f,7.f+2*h-2*p);
+        auto sr=screen(r);
+        corners=groups::clipCorners(corners,sr.y,sr.b(),scroller.y,scroller.b(),24.f,colIdx==0,colIdx+1==inRow);
+        groupTile(r,corners,mix(theme.low.alpha(.64f),theme.tint,n.color.unit()),n,theme.ink);
+        float rad=dest.tab==Tab::Artists?artSide/2:16+h*8;
+        Rect art{r.x+pad,r.y+pad,artSide,artSide};
+        art=art.inset(2*p);
         n.artwork=screen(art).intersect(hitClip);
         if(dest.page==Page::Playlists&&g.ids.size()>=4){
             followPointer(n,art);
@@ -198,11 +209,10 @@ void App::collections(float y){
         }else if(!g.ids.empty())albumCard(n,g.ids.front(),{},art,rad,0);else{
             canvas.box(art,rad,theme.tint);canvas.icon(ic::queue_music,art,54,theme.onTint);
         }
-        state(n,art,rad,theme.ink);
         auto label=dest.tab==Tab::Folders?fs::path(g.title).filename().wstring():g.title;
-        titleLine(n,label,{r.x+2,r.y+d+6,d-4,22},16,theme.ink,670);
-        canvas.text(std::format(L"{} {}",g.ids.size(),g.ids.size()==1?L"song":L"songs"),{r.x+2,r.y+d+29,d-4,20},13,theme.sub);
+        titleLine(n,label,{r.x+pad+2,r.y+pad+artSide+7,artSide-4,22},15.5f,theme.ink,670);
+        canvas.text(std::format(L"{} {}",g.ids.size(),g.ids.size()==1?L"song":L"songs"),{r.x+pad+2,r.y+pad+artSide+30,artSide-4,20},13,theme.sub);
     }
-    endScroll(y+((groups.size()+col-1)/col)*stride);
+    endScroll(y+((total+col-1)/col)*stride);
 }
 }

@@ -3,8 +3,10 @@
 namespace pm {
 void UI::groupCell(Rect b,groups::Ends ends,Color bg,Control* control,Color ink,bool vertical){
     if(b.w<=0||b.h<=0)return;
+    if(control&&!control->connected&&!control->disabled)
+        ends=groups::morphEnds(ends,b.w,b.h,control->shape.unit());
     auto paint=[&](float radius){
-        canvas.box(b,radius,bg);
+        if(bg.a>0)canvas.box(b,radius,bg);
         if(!control||control->disabled)return;
         auto& n=*control;
         if(!n.connected){state(n,b,radius,ink);return;}
@@ -30,14 +32,26 @@ void UI::groupCell(Rect b,groups::Ends ends,Color bg,Control* control,Color ink,
 }
 
 void UI::groupTile(Rect b,groups::Corners corners,Color bg,Control& control,Color ink){
+    if(b.w<=0||b.h<=0)return;
+    if(!control.connected&&!control.disabled)
+        corners=groups::morphCorners(corners,b.w,b.h,control.shape.unit());
+    auto emit=[&](groups::Ends ends){
+        auto paint=[&](float radius){
+            if(bg.a>0)canvas.box(b,radius,bg);
+            if(!control.disabled)state(control,b,radius,ink);
+        };
+        if(ends.leading==ends.trailing){paint(ends.leading);return;}
+        for(bool leading:{true,false}){
+            canvas.clip({leading?b.x-4:b.cx(),b.y-4,b.w*.5f+4,b.h+8});
+            paint(leading?ends.leading:ends.trailing);
+            canvas.unclip();
+        }
+    };
     auto [top,bottom]=corners;
-    if(top.leading==bottom.leading&&top.trailing==bottom.trailing){
-        groupCell(b,top,bg,&control,ink,false);
-        return;
-    }
+    if(top.leading==bottom.leading&&top.trailing==bottom.trailing){emit(top);return;}
     for(bool upper:{true,false}){
         canvas.clip({b.x-4,upper?b.y-4:b.cy(),b.w+8,b.h*.5f+4});
-        groupCell(b,upper?top:bottom,bg,&control,ink,false);
+        emit(upper?top:bottom);
         canvas.unclip();
     }
 }
@@ -56,7 +70,8 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         bool caption=p.caption||!p.icon;
         if(caption)textWidth[i]=canvas.text(p.name,{0,0,540,32},font,{},620);
         float min=vertical?40.f:std::max(36.f,caption?textWidth[i]+(p.icon?37:15):36);
-        springs[i]={p.disabled?0.f:n.hover.get(),p.disabled?0.f:n.press.get(),n.select.get(),p.weight,min};
+        springs[i]={p.disabled?0.f:n.hover.get(),p.disabled?0.f:n.press.get(),
+            p.disabled?n.select.get():n.shape.get(),p.weight,min};
     }
     groups::distribute(main,cross,vertical,{springs.data(),parts.size()},cells);
     for(size_t i=0;i<parts.size();i++){

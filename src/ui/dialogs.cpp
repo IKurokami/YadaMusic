@@ -248,7 +248,8 @@ void App::overlay(DialogLayer& layer,size_t level){
             for(int i=start;i<std::min(total,start+9);i++,it++)option({A::SaveList,Id(i)},ic::queue_music,it->first);
         }
         flush();translate();canvas.unclip();hitClip=shell;
-        if(total>6)canvas.box({body.r()+5,area.y+std::clamp(listScroll.get(),0.f,float(listScroll.maximum()))*6.f/total,4,area.h*6.f/total},2,theme.muted);
+        if(auto guide=scrollThumb(listScroll,area.h,area.h,28.f,16.f);guide.max>0)
+            canvas.box({body.r()+5,area.y+guide.offset,4,guide.size},2,theme.muted);
     }break;
     case Dialog::Sort:{
         View names[]={L"Title",L"Artist",L"Album",L"Duration",L"Most played"};
@@ -308,7 +309,7 @@ void App::overlay(DialogLayer& layer,size_t level){
         if(!t->online())pill(A::Reveal,{x,body.b()-43,209,43},ic::folder_open,L"Show in File Explorer",theme.tint,theme.onTint);
     }break;
     case Dialog::About:
-        canvas.text(L"Native Windows edition   ·   GPLv3",{x,y,wide,31},16,theme.accent,650);
+        canvas.text(L"Version 1.0.0   ·   Native Windows edition   ·   GPLv3",{x,y,wide,31},16,theme.accent,650);
         canvas.text(L"Based on Pixel Music by Anshul Yadav and PixelPlayerOSS.",{x,y+39,wide,84},15,theme.sub,490,Left,0,true);
         pill(A::Shortcuts,{x,body.b()-44,wide,44},ic::keyboard,L"Keyboard shortcuts",theme.tint,theme.onTint);break;
     default:break;

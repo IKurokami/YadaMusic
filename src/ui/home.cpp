@@ -3,7 +3,7 @@
 #include <numbers>
 namespace pm {
 namespace {
-constexpr float gap=13;
+constexpr float gap=3;
 float clamp01(float v){return std::clamp(v,0.f,1.f);}
 float scatter(float progress,float order){
     // Cards at the edges start farther away and reach the grid last.
@@ -99,7 +99,8 @@ float App::shelf(float x,float y,float w,View titleText,int section){
     auto category=remote&&dest.music->result.rows[remote->first].kind==yt::Kind::Category;
     const float stride=strip.stride,side=stride-gap;
     const float height=category?std::clamp(side*.65f,99.f,136.f):side;
-    float bottom=y+height+(category?70:125);
+    const float cardH=category?height:side+46;
+    float bottom=y+cardH+72;
     if(screen({x,y,w,bottom-y}).b()<=scroller.y||y-scroll.get()>=scroller.b())return bottom;
     bool scrolling=strip.offset.maximum()>.5;
     {
@@ -123,7 +124,7 @@ float App::shelf(float x,float y,float w,View titleText,int section){
         canvas.text(titleText,{x+1,y,right-x-13,39},w<620?22.f:25.f,theme.ink,710,Left,0,false,-.36f);
     }
     y+=50;
-    Rect local{x,y,w,height+(category?2:57)};
+    Rect local{x,y,w,cardH+2};
     strip.bounds=screen(local).intersect(scroller);
     if(strip.bounds.h<=0)return bottom;
     auto saved=hitClip;hitClip=strip.bounds;
@@ -138,7 +139,7 @@ float App::shelf(float x,float y,float w,View titleText,int section){
         float enter=!reduce&&section==-2?scatter(arrival.get(),std::abs(offset)+.08f*(i-start)):0;
         left+=enter*(left+side*.5f-local.cx())*.54f;
         float sy=y+std::max(0.f,enter)*15;
-        Rect slotRect{left,sy,side,height};
+        Rect slotRect{left,sy,side,cardH};
         auto tile=slotRect.intersect(local);
         if(tile.w<2)continue;
         auto vertical=motion({left,sy,side,local.h},1,0,flow::Axis::Y,false);
@@ -156,49 +157,61 @@ float App::shelf(float x,float y,float w,View titleText,int section){
         float shown=tile.w/side;
         float shrink=1-shown;
         Action click{entry?A::MusicRow:A::Quick,id,slot};
-        auto& card=node(click,{tile.x,sy,tile.w,height+(!category&&shown>.55f?52:0)},
-            entry?Str(name)+L" · "+Str(catalogKind(entry->kind)):Str(name),selected);
+        auto& card=node(click,tile,entry?Str(name)+L" · "+Str(catalogKind(entry->kind)):Str(name),selected);
         LiftOrigin origin(*this,card);
         float hover=card.hover.unit(),p=card.press.unit();
         float distance=(tile.cx()-local.cx())/(w*.5f);
         float drift=std::clamp(float(strip.offset.velocity()/2850.)+.18f*distance,-1.f,1.f);
-        float lift=reduce?0:std::min(12.f,side*.064f)*shrink;
-        float inset=std::min(tile.w*.24f,3.f*p+side*.13f*enter);
-        Rect art=tile.inset(inset);art.y+=lift;art.h-=2*lift;
-        float base=entry&&entry->kind==yt::Kind::Channel?side*.5f:std::min(29.f,side*.171f);
-        float radius=std::min(.5f*std::min(art.w,art.h),base+hover*11+shrink*27-5*p+enter*side*.27f);
-        if(tile.w>2){
-            canvas.mask(art,radius);
-            Rect imageRect{left+inset,art.y,side-inset*2,art.h};
-            // Compress the mask at the edges while leaving the sleeve full
-            // size. The image centre lags behind the mask as the tile opens.
+        float lift=reduce?0:std::min(10.f,side*.052f)*shrink;
+        auto outline=groups::clipEnds(groups::ends(i,count,24.f,6.f+2*hover-2*p),
+            slotRect.x,slotRect.r(),local.x,local.r(),24.f);
+        auto ink=selected?theme.onTint:theme.ink;
+        if(category){
+            groups::Corners corners{outline,outline};
+            Rect art=tile;art.y+=lift;art.h-=2*lift;
+            Rect imageRect{left,art.y,side,art.h};
             imageRect.x+=(tile.cx()-imageRect.cx())*(reduce?0.f:.72f);
-            if(category)moodArt(card,imageRect,shown>.75f?name:View{},i,false,drift);
-            else albumCard(card,id,entry?View(entry->image):View{},imageRect,0,drift,bool(entry));
-            canvas.unmask();card.artwork=screen(art).intersect(hitClip);
+            groupClip(art,corners,[&]{moodArt(card,imageRect,shown>.75f?name:View{},i,false,drift);},&card);
+            groupTile(art,corners,{},card,theme.ink);
+            card.artwork=screen(art).intersect(hitClip);
+            continue;
+        }
+        groupCell(tile,outline,mix(theme.low.alpha(.64f),theme.tint,card.color.unit()),&card,ink,false);
+        float pad=8.f;
+        float inset=std::min((side-2*pad)*.24f,2.f*p+(side-2*pad)*.11f*enter);
+        Rect fullArt{left+pad+inset,sy+pad+lift+inset,side-2*(pad+inset),side-2*(pad+inset)};
+        auto visArt=fullArt.intersect(tile);
+        float base=entry&&entry->kind==yt::Kind::Channel?fullArt.w*.5f:std::min(20.f,fullArt.w*.14f);
+        float radius=std::min(.5f*std::min(fullArt.w,fullArt.h),base+hover*8-4*p+enter*side*.18f);
+        if(visArt.w>2){
+            canvas.mask(visArt,std::min(radius,visArt.w*.5f));
+            Rect imageRect=fullArt;
+            imageRect.x+=(visArt.cx()-imageRect.cx())*(reduce?0.f:.72f);
+            albumCard(card,id,entry?View(entry->image):View{},imageRect,0,drift,bool(entry));
+            canvas.unmask();card.artwork=screen(visArt).intersect(hitClip);
             if(card.key==peek.key)peek.imageRadius=radius*pose.scale;
         }
-        state(card,art,radius,theme.ink);
-        if(category)continue;
         if((playable||(entry&&entry->kind==yt::Kind::Radio))&&shown>.46f){
             float a=clamp01((shown-.46f)*4)*(selected?1.f:hover);
             if(a>.002f){
-                float d=41+5*hover-4*p;
-                Rect play{art.r()-d-10,art.b()-d-10+(1-a)*12,d,d};
+                float d=39+5*hover-4*p;
+                Rect play{visArt.r()-d-8,visArt.b()-d-8+(1-a)*10,d,d};
                 auto fill=selected?theme.accent:theme.surface;
-                auto ink=selected?theme.onAccent:theme.ink;
+                auto pInk=selected?theme.onAccent:theme.ink;
                 canvas.form(play,fill.alpha(.97f*a),shape::Form::Cookie,
                     std::clamp(.42f+.58f*hover+.4f*card.select.unit(),0.f,1.f),-23+hover*51);
-                canvas.play(play.center(d*.83f,d*.83f),selected?morph.unit():0,ink.alpha(a));
+                canvas.play(play.center(d*.83f,d*.83f),selected?morph.unit():0,pInk.alpha(a));
             }
         }
         if(shown>.55f){
             bool menu=entry&&entry->track()&&shown>.88f;
-            float textWidth=tile.w-(menu?29.f:3.f);
+            float textWidth=side-2*pad-(menu?27.f:2.f);
             float a=clamp01((shown-.55f)*3.1f)*clamp01(1-1.65f*enter);
-            titleLine(card,name,{tile.x+2,tile.b()+7,textWidth,23},16,(selected?theme.accent:theme.ink).alpha(a),675);
-            canvas.text(artistName,{tile.x+2,tile.b()+30,textWidth,20},13.5f,theme.sub.alpha(a),500);
-            if(menu)button({A::MusicMore,id,slot},{tile.r()-29,tile.b()+9,29,40},ic::more_vert,L"Song options",{},theme.sub,21);
+            canvas.clip(tile);
+            titleLine(card,name,{left+pad+1,sy+side-3,textWidth,22},15.5f,ink.alpha(a),675);
+            canvas.text(artistName,{left+pad+1,sy+side+19,textWidth,19},13.f,(selected?ink.alpha(.82f):theme.sub).alpha(a),500);
+            if(menu)button({A::MusicMore,id,slot},{left+side-pad-28,sy+side-1,28,38},ic::more_vert,L"Song options",{},ink,20);
+            canvas.unclip();
         }
     }
     if(fadePicks)canvas.unmask();
@@ -273,10 +286,10 @@ float App::localHome(float x,float y,float w){
 }
 float App::mixTiles(float x,float y,float w){
     bool any=!quick.empty(),stack=w<558;
-    float gapX=14,tile=stack?w:(w-gapX)*.5f;
+    float gapX=3,tile=stack?w:(w-gapX)*.5f;
     float h=stack?146.f:std::clamp(tile*.39f,148.f,202.f);
     for(int i=0;i<2;i++){
-        Rect r{x+(stack?0:i*(tile+gapX)),y+(stack?i*(h+12):0),tile,h};
+        Rect r{x+(stack?0:i*(tile+gapX)),y+(stack?i*(h+3):0),tile,h};
         float enter=reduce?0.f:scatter(arrival.get(),1.8f+.65f*i);
         r=r.move((i?1:-1)*tile*.17f*enter,enter*101);
         if(screen(r).b()<scroller.y||screen(r).y>scroller.b())continue;
@@ -287,49 +300,50 @@ float App::mixTiles(float x,float y,float w){
         float hover=n.hover.unit(),p=n.press.unit(),dx=n.tiltX.get(),dy=n.tiltY.get();
         float scrollDepth=reduce?0.f:std::clamp((screen(r).cy()-scroller.cy())/scroller.h,-.5f,.5f);
         auto b=r.inset(2*p);
-        float corner=33+5*hover-12*p;
+        float seam=8+3*hover-3*p;
+        auto corners=groups::gridCell(stack?i:0,stack?0:i,2,stack?1:2,32.f,seam);
+        if(stack)corners=i==0?groups::Corners{{32,32},{seam,seam}}:groups::Corners{{seam,seam},{32,32}};
         auto bg=i?theme.tint:theme.alt;
         auto ink=i?theme.onTint:theme.onAlt;
-        canvas.box(b,corner,bg);
-        canvas.mask(b,corner);
         float size=std::clamp(tile*.093f,30.f,51.f);
         float pad=std::clamp(tile*.065f,19.f,32.f);
         float width=tile*.53f;
-        if(!i){
-            // Oversized, layered sleeves use the same mask through the whole
-            // hover. The shuffle button moves on a separate foreground plane.
-            float d=std::min(h*1.12f,tile*.45f);
-            auto disc=b.center(d,d).move(tile*.27f+dx*7,-10+dy*6-scrollDepth*14);
-            canvas.form(disc.inset(-12),ink.alpha(.11f),shape::Form::Sunny,1,18+hover*35-54*enter);
-            if(any){
-                canvas.maskForm(disc,shape::Form::Cookie,clamp01(1-p*.53f-enter*.51f),-12+34*hover-25*p-56*enter);
-                cover(quick[std::min<size_t>(quick.size()-1,1)],disc.inset(-6).move(-dx*4,-dy*4),0);
-                canvas.unmask();
+        groupClip(b,corners,[&]{
+            canvas.box(b,0,bg);
+            if(!i){
+                float d=std::min(h*1.12f,tile*.45f);
+                auto disc=b.center(d,d).move(tile*.27f+dx*7,-10+dy*6-scrollDepth*14);
+                canvas.form(disc.inset(-12),ink.alpha(.11f),shape::Form::Sunny,1,18+hover*35-54*enter);
+                if(any){
+                    canvas.maskForm(disc,shape::Form::Cookie,clamp01(1-p*.53f-enter*.51f),-12+34*hover-25*p-56*enter);
+                    cover(quick[std::min<size_t>(quick.size()-1,1)],disc.inset(-6).move(-dx*4,-dy*4),0);
+                    canvas.unmask();
+                }else{
+                    canvas.form(disc,ink.alpha(.14f),shape::Form::Clover,1,16+hover*38);
+                    canvas.icon(ic::headphones,disc,d*.42f,ink,true);
+                }
+                float badge=std::min(69.f,h*.39f);
+                auto fab=Rect{b.r()-badge-19,b.b()-badge*.87f-11,badge,badge}.move(-dx*6,-dy*5-5*hover);
+                canvas.form(fab.inset(-4),bg,shape::Form::SoftSquare,hover,-17+hover*24+151*enter);
+                canvas.form(fab,ink,shape::Form::SoftSquare,hover,-17+hover*24+151*enter);
+                canvas.rotatingIcon(any?ic::shuffle:ic::add,fab,28+hover*3,bg,hover*15-p*34,true);
             }else{
-                canvas.form(disc,ink.alpha(.14f),shape::Form::Clover,1,16+hover*38);
-                canvas.icon(ic::headphones,disc,d*.42f,ink,true);
+                float side=std::min(h*.67f,tile*.255f);
+                Rect top{b.r()-side-pad,b.cy()-.5f*side,side,side};
+                if(any)for(int j=std::min(3,int(daily.size()))-1;j>=0;--j){
+                    float d=side-j*3;
+                    auto art=top.center(d,d).move(-j*(side*.18f+hover*4)+dx*4*(1-j),-j*5+dy*(6-j*4)+scrollDepth*(12-j*6));
+                    float angle=12-j*18+hover*(7-j*7)-p*13+enter*(33-j*33);
+                    canvas.form(art.inset(-3),bg,shape::Form::SoftSquare,1,angle);
+                    canvas.maskForm(art,shape::Form::SoftSquare,1,angle);
+                    cover(daily[j],art.inset(-d*.115f),0);
+                    canvas.unmask();
+                }else{
+                    canvas.form(top.inset(-8),theme.accent,shape::Form::Sunny,1-p,-16+hover*33);
+                    canvas.icon(ic::search,top,side*.45f,theme.onAccent);
+                }
             }
-            float badge=std::min(69.f,h*.39f);
-            auto fab=Rect{b.r()-badge-19,b.b()-badge*.87f-11,badge,badge}.move(-dx*6,-dy*5-5*hover);
-            canvas.form(fab.inset(-4),bg,shape::Form::SoftSquare,hover,-17+hover*24+151*enter);
-            canvas.form(fab,ink,shape::Form::SoftSquare,hover,-17+hover*24+151*enter);
-            canvas.rotatingIcon(any?ic::shuffle:ic::add,fab,28+hover*3,bg,hover*15-p*34,true);
-        }else{
-            float side=std::min(h*.67f,tile*.255f);
-            Rect top{b.r()-side-pad,b.cy()-.5f*side,side,side};
-            if(any)for(int j=std::min(3,int(daily.size()))-1;j>=0;--j){
-                float d=side-j*3;
-                auto art=top.center(d,d).move(-j*(side*.18f+hover*4)+dx*4*(1-j),-j*5+dy*(6-j*4)+scrollDepth*(12-j*6));
-                float angle=12-j*18+hover*(7-j*7)-p*13+enter*(33-j*33);
-                canvas.form(art.inset(-3),bg,shape::Form::SoftSquare,1,angle);
-                canvas.maskForm(art,shape::Form::SoftSquare,1,angle);
-                cover(daily[j],art.inset(-d*.115f),0);
-                canvas.unmask();
-            }else{
-                canvas.form(top.inset(-8),theme.accent,shape::Form::Sunny,1-p,-16+hover*33);
-                canvas.icon(ic::search,top,side*.45f,theme.onAccent);
-            }
-        }
+        },&n);
         auto titleY=b.cy()-size-8;
         auto titleX=b.x+pad-3*dx;
         canvas.text(any?(i?L"Daily":L"Your"):(i?L"Find":L"Your"),{titleX,titleY,width,size+3},size,ink,820,Left,0,false,-.9f);
@@ -337,8 +351,8 @@ float App::mixTiles(float x,float y,float w){
         auto note=any?(i?L"Picked for today":L"Play on shuffle"):(i?L"Search songs and artists":L"Add files or a folder");
         canvas.text(note,{titleX+2,titleY+size*1.99f+4,width,24},tile<330?13.f:14.5f,ink.alpha(.84f),550);
         if(i)canvas.icon(ic::arrow_forward,{b.r()-46+4*hover,b.b()-38,34,30},22,ink,true);
-        canvas.unmask();state(n,b,corner,ink);
+        groupTile(b,corners,{},n,ink);
     }
-    return y+(stack?2*h+12:h)+25+(reduce?0.f:scatter(arrival.get(),2.5f)*106);
+    return y+(stack?2*h+3:h)+25+(reduce?0.f:scatter(arrival.get(),2.5f)*106);
 }
 }

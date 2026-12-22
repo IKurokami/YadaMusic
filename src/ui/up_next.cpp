@@ -20,11 +20,11 @@ float App::queueFilters(float x,float y,float w){
     std::vector<float> widths;
     for(auto& chip:radioChips){
         auto width=std::clamp(canvas.text(chip.label,{0,0,500,34},13.5f,{},650)+26,55.f,w-88);
-        widths.push_back(width);total+=width+5;
+        widths.push_back(width);total+=width+3;
     }
-    bool overflow=total-5>w;
+    bool overflow=total-3>w;
     Rect band{x,y,w-(overflow?73:0),38};
-    strip.bounds(total-5-band.w,band.w,reduce);
+    strip.bounds(total-3-band.w,band.w,reduce);
     auto saved=hitClip;
     hitClip=upNext.chips=screen(band).intersect(saved);
     canvas.clip(band);
@@ -32,17 +32,18 @@ float App::queueFilters(float x,float y,float w){
     for(size_t i=0;i<radioChips.size();++i){
         auto& chip=radioChips[i];
         Rect r{left,y+1,widths[i],36};
-        left+=widths[i]+5;
+        left+=widths[i]+3;
         if(r.r()<=x||r.x>=band.r())continue;
         auto chipMotion=motion(r,upNext.open||upNext.lift.active()?upNext.lift.unit():1.f,
                               float(i),overflow?flow::Axis::X:flow::Axis::None);
         auto& n=node({A::QueueFilter,i},r,chip.label,chip.selected);
         float on=n.color.unit();
         auto ink=mix(theme.ink,theme.onAccent,on);
-        auto b=r.inset(n.press.unit()*1.5f);
-        float radius=12+6*n.select.unit()-4*n.press.unit();
-        canvas.box(b,radius,mix(theme.high,theme.accent,on));
-        state(n,b,radius,ink);
+        auto b=r.inset(n.press.unit()*1.2f);
+        auto vis=b.intersect(band);
+        auto outline=groups::clipEnds(groups::ends(int(i),int(radioChips.size()),18.f,6.f+2*n.hover.unit()-2*n.press.unit()),
+            r.x,r.r(),band.x,band.r(),18.f);
+        groupCell(vis,outline,mix(theme.high,theme.accent,on),&n,ink,false);
         canvas.text(chip.label,b.inset(4),13.5f,ink,650,Mid);
         if(tuning==int(i)){
             auto dx=reduce?0.f:float(std::sin(clock*7))*b.w*.24f;
@@ -157,7 +158,8 @@ void App::queueSheet(Rect area,size_t firstControl){
                     canvas.box(row.move(0,4*lift).inset(-2*lift),17,Color::rgb(0x080816).alpha(.18f*lift));
                     fill=mix(fill,theme.tint,lift);
                 }
-                auto ends=groups::ends(rowIndex,count,18,5,rowIndex==trayRows.raised?trayRows.emphasis.unit():0);
+                auto ends=groups::clipEnds(groups::ends(rowIndex,count,18,5,rowIndex==trayRows.raised?trayRows.emphasis.unit():0),
+                    row.y,row.b(),view.y,view.b(),18);
                 groupCell(row,ends,fill,&n,ink);
                 Rect art{x+7,row.y+7,45,45};
                 albumCard(n,id,{},art,12,0);
@@ -173,11 +175,8 @@ void App::queueSheet(Rect area,size_t firstControl){
             };
             for(int i=first;i<end;++i)if(i!=trayRows.raised)draw(i);
             if(trayRows.raised>=0&&trayRows.raised<count)draw(trayRows.raised);
-            if(list.maximum()>0){
-                float h=std::max(23.f,view.h*view.h/(view.h+float(list.maximum())));
-                float top=view.y+(view.h-h)*std::clamp(float(list.get()/list.maximum()),0.f,1.f);
-                canvas.box({view.r()-3,top,3,h},2,theme.sub.alpha(.43f));
-            }
+            if(auto guide=scrollThumb(list,view.h,view.h,23.f,14.f);guide.max>0)
+                canvas.box({view.r()-3,view.y+guide.offset,3,guide.size},2,theme.sub.alpha(.43f));
             canvas.unclip();
         }
     }

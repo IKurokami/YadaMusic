@@ -1,6 +1,7 @@
 #pragma once
 #include "models/track.h"
 #include "audio/remix.h"
+#include "audio/visualizer.h"
 #include "lan/audio_pipe.h"
 #include <atomic>
 #include <mutex>
@@ -67,6 +68,7 @@ struct Audio {
     std::atomic<bool> monoMix{};
     std::atomic<float> orbitPan{};
     std::atomic<float> volume{.7f},rms{};
+    AudioScope visualizer;
     lan::AudioPipe broadcast;
     std::atomic<bool> playing{};
     std::atomic<double> duration{},position{},playbackRate{1};

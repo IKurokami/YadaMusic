@@ -67,7 +67,9 @@ void App::accounts(){
         float h=sub.empty()?56.f:73.f;
         Rect r{x,y+17*(1-u),w,h};y+=h+3;
         auto outline=rows.next();
-        if(screen(r).b()<=scroller.y||screen(r).y>=scroller.b())return;
+        auto sr=screen(r);
+        if(sr.b()<=scroller.y||sr.y>=scroller.b())return;
+        outline=groups::clipEnds(outline,sr.y,sr.b(),scroller.y,scroller.b(),22);
         auto accountMotion=motion(r,u);
         auto& n=node(cmd,r,label,selected);
         float p=n.press.unit(),over=n.hover.unit();

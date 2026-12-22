@@ -15,9 +15,15 @@ Choose **Full** for animated lyrics and dedicated fonts or **Lite** for synchron
 
 Extract the entire ZIP and run **PixelMusic.exe**. Choose **Add music** to import local tracks or open **Home** to browse YouTube Music. You can listen as a guest or sign in for personalized recommendations.
 
+## Listen together (source build)
+
+Press **Ctrl + T** or select the headphones on the navigation rail. Choose your network and **Create room**, or select a host in **Nearby rooms** and wait for approval. A private invite also works when discovery is unavailable. Choose songs from YouTube Music, see who added or moved each track and edit the shared queue. **Back to player** keeps the room connected in the ordinary player, including Remix and Equalizer. See [room controls and connection help](LISTEN_TOGETHER.md).
+
+Select **?** in the lower-right corner or press **F1** for the searchable keyboard shortcuts.
+
 ## Pixel Remix (source build)
 
-Open **Remix** in Now playing, Song options or Equalizer. Pick Slowed + Reverb, Nightcore, 8D Audio, Underwater, Vintage, Karaoke or Bass Boost. Drag the cover horizontally for speed and vertically for reverb. Hold **Compare** to hear the original at the current position. **Original** restores the global speed and bass settings. **Reset** starts at 1×.
+Select a song and press **Ctrl + R** in either edition. The sparkle button in the compact player and Now playing also opens **Remix**. Pick Slowed + Reverb, Nightcore, 8D Audio, Underwater, Vintage, Karaoke or Bass Boost. Drag the cover horizontally for speed and vertically for reverb. Hold **Compare** to hear the original at the current position. **Original** restores the global speed and bass settings. **Reset** starts at 1×. [Remix guide in Vietnamese](REMIX.md)
 
 **Save as** adds a local version for this song. Choose **Use by default for this song** to apply it on future plays. Unsaved drafts stay in memory until exit. Direct links without a stable song ID are preview-only. Playback effects never modify the source or export audio. Karaoke attenuates centered stereo content and may reduce instruments.
 
@@ -52,7 +58,7 @@ Select a thumbnail to watch a silent screen recording.
 
 ## Portable Windows builds
 
-Run `tools\build.cmd` for **Lite**. It keeps synchronized karaoke, word highlighting when timing is available, captions and sync controls. It uses the UI and system fonts. The kinetic renderer, effect catalog and dedicated lyric fonts are excluded.
+Run `tools\build.cmd` for **Lite**. Both editions build the same player interface, Remix and Pulse from the current source. Lite keeps synchronized lyrics, word highlighting when timing is available, captions and sync controls. It uses the UI and system fonts. The kinetic renderer, effect catalog and dedicated lyric fonts are excluded.
 
 Run `tools\build.cmd -DPIXEL_LYRIC_EFFECTS=ON` for **Full**, including animated lyrics, font selection and Furifont readings. A later run without flags selects Lite again.
 

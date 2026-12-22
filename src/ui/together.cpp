@@ -80,12 +80,25 @@ void App::roomVisuals(){
         }
         t.visibleKeys=std::move(keys);t.firstRow=first;
     }
+    const bool countChanged=t.status.people.size()!=t.lastPeopleCount;
+    if(countChanged&&t.status.live&&t.lastPeopleCount>0){
+        t.countPulse.jump(0);t.countPulse.to(1);
+    }
+    t.lastPeopleCount=t.status.people.size();
+    if(t.hosting&&!t.status.knocks.empty()){
+        t.lastKnock=t.status.knocks.front();
+        t.knockReveal.to(1);
+    }else t.knockReveal.to(0);
+    t.livePill.to(t.status.live?1:0);
     for(auto& row:t.presence)row.appear.to(0);
     for(size_t i=0;i<t.status.people.size();++i){
         const auto& person=t.status.people[i];
         auto found=std::ranges::find_if(t.presence,[&](auto& row){return row.person.id==person.id;});
         if(found==t.presence.end()){
-            t.presence.push_back({person,double(i),0});found=t.presence.end()-1;
+            bool fromKnock=t.admittedId!=0&&person.id==t.admittedId;
+            if(fromKnock)t.admittedId=0;
+            t.presence.push_back({person,double(i),0,fromKnock,fromKnock?t.knockOrigin.y:0.f});
+            found=t.presence.end()-1;
             t.badge.jump(0);t.badge.to(1);
         }else if(found->person.shape!=person.shape||found->person.photo!=person.photo)found->appear.jump(.42);
         found->person=person;found->appear.to(1);found->slot.to(double(i));
@@ -119,7 +132,9 @@ void App::leaveRoom(){
     }
     t.compareOwner=0;t.localCompare=false;t.requestedFilters=0;
     t.lookup.request_stop();t.artRequest.request_stop();t.busy=false;t.term.clear();t.choices.clear();
+    if(t.room)t.room->visualizer().active.store(false,std::memory_order_relaxed);
     t.room.reset();restoreLocalPlayer();
+    t.spec={};t.specPeak={};t.bassEnv=t.midEnv=t.highEnv=t.energyEnv=0.f;
     t.panel=Together::Panel::Queue;t.requestDetail=t.selected=t.lastReceipt=t.currentKey=0;
     t.presence.clear();t.feedback.clear();t.priorCover=t.rendered=0;t.lastSong=t.priorSong={};
     t.paletteReady=false;
@@ -127,6 +142,10 @@ void App::leaveRoom(){
     t.shared=true;t.peoplePage=0;t.published.reset();t.ledger={};t.activity.clear();
     t.decoding.clear();t.downloading.clear();t.sendFx=t.sendRemix=false;
     t.rows={};t.visibleKeys.clear();
+    t.actionOrigin=t.lastStopRect.w>0?t.lastStopRect:Rect{};
+    t.roomMorph=Together::Morph::Leave;
+    t.admittedId=0;t.lastPeopleCount=0;
+    t.knockReveal.jump(0);t.livePill.to(0);t.countPulse.jump(1);
     t.connection.jump(0);t.connection.to(1);
     if(dialog()!=Dialog::Together)KillTimer(hwnd,roomTimer);
     else{lostFocus();scanRooms();roomProfile();}
@@ -147,7 +166,13 @@ void App::roomTick(){
             if(arrived||t.status.people!=state.people||t.status.waiting!=state.waiting||t.status.knocks!=state.knocks){
                 if(t.status.knocks.size()<state.knocks.size()&&!visibleRoom)
                     showToast(state.knocks.back().name+L" wants to join · Ctrl + T");
-                if(arrived){t.connection.jump(0);t.connection.to(1);}
+                if(arrived){
+                    if(t.roomMorph!=Together::Morph::Create&&t.lastBeaconRect.w>0)
+                        t.actionOrigin=t.lastBeaconRect;
+                    t.roomMorph=Together::Morph::Live;
+                    t.connection.jump(0);t.connection.to(1);
+                    t.livePill.jump(0);t.livePill.to(1);
+                }
                 request();
             }
             if(t.status.requests!=state.requests){
@@ -255,6 +280,10 @@ void App::roomAction(Action a){
             t.sleeve.jump(1);t.arrival.jump(1);t.queueSlide.jump(1);t.connection.jump(1);
             t.tab.jump(1);t.detail.jump(1);t.badge.jump(1);t.color.jump(1);
             t.playShape.jump(t.status.music.playing);
+            t.roomMorph=T::Morph::None;t.admittedId=0;
+            t.lastPeopleCount=t.status.people.size();
+            t.knockReveal.jump(t.hosting&&!t.status.knocks.empty()?1:0);
+            t.livePill.jump(t.status.live?1:0);t.countPulse.jump(1);
             for(auto& row:t.presence){row.appear.jump(1);row.slot.jump(row.slot.goal);}
         }
         return;
@@ -294,6 +323,11 @@ void App::roomAction(Action a){
         t.name=trim(t.name).substr(0,24);
         lostFocus();saveRoomProfile();
         focus=pressed=0;keyboard=false;t.hosting=host;t.peoplePage=0;t.upcoming=false;
+        t.roomMorph=host?T::Morph::Create:T::Morph::Join;
+        t.actionOrigin=host?t.lastCreateRect:a.arg==T::JoinNearby?Rect{}:t.lastJoinRect;
+        t.subtitleOrigin=t.lastSubtitleRect;
+        t.lastBeaconRect={};
+        t.connection.jump(0);t.connection.to(1);
         ++t.scanEpoch;t.scanning=false;t.discovery.reset();t.nearby.clear();
         ++t.session;t.artRequest=std::stop_source{};t.ledger={};t.published.reset();t.status={};
         menuScroll().jump(0);
@@ -308,7 +342,12 @@ void App::roomAction(Action a){
             else t.error=L"Clipboard busy. Try again.";
         }
         break;
-    case T::Allow:case T::Decline:if(t.hosting)t.room->admit(a.slot,a.arg==T::Allow);break;
+    case T::Allow:case T::Decline:
+        if(t.hosting){
+            if(a.arg==T::Allow){t.admittedId=unsigned(a.slot);t.knockOrigin=t.lastKnockRect;}
+            t.room->admit(a.slot,a.arg==T::Allow);
+        }
+        break;
     case T::Stop:leaveRoom();menuScroll().jump(0);break;
     case T::Share:if(t.hosting)t.shared=!t.shared;break;
     case T::Members:lostFocus();t.upcoming=false;t.detail.jump(0);t.detail.to(1);break;

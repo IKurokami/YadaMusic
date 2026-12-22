@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(PixelMusic VERSION 0.1.0 LANGUAGES C CXX RC)
+project(PixelMusic VERSION 1.0.0 LANGUAGES C CXX RC)
 if(NOT MSVC OR NOT WIN32)
     message(FATAL_ERROR "Pixel Music requires MSVC and the Windows SDK")
 endif()

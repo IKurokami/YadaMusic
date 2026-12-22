@@ -148,6 +148,7 @@ public:
     void profile(Photo,unsigned shape);
     void volume(float);
     void send(Command);
+    AudioScope& visualizer()noexcept;
     std::vector<Command> takeCommands();
     bool edit(Edit);
     std::vector<Edit> takeEdits();

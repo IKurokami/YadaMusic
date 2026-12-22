@@ -58,7 +58,9 @@ void App::preferences(){
         float u=entryProgress(float(index)+3);
         Rect r{x,y+(1-u)*24,w,compact?50.f:62.f};y+=r.h+3;
         auto outline=rows.next();
-        if(screen(r).b()<scroller.y||screen(r).y>scroller.b())return;
+        auto sr=screen(r);
+        if(sr.b()<scroller.y||sr.y>scroller.b())return;
+        outline=groups::clipEnds(outline,sr.y,sr.b(),scroller.y,scroller.b(),22);
         auto settingMotion=motion(r,u);
         auto& n=node(a,r,name,value);
         n.disabled=a.type==A::Reduced&&systemReduced;
@@ -77,7 +79,9 @@ void App::preferences(){
     auto level=[&](Action a,View name,View description,float value,float maximum,View unit){
         Rect r{x,y,w,49};y+=52;
         auto outline=rows.next();
-        if(screen(r).intersect(scroller).h<=0)return;
+        auto sr=screen(r);
+        if(sr.intersect(scroller).h<=0)return;
+        outline=groups::clipEnds(outline,sr.y,sr.b(),scroller.y,scroller.b(),22);
         auto levelMotion=motion(r);
         groupCell(r,outline,theme.low);
         bool percent=unit==L"%";
@@ -208,7 +212,9 @@ void App::bookmarks(){
         for(int i=0;i<int(times.size());i++){
             Rect r{x,y,w,64};
             auto outline=groups::ends(index++,count,22,6);
-            if(screen(r).y<scroller.b()&&screen(r).b()>scroller.y){
+            auto sr=screen(r);
+            if(sr.y<scroller.b()&&sr.b()>scroller.y){
+                outline=groups::clipEnds(outline,sr.y,sr.b(),scroller.y,scroller.b(),22);
                 auto bookmarkMotion=motion(r);
                 auto& t=tracks[id];auto& n=node({A::Bookmarks,id,i},r,t.title);
                 groupCell(r,outline,theme.low,&n,theme.ink);

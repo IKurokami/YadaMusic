@@ -1,5 +1,7 @@
 #include "canvas.h"
+#include "audio/visualizer.h"
 #include "choreography.h"
+#include "scroll.h"
 #include "ui/control_center.h"
 #include "ui/room_motion.h"
 #include "groups.h"
@@ -13,27 +15,68 @@ int wmain(int argc,wchar_t** argv) try {
     for(float width:{620.f,1000.f,1440.f})for(float height:{565.f,900.f}){
         Rect window{0,0,width,height},board=window.inset(32);
         for(Rect trigger:{Rect{20,height-66,46,46},Rect{width-210,84,180,38},Rect{24,28,38,36}}){
-            // Opening and dismissal share a clip over stationary content.
-            // Room controls must be visible before the sheet finishes.
+            // Inner card flies at launcher size, expands to a rounded square,
+            // rotates 1 turn (360 deg), and starts bursting open before the
+            // spin completes so inner content rotates briefly into upright;
+            // the outer wallpaper keeps its expanding clip reveal with subtle drift.
+            float lastAngle=0.f;
             for(int i=0;i<=200;++i){
                 float u=i/200.f;
                 auto frame=roomMotion::at(trigger,board,window,u);
-                if(!i)VERIFY(frame.sheet.x==trigger.x&&frame.sheet.y==trigger.y&&frame.icon==1);
-                if(i==200)VERIFY(frame.sheet.w==board.w&&frame.caption==1&&frame.background==1);
+                if(!i){
+                    VERIFY(frame.sheet.x==trigger.x&&frame.sheet.y==trigger.y&&frame.icon==1&&frame.content==0&&frame.angle==0);
+                    // Background starts subtly zoomed and drifts with launcher parallax while covering the window.
+                    VERIFY(frame.wallpaperDest.w>window.w&&frame.wallpaperDest.h>window.h);
+                }
+                VERIFY(frame.wallpaperDest.x<=window.x+.01f&&frame.wallpaperDest.y<=window.y+.01f&&
+                       frame.wallpaperDest.r()>=window.r()-.01f&&frame.wallpaperDest.b()>=window.b()-.01f);
+                if(i==200){
+                    VERIFY(std::abs(frame.sheet.w-board.w)<.01f&&std::abs(frame.sheet.h-board.h)<.01f);
+                    VERIFY(std::abs(frame.contentRect.w-board.w)<.01f&&std::abs(frame.contentRect.h-board.h)<.01f);
+                    VERIFY(std::abs(frame.wallpaperDest.w-window.w)<.01f&&std::abs(frame.wallpaperDest.h-window.h)<.01f);
+                    VERIFY(frame.angle==360.f&&frame.caption==1&&frame.background==1&&frame.content==1&&frame.icon==0);
+                }
                 if(frame.content>0)VERIFY(frame.icon==0);
-                if(i==80)VERIFY(frame.content==1&&frame.background<1);
+                if(i<=38){
+                    // Phase 1: keep exact launcher dimensions while flying.
+                    VERIFY(std::abs(frame.sheet.w-trigger.w)<.01f&&std::abs(frame.sheet.h-trigger.h)<.01f);
+                    VERIFY(frame.angle==0.f);
+                }
+                if(i==60){
+                    // Phase 2 ends as a rounded square at least as big as the trigger.
+                    VERIFY(std::abs(frame.sheet.w-frame.sheet.h)<.01f&&frame.sheet.w>=trigger.h);
+                    VERIFY(frame.angle==0.f);
+                }
+                if(i>=60&&i<=184){
+                    // 1-turn spin progresses monotonically 0 -> 360 deg.
+                    VERIFY(frame.angle>=lastAngle);
+                    lastAngle=frame.angle;
+                }
+                if(i==144){
+                    // Reaches dead center as burst begins while still rotating toward 360 deg.
+                    VERIFY(frame.angle>180.f&&frame.angle<360.f);
+                    VERIFY(std::abs(frame.sheet.cx()-board.cx())<.01f&&std::abs(frame.sheet.cy()-board.cy())<.01f);
+                }
                 if(i==130)VERIFY(frame.wallpaper.y==0&&frame.wallpaper.h==window.h&&frame.background<1);
                 if(frame.background==1){
                     VERIFY(frame.wallpaper.w==window.w&&frame.wallpaper.h==window.h);
                 }
-                VERIFY(std::abs(frame.sheet.x-std::lerp(trigger.x,board.x,u))<.002f);
+                if(i==165){
+                    // Overlapping burst + content rotation settling toward 360 deg.
+                    VERIFY(frame.content>0&&frame.icon==0&&frame.burstBlend>0.f);
+                    VERIFY(frame.angle>270.f&&frame.angle<360.f);
+                    VERIFY(std::abs(frame.sheet.w-frame.sheet.h)>1.f);
+                    VERIFY(frame.sheet.w<board.w*1.03f&&frame.sheet.h<board.h*1.03f);
+                }
+                if(i==184){
+                    VERIFY(std::abs(frame.angle-360.f)<.01f);
+                }
                 for(float scale:{.9f,1.f,1.45f}){
                     Rect first{width-205*scale,20*scale,45.5f*scale,40*scale};
                     float edge=first.r();
                     if(i==165){
                         VERIFY(frame.wallpaper.x<=first.x&&frame.wallpaper.r()>=first.r());
-                        VERIFY(frame.content==1&&frame.caption>0&&frame.caption<1);
-                        VERIFY(frame.sheet.w<board.w);
+                        VERIFY(frame.caption>0&&frame.caption<1);
                     }
                     for(int j=0;j<3;j++){
                         auto r=roomMotion::windowButton(j,width,first,frame.caption);
@@ -62,11 +105,53 @@ int wmain(int argc,wchar_t** argv) try {
         spring.to(1);roomMotion::advance(spring,1/hz,true);
         VERIFY(spring.unit()==1&&!spring.active());
     }
+    {
+        ScrollMotion motion;
+        motion.bounds(600,300,false);
+        auto restTop=scrollThumb(motion,300,300,28,16);
+        VERIFY(restTop.offset==0&&std::abs(restTop.size-100.f)<.01f&&restTop.over==0);
+        motion.wheel(-120,false);
+        motion.advance(1/60.);
+        auto overTop=scrollThumb(motion,300,300,28,16);
+        VERIFY(overTop.offset==0&&overTop.over>0&&overTop.size<restTop.size&&overTop.size>=16.f);
+        for(int i=0;i<120&&motion.active();++i)motion.advance(1/60.);
+        auto backTop=scrollThumb(motion,300,300,28,16);
+        VERIFY(backTop.offset==0&&std::abs(backTop.size-restTop.size)<.01f);
+
+        motion.jump(600);
+        auto restBot=scrollThumb(motion,300,300,28,16);
+        VERIFY(std::abs(restBot.offset+restBot.size-300.f)<.01f&&std::abs(restBot.size-100.f)<.01f);
+        motion.wheel(120,false);
+        motion.advance(1/60.);
+        auto overBot=scrollThumb(motion,300,300,28,16);
+        VERIFY(overBot.over>0&&overBot.size<restBot.size&&overBot.size>=16.f);
+        VERIFY(std::abs(overBot.offset+overBot.size-300.f)<.01f);
+        for(int i=0;i<120&&motion.active();++i)motion.advance(1/60.);
+        auto backBot=scrollThumb(motion,300,300,28,16);
+        VERIFY(std::abs(backBot.offset+backBot.size-300.f)<.01f&&std::abs(backBot.size-restBot.size)<.01f);
+    }
     for(int count=1;count<17;++count)for(int i=0;i<count;++i){
         auto ends=groups::ends(i,count,24,6);
         VERIFY(ends.leading==(i?6:24)&&ends.trailing==(i+1==count?24:6));
         auto floating=groups::ends(i,count,24,6,1);
         VERIFY(floating.leading==24&&floating.trailing==24);
+    }
+    {
+        // Middle row scrolled to the viewport top/bottom rounds its exposed edge.
+        groups::Ends mid{6,6};
+        auto topVis=groups::clipEnds(mid,100,165,100,500,22);
+        VERIFY(std::abs(topVis.leading-22.f)<.01f&&std::abs(topVis.trailing-6.f)<.01f);
+        auto innerVis=groups::clipEnds(mid,200,265,100,500,22);
+        VERIFY(std::abs(innerVis.leading-6.f)<.01f&&std::abs(innerVis.trailing-6.f)<.01f);
+        auto botVis=groups::clipEnds(mid,435,500,100,500,22);
+        VERIFY(std::abs(botVis.leading-6.f)<.01f&&std::abs(botVis.trailing-22.f)<.01f);
+        // Selected item in connected group rounds all 4 corners to full pill.
+        std::array<groups::State,3> sel{};
+        sel[1].checked=1.f;
+        std::array<groups::Cell,3> cells{};
+        groups::distribute(360,44,false,sel,cells);
+        VERIFY(std::abs(cells[1].leading-22.f)<.01f&&std::abs(cells[1].trailing-22.f)<.01f);
+        VERIFY(cells[0].trailing<=groups::inner+1&&cells[2].leading<=groups::inner+1);
     }
     for(int rows=1;rows<=7;++rows)for(int cols=1;cols<=7;++cols){
         groups::Stack mixed{rows};
@@ -82,6 +167,64 @@ int wmain(int argc,wchar_t** argv) try {
             }
         }
         VERIFY(mixed.count==1&&mixed.index==0);
+    }
+    {
+        // Ragged 5-item, 3-column grid: (0,2) exposes bottom-right; (1,1) exposes bottom-right.
+        auto r0c0=groups::gridCell(0,0,5,3,24,6);
+        auto r0c1=groups::gridCell(0,1,5,3,24,6);
+        auto r0c2=groups::gridCell(0,2,5,3,24,6);
+        auto r1c0=groups::gridCell(1,0,5,3,24,6);
+        auto r1c1=groups::gridCell(1,1,5,3,24,6);
+        VERIFY(r0c0.top.leading==24&&r0c0.top.trailing==6&&r0c0.bottom.leading==6&&r0c0.bottom.trailing==6);
+        VERIFY(r0c1.top.leading==6&&r0c1.top.trailing==6&&r0c1.bottom.leading==6&&r0c1.bottom.trailing==6);
+        VERIFY(r0c2.top.leading==6&&r0c2.top.trailing==24&&r0c2.bottom.leading==6&&r0c2.bottom.trailing==24);
+        VERIFY(r1c0.top.leading==6&&r1c0.top.trailing==6&&r1c0.bottom.leading==24&&r1c0.bottom.trailing==6);
+        VERIFY(r1c1.top.leading==6&&r1c1.top.trailing==6&&r1c1.bottom.leading==6&&r1c1.bottom.trailing==24);
+        // Single-column fallback rounds all 4 corners.
+        auto single=groups::gridCell(0,0,3,1,24,6);
+        VERIFY(single.top.leading==24&&single.top.trailing==24&&single.bottom.leading==24&&single.bottom.trailing==24);
+        // Scrolled 2D grid promotes only outer left/right corners of visible top/bottom rows.
+        groups::Corners midCell{{6,6},{6,6}};
+        auto topLeft=groups::clipCorners(midCell,100,180,100,500,24,true,false);
+        auto topMid=groups::clipCorners(midCell,100,180,100,500,24,false,false);
+        auto topRight=groups::clipCorners(midCell,100,180,100,500,24,false,true);
+        auto botLeft=groups::clipCorners(midCell,420,500,100,500,24,true,false);
+        VERIFY(topLeft.top.leading==24&&topLeft.top.trailing==6);
+        VERIFY(topMid.top.leading==6&&topMid.top.trailing==6);
+        VERIFY(topRight.top.leading==6&&topRight.top.trailing==24);
+        VERIFY(botLeft.bottom.leading==24&&botLeft.bottom.trailing==6);
+        // Press-hold morphing interpolates unselected seams to rounded pill and back.
+        auto chipOff=groups::morphEnds({5,5},120,35,0);
+        auto chipMid=groups::morphEnds({5,5},120,35,.5f);
+        auto chipOn=groups::morphEnds({5,5},120,35,1);
+        VERIFY(chipOff.leading==5&&chipOff.trailing==5);
+        VERIFY(chipMid.leading>5&&chipMid.leading<17.5f);
+        VERIFY(std::abs(chipOn.leading-17.5f)<.01f&&std::abs(chipOn.trailing-17.5f)<.01f);
+        auto rowOn=groups::morphEnds({6,6},400,65,1);
+        VERIFY(std::abs(rowOn.leading-32.5f)<.01f&&std::abs(rowOn.trailing-32.5f)<.01f);
+        auto tileOn=groups::morphCorners({{24,7},{7,7}},220,240,1);
+        VERIFY(std::abs(tileOn.top.leading-28.f)<.01f&&std::abs(tileOn.bottom.trailing-28.f)<.01f);
+    }
+    {
+        // AudioScope FFT separates bass energy (100 Hz) from treble energy (4 kHz).
+        AudioScope vis;
+        vis.active.store(true);
+        std::array<float,1024*2> pcm{};
+        constexpr double tau=6.28318530717958647692;
+        for(size_t i=0;i<1024;++i){
+            float s=float(.6*std::sin(tau*100.0*double(i)/48000.0));
+            pcm[2*i]=pcm[2*i+1]=s;
+        }
+        vis.push(pcm.data(),1024);
+        VERIFY(vis.bass.load()>.25f&&vis.bass.load()>vis.high.load()*2.f&&vis.energy.load()>.2f);
+        for(size_t i=0;i<1024;++i){
+            float s=float(.6*std::sin(tau*4000.0*double(i)/48000.0));
+            pcm[2*i]=pcm[2*i+1]=s;
+        }
+        vis.push(pcm.data(),1024);
+        VERIFY(vis.high.load()>.25f&&vis.high.load()>vis.bass.load()*2.f);
+        vis.clear();
+        VERIFY(vis.bass.load()==0.f&&vis.mid.load()==0.f&&vis.high.load()==0.f&&vis.energy.load()==0.f);
     }
     for(float width:{620.f,785.f,1440.f})for(float height:{565.f,900.f})
     for(float button:{44.f,54.f,64.f}){

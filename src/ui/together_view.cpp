@@ -44,6 +44,8 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
     auto& room=t.status;
     const Rect full{0,0,canvas.w(),canvas.h()};
     const float u=reduce?1.f:layer.reveal.unit();
+    const float p=reduce?1.f:layer.reveal.get();
+    const bool settled=reduce||(u>=1.f&&std::abs(p-1.f)<.0005f);
     const float s=immersive?std::clamp(std::min(full.w/1280,full.h/780),.9f,2.75f):
         std::clamp(std::min(full.w/1370,full.h/840),.9f,1.45f);
     const float width=std::min(full.w-36*s,1190*s);
@@ -59,10 +61,11 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
     if(activePanel){popup=full;menuList={};}
     hitClip=full;
     if(u<=.001f||height<1)return;
-    if(activePanel&&!reduce&&(room.music.playing||t.busy))moving=true;
+    if(activePanel&&!reduce&&(room.music.playing||t.busy||t.bassEnv>.002f||t.energyEnv>.002f))moving=true;
     struct Restore {Theme& target;Theme saved;~Restore(){target=saved;}} restore{theme,theme};
     tick(t.color,slowEffect);tick(t.sleeve,slow);tick(t.badge,fast);tick(t.detail,spatial);
-    tick(t.arrival,slow);tick(t.queueSlide,spatial);tick(t.tab,spatial);tick(t.connection,spatial);
+    tick(t.arrival,slow);tick(t.queueSlide,spatial);tick(t.tab,spatial);tick(t.connection,{270,.85});
+    tick(t.knockReveal,{290,.86});tick(t.countPulse,{420,.64});tick(t.livePill,{310,.82});
     tick(t.avatar,{335,.89});tick(t.shapeMotion,{185,.69});tick(t.nearbyMotion,spatial);
     t.playShape.to(room.music.playing);tick(t.playShape,{105,.78});
     moving|=t.rows.advance(dt,reduce);
@@ -72,24 +75,29 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
     // The wallpaper and the new controls share a reveal. The window
     // controls are always drawn separately at their animated positions.
     auto origin=layer.source.w>0?layer.source:Rect{20,full.h-66,46,46};
-    auto transition=roomMotion::at(origin,board,full,u);
+    auto transition=roomMotion::at(origin,board,full,p);
     auto reveal=transition.sheet;
-    auto radius=std::min({reveal.w*.5f,reveal.h*.5f,std::lerp(origin.h*.5f,40*s,u)});
+    float originRadius=std::min(origin.w,origin.h)*.5f;
+    float squareRadius=std::min(reveal.w,reveal.h)*.26f;
+    auto radius=transition.radiusBlend<=.35f
+        ?std::lerp(originRadius,squareRadius,transition.radiusBlend/.35f)
+        :std::lerp(squareRadius,40*s,(transition.radiusBlend-.35f)/.65f);
+    radius=std::min({reveal.w*.5f,reveal.h*.5f,radius});
     const float headerY=std::min(20*s,(board.y-39*s)*.5f);
     const float trailing=full.w-(immersive?59:205)*s;
     const Rect screenButton{trailing,headerY,(immersive?42.f:45.5f)*s,40*s};
     bool badge=layer.subject.slot!=int(RoomEntry::Rail);
     auto launch=badge?restore.saved.tint:room.live?restore.saved.accent:restore.saved.high;
-    auto fill=mix(launch,theme.accent,phase(u,0,.19f));
-    // Sample the cover and the glass once at their resting resolution.
-    // Rendering the blur anew at every intermediate width used to grow
-    // the D3D copy buffer and flush the entire library on each frame.
+    const auto& roomPalette=t.paletteReady?t.palette:theme;
+    auto cardSurface=roomPalette.bg.alpha(dark?.55f:.59f);
+    auto fill=mix(launch,cardSurface,phase(transition.burstBlend,0.f,.58f));
+    // Sample the cover wallpaper and liquid glass once at full resolution.
+    // No drop shadow and no 1px border on the inner card.
     int wallResolution=current?canvas.imageSize(current|largeArt):0;
     if(!wallResolution&&current)wallResolution=-canvas.imageSize(current);
-    if(u>.025f&&(!t.wallpaper.bitmap||t.wallId!=current||t.wallQuality!=wallResolution||
+    if(u>.001f&&(!t.wallpaper.bitmap||t.wallId!=current||t.wallQuality!=wallResolution||
        t.wallSeed!=t.paletteSeed||t.wallDark!=dark)){
         t.wallId=current;t.wallQuality=wallResolution;t.wallSeed=t.paletteSeed;t.wallDark=dark;
-        const auto& roomPalette=t.paletteReady?t.palette:theme;
         canvas.swapPage(t.wallpaper);
         canvas.beginPage(full,roomPalette.bg);
         auto photo=full.inset(-std::min(full.w,full.h)*.02f);
@@ -102,42 +110,52 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
         canvas.endPage();canvas.swapPage(t.wallpaper);
         t.wallBlur=-1;
     }
-    auto wallpaper=[&](float alpha){
-        canvas.swapPage(t.wallpaper);canvas.drawPage(full,false,alpha);canvas.swapPage(t.wallpaper);
+    auto wallpaper=[&](float alpha,Rect target){
+        canvas.swapPage(t.wallpaper);canvas.drawPage(target,false,alpha);canvas.swapPage(t.wallpaper);
     };
-    if(u>.14f&&(!t.glass.bitmap||t.wallBlur!=canvas.glassBlur||t.solid!=canvas.solidMaterials)){
-        const auto& roomPalette=t.paletteReady?t.palette:theme;
+    if(u>.25f&&(!t.glass.bitmap||t.wallBlur!=canvas.glassBlur||t.solid!=canvas.solidMaterials)){
         t.wallBlur=canvas.glassBlur;t.solid=canvas.solidMaterials;
         canvas.beginLayer(t.glass,roomPalette.bg);
-        wallpaper(1);
-        popover::shadow(canvas,board,40*s,1);
+        wallpaper(1,full);
         canvas.panelGlass(board,40*s,roomPalette,-500,-500,1);
-        canvas.box(board,40*s,roomPalette.bg.alpha(dark?.55f:.59f));
+        canvas.box(board,40*s,cardSurface);
         canvas.endLayer(t.glass);
     }
-    if(u>=1)canvas.drawLayer(t.glass,full,full);
-    else{
+    // Outer background keeps its expanding clip reveal with subtle parallax drift
+    // and zoom settle. Inner card flies at launcher size, expands to a square,
+    // rotates 1 turn (overlapping the burst), and settles with rotating content.
+    const float spinAngle=settled?0.f:std::fmod(transition.angle,360.f);
+    const bool rotated=!settled&&std::abs(spinAngle)>.05f&&std::abs(spinAngle-360.f)>.05f;
+    if(settled){
+        canvas.drawLayer(t.glass,full,full);
+    }else{
         if(transition.background<1)canvas.mask(transition.wallpaper,30*s*(1-transition.background));
-        wallpaper(phase(u,.015f,.21f));
+        wallpaper(phase(u,.015f,.21f),transition.wallpaperDest);
         if(transition.background<1)canvas.unmask();
-        auto refract=phase(u,.145f,.35f);
-        popover::shadow(canvas,reveal,radius,u);
+        D2D1_MATRIX_3X2_F savedTransform{};
+        if(rotated){
+            canvas.context()->GetTransform(&savedTransform);
+            canvas.context()->SetTransform(
+                D2D1::Matrix3x2F::Rotation(spinAngle,{reveal.cx(),reveal.cy()})*savedTransform);
+        }
+        auto refract=phase(transition.burstBlend,0.f,.55f);
         if(refract<1)canvas.box(reveal,radius,fill);
         if(refract>0){
             canvas.mask(reveal,radius);
-            canvas.drawLayer(t.glass,full,full,refract);
+            canvas.drawLayer(t.glass,board,reveal,refract);
             canvas.unmask();
         }
-    }
-    canvas.box(reveal,radius,theme.ink.alpha(.11f*u),1);
-    if(transition.icon>0){
-        auto mark=badge?restore.saved.onTint:room.live?restore.saved.onAccent:restore.saved.ink;
-        auto ink=mix(mark,theme.onAccent,phase(u,0,.19f));
-        if(badge)roomMark(reveal.center(origin.w,origin.h),ink,transition.icon);
-        else{
-            canvas.rotatingIcon(ic::headphones,reveal,23+25*u,ink.alpha(transition.icon),-106*phase(u,0,.58f),room.live);
-            if(room.live)roomCounter(reveal.center(origin.w,origin.h),restore.saved,transition.icon);
+        if(transition.icon>0){
+            auto mark=badge?restore.saved.onTint:room.live?restore.saved.onAccent:restore.saved.ink;
+            auto ink=mix(mark,theme.onAccent,phase(transition.burstBlend,0.f,.4f));
+            if(badge&&transition.radiusBlend<.08f)roomMark(reveal.center(origin.w,origin.h),ink,transition.icon);
+            else{
+                float iconSize=std::clamp(std::min(reveal.w,reveal.h)*.44f,23.f,56.f);
+                canvas.icon(ic::headphones,reveal,iconSize,ink.alpha(transition.icon),room.live||transition.radiusBlend>.08f);
+                if(room.live&&transition.radiusBlend<.08f)roomCounter(reveal.center(origin.w,origin.h),restore.saved,transition.icon);
+            }
         }
+        if(rotated)canvas.context()->SetTransform(savedTransform);
     }
     // Keep the room at its final pixel grid behind the moving clip.
     // Only the caption buttons travel between the two title bars.
@@ -175,12 +193,20 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
             auto chrome=theme.surface.alpha(.77f);
             button({A::Listen,T::Return},{18*s,y,40*s,40*s},ic::arrow_back,L"Back to player",chrome,theme.ink,21*s);
             canvas.text(L"Listen together",{70*s,y,195*s,40*s},19*s,theme.ink,730);
-            if(room.live&&full.w>884*s){
+            float liveU=t.livePill.unit();
+            if(liveU>.01f&&full.w>884*s){
                 auto label=std::format(L"{} listening",room.people.size());
-                Rect mark{249*s,y+4*s,126*s,32*s};
-                canvas.box(mark,16*s,chrome);
-                canvas.circle(mark.x+16*s,mark.cy(),4*s,theme.accent);
-                canvas.text(label,{mark.x+29*s,mark.y,mark.w-35*s,mark.h},13*s,theme.ink,610);
+                float pulse=1.f+.07f*std::sin(t.countPulse.unit()*3.14159265f)*(t.countPulse.active()?1.f:0.f);
+                float pw=std::lerp(32.f*s,126.f*s,liveU)*pulse;
+                float ph=32.f*s*pulse;
+                Rect mark{249*s,y+20*s-ph*.5f,pw,ph};
+                canvas.box(mark,ph*.5f,chrome.alpha(chrome.a*std::min(1.f,liveU*1.6f)));
+                canvas.circle(mark.x+16*s,mark.cy(),4*s*(1.f+.35f*(pulse-1.f)*10.f),theme.accent.alpha(liveU));
+                if(liveU>.25f){
+                    canvas.clip(mark);
+                    canvas.text(label,{mark.x+29*s,mark.y,std::max(1.f,mark.w-35*s),mark.h},13*s,theme.ink.alpha(phase(liveU,.25f,.9f)),610);
+                    canvas.unclip();
+                }
             }
             if(current){
                 bool wide=full.w>850*s;
@@ -205,16 +231,46 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
             }
         }
     };
-    if(u>=1){
+    if(settled){
         t.prepared=0;
+        if(activePanel){
+            auto& analyzer=(t.guest()&&t.room)?t.room->visualizer():audio->visualizer;
+            const bool listenAudio=room.music.playing&&!reduce;
+            analyzer.active.store(listenAudio,std::memory_order_relaxed);
+            if(t.guest()&&t.room)audio->visualizer.active.store(false,std::memory_order_relaxed);
+            auto envelope=[&](float& cur,float target,float attack,float release){
+                float k=target>cur?attack:release;
+                cur+=(target-cur)*(1.f-std::exp(-float(std::clamp(dt,0.,.05))*k));
+            };
+            if(reduce){
+                t.spec={};t.specPeak={};t.bassEnv=t.midEnv=t.highEnv=t.energyEnv=0.f;
+            }else if(listenAudio){
+                envelope(t.bassEnv,analyzer.bass.load(std::memory_order_relaxed),26.f,7.5f);
+                envelope(t.midEnv,analyzer.mid.load(std::memory_order_relaxed),22.f,8.5f);
+                envelope(t.highEnv,analyzer.high.load(std::memory_order_relaxed),30.f,11.f);
+                envelope(t.energyEnv,analyzer.energy.load(std::memory_order_relaxed),20.f,7.f);
+                for(size_t i=0;i<AudioScope::bandCount;++i){
+                    float val=analyzer.bands[i].load(std::memory_order_relaxed);
+                    envelope(t.spec[i],val,28.f,9.5f);
+                    if(t.spec[i]>t.specPeak[i])t.specPeak[i]=t.spec[i];
+                    else t.specPeak[i]*=std::exp(-float(std::clamp(dt,0.,.05))*3.2f);
+                }
+                t.wavePhase+=float(std::clamp(dt,0.,.05))*(.85f+2.6f*t.bassEnv+1.4f*t.energyEnv);
+            }else{
+                float fade=std::exp(-float(std::clamp(dt,0.,.05))*7.f);
+                t.bassEnv*=fade;t.midEnv*=fade;t.highEnv*=fade;t.energyEnv*=fade;
+                for(size_t i=0;i<AudioScope::bandCount;++i){
+                    t.spec[i]*=fade;t.specPeak[i]*=fade;
+                }
+            }
+        }
         for(int part=0;part<4;++part)paintGroup(part,activePanel);
         if(!immersive)windowButtons(screenButton,1,restore.saved.ink);
         if(activePanel&&t.avatar.unit()>.001f)avatarPanel(s);
         return;
     }
-    // Spread the initial layout across the launch, before the content is
-    // visible. A reversal reuses the same surfaces and the same spring.
-    constexpr float start[]{.015f,.06f,.12f,.17f};
+    // Prepare the full-resolution room content early before the inner card reveals it.
+    constexpr float start[]{.01f,.04f,.07f,.10f};
     if(t.prepared<4&&u>=start[t.prepared]){
         const auto count=visible.size();
         canvas.beginOverlay(t.foreground,t.prepared==0);
@@ -225,10 +281,20 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
         visible.resize(count);
         hitClip=full;
     }
-    if(t.prepared==4&&transition.content>.001f){
-        canvas.mask(reveal,radius);
-        canvas.drawLayer(t.foreground,board,board,transition.content);
-        canvas.unmask();
+    if(t.prepared==4){
+        if(transition.content>.001f){
+            // Inner content briefly rotates along with the bursting card until 360 deg.
+            D2D1_MATRIX_3X2_F savedTransform{};
+            if(rotated){
+                canvas.context()->GetTransform(&savedTransform);
+                canvas.context()->SetTransform(
+                    D2D1::Matrix3x2F::Rotation(spinAngle,{reveal.cx(),reveal.cy()})*savedTransform);
+            }
+            canvas.mask(reveal,radius);
+            canvas.drawLayer(t.foreground,board,transition.contentRect,transition.content);
+            canvas.unmask();
+            if(rotated)canvas.context()->SetTransform(savedTransform);
+        }
         // No delayed entrance for Remix, Equalizer, Back or Full screen.
         // Reveal them in place, at the same instant as their background.
         if(transition.background<1)canvas.mask(transition.wallpaper,30*s*(1-transition.background));
@@ -265,33 +331,86 @@ void App::roomPlayer(Rect area,float s,float open){
     y+=49*a+space*.1f;
     auto art=area.center(edge,edge);art.y=y;
     auto arrive=t.arrival.unit(),fresh=t.sleeve.unit();
-    float arrivalAngle=(1-open)*17+(1-t.sleeve.get())*21;
     float breathe=reduce?0.f:float(std::sin(clock*1.08))*t.playShape.unit();
     float playingShape=t.playShape.unit();
     float radius=std::clamp(.93f-.24f*playingShape+.055f*breathe,0.f,1.f);
-    if(entry){
-        auto& sleeve=node({A::Listen,T::Lyrics},art,L"Lyrics");
+    if(entry&&edge>4.f){
+        float coverEdge=edge*.84f;
+        auto coverArea=art.center(coverEdge,coverEdge);
+        auto& sleeve=node({A::Listen,T::Lyrics},coverArea,L"Lyrics");
         sleeve.status=entry->title;
         float lift=reduce?0:sleeve.hover.unit()-sleeve.press.unit()*1.4f;
-        // The image stays upright and at full resolution. Two consecutive
-        // shapes meet in the circular pose on a track change.
+        // Crossfade cleanly through a circular silhouette on track change.
         if(t.priorCover&&fresh<1){
-            auto old=art.inset(edge*.15f*fresh).move(-28*a*fresh,0);
+            auto old=coverArea.inset(coverEdge*.15f*fresh).move(-28*a*fresh,0);
             canvas.mask(old,0,1-fresh);
             canvas.maskForm(old,shape::Form::SoftSquare,radius*(1-fresh),-16*fresh,shape::Start::Circle);
-            cover(t.priorCover,old.inset(-edge*.03f),0,true);
+            cover(t.priorCover,old.inset(-coverEdge*.03f),0,true);
             canvas.unmask();canvas.unmask();
         }
-        auto box=art.inset(edge*(.088f*(1-t.sleeve.get())+.10f*(1-open)-lift*.008f)).move(23*a*(1-fresh),0);
-        float tilt=arrivalAngle+breathe*1.35f-1.5f*lift;
-        auto silhouette=shape::Form::SoftSquare;
-        float form=(radius-.16f*lift)*phase(fresh,.19f,1)*phase(open,.25f,1);
-        if(fresh<1)canvas.mask(box,0,fresh);
-        canvas.form(box.inset(-10*a),theme.tint.alpha(.34f),silhouette,form*.91f,tilt-4+3*breathe,shape::Start::Circle);
-        canvas.form(box.inset(-5*a),theme.ink.alpha(.22f),silhouette,form,tilt,shape::Start::Circle);
-        canvas.maskForm(box,silhouette,form,tilt,shape::Start::Circle);
-        cover(current,box.inset(-edge*(.018f+.12f*(1-fresh))),0,true);
+        float reactive=reduce?0.f:phase(fresh,.15f,1.f)*phase(open,.25f,1.f);
+        float punch=reactive*(.068f*t.bassEnv+.022f*t.energyEnv);
+        auto box=coverArea.inset(coverEdge*(.088f*(1-t.sleeve.get())+.10f*(1-open)-lift*.012f-punch*.5f))
+                          .move(23*a*(1-fresh),0);
+        // Build 64-point vertically mirrored NCS-style reactive wave rings.
+        constexpr size_t pts=64;
+        constexpr float pi=3.14159265358979323846f;
+        std::array<float,pts> artRadii{},midRadii{},outerRadii{},ringBars{};
+        auto bandAt=[&](size_t k,const auto& src){
+            k=std::min(k,AudioScope::bandCount-1);
+            size_t lo=k?k-1:0,hi=std::min(AudioScope::bandCount-1,k+1);
+            return (src[lo]+2.f*src[k]+src[hi])*.25f;
+        };
+        const float bassWave=.55f*t.bassEnv+.45f*t.energyEnv;
+        for(size_t i=0;i<pts;++i){
+            size_t halfIdx=i<=pts/2?i:pts-i;
+            size_t bin=std::min<size_t>(AudioScope::bandCount-1,halfIdx*(AudioScope::bandCount-1)/(pts/2));
+            float b=bandAt(bin,t.spec)*reactive;
+            float pk=bandAt(bin,t.specPeak)*reactive;
+            float ang=-pi*.5f+2.f*pi*float(i)/float(pts);
+            float harm=std::sin(ang*3.f+t.wavePhase)*t.midEnv+std::cos(ang*5.f-t.wavePhase*1.3f)*t.highEnv*.5f;
+            float harm2=std::cos(ang*4.f-t.wavePhase*.9f)*bassWave+std::sin(ang*6.f+t.wavePhase*1.4f)*t.midEnv*.45f;
+            float lowBlend=std::lerp(t.bassEnv,b,.62f)*reactive;
+            artRadii[i]=1.f+reactive*(.036f*lowBlend+.022f*b+.010f*harm+.008f*breathe);
+            midRadii[i]=1.032f+reactive*(.038f*t.bassEnv+.115f*b+.018f*harm);
+            outerRadii[i]=1.076f+reactive*(.066f*t.bassEnv+.175f*pk+.026f*harm2);
+            ringBars[i]=b;
+        }
+        if(fresh<1)canvas.mask(coverArea.inset(-edge*.22f),0,fresh);
+        if(!reduce&&(t.bassEnv>.005f||t.energyEnv>.005f)){
+            canvas.glow(box.inset(-edge*(.06f+.16f*t.bassEnv)),theme.accent.alpha(.14f+.26f*t.bassEnv));
+        }
+        // Layered translucent NCS echo waves behind the morphing artwork.
+        if(reactive>.01f&&(t.bassEnv>.004f||t.midEnv>.004f||t.highEnv>.004f)){
+            canvas.blob(box,outerRadii,theme.accent.alpha(.15f+.20f*t.bassEnv),
+                theme.accent.alpha(.38f*t.bassEnv),1.4f*a);
+            canvas.blob(box,midRadii,mix(theme.tint,theme.alt,t.highEnv).alpha(.32f+.25f*t.energyEnv),
+                mix(theme.onTint,theme.accent,.5f).alpha(.26f+.34f*t.midEnv),1.6f*a);
+            // Symmetric radial NCS spectrum ticks orbiting the cover rim.
+            const float cx=box.cx(),cy=box.cy(),baseR=std::min(box.w,box.h)*.5f;
+            const float strokeW=std::clamp(edge*.011f,1.8f,3.4f);
+            for(size_t i=0;i<pts;++i){
+                float b=ringBars[i];
+                float len=(2.5f+21.f*std::pow(b,1.15f))*a*reactive;
+                if(len<=1.2f*a)continue;
+                size_t halfIdx=i<=pts/2?i:pts-i;
+                float sym=float(halfIdx)/float(pts/2);
+                float ang=-pi*.5f+2.f*pi*float(i)/float(pts);
+                float ca=std::cos(ang),sa=std::sin(ang);
+                float r0=baseR*(midRadii[i]*.98f);
+                float r1=r0+len;
+                auto tickInk=mix(theme.onTint,theme.accent,.32f+.55f*sym*(1.f-.35f*t.highEnv))
+                    .alpha(std::clamp(.40f+.55f*b,0.f,.95f));
+                canvas.line(cx+ca*r0,cy+sa*r0,cx+ca*r1,cy+sa*r1,strokeW,tickInk);
+            }
+        }
+        // Subtle soft backdrop + audio-reactive liquid-morphing album art mask.
+        canvas.blob(box.inset(-4*a),artRadii,theme.ink.alpha(.20f));
+        canvas.maskBlob(box,artRadii);
+        cover(current,box.inset(-coverEdge*(.025f+.12f*(1-fresh)+punch*.3f)),0,true);
         canvas.unmask();
+        canvas.blob(box,artRadii,{},mix(theme.onTint,theme.accent,.35f+.5f*t.bassEnv)
+            .alpha(.54f+.40f*t.bassEnv),2.1f*a);
         float hint=keyboard&&focus==sleeve.key?1.f:sleeve.hover.unit();
         if(hint>0){
             auto badge=box.center(47*a,47*a).move(0,(1-hint)*8*a);

@@ -117,6 +117,8 @@ struct Audio::Endpoint {
             // and local hit sounds. No loopback capture or microphone input.
             if(a.broadcast.active.load(std::memory_order_relaxed))
                 a.broadcast.push(b.samples.data()+2*offset,n);
+            if(a.visualizer.active.load(std::memory_order_relaxed))
+                a.visualizer.push(b.samples.data()+2*offset,n);
             if(signal==count){
                 for(unsigned i=0;i<n;++i){
                     auto at=2*(offset+i);

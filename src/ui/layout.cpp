@@ -42,9 +42,11 @@ void App::render(){
     bool onVolume=held&&held->action.type==A::Volume;
     if(onVolume)volumeFill.jump(muted?0:volume);
     else{volumeFill.to(muted?0:volume);tick(volumeFill,fastEffect);}
-    tick(nav,{280,.94},.0006);
+    const bool roomCovering=dialogs.size()==1&&dialogs.front().kind==Dialog::Together&&loaded&&
+        dialogs.front().reveal.unit()>=roomMotion::coveredAt;
+    if(!roomCovering)tick(nav,{280,.94},.0006);
     if(reduce||dest.page==Page::Home)pageEntry=1;
-    else if(loaded&&pageEntry<1){
+    else if(loaded&&pageEntry<1&&!roomCovering){
         pageEntry=std::min(1.f,pageEntry+float(std::min(.04,dt)/.55));
         moving=true;
     }
@@ -67,13 +69,15 @@ void App::render(){
     }
     while(dialogs.size()>dialogDepth&&(!dialogs.back().reveal.active()||shade.active||searchFocus))
         dialogs.pop_back();
+    const bool pageAnimating=nav.active()||pageEntry<1||panel.active()||expand.active()||
+        upNext.lift.active()||tabArrival.active()||stage.reveal.active();
     const bool roomOverlay=dialogs.size()==1&&roomInFlight()&&loaded;
     const bool coveredByRoom=roomOverlay&&dialogs.front().reveal.unit()>=roomMotion::coveredAt;
-    if(!roomOverlay||coveredByRoom)together.frozenPlayer=false;
+    if(!roomOverlay||coveredByRoom||pageAnimating)together.frozenPlayer=false;
     if((dialogs.empty()||dialogs[0].kind!=Dialog::Together)&&(together.wallpaper.bitmap||together.foreground.bitmap))
         together.discardSurfaces();
-    const bool reusePlayer=roomOverlay&&together.frozenPlayer&&canvas.stored();
-    const bool capturePlayer=roomOverlay&&!coveredByRoom&&!reusePlayer;
+    const bool reusePlayer=roomOverlay&&!pageAnimating&&together.frozenPlayer&&canvas.stored();
+    const bool capturePlayer=roomOverlay&&!coveredByRoom&&!pageAnimating&&!reusePlayer;
     tick(tabArrival,{355,.88});
     if(!nowArt.active())previousCover=0;
     // Reuse the composed scene between events, redrawing just the wave and meter.
@@ -602,15 +606,12 @@ void App::endScroll(float bottom){
 void App::guideScroll(){
     if(maxScroll<=1||scroller.h<50){thumbRect=scrollTrack={};return;}
     float h=scroller.h-30;
-    float pos=std::clamp(scroll.get(),0.f,maxScroll);
-    float over=std::abs(scroll.get()-pos);
-    float thumb=std::min(h,std::max(36.f,h*scroller.h/(scroller.h+maxScroll)));
-    thumb=std::max(24.f,thumb/(1+over*.011f));
+    auto guide=scrollThumb(scroll,h,scroller.h,36.f,24.f);
+    if(guide.max<=0){thumbRect=scrollTrack={};return;}
     scrollTrack={mainRect.r()-21,scroller.y+15,20,h};
-    auto& n=node(A::Scroll,scrollTrack,L"Scroll");n.range=true;n.vertical=true;n.lo=0;n.hi=maxScroll;n.value=pos;
-    auto y=scrollTrack.y+(h-thumb)*pos/maxScroll;
+    auto& n=node(A::Scroll,scrollTrack,L"Scroll");n.range=true;n.vertical=true;n.lo=0;n.hi=guide.max;n.value=guide.pos;
     float width=4+3*n.hover.unit()+n.press.unit();
-    thumbRect={scrollTrack.cx()-width/2,y,width,thumb};
+    thumbRect={scrollTrack.cx()-width/2,scrollTrack.y+guide.offset,width,guide.size};
     canvas.box(thumbRect,width*.5f,theme.sub.alpha(.2f+.34f*n.hover.unit()+.22f*n.press.unit()));
     if(keyboard&&focus==n.key)canvas.box(thumbRect.inset(-2),5,theme.accent,2);
 }

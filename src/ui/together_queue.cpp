@@ -214,6 +214,7 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
         float lifted=lead?t.rows.emphasis.unit():0;
         auto ends=groups::ends(i,total,22*s,5*s,lifted);
         if(!room.live&&!narrow&&i==0)ends.leading=std::lerp(5*s,22*s,lifted);
+        ends=groups::clipEnds(ends,row.y,row.b(),list.y,list.b(),22*s);
         auto text=lead?theme.onTint:ink,secondary=lead?theme.onTint.alpha(.83f):sub;
         auto fill=lead?theme.tint.alpha(.96f):surface;
         if(history||requests)groupCell(row,ends,fill);
@@ -341,10 +342,7 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
     for(int i=first;i<end;++i)if(i!=raised)draw(i);
     if(raised>=first&&raised<end)draw(raised);
     canvas.unclip();hitClip=saved;
-    if(listScroll.maximum()>0){
-        float thumb=std::max(27*s,list.h*list.h/content);
-        float offset=(list.h-thumb)*std::clamp(float(listScroll.get()/listScroll.maximum()),0.f,1.f);
-        canvas.box({list.r()-2.5f*s,list.y+offset,2.5f*s,thumb},2*s,blue.alpha(.57f));
-    }
+    if(auto guide=scrollThumb(listScroll,list.h,list.h,27*s,16*s,s);guide.max>0)
+        canvas.box({list.r()-2.5f*s,list.y+guide.offset,2.5f*s,guide.size},2*s,blue.alpha(.57f));
 }
 }

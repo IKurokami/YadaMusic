@@ -53,6 +53,8 @@ void App::show(Dialog d,Control* previewButton){
 void App::hide(bool backOneLevel){
     if(dialog()==Dialog::Together){
         if(together.enteredFullscreen)fullscreen(false);
+        audio->visualizer.active.store(false,std::memory_order_relaxed);
+        if(together.room)together.room->visualizer().active.store(false,std::memory_order_relaxed);
         together.lookup.request_stop();together.busy=false;
         ++together.scanEpoch;together.scanning=false;together.discovery.reset();
         if(!together.room)saveRoomProfile();

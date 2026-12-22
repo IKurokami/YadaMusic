@@ -285,11 +285,8 @@ void App::shortcutPanel(DialogLayer& layer,bool active){
         }
     }
     canvas.unclip();
-    if(list.maximum()>0){
-        float thumb=std::max(28.f,area.h*area.h/total);
-        float y=area.y+(area.h-thumb)*std::clamp(list.get()/float(list.maximum()),0.f,1.f);
-        canvas.box({area.r()+pad*.45f-2,y,4,thumb},2,accent.alpha(.48f));
-    }
+    if(auto guide=scrollThumb(list,area.h,area.h,28*s,16*s,s);guide.max>0)
+        canvas.box({area.r()+pad*.45f-2,area.y+guide.offset,4,guide.size},2,accent.alpha(.48f));
     if(u<1)canvas.unmask();
     hitClip=full;
 }

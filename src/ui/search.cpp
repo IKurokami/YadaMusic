@@ -87,7 +87,7 @@ float App::searchHeading(bool local){
     }
     return y+52+43*u;
 }
-void App::searchHero(Rect r,size_t index,bool local){
+void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
     auto track=local?song(items[index]):nullptr;
     if(local&&!track)return;
     auto entry=local?nullptr:&dest.music->result.rows[index];
@@ -103,23 +103,26 @@ void App::searchHero(Rect r,size_t index,bool local){
         local?track->label():label+L" · "+Str(catalogKind(entry->kind)),selected);
     LiftOrigin origin(*this,n);
     float hotness=n.hover.unit(),down=n.press.unit();
-    float rad=std::min(34.f,r.h*.18f)+5*hotness-6*down;
+    float boost=5*hotness-6*down;
+    auto adj=[&](float c){return std::max(4.f,std::min(std::min(r.w,r.h)*.5f,c+boost));};
+    groups::Corners activeCorners{{adj(corners.top.leading),adj(corners.top.trailing)},
+                                  {adj(corners.bottom.leading),adj(corners.bottom.trailing)}};
     bool dense=r.h<196||r.w<402;
     float pad=dense?17.f:25.f;
     float d=std::min(r.w*.408f,r.h-30);
     Rect photo{r.r()-d-std::min(24.f,r.w*.05f),r.cy()-d*.5f,d,d};
     auto ink=theme.onTint;
     auto bg=mix(theme.tint,theme.accent,.035f+.07f*hotness);
-    canvas.mask(r,rad);
-    canvas.gradient(r,0,bg,mix(theme.tint,theme.alt,.44f));
-    auto offset=reduce?0.f:photo.w*(.08f*pose.artY+.04f*hotness);
-    auto halo=photo.inset(-.21f*d).move(.09f*d,offset);
-    canvas.form(halo,ink.alpha(.082f),Form::Sunny,.8f,17+hotness*26+offset*.6f);
-    canvas.form(photo.inset(-.065f*d).move(0,offset*.5f),theme.alt,artistResult?Form::Cookie:Form::SoftSquare,
-        1,-9+9*hotness);
-    if(artistResult)canvas.circle(photo.cx(),photo.cy(),photo.w*.505f,theme.alt);
-    albumCard(n,id,local?View{}:View(entry->image),photo,artistResult?d*.5f:d*.157f,0,!local);
-    canvas.unmask();
+    groupClip(r,activeCorners,[&]{
+        canvas.gradient(r,0,bg,mix(theme.tint,theme.alt,.44f));
+        auto offset=reduce?0.f:photo.w*(.08f*pose.artY+.04f*hotness);
+        auto halo=photo.inset(-.21f*d).move(.09f*d,offset);
+        canvas.form(halo,ink.alpha(.082f),Form::Sunny,.8f,17+hotness*26+offset*.6f);
+        canvas.form(photo.inset(-.065f*d).move(0,offset*.5f),theme.alt,artistResult?Form::Cookie:Form::SoftSquare,
+            1,-9+9*hotness);
+        if(artistResult)canvas.circle(photo.cx(),photo.cy(),photo.w*.505f,theme.alt);
+        albumCard(n,id,local?View{}:View(entry->image),photo,artistResult?d*.5f:d*.157f,0,!local);
+    },&n);
     auto stamp=Rect{r.x+pad-1,r.y+(dense?13:21),22,24};
     canvas.rotatingIcon(local?ic::library_music:ic::auto_awesome,stamp,20,ink,-15*hotness,true);
     float tw=photo.x-r.x-pad-std::max(14.f,d*.132f);
@@ -142,7 +145,6 @@ void App::searchHero(Rect r,size_t index,bool local){
     canvas.icon(playable?(selected&&playing?ic::pause:ic::play_arrow):ic::arrow_forward,
         {go.x+11+2*hotness,go.y,23,h},21,goInk,true);
     canvas.text(caption,{go.x+38,go.y,go.w-41,h},14,goInk,680);
-    state(n,r,rad,ink,false);
     if(playable){
         auto left=go.r()+7;
         if(tw>=go.w+2*h+12){
@@ -152,6 +154,7 @@ void App::searchHero(Rect r,size_t index,bool local){
         }
         if(left+h<photo.x-3)button({local?A::More:A::MusicMore,id,slot},{left,go.y,h,h},ic::more_vert,L"Song options",ink.alpha(.09f),ink,20);
     }
+    if(keyboard&&focus==n.key)groupTile(r,activeCorners,{},n,ink);
 }
 
 void App::searchTrack(Rect r,size_t index,int rank,groups::Ends outline){
@@ -163,6 +166,8 @@ void App::searchTrack(Rect r,size_t index,int rank,groups::Ends outline){
     LiftOrigin origin(*this,n);
     float hover=n.hover.unit();
     auto ink=selected?theme.onTint:theme.ink;
+    auto sr=screen(r);
+    outline=groups::clipEnds(outline,sr.y,sr.b(),scroller.y,scroller.b(),22);
     groupCell(r,outline,mix(theme.low.alpha(.74f),theme.tint,n.color.unit()),&n,ink);
     float left=r.x+9;
     if(rank&&r.w>=416){
@@ -191,54 +196,60 @@ void App::searchTrack(Rect r,size_t index,int rank,groups::Ends outline){
     if(!entry.album.empty()&&entry.album!=entry.title&&entry.album!=sub)sub+=L"  ·  "+entry.album;
     canvas.text(sub,{x,r.cy()+1,right-x-9,21},13.5f,selected?ink:theme.sub,500);
 }
-void App::searchTile(Rect r,size_t index){
+void App::searchTile(Rect r,size_t index,groups::Corners corners){
     auto& e=dest.music->result.rows[index];
     auto id=resultId(e);
     auto slot=int(index);
-    auto& n=node({A::MusicRow,id,slot},r,e.title+L" · "+Str(catalogKind(e.kind)),e.track()&&current==id);
+    bool selected=e.track()&&current==id;
+    auto& n=node({A::MusicRow,id,slot},r,e.title+L" · "+Str(catalogKind(e.kind)),selected);
     LiftOrigin origin(*this,n);
     auto hover=n.hover.unit(),down=n.press.unit();
     bool artistResult=e.kind==K::Channel;
     bool video=e.kind==K::Video;
-    auto d=r.h-57.f;
-    auto source=Rect{r.x,r.y,r.w,d};
-    float radius=std::min(d*.19f,24.f)+7*hover-6*down;
+    auto ink=selected?theme.onTint:theme.ink;
+    groupTile(r,corners,mix(theme.low.alpha(.66f),theme.tint,n.color.unit()),n,ink);
+    Rect inner=r.inset(8);
+    auto d=std::max(24.f,inner.h-57.f);
+    auto source=Rect{inner.x,inner.y,inner.w,d};
+    float radius=std::min(d*.19f,20.f)+5*hover-4*down;
     if(artistResult){
         source=source.center(d,d);radius=d*.5f;
         canvas.form(source.inset(-3),theme.tint,Form::Cookie,.84f,hover*24);
     }else if(e.kind==K::Album){
         // Give an album a visible vinyl edge without cutting the square art.
         source.w=d;
-        auto disc=source.move(r.w-d-6+6*hover,0).inset(3.f);
+        auto disc=source.move(std::max(0.f,inner.w-d-6+6*hover),0).inset(3.f);
         canvas.circle(disc.cx(),disc.cy(),disc.w*.5f,mix(Color::rgb(0x13141c),theme.accent,.18f));
         for(float size:{.78f,.86f,.94f})
             canvas.box(disc.center(size*disc.w,size*disc.w),disc.w*.5f,Color::rgb(0xffffff).alpha(.19f),.85f);
     }else if(!video){
-        canvas.box(source.inset(8).move(0,-8),15,theme.tint);
-        canvas.box(source.inset(4).move(0,1),17,theme.accent.alpha(.53f));
-        source.y+=10;source.h-=10;
+        canvas.box(source.inset(8).move(0,-2),14,theme.tint);
+        canvas.box(source.inset(4).move(0,2),16,theme.accent.alpha(.53f));
+        source.y+=6;source.h=std::max(12.f,source.h-6);
     }
     albumCard(n,id,e.image,source,radius,0,true);
-    if(hover>.01f){
-        auto button=source.center(44,44).move(0,9*(1-hover));
-        canvas.box(button,22,theme.accent.alpha(hover));
-        canvas.icon(e.track()?ic::play_arrow:ic::arrow_forward,button,22,theme.onAccent.alpha(hover),true);
+    if(hover>.01f||selected){
+        float a=selected?1.f:hover;
+        auto playBtn=source.center(42,42).move(0,8*(1-a));
+        canvas.box(playBtn,21,theme.accent.alpha(a));
+        canvas.icon(e.track()?(selected&&playing?ic::pause:ic::play_arrow):ic::arrow_forward,
+            playBtn,21,theme.onAccent.alpha(a),true);
     }
-    if(keyboard&&focus==n.key)canvas.box(source.inset(2),radius-2,theme.accent,2);
     if(video&&e.seconds>0){
         Rect time{source.r()-59,source.b()-29,51,22};
         canvas.box(time,8,Color::rgb(0).alpha(.77f));
         canvas.text(timeText(e.seconds),time,12.5f,Color::rgb(0xffffff),595,Mid);
     }
-    auto width=r.w-(video?42:2);
+    auto width=inner.w-(video?40:2);
     auto align=artistResult?Mid:Left;
-    Rect caption{r.x+1,source.b()+8,width,22};
-    float measured=canvas.text(e.title,caption,15.5f,theme.ink,680,align);
+    Rect caption{inner.x+1,source.b()+7,width,22};
+    float measured=canvas.text(e.title,caption,15.5f,ink,680,align);
     if(align==Mid&&measured<width)caption=caption.center(measured,caption.h);
     n.caption=screen(caption);n.captionSize=15.5f*pose.scale;
-    canvas.text(byline(e),{r.x+1,source.b()+31,width,20},13.5f,theme.sub,500,align);
+    canvas.text(byline(e),{inner.x+1,source.b()+30,width,20},13.5f,selected?ink:theme.sub,500,align);
     if(video){
-        button({A::MusicMore,id,slot},{r.r()-37,source.b()+10,37,38},ic::more_vert,L"Song options",theme.low,theme.ink,19);
+        button({A::MusicMore,id,slot},{inner.r()-35,source.b()+10,36,36},ic::more_vert,L"Song options",
+            theme.surface.alpha(.76f),ink,19);
         button({A::MusicOfficial,0,slot},{source.x+7,source.y+7,32,32},ic::open_in_new,
             L"Open in YouTube Music",Color::rgb(0x11111a).alpha(.73f),Color::rgb(0xffffff),17);
     }
@@ -258,10 +269,12 @@ float App::searchResults(float x,float y,float w){
         Rect r{x,y,lead.width,lead.height};
         if(visibleAt(y,r.h)){
             auto animation=motion(r,arrivals[0].unit());
-            searchHero(r,hits[0],false);
+            groups::Corners heroCorners=hits.size()==1?groups::Corners{{28,28},{28,28}}:
+                lead.split?groups::Corners{{28,7},{28,7}}:groups::Corners{{28,28},{7,7}};
+            searchHero(r,hits[0],false,heroCorners);
         }
-        auto left=lead.split?r.r()+15:x;
-        auto top=lead.split?y:r.b()+12;
+        auto left=lead.split?r.r()+3:x;
+        auto top=lead.split?y:r.b()+3;
         for(size_t j=1;j<hits.size();++j){
             Rect line{left,top,w+x-left,65};
             if(visibleAt(top,65)){
@@ -308,10 +321,11 @@ float App::searchGroup(size_t g,float x,float y,float w){
     auto visibleAt=[&](float yy,float h){return yy+offsetY<scroller.b()&&yy+offsetY+h>scroller.y;};
     bool songs=g==G::Tracks,video=g==G::Videos;
     int cols=G::columns(G::Group(g),w,int(group.size()),allResults);
-    float stride=(w+15)/cols,width=stride-15;
-    float d=video?width*9/16:g==G::Albums?width*.875f:g==G::Artists?width*.86f:width;
-    float height=songs?65.f:d+57;
-    float step=height+(songs?3.f:14.f);
+    float stride=(w+3)/cols,width=stride-3;
+    float innerW=std::max(1.f,width-16);
+    float d=video?innerW*9/16:g==G::Albums?innerW*.875f:g==G::Artists?innerW*.86f:innerW;
+    float height=songs?65.f:d+73;
+    float step=height+3.f;
     int count=int(group.size());
     int lines=(count+cols-1)/cols;
     int compact=allResults?std::min(lines,songs?4:1):lines;
@@ -356,8 +370,15 @@ float App::searchGroup(size_t g,float x,float y,float w){
                 if(songs){
                     auto inColumn=std::min(u>0?lines:compact,(count-col+cols-1)/cols);
                     searchTrack(tile,group[j],allResults?0:j+1,groups::ends(line,inColumn,22,6));
+                }else{
+                    int visibleLines=u>.001f?lines:compact;
+                    int shownCount=std::min(count,visibleLines*cols);
+                    int inRow=std::min(cols,std::max(0,shownCount-line*cols));
+                    auto corners=groups::gridCell(line,col,shownCount,cols,22.f,6.f);
+                    auto st=screen(tile);
+                    corners=groups::clipCorners(corners,st.y,st.b(),scroller.y,scroller.b(),22.f,col==0,col+1==inRow);
+                    searchTile(tile,group[j],corners);
                 }
-                else searchTile(tile,group[j]);
             }
         }
         if(clip){canvas.unclip();hitClip=saved;}

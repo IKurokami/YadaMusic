@@ -166,11 +166,12 @@ struct Player {
     std::atomic<float>& gain;
     AudioPipe samples;
     AudioPipe* external;
+    AudioScope* scope;
     ma_device device{};
     unsigned prefill{};
     float level{};
     bool buffering=true,open{};
-    Player(std::atomic<float>& volume,AudioPipe* sink):gain(volume),external(sink){}
+    Player(std::atomic<float>& volume,AudioPipe* sink,AudioScope* analyzer):gain(volume),external(sink),scope(analyzer){}
     ~Player(){if(open)ma_device_uninit(&device);}
     bool start(bool vpn){
         if(!decoder)return false;
@@ -197,6 +198,7 @@ struct Player {
         if(ready>prefill+frame*3)samples.read(nullptr,ready-prefill);
         auto n=samples.read(out,count);
         buffering=n<count;
+        if(scope&&n>0&&scope->active.load(std::memory_order_relaxed))scope->push(out,n);
         float target=gain.load(std::memory_order_relaxed);
         for(unsigned i=0;i<n;++i){
             level+=std::clamp(target-level,-.003f,.003f);
@@ -219,6 +221,7 @@ struct Room::Impl {
     std::mutex mutex;
     Status model;
     Member local;
+    AudioScope scope;
     std::vector<Command> commands;
     std::vector<Edit> edits;
     std::vector<Collection> collections;
@@ -610,7 +613,7 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
         }
     }
     if(stop.stop_requested())return;
-    Player player(gain,output);
+    Player player(gain,output,&scope);
     Status status;
     status.address=invite.host;status.network=net->name;
     host.queue(Type::Hello);host.lastReceive=now();
@@ -829,6 +832,7 @@ void Room::profile(Photo photo,unsigned shape){
     }
 }
 void Room::volume(float value){impl->gain=std::clamp(value,0.f,1.f);}
+AudioScope& Room::visualizer()noexcept{return impl->scope;}
 void Room::send(Command c){
     std::scoped_lock guard(impl->mutex);
     if(!impl->model.host&&impl->model.can(required(c))&&impl->commands.size()<8)

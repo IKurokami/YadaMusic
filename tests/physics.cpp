@@ -389,9 +389,11 @@ int main(){
         VERIFY(layout[0].start==0);
         for(size_t i=0;i<n;i++){
             auto b=layout[i];VERIFY(b.size>35.99f);
-            VERIFY(std::min(b.leading,b.trailing)>=2&&std::max(b.leading,b.trailing)<=21);
-            if(i>0)VERIFY(b.leading<=groups::inner+1);
-            if(i+1<n)VERIFY(b.trailing<=groups::inner+1);
+            float full=std::min(42.f,b.size)*.5f;
+            VERIFY(std::min(b.leading,b.trailing)>=2&&std::max(b.leading,b.trailing)<=21.01f);
+            if(i>0&&states[i].checked<=0)VERIFY(b.leading<=groups::inner+1);
+            if(i+1<n&&states[i].checked<=0)VERIFY(b.trailing<=groups::inner+1);
+            if(states[i].checked>=1.f)VERIFY(std::abs(b.leading-full)<.01f&&std::abs(b.trailing-full)<.01f);
             if(i)VERIFY(b.start-(layout[i-1].start+layout[i-1].size)>=1.24f);
         }
         VERIFY(std::abs(layout[n-1].start+layout[n-1].size-size)<.001f);

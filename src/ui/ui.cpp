@@ -17,14 +17,17 @@ Control& UI::node(Action act,Rect r,View name,bool selected){
     // Expose every occurrence under its own persistent automation identity.
     while(nodes.contains(key)&&nodes.at(key).frame==frame)key=key*1099511628211ull+0x9e3779b9u;
     auto& n=nodes[key];
-    if(!n.key){n.key=++serial;n.select.jump(selected);n.color.jump(selected);}
+    if(!n.key){n.key=++serial;n.select.jump(selected);n.color.jump(selected);n.shape.jump(selected);}
     n.action=act;n.unclipped=screen(r);n.zoom=pose.scale;n.bounds=n.unclipped.intersect(hitClip);n.frame=frame;
     if(n.label!=name)n.label.assign(name);
     n.status.clear();n.captionWeight=0;
     n.selected=selected;n.disabled=n.connected=false;n.range=n.edit=n.dial=n.hideTooltip=false;n.artwork=n.track=n.caption={};
     if(reduce){n.pulseEnd=0;n.rippleAge=1;}
-    n.hover.to(n.key==hot);n.press.to(n.key==pressed||n.pulseEnd>clock);n.select.to(selected);n.color.to(selected);
+    bool held=n.key==pressed;
+    n.hover.to(n.key==hot);n.press.to(held||n.pulseEnd>clock);n.select.to(selected);n.color.to(selected);
+    n.shape.to(held?!selected:selected);
     tick(n.hover,fastEffect);tick(n.press,fast);tick(n.select,spatial);tick(n.color,effect);
+    tick(n.shape,{440,.74});
     if(n.pulseEnd>clock&&!reduce)moving=true;
     if(n.rippleAge<.46f&&!reduce){n.rippleAge+=float(dt);moving=true;}
     if(!previewScope&&n.bounds.w>0&&n.bounds.h>0&&act)visible.push_back(&n);

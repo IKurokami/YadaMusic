@@ -1,5 +1,16 @@
 # Pixel Music changelog
 
+## v1.0.0 · December 22, 2026
+
+First stable release of Pixel Music for Windows x64 in both **Full** and **Lite** editions.
+
+- **Listen Together** — Host or join synchronized listening rooms over LAN or VPN (`Ctrl + T`), with nearby discovery, private invite codes (`Ctrl + I`), admission knocks, lobby permissions, song requests and voting, shared queue attribution, custom avatars/shapes, and unified Remix/Equalizer sync. Full and Lite share the same room protocol.
+- **Liquid Glass room transitions & NCS visualizer** — Opening Listen Together plays a subtle parallax/zoom background clip reveal with a Liquid Glass inner card that flies, rounds into a square, spins 360°, and bursts open into place without borders or shadows. Connected transitions link creating/joining/leaving a room and admitting guests. Center album artwork morphs in real time to live FFT audio bands (bass/mid/high), layered echo waves, radial spectrum ticks, and bass glow.
+- **Connected groups & expressive motion** — Extended connected grouping across Explore, Home shelves and sections, Search results (including video/album/artist/playlist grids), Library collections, Music tuner, and queue filter chips. Selected items round all 4 corners, scrolled lists dynamically round exposed top/bottom viewport edges, and press-holding morphs between selected and unselected shapes. All scrollbars now share elastic overscroll morphing.
+- **Smooth Queue transitions** — Opening Play Queue from inside Listen Together no longer captures a stale mid-slide frame, matching the main app's smooth page transition.
+- **Google WebView2 sign-in & Music Premium** — Fixed WebView2 environment options (`E_INVALIDARG`) so Device Bound Sessions disable flags apply reliably, expanded official regional Google sign-in host handling, and ported `ytm-rs` Music Premium menu detection (`922601b`).
+- **Pulse & Shortcuts** — Updated Pulse hold/slide notes, retry windows, hit sounds (`S`), automatic album-art backgrounds with Display dim preview, and a searchable Keyboard Shortcuts overlay (`?` / `F1`).
+
 ## v0.1 RC4 · December 21, 2026
 
 - **Full and Lite** both support synchronized lyrics and word highlighting. Full adds animated effects, dedicated fonts and Furifont readings.

@@ -184,4 +184,22 @@ public:
         previousTime=std::max(previousTime,time);return active();
     }
 };
+struct ScrollThumb {
+    float offset{},size{},over{},pos{},max{};
+};
+// Home-style elastic thumb morphing: shrinks smoothly while overscrolling
+// past the top or bottom bound, keeping the outer edge pinned, then grows
+// back as the spring rebounds.
+inline ScrollThumb scrollThumb(const ScrollMotion& motion,float track,float viewport,
+                               float minSize=36.f,float minSquish=24.f,float scale=1.f){
+    float max=float(motion.maximum());
+    if(max<=0||track<=1)return {};
+    float raw=motion.get();
+    float pos=std::clamp(raw,0.f,max);
+    float over=std::abs(raw-pos)/std::max(.5f,scale);
+    float base=std::min(track,std::max(std::min(track,minSize),track*viewport/(viewport+max)));
+    float floor=std::min(base,minSquish);
+    float size=std::max(floor,base/(1.f+over*.011f));
+    return {(track-size)*pos/max,size,over,pos,max};
+}
 }

@@ -271,7 +271,10 @@ void App::remixPanel(){
     y+=54;
     groups::Stack moduleRows{3};
     auto control=[&](Id id,View label,int value,int lo,int hi,Str readout){
-        groupCell({x,y,w,65},moduleRows.next(),theme.low);
+        Rect rowBox{x,y,w,65};
+        auto sr=screen(rowBox);
+        auto outline=groups::clipEnds(moduleRows.next(),sr.y,sr.b(),scroller.y,scroller.b(),22);
+        groupCell(rowBox,outline,theme.low);
         canvas.text(label,{x+16,y+5,w-119,26},14,theme.ink,620);
         canvas.text(readout,{x+w-102,y+5,86,26},14,theme.accent,670,Right);
         auto before=visible.size();
@@ -302,7 +305,9 @@ void App::remixPanel(){
             moduleRows={rows};
             Rect header{x,y,w,49};
             auto& toggleButton=node({A::MixEdit,id},header,label,on);
-            groupCell(header,moduleRows.next(),mix(theme.high,theme.tint,toggleButton.color.unit()),&toggleButton,theme.ink);
+            auto sr=screen(header);
+            auto outline=groups::clipEnds(moduleRows.next(),sr.y,sr.b(),scroller.y,scroller.b(),22);
+            groupCell(header,outline,mix(theme.high,theme.tint,toggleButton.color.unit()),&toggleButton,theme.ink);
             canvas.text(label,{x+16,y,w-95,header.h},14.5f,theme.ink,670);
             toggle({header.r()-65,header.cy()-14,49,28},toggleButton);
             y+=52;
@@ -342,7 +347,9 @@ void App::remixPanel(){
         auto details=std::format(L"{} · {:.2f}× · {:%F %R} UTC",mixNames[v.params.preset],v.params.speed*.01,stamp);
         Rect card{x,y,w,72};
         auto& n=node({A::VersionAction,v.id},card,label+L" · "+details,c.enabled&&c.version==v.id&&!c.dirty);
-        groupCell(card,savedRows.next(),mix(theme.low,theme.tint,n.color.unit()),&n,theme.ink);
+        auto sr=screen(card);
+        auto outline=groups::clipEnds(savedRows.next(),sr.y,sr.b(),scroller.y,scroller.b(),22);
+        groupCell(card,outline,mix(theme.low,theme.tint,n.color.unit()),&n,theme.ink);
         canvas.text(label,{x+14,y+6,w-60,29},16,theme.ink,660);
         canvas.text(details,{x+14,y+35,w-45,28},12,theme.sub);
         canvas.text(L"⋮",{x+w-42,y,40,72},24,theme.ink,650,Mid);y+=75;

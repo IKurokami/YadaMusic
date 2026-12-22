@@ -238,8 +238,9 @@ void App::musicView(){
             LiftOrigin origin(*this,n);
             bool first=i==page.lines.begin()||std::prev(i)->header;
             bool last=std::next(i)==page.lines.end()||std::next(i)->header;
-            groupCell(box,{first?22.f:6.f,last?22.f:6.f},
-                mix(theme.low.alpha(.65f),theme.tint,n.color.unit()),&n,theme.ink);
+            auto sb=screen(box);
+            auto outline=groups::clipEnds({first?22.f:6.f,last?22.f:6.f},sb.y,sb.b(),scroller.y,scroller.b(),22.f);
+            groupCell(box,outline,mix(theme.low.alpha(.65f),theme.tint,n.color.unit()),&n,theme.ink);
             Rect thumb{box.x+9,offset+9,44,44};
             n.artwork=screen(thumb).intersect(hitClip);
             if(!e.image.empty())albumCard(n,id,e.image,thumb,e.kind==K::Channel?22.f:11.f,0,true);
