@@ -182,6 +182,13 @@ struct ExploreView: View {
     @State private var filter: MusicLink.Kind?
     @State private var region = Locale.current.region?.identifier ?? "VN"
 
+    private var artistSuggestions: [Track] {
+        var seen = Set<String>()
+        return player.library.resolve(player.library.recentlyPlayed).filter {
+            !$0.artist.isEmpty && seen.insert($0.artist.lowercased()).inserted
+        }
+    }
+
     var body: some View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let saved = player.bookmarks.saved.filter {
@@ -231,6 +238,28 @@ struct ExploreView: View {
                         Spacer()
                         Button("Clear") { player.changeBookmarks { $0.recent.removeAll() } }
                     }
+                }
+            }
+            if term.isEmpty && !artistSuggestions.isEmpty {
+                Section("Artists from your library") {
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 16) {
+                            ForEach(artistSuggestions.prefix(10)) { artist in
+                                Button {
+                                    query = artist.artist
+                                } label: {
+                                    VStack(spacing: 8) {
+                                        Cover(track: artist, size: 84).clipShape(Circle())
+                                        Text(artist.artist).font(.subheadline.weight(.medium))
+                                            .lineLimit(2).multilineTextAlignment(.center)
+                                    }
+                                    .frame(width: 94)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
                 }
             }
             if term.isEmpty && session.enabled {

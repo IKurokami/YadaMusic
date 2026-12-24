@@ -116,7 +116,7 @@ struct ListenView: View {
                         .frame(width: min(tile, 220), alignment: .leading)
                     }
                     .buttonStyle(.plain)
-                    .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                    .scrollTransition(.interactive, axis: .horizontal) { [reduceMotion] content, phase in
                         content.scaleEffect(phase.isIdentity || reduceMotion ? 1 : 0.94)
                             .opacity(phase.isIdentity ? 1 : 0.78)
                     }

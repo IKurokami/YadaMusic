@@ -1130,6 +1130,16 @@
           }
         }
       }
+    },
+    "Artists from your library": {
+      "localizations": {
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nghệ sĩ trong thư viện của bạn"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
