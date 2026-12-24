@@ -125,7 +125,7 @@ IDWriteTextLayout* Canvas::typeset(View str,float widthDip,float heightDip,float
         if(!format){
             ComPtr<IDWriteTextFormat> f;
             bool systemFamily=symbol==SerifFace||symbol==MonoFace;
-            auto name=symbol==1?L"PixelSymbols0":symbol==2?L"PixelSymbols1":
+            auto name=symbol==1?L"YadaSymbols0":symbol==2?L"YadaSymbols1":
                 symbol==SerifFace?L"Georgia":symbol==MonoFace?L"Consolas":family.c_str();
             auto collection=systemFamily?nullptr:fonts.Get();
             int selection=symbol==FuriganaFace?1:symbol>=FirstLyricFace?symbol-FirstLyricFace+2:0;
@@ -486,47 +486,101 @@ void Canvas::upload(size_t key,const Pixels& img,int requested){
     auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
     ComPtr<ID2D1Bitmap1> b;
     check(dc->CreateBitmap({img.width,img.height},img.data.data(),img.width*4,&prop,&b));
-    // A few initial covers and the wordmark can move to the GPU without
+    // A few initial covers can move to the GPU without
     // a second file read or network request. Bound transient CPU storage.
     if(initial&&transferBytes+img.data.size()*sizeof(uint32_t)<=4*1024*1024){
         transfer.push_back({key,img,requested});
         transferBytes+=img.data.size()*sizeof(uint32_t);
     }
-    if(!key)brand={std::move(b),requested};
-    else images.add(key,{std::move(b),requested},img.data.size()*sizeof(uint32_t));
+    images.add(key,{std::move(b),requested},img.data.size()*sizeof(uint32_t));
 }
-bool Canvas::logo(Rect r,float phase,float opacity){
-    if(!image(0,r,0,opacity))return false;
-    if(phase<=0||phase>=1||opacity<=0)return true;
-    // A moving soft reflection, confined to the actual silhouette. The brush
-    // is device-local and only the two end points change during a gesture.
-    auto key=keyOf({0x6c6f676f});
-    auto shine=gradients.find(key);
-    if(!shine){
-        D2D1_GRADIENT_STOP stops[]={
-            {0,ColorF(0xb3e5ff,0.f)},{.36f,ColorF(0xc4faff,.09f)},
-            {.57f,ColorF(0xedffff,.33f)},{.68f,ColorF(0xc3efff,.15f)},
-            {1,ColorF(0x8cdbff,0.f)}
-        };
-        ComPtr<ID2D1GradientStopCollection> colors;
-        check(dc->CreateGradientStopCollection(stops,UINT(std::size(stops)),&colors));
-        ComPtr<ID2D1LinearGradientBrush> band;
-        check(dc->CreateLinearGradientBrush(LinearGradientBrushProperties({0,0},{1,1}),colors.Get(),&band));
-        shine=std::addressof(gradients.add(key,std::move(band)));
+// The two interlocking strokes share the 1254-unit view box of the icon.
+// Cache both the paths and the brushes. Only the glint moves with the pointer.
+void Canvas::logo(Rect r,float phase){
+    if(r.w<=0||r.h<=0)return;
+    using shape::Path;
+    static const Path arm{
+        {{102,278},{2,146},{202,7},{325,76}},
+        {{325,76},{435,115},{519,283},{670,409}},
+        {{670,409},{670,409},{741,532},{741,532}},
+        {{741,532},{741,532},{501,743},{501,743}},
+        {{501,743},{496,590},{242,461},{102,278}}};
+    static const Path note{
+        {{424,566},{553,624},{670,396},{876,148}},
+        {{876,148},{1059,-67},{1271,153},{1150,275}},
+        {{1150,275},{1150,275},{815,628},{815,628}},
+        {{815,628},{772,670},{768,693},{753,789}},
+        {{753,789},{753,789},{719,1000},{719,1000}},
+        {{719,1000},{699,1181},{495,1252},{313,1203}},
+        {{313,1203},{25,1124},{98,832},{489,841}},
+        {{489,841},{489,841},{501,702},{501,702}},
+        {{501,702},{503,640},{477,612},{424,566}}};
+    static const Path crest{
+        {{92,194},{106,26},{322,25},{398,142}},
+        {{398,142},{254,51},{149,153},{122,233}}};
+    static const Path lowerEdge{
+        {{113,256},{204,169},{397,544},{566,555}},
+        {{566,555},{467,661},{193,344},{113,256}}};
+    static const Path ribbon{
+        {{428,570},{573,635},{706,318},{902,133}},
+        {{902,133},{1002,10},{1162,89},{1167,191}},
+        {{1167,191},{1008,137},{900,389},{603,501}},
+        {{603,501},{530,563},{472,586},{428,570}}};
+    static const Path fold{
+        {{455,580},{630,560},{882,340},{1158,254}},
+        {{1158,254},{1158,254},{828,606},{828,606}},
+        {{828,606},{719,722},{765,903},{660,1039}},
+        {{660,1039},{678,716},{610,563},{455,580}}};
+    static const Path gloss{
+        {{147,1017},{180,935},{297,852},{493,859}},
+        {{493,859},{545,823},{565,757},{554,662}},
+        {{554,662},{577,824},{544,906},{456,909}},
+        {{456,909},{328,920},{274,987},{147,1017}}};
+    auto pigment=[&](size_t id,D2D1_POINT_2F a,D2D1_POINT_2F b,std::initializer_list<D2D1_GRADIENT_STOP> stops){
+        auto key=keyOf({0x59616461,id});
+        auto cached=gradients.find(key);
+        if(!cached){
+            ComPtr<ID2D1GradientStopCollection> colors;
+            check(dc->CreateGradientStopCollection(stops.begin(),UINT(stops.size()),&colors));
+            ComPtr<ID2D1LinearGradientBrush> gradientBrush;
+            check(dc->CreateLinearGradientBrush(LinearGradientBrushProperties(a,b),colors.Get(),&gradientBrush));
+            cached=std::addressof(gradients.add(key,std::move(gradientBrush)));
+        }
+        (*cached)->SetStartPoint(a);(*cached)->SetEndPoint(b);
+        return cached->Get();
+    };
+    D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+    dc->SetTransform(Matrix3x2F::Scale(r.w/1254,r.h/1254)*Matrix3x2F::Translation(r.x,r.y)*old);
+    auto left=path(keyOf({17,0}),arm);
+    auto right=path(keyOf({17,1}),note);
+    dc->FillGeometry(left,pigment(0,{70,90},{600,645},{
+        {0,ColorF(0xffbc0c)},{.28f,ColorF(0xff8122)},{.73f,ColorF(0xff3b34)},{1,ColorF(0xb8005e)}}));
+    dc->FillGeometry(path(keyOf({17,2}),crest),pigment(1,{98,92},{370,190},{
+        {0,ColorF(0xfff8ab)},{1,ColorF(0xffffff,.03f)}}));
+    dc->FillGeometry(path(keyOf({17,3}),lowerEdge),pen(Color::rgb(0xffdc74).alpha(.35f)));
+    quadratic({108,173},{185,23},{350,115},16,Color::rgb(0xfff4b9).alpha(.9f));
+    dc->FillGeometry(right,pigment(2,{218,1130},{1097,116},{
+        {0,ColorF(0x9421f5)},{.23f,ColorF(0x6806cf)},{.53f,ColorF(0x9c07c5)},
+        {.82f,ColorF(0xf00995)},{1,ColorF(0xb209c3)}}));
+    dc->FillGeometry(path(keyOf({17,4}),ribbon),pigment(3,{544,129},{1083,473},{
+        {0,ColorF(0xffd6ff,.83f)},{.64f,ColorF(0xff43f3,.16f)},{1,ColorF(0xb89eff,.55f)}}));
+    dc->FillGeometry(path(keyOf({17,5}),fold),pigment(4,{470,260},{1158,683},{
+        {0,ColorF(0xff2408,0.f)},{.55f,ColorF(0x710178,.65f)},{1,ColorF(0x9101ff,0.f)}}));
+    dc->FillGeometry(path(keyOf({17,6}),gloss),pigment(5,{169,847},{566,988},{
+        {0,ColorF(0xffd6ff,.78f)},{1,ColorF(0xf245ff,.06f)}}));
+    quadratic({201,961},{283,869},{470,869},18,Color::rgb(0xffeeff).alpha(.86f));
+    quadratic({181,1118},{399,1300},{626,1123},13,Color::rgb(0xbd7fff).alpha(.76f));
+    if(phase>0&&phase<1){
+        float x=std::lerp(-540.f,1794.f,phase);
+        auto shine=pigment(6,{x-310,768},{x+310,486},{
+            {0,ColorF(0xffb966,0.f)},{.36f,ColorF(0xffdc95,.09f)},{.57f,ColorF(0xfff7ea,.39f)},
+            {.68f,ColorF(0xffcef0,.15f)},{1,ColorF(0xdb88ff,0.f)}});
+        dc->FillGeometry(left,shine);dc->FillGeometry(right,shine);
     }
-    float x=r.x+r.w*std::lerp(-.47f,1.47f,phase);
-    (*shine)->SetStartPoint({x-.26f*r.w,r.cy()+.11f*r.h});
-    (*shine)->SetEndPoint({x+.26f*r.w,r.cy()-.11f*r.h});
-    (*shine)->SetOpacity(opacity);
-    auto rect=r.raw();
-    auto aa=dc->GetAntialiasMode();
-    dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-    dc->FillOpacityMask(brand.bitmap.Get(),shine->Get(),&rect,nullptr);
-    dc->SetAntialiasMode(aa);
-    return true;
+    dc->SetTransform(old);
 }
 bool Canvas::image(size_t key,Rect r,float radius,float alpha){
-    auto p=key?images.find(key):&brand;
+    auto p=images.find(key);
     if(!p||!p->bitmap||r.w<=0||r.h<=0)return false;
     auto s=p->bitmap->GetSize();float scale=std::min(s.width/r.w,s.height/r.h);
     auto src=Rect{0,0,s.width,s.height}.center(r.w*scale,r.h*scale).raw();

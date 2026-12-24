@@ -73,9 +73,9 @@ void session(){
     REQUIRE(eventually([&]{return blocked->status().error.contains(L"LAN");}));
     Music music;
     music.order=std::make_shared<Queue>(Queue{
-        {L"Đêm nay",L"Pixel",81.5,1,{},L"Hà Nội"},
-        {L"Next up",L"Pixel",55,2,L"abc012345_9",L"Ngọc",L"Sam"},
-        {L"Next up",L"Pixel",55,3,L"abc012345_9",L"Sam"}});
+        {L"Đêm nay",L"YadaMusic",81.5,1,{},L"Hà Nội"},
+        {L"Next up",L"YadaMusic",55,2,L"abc012345_9",L"Ngọc",L"Sam"},
+        {L"Next up",L"YadaMusic",55,3,L"abc012345_9",L"Sam"}});
     music.playing=true;music.position=7.5;music.duration=81.5;
     music.sound.remix=presetParams(2);music.sound.enabled=true;music.sound.fx.bands[2]=5;
     music.activity={L"Sam moved Next up to #2"};

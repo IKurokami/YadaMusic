@@ -63,7 +63,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::Timer:headline=L"Sleep timer";rows=stopAt?6:5;break;
     case Dialog::Sort:headline=L"Sort songs";rows=5;break;
     case Dialog::Edit:headline=L"Edit library details";height=406;break;
-    case Dialog::About:headline=PIXEL_LYRIC_EFFECTS?L"Pixel Music Full":L"Pixel Music Lite";height=254;break;
+    case Dialog::About:headline=L"About";height=362;w=std::min(canvas.w()-32,514.f);break;
     case Dialog::Source:headline=L"Add from a link";height=270;break;
     default:return;
     }
@@ -99,7 +99,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     canvas.mask(shell,radius,std::clamp((u-.19f)*1.68f,0.f,1.f));
     // A child can sit over bright cover art or another set of labels.
     // Tint only its interior to keep the glass edge and button link clear.
-    if(peek.key||level)canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.72f));
+    if(peek.key||level||showing==Dialog::About)canvas.box(shell.inset(1),radius-1,theme.surface.alpha(showing==Dialog::About?.83f:.72f));
     Rect body=r.inset(tight?12.f:22.f);
     float x=body.x,y=body.y,wide=body.w;
     canvas.text(headline,{x+5,y,wide-49,38},w<380?20.f:23.f,theme.ink,710);
@@ -218,8 +218,8 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::SignOut:
         canvas.text(pendingCommand.target.title,{x+3,y,wide-6,25},16,theme.ink,650);
         canvas.text(!pendingCommand.webProfile.empty()?
-            L"Remove this account and its website data from Pixel Music. Other accounts stay saved.":
-            L"Remove this account from Pixel Music and revoke its Google access.",
+            L"Remove this account and its website data from YadaMusic. Other accounts stay saved.":
+            L"Remove this account from YadaMusic and revoke its Google access.",
             {x+3,y+26,wide-6,57},14,theme.sub,510,Left,0,true);
         ok(A::MusicConfirm,L"Sign out",true);break;
     case Dialog::NewList:
@@ -308,10 +308,29 @@ void App::overlay(DialogLayer& layer,size_t level){
         }
         if(!t->online())pill(A::Reveal,{x,body.b()-43,209,43},ic::folder_open,L"Show in File Explorer",theme.tint,theme.onTint);
     }break;
-    case Dialog::About:
-        canvas.text(L"Version 1.0.0   ·   Native Windows edition   ·   GPLv3",{x,y,wide,31},16,theme.accent,650);
-        canvas.text(L"Based on Pixel Music by Anshul Yadav and PixelPlayerOSS.",{x,y+39,wide,84},15,theme.sub,490,Left,0,true);
-        pill(A::Shortcuts,{x,body.b()-44,wide,44},ic::keyboard,L"Keyboard shortcuts",theme.tint,theme.onTint);break;
+    case Dialog::About:{
+        Rect hero{x,y,wide,148};
+        constexpr auto product=YADA_LYRIC_EFFECTS?L"YadaMusic Full":L"YadaMusic Lite";
+        constexpr auto caption=YADA_LYRIC_EFFECTS?L"WINDOWS   /   FULL":L"WINDOWS   /   LITE";
+        auto paper=Color::rgb(0xfff6fc);
+        canvas.mask(hero,23);
+        float d=std::min(178.f,wide*.42f);
+        Rect disc{hero.r()-d*1.02f,hero.cy()-.48f*d,d,d};
+        recordArea=active?hero.intersect(hitClip):Rect{};
+        auto signal=playing?audio->rms.load(std::memory_order_relaxed):0.f;
+        moving|=recordMotion.update(hero,mx,my,active&&!touching&&recordArea.has(mx,my),signal,dt,reduce);
+        float phase=reduce?0.f:float(std::fmod(position*2,2*std::numbers::pi));
+        yada::record(canvas,hero,disc,recordMotion,reduce?1.f:u,phase);
+        canvas.text(caption,{x+18,y+23,wide-36,21},11,Color::rgb(0xffbc95),700,Left,0,false,1.5f);
+        canvas.text(L"YadaMusic",{x+16,y+43,wide*.56f,53},39,paper,800,Left,0,false,-1.2f);
+        canvas.text(L"Version " YADA_APP_VERSION L"  ·  GPLv3",{x+18,y+98,wide-36,26},14,paper,600);
+        canvas.unmask();
+        node({A::Text,1},hero,product).status=L"Version " YADA_APP_VERSION L"  ·  GPLv3";
+        float half=(wide-8)*.5f;
+        pill(A::Project,{x,body.b()-98,half,44},ic::public_,L"Project on GitHub",theme.low,theme.ink);
+        pill(A::Notices,{x+half+8,body.b()-98,half,44},ic::library_books,L"Open-source licences",theme.low,theme.ink);
+        pill(A::Shortcuts,{x,body.b()-44,wide,44},ic::keyboard,L"Keyboard shortcuts",theme.tint,theme.onTint);
+    }break;
     default:break;
     }
     flush();canvas.unmask();

@@ -99,7 +99,7 @@ int wmain(int argc,wchar_t** argv)try{
         puts("Interactive desktop in use, skipping foreground typing test");return 77;
     }
     check(OleInitialize(nullptr));
-    WNDCLASSW wc{};wc.lpfnWndProc=procedure;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"Pixel.Test.Text";
+    WNDCLASSW wc{};wc.lpfnWndProc=procedure;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"YadaMusic.Test.Text";
     RegisterClassW(&wc);
     HWND window=CreateWindowExW(WS_EX_TOOLWINDOW,wc.lpszClassName,L"Text services",WS_POPUP,-3800,-3800,600,80,
         nullptr,nullptr,wc.hInstance,nullptr);

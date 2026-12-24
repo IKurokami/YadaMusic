@@ -7,7 +7,7 @@ using namespace pm;
 using test::Frame;
 int main()try{
     check(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED));
-    auto file=fs::temp_directory_path()/std::format(L"pixel-glass-test-{}.png",GetCurrentProcessId());
+    auto file=fs::temp_directory_path()/std::format(L"yada-glass-test-{}.png",GetCurrentProcessId());
     auto window=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,960,580,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!window)return 2;
     Canvas c;c.init(window);

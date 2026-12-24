@@ -44,7 +44,6 @@ int wmain()try{
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));check(MFStartup(MF_VERSION));
     const auto dir=exeDir()/std::format(L"test-{}-{}",GetCurrentProcessId(),GetTickCount64());
     fs::create_directories(dir);
-    auto art=artwork(Track{},128);
     {
         Pixels source{1280,853,std::vector<uint32_t>(1280*853)};
         for(unsigned y=0;y<source.height;++y)for(unsigned x=0;x<source.width;++x)
@@ -56,7 +55,6 @@ int wmain()try{
         VERIFY(decodeArtwork(compressed,192).width==192);
         VERIFY(roomJpeg({},false).empty());
     }
-    VERIFY(art.width==128&&art.seed!=0);
     {
         constexpr View thumb=L"https://lh3.googleusercontent.com/album=w120-h120-l90-rj";
         VERIFY(artworkSize(48,false)==128&&artworkSize(173,false)==384);
@@ -77,16 +75,16 @@ int wmain()try{
             L"https://i.ytimg.com/vi/1234567890a/other.jpg",L"https://yt3.ggpht.com/a=w88-h0"}){
             VERIFY(artworkVariant(unchanged,768)==unchanged);
         }
-        auto brand=exeDir()/L"assets"/L"Brand.png";
+        auto brand=exeDir()/L"assets"/L"YadaMusic.png";
         std::ifstream file(brand,std::ios::binary);
         std::string bytes{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
         auto original=decodeArtwork(bytes,2048);
         VERIFY(original.width>=512&&original.width==original.height);
-        auto logo=artwork(Track{},384);
+        VERIFY(!artwork(Track{},384).width);
+        auto logo=decodeArtwork(bytes,384);
         VERIFY(logo.width==384&&logo.height==384);
         VERIFY((logo.data.front()>>24)==0&&(logo.data.back()>>24)==0);
         VERIFY((logo.data[192*384+192]>>24)>200);
-        VERIFY(logo.data==decodeArtwork(bytes,384).data);
         VERIFY(decodeArtwork(bytes,384).width==384&&decodeArtwork(bytes,2049).width==0);
         VERIFY(decodeArtwork("not a picture",512).width==0);
         int requests=0;
@@ -109,6 +107,8 @@ int wmain()try{
         VERIFY(requests==1&&cancelled.width==0);
         Track local;local.path=(dir/L"With cover.mp3").wstring();
         fs::copy_file(brand,dir/L"With cover.png");
+        auto art=artwork(local,128);
+        VERIFY(art.width==128&&art.seed!=0);
         VERIFY(artwork(local,1280).width==preferred.width&&artwork(local,256).width==256);
     }
     Track fixture;fixture.path=(dir/L"Nhạc.m4a").wstring();
@@ -272,6 +272,25 @@ int wmain()try{
         auto resume=db.resume();
         VERIFY(resume.track.id==r.tracks.back().id&&resume.track.plays==24&&resume.settings.at(L"test")==L"Nhạc");
         VERIFY(!db.resume(1).track.id&&!db.resume(30000).track.id);
+        {
+            // Upgrade while the previous database still has live WAL pages.
+            auto fresh=dir/L"YadaMusic";
+            db.save({{L"upgrade",L"first"}});
+            writeText(dir/L"lyrics"/L"123.lrc",L"[00:03]Hoàng hôn");
+            writeText(dir/L"google.dat",L"test fixture");
+            Store migrated;migrated.open(fresh,dir);
+            auto copy=migrated.read();
+            VERIFY(copy.settings.at(L"upgrade")==L"first"&&copy.queue==r.queue);
+            VERIFY(copy.versions.size()==r.versions.size()&&copy.lists==r.lists);
+            VERIFY(migrated.resume().track.id==resume.track.id);
+            VERIFY(fs::is_regular_file(fresh/L"lyrics"/L"123.lrc")&&!fs::exists(fresh/L"google.dat"));
+            db.save({{L"upgrade",L"second"}});
+            Store again;again.open(fresh,dir);
+            VERIFY(again.read().settings.at(L"upgrade")==L"first");
+            VERIFY(db.read().settings.at(L"upgrade")==L"second");
+            Store isolated;isolated.open(dir/L"isolated");
+            VERIFY(isolated.read().tracks.empty());
+        }
         VERIFY(r.versions.size()==2);
         VERIFY(std::ranges::any_of(r.versions,[](auto& v){return v.pinned&&v.params.orbit;}));
         VERIFY(r.tracks.back().liked&&r.tracks.back().plays==24);db.remove(r.tracks.back().id);

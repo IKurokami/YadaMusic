@@ -37,8 +37,10 @@ target/
 .research/
 
 # Non-essential docs and auxiliary dev scripts (keep only build/test essentials)
-/docs/
+/docs/*
+!/docs/Brand.md
 /tools/*
+!/tools/pack-icon.ps1
 !/tools/build.cmd
 !/tools/compile.cmd
 !/tools/build-ffmpeg.sh

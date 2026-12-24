@@ -43,7 +43,7 @@ void App::resetGraphics(ComPtr<ID3D11Device> readyDevice){
     for(auto& card:pages.order)card.preview.Reset();
     for(auto& card:sidebar.cards)card={};
     dest.preview.Reset();
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     stage.renderer.clear();
 #endif
     bool startup=canvas.starting();
@@ -51,28 +51,28 @@ void App::resetGraphics(ComPtr<ID3D11Device> readyDevice){
     together.discardSurfaces();
     canvas.recover(std::move(readyDevice));
     if(cfg.dpi)canvas.resize(UINT(cfg.width*scale),UINT(cfg.height*scale),float(cfg.dpi));
-    if(!startup){loadBrand();noArt.clear();}
+    if(!startup)noArt.clear();
     metrics.accelerated=now()-metrics.start;
     request();
 }
 int App::run(HINSTANCE instance,int show){
-    constexpr auto cls=L"PixelMusic.Desktop";
+    constexpr auto cls=L"YadaMusic.Desktop";
     WNDCLASSEXW wc{sizeof(wc)};
     wc.hInstance=instance;wc.lpszClassName=cls;wc.lpfnWndProc=proc;
     wc.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(1));wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     wc.hIconSm=static_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(1),IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));
     wc.style=CS_DBLCLKS;
-    if(!RegisterClassExW(&wc))throw std::runtime_error("Cannot register Pixel Music window");
+    if(!RegisterClassExW(&wc))throw std::runtime_error("Cannot register YadaMusic window");
     RECT area{};SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
     auto dpi=cfg.dpi?cfg.dpi:GetDpiForSystem();scale=dpi/96.f;
     int w=int(cfg.width*scale),h=int(cfg.height*scale);
     if(!cfg.hidden){w=std::min(w,int(area.right-area.left)-36);h=std::min(h,int(area.bottom-area.top)-36);}
     int x=(area.right+area.left-w)/2,y=(area.bottom+area.top-h)/2;
     auto window=CreateWindowExW(cfg.hidden?WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE:WS_EX_APPWINDOW,
-        cls,L"Pixel Music",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
+        cls,L"YadaMusic",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
         x,y,w,h,nullptr,nullptr,instance,this);
-    if(!window)throw std::runtime_error("Cannot create Pixel Music window");
+    if(!window)throw std::runtime_error("Cannot create YadaMusic window");
     MARGINS edges{0,0,0,1};DwmExtendFrameIntoClientArea(hwnd,&edges);
     DWM_WINDOW_CORNER_PREFERENCE corner=DWMWCP_ROUND;
     DwmSetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&corner,sizeof(corner));

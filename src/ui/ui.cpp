@@ -169,6 +169,11 @@ void UI::activate(Control* n){
     invoking=previous;
 }
 void UI::pointer(int msg,float x,float y){
+    // Pointer movement within one control doesn't change the hot key.
+    if(msg==WM_MOUSEMOVE&&!reduce&&!touching&&(mx!=x||my!=y)){
+        auto n=byKey(hot);
+        if((n&&n->action.type==A::Drawer)||recordArea.has(mx,my)||recordArea.has(x,y))request();
+    }
     mx=x;my=y;
     if(msg==WM_MOUSELEAVE){tracking=false;mx=my=-500;hot=0;request();return;}
     if(!tracking&&!touching&&IsWindowVisible(hwnd)){

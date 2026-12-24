@@ -16,7 +16,7 @@
 #include <unordered_set>
 using namespace pm;
 int wmain(int argc,wchar_t** argv)try{
-    constexpr auto toolsLabel=PIXEL_LYRIC_EFFECTS?L"Lyric effects and sync":L"Lyric sync and captions";
+    constexpr auto toolsLabel=YADA_LYRIC_EFFECTS?L"Lyric effects and sync":L"Lyric sync and captions";
     if(argc<2||argc>3)return 2;
     setvbuf(stdout,nullptr,_IONBF,0);
     bool remix=argc==3&&View(argv[2])==L"--remix";
@@ -130,10 +130,10 @@ int wmain(int argc,wchar_t** argv)try{
     else if(accounts){
         // Both profiles are synthetic. Check the same local identity in
         // Settings, Accounts and a loopback-only listening room.
-        vault::save(profile/L"ytm-session.dat",R"({"active":"pm_a","accounts":[
-            {"profile":"pm_a","name":"First profile","cookie":"SAPISID=fixture-a"},
-            {"profile":"pm_b","name":"Second profile","cookie":"SAPISID=fixture-b"}
-        ]})",L"Pixel Music WebView2 session v1");
+        vault::save(profile/L"ytm-session.dat",R"({"active":"ym_a","accounts":[
+            {"profile":"ym_a","name":"First profile","cookie":"SAPISID=fixture-a"},
+            {"profile":"ym_b","name":"Second profile","cookie":"SAPISID=fixture-b"}
+        ]})",L"YadaMusic WebView2 session v1");
         command+=L" --page settings --size 740x680 --dpi 96";
     }
     else if(signIn)command+=L" --size 620x565 --dpi 144 --seconds 110";
@@ -165,7 +165,7 @@ int wmain(int argc,wchar_t** argv)try{
             auto& info=*reinterpret_cast<Window*>(value);
             DWORD pid=0;GetWindowThreadProcessId(h,&pid);
             wchar_t cls[128]{};GetClassNameW(h,cls,128);
-            if(pid==info.pid&&!wcscmp(cls,L"PixelMusic.Desktop")){info.value=h;return FALSE;}return TRUE;
+            if(pid==info.pid&&!wcscmp(cls,L"YadaMusic.Desktop")){info.value=h;return FALSE;}return TRUE;
         },LPARAM(&info));hwnd=info.value;if(!startup||!hwnd)Sleep(startup?10:40);
     }
     if(!hwnd)throw std::runtime_error("App window not found");
@@ -1290,7 +1290,7 @@ int wmain(int argc,wchar_t** argv)try{
         PostMessageW(hwnd,WM_KEYDOWN,VK_F11,1);Sleep(570);
         find(L"Hide cover lyrics");fullWindow();
         invoke(toolsLabel);find(L"Close lyric tools");Sleep(400);
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
         invoke(L"Next lyric font");invoke(L"Previous lyric font");
         invoke(L"Center");invoke(L"Previous effect group");find(L"None");
         invoke(L"Next effect group");find(L"Center");invoke(L"Reset effects");
@@ -1408,7 +1408,7 @@ int wmain(int argc,wchar_t** argv)try{
         find(L"First profile");expectHidden(L"Second profile");
         invoke(L"First profile");find(L"Add YouTube Music account");
         selected=saved();
-        if(!selected.webSignedIn()||selected.channels.size()!=1||selected.channels[0].id!=L"pm_a")
+        if(!selected.webSignedIn()||selected.channels.size()!=1||selected.channels[0].id!=L"ym_a")
             throw std::runtime_error("Sign out affected the wrong profile");
         puts("Settings and Accounts switch profiles, cancel and confirm sign out.");
     }else if(signIn){
@@ -1426,7 +1426,7 @@ int wmain(int argc,wchar_t** argv)try{
                 if(pid!=target.pid)return TRUE;
                 wchar_t cls[64]{};
                 GetClassNameW(h,cls,64);
-                if(View(cls)==L"PixelMusic.YouTubeMusic"){
+                if(View(cls)==L"YadaMusic.YouTubeMusic"){
                     target.value=h;return FALSE;
                 }
                 return TRUE;
@@ -1610,10 +1610,10 @@ int wmain(int argc,wchar_t** argv)try{
             if(track.plays!=want)throw std::runtime_error("Unexpected play count for "+utf8(track.title));
         }
     }
-    // WebView2 shuts its separate runtime processes down asynchronously.
-    // Retry cleanup of the isolated profile after the host window exits.
+    // Both sign-in and sign-out launch WebView2. Its separate processes
+    // can keep the isolated profile open after the player has exited.
     std::error_code error;
-    const auto cleanupDeadline=GetTickCount64()+(signIn?15000:5000);
+    const auto cleanupDeadline=GetTickCount64()+((signIn||accounts)?15000:5000);
     do{
         fs::remove_all(profile,error);
         if(!error)break;

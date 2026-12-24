@@ -14,7 +14,7 @@ namespace {
 #define VERIFY(cond) do{if(!(cond))throw std::runtime_error(std::format("Line {}: {}",__LINE__,#cond));}while(false)
 bool nearValue(double value,double expected){return std::abs(value-expected)<.00001;}
 struct Temp {
-    fs::path dir=fs::temp_directory_path()/std::format(L"PixelClock-{}-{}",GetCurrentProcessId(),GetTickCount64());
+    fs::path dir=fs::temp_directory_path()/std::format(L"YadaClock-{}-{}",GetCurrentProcessId(),GetTickCount64());
     Temp(){VERIFY(fs::create_directory(dir));}
     ~Temp(){std::error_code ec;fs::remove_all(dir,ec);}
 };
@@ -187,7 +187,7 @@ void live(View mode){
     VERIFY(cached.wordTimed()&&cached.lines.size()==lyrics.lines.size());
     puts("SDNEti5YyJU: text and timestamps match ytm-rs. Cache reread passed.");
     if(mode==L"--play")playback(lyrics,t,tmp.dir);
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     if(mode==L"--render")test::verifyLitWords(t,lyrics);
 #endif
 }
@@ -197,7 +197,7 @@ int wmain(int argc,wchar_t** argv)try{
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
     offline();
     if(argc>1){
-        VERIFY(argc==2&&(View(argv[1])==L"--live"||View(argv[1])==L"--play"||(PIXEL_LYRIC_EFFECTS&&View(argv[1])==L"--render")));
+        VERIFY(argc==2&&(View(argv[1])==L"--live"||View(argv[1])==L"--play"||(YADA_LYRIC_EFFECTS&&View(argv[1])==L"--render")));
         live(argv[1]);
     }
     CoUninitialize();

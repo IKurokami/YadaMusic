@@ -22,7 +22,7 @@ struct Session:Internet {
     std::mutex mutex;
     std::vector<Origin> recent;
     Session(){
-        set(WinHttpOpen(L"PixelMusic-Windows/1.0 (native desktop player)",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,WINHTTP_FLAG_ASYNC));
+        set(WinHttpOpen(L"YadaMusic-Windows/1.1 (native desktop player)",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,WINHTTP_FLAG_ASYNC));
         WinHttpSetTimeouts(h,3500,5000,7000,10000);
     }
     std::shared_ptr<Internet> connect(const Str& host,INTERNET_PORT port){

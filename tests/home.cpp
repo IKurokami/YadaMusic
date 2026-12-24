@@ -11,7 +11,7 @@ bool expired{};
 int renewals{},guestRequests{};
 void require(bool ok,const char* what){if(!ok)throw std::runtime_error(what);}
 struct Profile {
-    fs::path root=fs::temp_directory_path()/std::format(L"PixelMusic-Home-{}-{}",GetCurrentProcessId(),GetTickCount64());
+    fs::path root=fs::temp_directory_path()/std::format(L"YadaMusic-Home-{}-{}",GetCurrentProcessId(),GetTickCount64());
     Profile(){require(fs::create_directory(root),"Temporary profile failed");}
     ~Profile(){std::error_code ec;fs::remove_all(root,ec);}
 };
@@ -62,25 +62,25 @@ int main()try{
     Profile profile;
     auto music=connect(profile.root);
     auto home=[&]{return music->get({Page::Discover},{}).rows.at(0).title;};
-    music->apply({Action::WebSignIn,{},L"SAPISID=alpha",L"pm_first"},{});
+    music->apply({Action::WebSignIn,{},L"SAPISID=alpha",L"ym_first"},{});
     require(home()==L"First"&&music->status().channels.at(0).name==L"Mai","First profile missing");
-    music->apply({Action::WebSignIn,{},L"SAPISID=beta",L"pm_second"},{});
+    music->apply({Action::WebSignIn,{},L"SAPISID=beta",L"ym_second"},{});
     require(home()==L"Second"&&music->status().channels.size()==2,"Add account overwrote a profile");
-    music->apply({Action::SelectChannel,{},L"pm_first"},{});
+    music->apply({Action::SelectChannel,{},L"ym_first"},{});
     require(home()==L"First","Wrong profile after switch");
-    music->apply({Action::WebSignIn,{},L"SAPISID=alpha",L"pm_reconnected"},{});
-    require(music->status().channels.size()==2&&music->status().channels[0].id==L"pm_reconnected","Duplicate sign-in");
+    music->apply({Action::WebSignIn,{},L"SAPISID=alpha",L"ym_reconnected"},{});
+    require(music->status().channels.size()==2&&music->status().channels[0].id==L"ym_reconnected","Duplicate sign-in");
     require(!guestRequests,"Anonymous request during signed-in use");
     music->apply({Action::UsePublic},{});
     require(home()==L"Anonymous","Guest mode");
-    music->apply({Action::SelectChannel,{},L"pm_second"},{});
+    music->apply({Action::SelectChannel,{},L"ym_second"},{});
     expired=true;
     bool rejected=false;
     try{home();}catch(const std::runtime_error& e){rejected=std::string_view(e.what()).contains("sign in");}
     require(rejected&&renewals==1,"An expired account accepted the anonymous catalog");
     expired=false;
     require(home()==L"Second","Retry after signed-out response");
-    music->apply({Action::SignOut,{},L"pm_second"},{});
+    music->apply({Action::SignOut,{},L"ym_second"},{});
     require(!music->status().signedIn()&&music->status().channels.size()==1,"Sign-out isolation");
     puts("Personalized Home, add, switch, reconnect, guest mode, expiration and sign-out passed");
     return 0;

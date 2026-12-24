@@ -1,4 +1,4 @@
-# Pixel Remix
+# YadaMusic Remix
 
 Chọn một bài rồi nhấn **Ctrl + R** để mở Remix. Bạn cũng có thể bấm biểu tượng lấp lánh trên thanh phát hoặc trong **Now playing**. Khi cửa sổ hẹp, biểu tượng vẫn hiện cạnh nút lời bài hát. Cả Lite và Full đều có Remix.
 

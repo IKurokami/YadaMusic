@@ -124,7 +124,6 @@ private:
     Cache<ComPtr<IDWriteTextFormat>> formats{90};
     Cache<ComPtr<ID2D1Geometry>> paths{190};
     struct Cover {ComPtr<ID2D1Bitmap1> bitmap;int requested=0;};
-    Cover brand;
     struct Transfer {size_t key; Pixels pixels; int requested;};
     std::vector<Transfer> transfer;
     size_t transferBytes{};
@@ -217,7 +216,7 @@ public:
         auto size=p->bitmap->GetPixelSize();return float(size.width)/std::max(1u,size.height);
     }
     bool image(size_t key,Rect r,float radius=0,float opacity=1);
-    bool logo(Rect r,float phase,float opacity=1);
+    void logo(Rect r,float phase);
     void clearImages(){images.clear();}
     void capture(const fs::path& file);
 };

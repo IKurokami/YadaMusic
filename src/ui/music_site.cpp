@@ -13,7 +13,7 @@ using Microsoft::WRL::Make;
 using Microsoft::WRL::RuntimeClass;
 using Microsoft::WRL::RuntimeClassFlags;
 namespace {
-constexpr auto cls=L"PixelMusic.YouTubeMusic";
+constexpr auto cls=L"YadaMusic.YouTubeMusic";
 constexpr UINT closeLater=WM_APP+60;
 constexpr WORD backId=100,browserId=101,refreshId=102;
 constexpr UINT_PTR waitId=1;
@@ -199,7 +199,7 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
         if(!shown)InvalidateRect(window,nullptr,FALSE);
     }
     void discardProfile(){
-        if(!web||!profileName.starts_with(L"pm_"))return;
+        if(!web||!profileName.starts_with(L"ym_"))return;
         ComPtr<ICoreWebView2_13> v;
         ComPtr<ICoreWebView2Profile> profile;
         ComPtr<ICoreWebView2Profile8> deletable;
@@ -387,7 +387,7 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
                 auto name=hostOf(uri);
                 self->hostname=name;
                 if(!self->shown)self->opening();
-                auto title=std::format(L"{}  —  YouTube Music  ·  Pixel Music",name);
+                auto title=std::format(L"{}  —  YouTube Music  ·  YadaMusic",name);
                 SetWindowTextW(self->window,title.c_str());
             }
             CoTaskMemFree(uri);return S_OK;
@@ -485,7 +485,7 @@ struct MusicSite::State:std::enable_shared_from_this<State>{
         int dpi=owner?GetDpiForWindow(owner):GetDpiForSystem();
         int width=std::min<int>(MulDiv(login?572:1160,dpi,96),area.right-area.left-24);
         int height=std::min<int>(MulDiv(login?796:844,dpi,96),area.bottom-area.top-24);
-        auto result=CreateWindowExW(0,cls,login?L"Sign in to YouTube Music  ·  Pixel Music":L"YouTube Music  ·  Pixel Music",
+        auto result=CreateWindowExW(0,cls,login?L"Sign in to YouTube Music  ·  YadaMusic":L"YouTube Music  ·  YadaMusic",
             WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
             area.left+(area.right-area.left-width)/2,area.top+(area.bottom-area.top-height)/2,width,height,
             owner,nullptr,instance,this);
@@ -557,7 +557,7 @@ void MusicSite::signIn(bool visible){
     if(FAILED(CoCreateGuid(&guid))){state->failure(L"Couldn’t create a sign-in profile");return;}
     wchar_t name[40]{};
     StringFromGUID2(guid,name,40);
-    state->begin(loginStartUrl,false,visible,true,L"pm_"+Str(name+1,36));
+    state->begin(loginStartUrl,false,visible,true,L"ym_"+Str(name+1,36));
 }
 const Str& MusicSite::profile()const{return state->profileName;}
 bool MusicSite::activate(){

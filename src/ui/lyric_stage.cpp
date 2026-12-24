@@ -23,7 +23,7 @@ bool stackTools(Rect r,float aspect){
     return r.w<805&&r.h>=std::max(718.f,508.f+(r.w-74)/aspect*.76f);
 }
 Rect toolsBox(Rect r,float aspect){
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     constexpr float height=400;
     float sideHeight=r.h-131;
 #else
@@ -79,7 +79,7 @@ void App::toggleCoverLyrics(bool returnToWindow){
 void App::stageAction(Action a){
     switch(a.type){
     case A::MotionTools:stage.tools=!stage.tools;break;
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     case A::MotionStyle:
         if(a.arg<kinetic::styles){
             stage.style=kinetic::Style(a.arg);stage.index=-1;persist();
@@ -98,7 +98,7 @@ void App::stageAction(Action a){
         stage.caption=index<count-2?codes[index]:index==count-1?L"auto":L"";
         persist();break;
     }
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     case A::MotionGroup:
         stage.group=kinetic::adjacentTextGroup(stage.group,a.slot);
         stage.scroll.reset();stage.refocus=true;break;
@@ -206,7 +206,7 @@ void App::stageTransport(Rect dock){
         right-=47;
     }
     connected({right-std::min(145.f,side),controlStrip.cy()-22,std::min(145.f,side),44},{
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
         {A::MotionTools,ic::auto_awesome,L"Lyric effects and sync",stage.tools,Tone::Track},
 #else
         {A::MotionTools,ic::settings,L"Lyric sync and captions",stage.tools,Tone::Track},
@@ -256,7 +256,7 @@ void App::stageText(Rect photo,Control& artwork){
     }
     auto& line=lyrics.lines[i];
     const bool japanese=lyrics.japanese(line.text);
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     const bool wide=photo.w>photo.h*1.28f;
     const double duration=lyrics.timed?line.end-line.time:4.;
     if(stage.version!=lyricRevision||stage.index!=i||stage.wide!=wide){
@@ -307,7 +307,7 @@ void App::stageText(Rect photo,Control& artwork){
         scene.h-=captionArea.h;
         captionArea.y=scene.b();
     }
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     bool animated=false;
     if(!reduce&&!stage.selected.still){
         kinetic::Frame lyricFrame{line.text,lyrics.language,active()->title,active()->artist,stage.selected,
@@ -434,7 +434,7 @@ void App::stageOptions(Rect box){
     if(box.h>=460||!lyrics.unisonVideo.empty()){
         lyricCredit({x+3,y-2,w-6,24},Left);y+=28;
     }
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     for(int j=0;j<kinetic::styles;++j){
         float width=(w-8)/3;
         Rect cell{x+(j%3)*(width+4),y+(j/3)*(compact?34:38),width,compact?30.f:34.f};
@@ -466,7 +466,7 @@ void App::stageOptions(Rect box){
         canvas.text(name,{x+34,y,w-68,32},14,ink,610,Mid);
         y+=38;
     }
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     auto catalog=kinetic::lyricParts(stage.group);
     {
         auto groupMotion=motion({x,y,w,32},stage.panel.unit(),5,flow::Axis::None);

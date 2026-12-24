@@ -252,7 +252,7 @@ Global macros
 // platform defines
 #if defined(PLATFORM_WINDOWS)
     #define IO_USE_WIN_FILE_IO
-    #define DLLEXPORT                                   /* statically linked in Pixel Music */
+    #define DLLEXPORT                                   /* statically linked in YadaMusic */
     #define SLEEP(MILLISECONDS)                         ::Sleep(MILLISECONDS)
     #define APE_ODS                                     OutputDebugString
     #define APE_NO_EXCEPT                               noexcept

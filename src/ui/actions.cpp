@@ -458,6 +458,23 @@ void App::action(Action a){
     case A::Service:show(Dialog::Source);typing=true;break;
     case A::StreamPlay:streamLink();break;
     case A::About:show(Dialog::About);break;
+    case A::Project:
+        if(INT_PTR(ShellExecuteW(hwnd,L"open",L"https://github.com/IKurokami/YadaMusic",
+            nullptr,nullptr,SW_SHOWNORMAL))<=32)showToast(L"Could not open the project page");
+        break;
+    case A::Notices:{
+        // The portable executable carries the licence texts for its own edition.
+        auto resource=FindResourceW(nullptr,MAKEINTRESOURCEW(105),RT_RCDATA);
+        auto data=resource?LoadResource(nullptr,resource):nullptr;
+        auto bytes=data?static_cast<const char*>(LockResource(data)):nullptr;
+        auto size=bytes?SizeofResource(nullptr,resource):0;
+        auto path=cfg.root/(YADA_LYRIC_EFFECTS?L"YadaMusic Full licences.txt":L"YadaMusic Lite licences.txt");
+        if(!size||!writeText(path,wide(std::string_view(bytes,size)))||
+           INT_PTR(ShellExecuteW(hwnd,L"open",path.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32){
+            showToast(L"Could not open the licence file");
+        }
+        break;
+    }
     case A::Shortcuts:show(Dialog::Shortcuts);break;
     case A::ToggleEQ:fx.enabled=!fx.enabled;applyFx();break;
     case A::GraphEQ:eq.curve=!eq.curve;break;

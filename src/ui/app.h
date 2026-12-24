@@ -1,5 +1,6 @@
 #pragma once
 #include "ui/ui.h"
+#include "ui/identity.h"
 #include "ui/gesture.h"
 #include "ui/rail.h"
 #include "ui/row_motion.h"
@@ -12,7 +13,7 @@
 #include "art.h"
 #include "lan/room.h"
 #include "online.h"
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
 #include "kinetic/renderer.h"
 #endif
 #include "rhythm/session.h"
@@ -71,7 +72,7 @@ struct Destination {
 };
 struct Config {
     Paths paths;
-    fs::path root,snapshot,report;
+    fs::path root,previousLibrary,snapshot,report;
     int width=1330,height=858,dpi=0;
     bool hidden=false,autoplay=false,muted=false,dark=false,light=false;
     double seconds=0;
@@ -608,7 +609,7 @@ class App final:public UI,private PageContent {
         bool tools{},refocus=true;
         Rect list{},options{};
         ScrollMotion scroll;
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
         int group=0;
         kinetic::Style style=kinetic::Auto;
         kinetic::Pins pins{};
@@ -635,6 +636,7 @@ class App final:public UI,private PageContent {
     double freeScrollUntil=0;
     Theme previous{},desired{};
     uint32_t seed=0x5268bd;
+    yada::Motion recordMotion;
     Spring palette{1},morph,panel{1},expand,flight{1},lyricFocus,amplitude,nowArt{1},marker;
     Spring backDrag,markerMorph,markerAngle;
     bool returningPage=false,backPreview=false,previewReady=false;
@@ -776,7 +778,6 @@ class App final:public UI,private PageContent {
     void animatedLayer();
     void post(Call);
     void drain(bool firstFrame=false);
-    void loadBrand();
     void load();
     struct Hydration;
     void restore(ResumeState);

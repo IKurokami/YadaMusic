@@ -148,7 +148,7 @@ Json authorize(View client,View secret,bool edit,Stop stop){
         std::string response=valid?"HTTP/1.1 200 OK\r\n":"HTTP/1.1 400 Bad Request\r\n";
         response+="Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'\r\n"
             "Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n";
-        response+=valid?"Return to Pixel Music. You can close this tab.":"Invalid sign-in response.";
+        response+=valid?"Return to YadaMusic. You can close this tab.":"Invalid sign-in response.";
         send(peer,response.data(),int(response.size()),0);
         SecureZeroMemory(data.data(),data.size());
         if(!valid)continue;

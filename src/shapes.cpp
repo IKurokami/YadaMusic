@@ -1,5 +1,5 @@
 // Adapted from AndroidX Graphics Shapes (Apache-2.0, Android Open Source Project)
-// and Pixel Music MorphingPlayPauseIcon.kt (GPL-3.0-or-later).
+// and MorphingPlayPauseIcon.kt by Anshul Yadav (GPL-3.0-or-later, see licenses/Upstream.md).
 #include "shapes.h"
 #include <array>
 #include <algorithm>

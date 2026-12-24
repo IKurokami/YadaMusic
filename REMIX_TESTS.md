@@ -1,18 +1,18 @@
-# Pixel Remix · Kiểm thử trên Windows x64
+# YadaMusic Remix · Kiểm thử trên Windows x64
 
 ## Môi trường và cách chạy
 
 Windows 11 Home Single Language 10.0.26300, Intel Core i5-12500H, RAM 16 GB. Thiết bị phát mặc định khi kiểm tra là G25F2 (NVIDIA High Definition Audio). Bản Release dùng MSVC 19.44, Ninja, 48 kHz stereo float, WASAPI shared. Các lượt phát tự động đặt âm lượng riêng của bộ phát về 0.
 
-Trong x64 Native Tools Command Prompt, chạy từ thư mục gốc. Thay đường dẫn nhạc bằng một bài local dài hơn 30 giây. Máy kiểm thử dùng cache nguồn và FFmpeg SDK 9.1 đã có trên máy qua PIXEL_SOURCE_CACHE và PIXEL_FFMPEG_ROOT.
+Trong x64 Native Tools Command Prompt, chạy từ thư mục gốc. Thay đường dẫn nhạc bằng một bài local dài hơn 30 giây. Máy kiểm thử dùng cache nguồn và FFmpeg SDK 9.1 đã có trên máy qua YADA_SOURCE_CACHE và YADA_FFMPEG_ROOT.
 
 ```bat
 cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build out --parallel 7
 ctest --test-dir out -C Release --output-on-failure
-out\desktop_test.exe "%CD%\out\bin\PixelMusic.exe" --remix
-out\desktop_test.exe "%CD%\out\bin\PixelMusic.exe" --gestures
-out\desktop_test.exe "%CD%\out\bin\PixelMusic.exe" --gestures-compact
+out\desktop_test.exe "%CD%\out\bin\YadaMusic.exe" --remix
+out\desktop_test.exe "%CD%\out\bin\YadaMusic.exe" --gestures
+out\desktop_test.exe "%CD%\out\bin\YadaMusic.exe" --gestures-compact
 out\audio_test.exe --soak "D:\Music\song.mp3" 605
 out\audio_test.exe --soak "D:\Music\song.mp3" 605 7
 ```

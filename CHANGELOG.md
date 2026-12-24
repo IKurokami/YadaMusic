@@ -1,8 +1,16 @@
-# Pixel Music changelog
+# YadaMusic changelog
+
+## v1.1.0 · December 24, 2026
+
+- The Windows player is now **YadaMusic**. The new icon combines a Y and an eighth note. Launch `YadaMusic.exe` from either portable ZIP.
+- Move the pointer over the title bar, cover art or the record in About. Direct2D draws the light, waves and radial bars in real time. **Reduce motion** turns off these effects.
+- Open **About** to see the edition and version, visit the project on GitHub, read the bundled licences or find a keyboard shortcut.
+- The first launch imports the previous default library and local lyrics once. The previous profile stays intact. Sign in again for personalized YouTube Music. Custom profiles stay separate.
+- A new animated SVG, seven screenshots and four short recordings show the Windows interface. [All earlier releases remain available](https://github.com/IKurokami/YadaMusic/releases).
 
 ## v1.0.0 · December 22, 2026
 
-First stable release of Pixel Music for Windows x64 in both **Full** and **Lite** editions.
+First stable Windows x64 release in both **Full** and **Lite** editions.
 
 - **Listen Together** — Host or join synchronized listening rooms over LAN or VPN (`Ctrl + T`), with nearby discovery, private invite codes (`Ctrl + I`), admission knocks, lobby permissions, song requests and voting, shared queue attribution, custom avatars/shapes, and unified Remix/Equalizer sync. Full and Lite share the same room protocol.
 - **Liquid Glass room transitions & NCS visualizer** — Opening Listen Together plays a subtle parallax/zoom background clip reveal with a Liquid Glass inner card that flies, rounds into a square, spins 360°, and bursts open into place without borders or shadows. Connected transitions link creating/joining/leaving a room and admitting guests. Center album artwork morphs in real time to live FFT audio bands (bass/mid/high), layered echo waves, radial spectrum ticks, and bass glow.
@@ -15,9 +23,9 @@ First stable release of Pixel Music for Windows x64 in both **Full** and **Lite*
 
 - **Full and Lite** both support synchronized lyrics and word highlighting. Full adds animated effects, dedicated fonts and Furifont readings.
 - **Pulse** turns a track into a rhythm game. Press Ctrl + G, choose a difficulty and play with the mouse and Z / X. Exiting restores your playback position.
-- **Liquid Glass** now has a blur slider in Appearance. The Pixel Music menu also has an updated layout.
+- **Liquid Glass** now has a blur slider in Appearance. The navigation menu also has an updated layout.
 
-- Added Pixel Remix with seven real-time presets, pitch control, cover gestures, Compare, Reset and Undo.
+- Added Remix with seven real-time presets, pitch control, cover gestures, Compare, Reset and Undo.
 - Added local My Versions, song defaults and session drafts. Each side of a crossfade has its own speed, filters and delay history.
 - Added optional Beat mix with confidence checks and automatic Classic fallback. Reduced queued playback PCM to five blocks while keeping stream buffering independent.
 
@@ -27,7 +35,7 @@ First stable release of Pixel Music for Windows x64 in both **Full** and **Lite*
 - **Equalizer** — Boosting a band or turning on Bass boost no longer lowers the entire track by the amount of the boost. Adjustments blend smoothly, and a stereo limiter controls peaks after volume changes.
 - **Long-press previews** — Hold the cover in Now playing to expand it without stretching. Open More options or Add to playlist directly from the preview. Press Esc to step back one layer at a time.
 - **Queue** — Play next moves the selected occurrence of a song, even when the queue contains duplicates. Move to end sends the next track to the back. Nearby rows slide into place unless Reduce motion is enabled.
-- **Performance** — Pixel Music skips drawing the hidden player during startup and allocates space for local tracks up front when loading a library.
+- **Performance** — The player skips drawing the hidden player during startup and allocates space for local tracks up front when loading a library.
 - **Keyboard** — Releasing Alt after a mouse wheel gesture no longer opens the Windows menu loop.
 
 ## v0.1 RC2 · December 20, 2026

@@ -23,7 +23,7 @@ class Provider final: public IRawElementProviderSimple,public IRawElementProvide
     bool get(Element& e){
         std::lock_guard lock(data->mutex);
         if(!data->window)return false;
-        if(!key){e.label=L"Pixel Music";RECT r{};GetWindowRect(data->window,&r);
+        if(!key){e.label=L"YadaMusic";RECT r{};GetWindowRect(data->window,&r);
             e.bounds={float(r.left),float(r.top),float(r.right-r.left),float(r.bottom-r.top)};return true;}
         for(auto& n:data->nodes)if(n.id==key){e=n;return true;}
         return false;
@@ -59,7 +59,7 @@ public:
         VariantInit(p);Element n;if(!get(n))return UIA_E_ELEMENTNOTAVAILABLE;
         switch(id){
         case UIA_NamePropertyId:p->vt=VT_BSTR;p->bstrVal=SysAllocString(n.label.c_str());break;
-        case UIA_AutomationIdPropertyId:p->vt=VT_BSTR;p->bstrVal=SysAllocString(std::format(L"pm-{}",key).c_str());break;
+        case UIA_AutomationIdPropertyId:p->vt=VT_BSTR;p->bstrVal=SysAllocString(std::format(L"yadamusic-{}",key).c_str());break;
         case UIA_ControlTypePropertyId:p->vt=VT_I4;p->lVal=!key?UIA_WindowControlTypeId:n.text?UIA_TextControlTypeId:n.range?UIA_SliderControlTypeId:n.edit?UIA_EditControlTypeId:UIA_ButtonControlTypeId;break;
         case UIA_IsContentElementPropertyId:case UIA_IsControlElementPropertyId:p->vt=VT_BOOL;p->boolVal=VARIANT_TRUE;break;
         case UIA_IsEnabledPropertyId:case UIA_IsKeyboardFocusablePropertyId:

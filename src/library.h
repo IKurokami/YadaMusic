@@ -84,7 +84,7 @@ class Store {
     void writeTracks(const std::vector<Track>& tracks);
 public:
     ~Store();
-    void open(const fs::path&);
+    void open(const fs::path&,const fs::path& previousLibrary={});
     ResumeState resume(int startTrack=-1);
     Library read(LibraryIndex* index=nullptr,std::stop_token stop={});
     Versions versions(bool& invalid,Id pinnedFor=0);

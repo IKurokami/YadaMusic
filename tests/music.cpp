@@ -21,7 +21,7 @@ template<typename F> void rejected(F f){
     throw std::runtime_error("Expected an error");
 }
 struct Profile {
-    fs::path folder=fs::temp_directory_path()/std::format(L"PixelMusic-Offline-{}-{}",GetCurrentProcessId(),GetTickCount64());
+    fs::path folder=fs::temp_directory_path()/std::format(L"YadaMusic-Offline-{}-{}",GetCurrentProcessId(),GetTickCount64());
     Profile(){REQUIRE(fs::create_directory(folder));}
     ~Profile(){std::error_code ec;fs::remove_all(folder,ec);}
 };
@@ -109,7 +109,7 @@ void login(){
     REQUIRE(!fs::exists(path));
     // Existing protected profiles stay readable without a client file picker.
     // No active grant or real account is used for this compatibility fixture.
-    constexpr View purpose=L"Pixel Music desktop OAuth v1";
+    constexpr View purpose=L"YadaMusic desktop OAuth v1";
     vault::save(path,R"({"client":"offline-test","channels":[]})",purpose);
     {
         std::ifstream in(path,std::ios::binary);
@@ -132,7 +132,7 @@ void login(){
 }
 void webAccounts(){
     Profile temp;
-    constexpr View purpose=L"Pixel Music WebView2 session v1";
+    constexpr View purpose=L"YadaMusic WebView2 session v1";
     auto file=temp.folder/L"ytm-session.dat";
     vault::save(file,R"({"cookie":"SAPISID=legacy","name":"Legacy","sessionIndex":1,"premium":true})",purpose);
     {
@@ -146,7 +146,7 @@ void webAccounts(){
     auto saved=parse(vault::load(file,purpose));
     REQUIRE(!saved.contains("active")&&saved["accounts"].size()==1);
     REQUIRE(saved["accounts"][0]["accountId"]=="first");
-    saved["accounts"].push_back({{"profile","pm_second"},{"accountId","second"},{"name","Mai"},
+    saved["accounts"].push_back({{"profile","ym_second"},{"accountId","second"},{"name","Mai"},
         {"visitorData","second-visitor"},{"pageId","second-page"},{"cookie","SAPISID=second"}});
     vault::save(file,saved.dump(),purpose);
     SessionManager manager(temp.folder);
@@ -155,7 +155,7 @@ void webAccounts(){
     manager.apply({Action::SelectChannel,{},L"web_sapisid"},{});
     REQUIRE(manager.webSession().language==L"vi"&&manager.webSession().sessionIndex==1);
     auto old=manager.epoch();
-    manager.apply({Action::SelectChannel,{},L"pm_second"},{});
+    manager.apply({Action::SelectChannel,{},L"ym_second"},{});
     REQUIRE(manager.status().active==1&&manager.webSession().visitorData==L"second-visitor");
     manager.updateWebCookies("SAPISID=old; Domain=.youtube.com",old);
     manager.setWebIdentity(L"Wrong user",{},old);
@@ -168,7 +168,7 @@ void webAccounts(){
     restart.apply({Action::Restore},{});
     REQUIRE(restart.status().active==1&&restart.webSession().pageId=="second-page");
     REQUIRE(restart.webSession().cookie=="SAPISID=rotated");
-    restart.apply({Action::SignOut,{},L"pm_second"},{});
+    restart.apply({Action::SignOut,{},L"ym_second"},{});
     REQUIRE(!restart.status().signedIn()&&restart.status().channels.size()==1);
     AuthenticationService remaining(temp.folder);
     REQUIRE(!remaining.hasWebSession());

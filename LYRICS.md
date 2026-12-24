@@ -18,7 +18,7 @@ Nếu tỉ lệ cửa sổ khác tỉ lệ bìa, phần dư bên ngoài khung �
 
 Ảnh bìa, danh sách lời và thanh thu gọn dùng cùng [đồng hồ phát của ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/src/ui/lyric_prefs.rs#L216) được chuyển sang C++. Theo [thiết lập gốc](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/src/ui/karaoke.rs#L1626), lời có mốc từ được hiển thị sớm 150 ms và lời có mốc câu sớm 115 ms. Khoảng 0,5 giây cuộn sớm chỉ áp dụng cho danh sách lời. Khi tạm dừng hay tua, màu chữ theo ngay vị trí mới.
 
-Tệp LRC chỉ có mốc đầu câu không ghi chính xác lúc ca sĩ ngừng hát. Pixel Music ước lượng thời gian giữ câu theo tốc độ các câu gần đó. Các từ hiện dần cách nhau 50 ms. Với một nốt ngân dài, thêm mốc kết thúc từ vào tệp sẽ chính xác hơn. Tệp văn bản thuần cho phép chuyển từng câu bằng tay.
+Tệp LRC chỉ có mốc đầu câu không ghi chính xác lúc ca sĩ ngừng hát. YadaMusic ước lượng thời gian giữ câu theo tốc độ các câu gần đó. Các từ hiện dần cách nhau 50 ms. Với một nốt ngân dài, thêm mốc kết thúc từ vào tệp sẽ chính xác hơn. Tệp văn bản thuần cho phép chuyển từng câu bằng tay.
 
 ## Tệp và nguồn lời
 
@@ -32,7 +32,7 @@ Tệp LRC chỉ có mốc đầu câu không ghi chính xác lúc ca sĩ ngừng
 [00:13.00]Cơn gió nhỏ
 ```
 
-Với bài trên YouTube Music, Pixel Music ưu tiên [nguồn có thời gian từng từ như ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/src/lyrics.rs). Bản lưu cũ chỉ có mốc câu được kiểm tra lại tự động. Tệp bạn nhập thủ công vẫn được ưu tiên. Dữ liệu từ kênh Better Lyrics có mốc từ được lưu tối đa 28 ngày trong giới hạn bộ nhớ đệm.
+Với bài trên YouTube Music, YadaMusic ưu tiên [nguồn có thời gian từng từ như ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/src/lyrics.rs). Bản lưu cũ chỉ có mốc câu được kiểm tra lại tự động. Tệp bạn nhập thủ công vẫn được ưu tiên. Dữ liệu từ kênh Better Lyrics có mốc từ được lưu tối đa 28 ngày trong giới hạn bộ nhớ đệm.
 
 **Quyền riêng tư.** Khi **Settings → Sync with Better Lyrics, Unison and LRCLIB** đang bật (mặc định), ứng dụng gửi mã video, tên bài, nghệ sĩ, album và thời lượng nếu có tới [dịch vụ lời của ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/PRIVACY.md) và có thể tra cứu thêm trên [Unison](https://unison.betterlyrics.org/) hoặc [LRCLIB](https://lrclib.net/). Các truy vấn này không kèm cookie hay thông tin đăng nhập của bạn. Tắt mục này để ngừng tra cứu tự động ở các nguồn bổ sung. Bạn có thể xóa bản lưu với **Clear cached lyrics, pages and artwork**. Với nhạc trên máy, bấm **Find lyrics** khi muốn tìm trên LRCLIB.
 
@@ -54,9 +54,9 @@ Hàng **Caption** xuất hiện khi nguồn lời có phụ đề, bản dịch 
 
 ## Kiểm tra đồng bộ và hiệu ứng
 
-Nếu tự biên dịch, sau khi chạy `tools\build.cmd`, bạn có thể cài riêng bốn công cụ kiểm thử cạnh ứng dụng bằng lệnh `cmake --install out --prefix dist/PixelMusic --component LyricChecks`. Bản cài thông thường chỉ chứa trình phát.
+Nếu tự biên dịch, sau khi chạy `tools\build.cmd`, bạn có thể cài riêng bốn công cụ kiểm thử cạnh ứng dụng bằng lệnh `cmake --install out --prefix dist/YadaMusic --component LyricChecks`. Bản cài thông thường chỉ chứa trình phát.
 
-Nếu dùng bản ZIP kèm công cụ kiểm thử, mở PowerShell trong thư mục chứa `PixelMusic.exe`. Các lệnh dưới đây chạy ngoại tuyến, không dùng tài khoản hay hồ sơ nghe nhạc.
+Nếu dùng bản ZIP kèm công cụ kiểm thử, mở PowerShell trong thư mục chứa `YadaMusic.exe`. Các lệnh dưới đây chạy ngoại tuyến, không dùng tài khoản hay hồ sơ nghe nhạc.
 
 ```powershell
 .\lyric_clock_test.exe

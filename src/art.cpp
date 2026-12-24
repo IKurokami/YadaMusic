@@ -200,12 +200,7 @@ Pixels artwork(const Track& track,int size) try {
     ComPtr<IWICImagingFactory> wic;check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)));
     if(track.online())return {};
     auto dir=fs::path(track.path).parent_path();
-    if(track.path.empty()){
-        auto frame=open(wic.Get(),exeDir()/L"assets"/L"Brand.png");
-        if(!frame)return {};
-        // The logo is an alpha silhouette with its own optical margins.
-        return convert(wic.Get(),frame.Get(),size);
-    }
+    if(track.path.empty())return {};
     auto fromFile=[&](const fs::path& path) -> Pixels {
         try{if(auto file=open(wic.Get(),path))return convert(wic.Get(),file.Get(),size);}
         catch(...){}

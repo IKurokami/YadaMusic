@@ -124,7 +124,7 @@ Signature sample(const Fixture& f){
     auto fx=record({{L"hideNo"_k,false},{L"hideTime"_k,false},{L"motion"_k,.74},{L"glitch"_k,.37}});
     auto plan=record({{L"W"_k,1920},{L"H"_k,1080},{L"style"_k,st},{L"fx"_k,fx},{L"fps"_k,60},{L"duration"_k,3.2},
         {L"beats"_k,list({0,.5,1,1.5,2,2.5,3})},{L"cuts"_k,list({cut})},{L"lines"_k,list({cut})},
-        {L"title"_k,L"Rhythm"_v},{L"artist"_k,L"Pixel"_v}});
+        {L"title"_k,L"Rhythm"_v},{L"artist"_k,L"YadaMusic"_v}});
     auto beat=record({{L"len"_k,.5},{L"since"_k,std::fmod(t,.5)},{L"index"_k,std::floor(2*t)}});
     auto opt=record({{L"pass"_k,L"main"_v},{L"t"_k,t},{L"lt"_k,t},{L"ltb"_k,t},{L"step"_k,std::floor(t*24)},
         {L"allowFilter"_k,true},{L"energy"_k,.74},{L"beat"_k,beat},{L"scale"_k,1}});

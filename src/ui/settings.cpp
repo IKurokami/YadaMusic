@@ -163,7 +163,7 @@ void App::preferences(){
     level(A::Cache,L"Online cache",L"Cache limit in MB",float(cacheMb),256,L"MB");
     row(A::ClearCache,ic::cleaning_services,L"Clear cached lyrics, pages and artwork");
     y+=18;label(L"Help");
-    row(A::About,ic::info,L"About Pixel Music and shortcuts");
+    row(A::About,ic::info,L"About YadaMusic and shortcuts");
     endScroll(y);
 }
 void App::stats(){

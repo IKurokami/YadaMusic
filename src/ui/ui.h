@@ -11,7 +11,7 @@ enum class Act {
     ShuffleAll,Jump,SaveList,CreateList,NewList,Commit,Edit,Cancel,AddTo,AddNext,Append,AddList,Remove,ConfirmRemove,Reveal,
     RemoveFromList,DeleteList,Export,RemoveQueue,Up,Down,ClearQueue,SaveQueue,OpenAlbum,OpenArtist,ChooseArtist,
     ToggleEQ,Band,Bass,Normalize,Fade,Preset,ResetEQ,Offset,FindLyrics,ImportLyrics,SeekLyric,Cache,ClearCache,GlassBlur,
-    Dynamic,Reduced,Timer,ResetTimer,Details,About,Bookmarks,Bookmark,DeleteBookmark,ShowStats,Duplicate,
+    Dynamic,Reduced,Timer,ResetTimer,Details,About,Project,Notices,Bookmarks,Bookmark,DeleteBookmark,ShowStats,Duplicate,
     StreamPlay,Suggestion,SubmitSearch,DismissSearch,ForgetSearch,IslandLyrics,ShowUpcoming,IslandPrevious,IslandPlay,IslandNext,SearchSource,
     Field,EditTitle,EditArtist,EditAlbum,SaveEdit,Continue,ClearHistory,Rescan,Service,Copy,ClearFilter,
     Controls,CloseControls,PanelSettings,Reorder,GraphEQ,ToggleBass,ToggleFade,SpeedMode,SpeedStep,
@@ -73,6 +73,7 @@ protected:
     HWND hwnd{};
     Canvas canvas;
     Theme theme{};
+    Rect recordArea{};
     float mx=-500,my=-500,scale=1;
     bool touching=false,dirty=true,moving=false,reduce=false,keyboard=false,modal=false;
     int focus=0,hot=0,pressed=0,scope=0,invoking=0;

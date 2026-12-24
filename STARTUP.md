@@ -1,4 +1,4 @@
-# Starting Pixel Music and resuming playback
+# Starting YadaMusic and resuming playback
 
 The first useful frame contains the player with the previous song and saved
 position, whenever the profile has a valid queue entry. The window can appear
@@ -36,7 +36,7 @@ unused prepared track expires after thirty seconds.
 
 ## Regression check
 
-Build with `PIXEL_INTERACTIVE_TESTS=ON` and FFmpeg available to generate
+Build with `YADA_INTERACTIVE_TESTS=ON` and FFmpeg available to generate
 signals. Run the following command in the build directory.
 
 ```powershell

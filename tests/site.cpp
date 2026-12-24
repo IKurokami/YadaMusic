@@ -32,7 +32,7 @@ void verify(){
         require(!MusicSite::allowed(uri),"Unexpected website allowed");
 }
 void live(){
-    auto dir=fs::temp_directory_path()/std::format(L"PixelMusic-site-{}-{}",GetCurrentProcessId(),GetTickCount64());
+    auto dir=fs::temp_directory_path()/std::format(L"YadaMusic-site-{}-{}",GetCurrentProcessId(),GetTickCount64());
     require(fs::create_directory(dir),"Unable to create isolated profile");
     struct Cleanup {fs::path root;~Cleanup(){
         std::error_code ec;
@@ -67,7 +67,7 @@ void live(){
     site.close();require(closed,"Window stayed open");closed=success=false;
     site.signIn(false);until([&]{return success;});
     auto first=site.profile();
-    require(first.starts_with(L"pm_"),"No isolated sign-in profile");
+    require(first.starts_with(L"ym_"),"No isolated sign-in profile");
     require(host==L"accounts.google.com"||host==L"consent.google.com"||host==L"consent.youtube.com",
             "Sign-in did not reach the official Google account page");
     require(site.activate(),"Sign-in window disappeared");

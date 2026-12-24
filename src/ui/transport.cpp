@@ -211,6 +211,11 @@ void App::player(Rect bottom,Rect side,Rect full){
             slice(previousCover,-trackDirection*nowArt.unit(),true);
             slice(current,trackDirection*(1-nowArt.unit()),true);
         }else slice(current,0,true);
+        if(!onCover&&!carrying&&!reduce&&!touching&&!modal&&hover>.01f){
+            float level=playing?std::clamp(3.6f*audio->rms.load(std::memory_order_relaxed),0.f,1.f):0;
+            yada::coverLight(canvas,crop,artworkButton.tiltX.get(),artworkButton.tiltY.get(),
+                hover*(1-down),level,float(position*4));
+        }
         canvas.unmask();
     }
     // Direct3D samples the just-rendered artwork outside all D2D layers.

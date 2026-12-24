@@ -27,5 +27,5 @@ if [[ ! -f ffbuild/config.mak ]]; then
         --enable-demuxer=mov,matroska,mp3,aac,ogg,flac,wav \
         --enable-parser=aac,mpegaudio,opus,flac,vorbis
 fi
-make -j"${PIXEL_BUILD_JOBS:-6}"
+make -j"${YADA_BUILD_JOBS:-6}"
 make install-libs install-headers

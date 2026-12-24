@@ -2,9 +2,9 @@ cmake_minimum_required(VERSION 3.25)
 # Install only the player, its runtime DLLs and the selected media assets.
 # The check runs on the archive itself, so a stray install rule cannot add
 # development files, user profiles or a second executable to a release.
-set(required PixelMusic.exe avcodec-63.dll avformat-63.dll avutil-61.dll swresample-7.dll ${CPACK_PIXEL_ASSETS})
+set(required YadaMusic.exe avcodec-63.dll avformat-63.dll avutil-61.dll swresample-7.dll ${CPACK_YADA_ASSETS})
 if(NOT "assets/GoogleSansFlex.ttf" IN_LIST required)
-    message(FATAL_ERROR "Missing Pixel Music asset manifest")
+    message(FATAL_ERROR "Missing YadaMusic asset manifest")
 endif()
 foreach(zip IN LISTS CPACK_PACKAGE_FILES)
     execute_process(COMMAND "${CMAKE_COMMAND}" -E tar tf "${zip}"
@@ -16,7 +16,7 @@ foreach(zip IN LISTS CPACK_PACKAGE_FILES)
         if(entry STREQUAL "" OR entry STREQUAL "assets/")
             continue()
         endif()
-        if(CPACK_PIXEL_LYRIC_EFFECTS AND entry STREQUAL "assets/lyrics/")
+        if(CPACK_YADA_LYRIC_EFFECTS AND entry STREQUAL "assets/lyrics/")
             continue()
         endif()
         if(NOT entry IN_LIST missing)

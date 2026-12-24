@@ -11,6 +11,7 @@ void App::render(){
     bool wasMoving=moving,invalidated=dirty||libraryDirty;
     bool levelOnly=std::exchange(fader.onlyLevel,false);
     paintStart();
+    recordArea={};
     if(libraryDirty&&loaded)rebuild();
     if(peek.key)previewMotion();
     if(upNext.open||dest.page==Page::Queue)offerRadio();
@@ -94,7 +95,8 @@ void App::render(){
     bool stable=!roomOverlay&&(peek.key?lifting:playing)&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
         &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
     if(dest.page==Page::Remix&&mixState.choice.enabled&&!expanded)stable=false;
-    if(auto n=byKey(hot);n&&n->action.type==A::Seek)stable=false;
+    if(auto n=byKey(hot);n&&(n->action.type==A::Seek||n->action.type==A::Drawer||
+        (n->action.type==A::Expand&&n->artwork.w>=160)))stable=false;
     if((dest.page==Page::Lyrics&&lyrics.timed&&!expanded)||coverLyrics||stage.reveal.active())stable=false;
     bool reuse=stable&&!invalidated&&(lifting?peek.cached:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);
     // During a sustained drag the underlying glass, artwork, library rows
@@ -246,13 +248,16 @@ void App::render(){
         // First-run shader compilation and library IO can take longer than
         // the capture timeout. Count from the first usable library frame.
         double wait=clock-metrics.start-metrics.meaningful;
-        // A remote cover is decoded off the UI thread after admission.
-        // Keep the same finite deadline even if a peer never supplies it.
+        // A local shell thumbnail can finish after the ordinary animation
+        // deadline. Let the cover resolve and fade in before saving a frame,
+        // including when playback keeps the rest of the scene in motion.
+        bool loadingCover=!pending.empty()||
+            std::ranges::any_of(artArrival,[&](auto& a){return clock-a.second<.25;});
         bool waitingRoom=together.room&&(!together.status.live||!together.downloading.empty()||
-            std::ranges::any_of(artArrival,[&](auto& a){return clock-a.second<.25;})||
             (dialog()==Dialog::Together&&(together.connection.active()||together.color.active()||together.arrival.active())));
-        bool settled=!importing&&!onlinePending&&pending.empty()&&!waitingRoom&&wait>.65&&(!moving||playing);
-        if(settled||wait>(dest.music?12.:2.8)){
+        bool settled=!importing&&!onlinePending&&!loadingCover&&!waitingRoom&&wait>.65&&(!moving||playing);
+        double deadline=dest.music?12.:(loadingCover||importing||cfg.previewScroll>0)?6.:2.8;
+        if(settled||wait>deadline){
             canvas.capture(cfg.snapshot);cfg.snapshot.clear();PostMessageW(hwnd,WM_CLOSE,0,0);
         }
     }
@@ -320,7 +325,7 @@ void App::layout(){
     stage.controls.to(showControls);
     tick(stage.controls,showControls?Token{430,.99}:Token{164,1});
     stage.list=stage.options={};
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     if(!coverLyrics&&!stage.reveal.active())stage.renderer.clear();
 #endif
     if(!panel.goal&&!expand.goal&&upNext.open)toggleUpNext(false);
@@ -435,17 +440,30 @@ void App::drawBrand(){
     state(home,plate,24,theme.ink);
     Rect logo{18,15,45,45};
     logo=logo.inset(1.6f*down-over+2*bounce).move(drawer*2,3*bounce);
-    if(!canvas.logo(logo,reduce?0:drawer>0?drawer:over))canvas.icon(ic::music_note,logo,27,theme.onTint,true);
+    followPointer(home,brand);
+    yada::badge(canvas,logo,home.tiltX.get(),home.tiltY.get(),reduce?0:over,reduce?0:drawer,down);
     if(brand.w>50){
         canvas.mask(brand,24,std::clamp((brand.w-87)/110,0.f,1.f));
-        canvas.text(L"Pixel Music",{67+drawer*4,13+2*bounce,119,49},20.5f,theme.ink,765,Left,0,false,-.26f);
+        canvas.text(L"YadaMusic",{67+drawer*4,13+2*bounce,119,49},20.5f,theme.ink,765,Left,0,false,-.26f);
         // Keep the two strokes attached to the logo as they hinge into an X.
         auto cross=overview::smooth(drawer);
         for(int sign:{-1,1}){
             float angle=sign*45*cross+over*6;
             auto cx=195.f+2*bounce,cy=37.5f+sign*2*(1-cross);
             float dx=std::cos(angle*.017453293f)*(6+2*cross),dy=std::sin(angle*.017453293f)*(6+2*cross);
-            canvas.line(cx-dx,cy-dy,cx+dx,cy+dy,2.3f,theme.ink);
+            auto music=reduce?0.f:over*(1-cross);
+            canvas.line(cx-dx,cy-dy,cx+dx,cy+dy,2.3f,theme.ink.alpha(1-music));
+        }
+        float wave=reduce?0.f:over*(1-cross);
+        if(wave>.01f){
+            float intensity=playing?std::min(1.f,3.6f*audio->rms.load(std::memory_order_relaxed)):0;
+            for(int i=-2;i<=2;++i){
+                float peak=1-std::min(1.f,std::abs(i*.5f-home.tiltX.get())*.9f);
+                float h=wave*(1.4f+peak*(4.3f+2*intensity)+1.1f*std::cos(i*2.f+home.tiltY.get()));
+                auto ink=mix(Color::rgb(0xff762b),Color::rgb(0xab26cb),(i+2)*.25f);
+                float x=195.f+3.6f*i;
+                canvas.line(x,37.5f-h,x,37.5f+h,2.3f,mix(ink,theme.ink,.24f).alpha(wave));
+            }
         }
         canvas.unmask();
     }

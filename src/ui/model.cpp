@@ -38,12 +38,6 @@ void App::showToast(Str text,double seconds){
     SetTimer(hwnd,2,UINT(seconds*1000)+5,nullptr);request();
 }
 void App::messageError(Str text){showToast(std::move(text),5);island.problem=true;}
-void App::loadBrand(){
-    pictures.enqueue([this]{
-        Track logo;
-        auto p=artwork(logo,384);post([this,p=std::move(p)]{canvas.upload(0,p);});
-    });
-}
 struct App::Hydration {
     Library data;
     LibraryIndex index;
@@ -92,7 +86,7 @@ struct App::Hydration {
 void App::load(){
     pictures.error=network.error=[this](Str s){post([this,s]{lookup=false;importing=0;messageError(s);});};
     files.error=[this](Str s){post([this,s]{
-        if(!loaded)loadError=s.empty()?L"Try opening Pixel Music again.":s;
+        if(!loaded)loadError=s.empty()?L"Try opening YadaMusic again.":s;
         else{lookup=false;importing=0;messageError(s);}
     });};
     // Restore the protected account in parallel with the indexed lookup.
@@ -101,7 +95,7 @@ void App::load(){
     bool warmHome=cfg.page==Page::Home&&!cfg.preview&&!cfg.listen&&cfg.paths.empty()
         &&cfg.startTrack<0&&cfg.startPosition<=0;
     files.enqueueInteractive([this,startTrack=cfg.startTrack,stop=operations.get_token(),warmHome,prime=primeRequest.get_token()]{
-        store.open(cfg.root);
+        store.open(cfg.root,cfg.previousLibrary);
         auto state=store.resume(startTrack);
         auto stamp=now();
         ResolveStream stream;
@@ -141,7 +135,6 @@ void App::load(){
             });
         });
     });
-    loadBrand();
 }
 Track* App::song(Id id){auto i=tracks.find(id);return i==tracks.end()?nullptr:&i->second;}
 bool App::available(Id id){return tracks.contains(id);}
@@ -168,12 +161,12 @@ void App::restore(ResumeState lib){
     quality=yt::Quality(std::clamp(num(L"musicQuality",0),0,2));
     autoplayRadio=num(L"autoplayRadio",1)!=0;
     syncSources=num(L"syncSources",1)!=0;
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     stage.style=kinetic::Style(std::clamp(num(L"lyricMotion",0),0,int(kinetic::styles)-1));
     stage.font=std::clamp(num(L"lyricFont",0),0,lyricFontCount-1);
 #endif
     if(auto it=settings.find(L"lyricCaption");it!=settings.end())stage.caption=it->second;
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     // Keep pins stable when a new effect is inserted in a future catalog.
     for(int i:kinetic::textGroups){
         auto saved=settings.find(std::format(L"lyricPart{}",i));
@@ -272,7 +265,7 @@ void App::hydrate(Hydration lib){
         // Match the normal full-window layout without changing window styles.
         coverLyrics=cfg.coverLyrics;stage.reveal.jump(coverLyrics);
         if(coverLyrics)showStageControls();
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
         if(cfg.motionStyle>=0)stage.style=kinetic::Style(cfg.motionStyle);
         if(cfg.motionGroup>=0){
             stage.tools=true;stage.group=kinetic::adjacentTextGroup(cfg.motionGroup,0);stage.panel.jump(1);
@@ -377,12 +370,12 @@ void App::persist(){
     set(L"musicQuality",int(quality));set(L"onlineSuggestions",onlineSuggestions);set(L"autoplayRadio",autoplayRadio);
     set(L"syncSources",syncSources);
     set(L"compactHome",compactHome);set(L"saveSearches",saveSearches);
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     set(L"lyricMotion",stage.style);
     set(L"lyricFont",stage.font);
 #endif
     settings[L"lyricCaption"]=stage.caption;
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     for(int i=0;i<kinetic::groups;++i){
         auto pin=stage.pins[i];
         auto parts=kinetic::lyricParts(i);

@@ -1,4 +1,4 @@
-# Pixel Remix — Đặc tả triển khai cho Pixel Music trên Windows
+# YadaMusic Remix — Đặc tả triển khai cho YadaMusic trên Windows
 
 Trạng thái đề xuất, chưa triển khai. Giao agent thực hiện toàn bộ P1–P5 theo thứ tự. Các thông số DSP và mục tiêu hiệu năng dưới đây là giá trị đề xuất, cần đo khi triển khai. UI dùng tiếng Anh như ứng dụng hiện tại.
 

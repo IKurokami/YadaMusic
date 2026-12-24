@@ -16,6 +16,7 @@ impl Channel {
     fn nearby(key: &[u8; 32], host: bool) -> Option<Self> {
         let params = "Noise_NK_25519_ChaChaPoly_BLAKE2s".parse().ok()?;
         let builder = Builder::new(params)
+            // Wire identifiers must match the clients already in the room.
             .prologue(b"Pixel Music nearby v2")
             .ok()?;
         let state = if host {

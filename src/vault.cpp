@@ -12,7 +12,7 @@ std::string crypt(std::string_view bytes,View purpose,bool encrypt){
     DATA_BLOB input{DWORD(bytes.size()),reinterpret_cast<BYTE*>(const_cast<char*>(bytes.data()))};
     DATA_BLOB entropy{DWORD(purpose.size()*sizeof(wchar_t)),reinterpret_cast<BYTE*>(const_cast<wchar_t*>(purpose.data()))};
     Bytes result;
-    BOOL ok=encrypt?CryptProtectData(&input,L"Pixel Music",&entropy,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&result.value):
+    BOOL ok=encrypt?CryptProtectData(&input,L"YadaMusic",&entropy,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&result.value):
         CryptUnprotectData(&input,nullptr,&entropy,nullptr,nullptr,CRYPTPROTECT_UI_FORBIDDEN,&result.value);
     if(!ok)throw std::runtime_error("Windows could not unlock protected data for this profile");
     return {reinterpret_cast<char*>(result.value.pbData),result.value.cbData};
@@ -42,7 +42,7 @@ std::string load(const fs::path& path,View purpose){
     return open(blob,purpose);
 }
 Str protectLink(View url){
-    auto encrypted=seal(utf8(url),L"Pixel Music audio link v1");
+    auto encrypted=seal(utf8(url),L"YadaMusic audio link v1");
     DWORD size=0,flags=CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF;
     auto bytes=reinterpret_cast<const BYTE*>(encrypted.data());
     if(!CryptBinaryToStringW(bytes,DWORD(encrypted.size()),flags,nullptr,&size))throw std::runtime_error("Link encryption failed");
@@ -57,6 +57,9 @@ Str recoverLink(View value){
     if(!CryptStringToBinaryW(value.data(),DWORD(value.size()),CRYPT_STRING_BASE64,nullptr,&n,nullptr,nullptr))return {};
     std::string bytes(n,0);
     if(!CryptStringToBinaryW(value.data(),DWORD(value.size()),CRYPT_STRING_BASE64,reinterpret_cast<BYTE*>(bytes.data()),&n,nullptr,nullptr))return {};
-    return wide(open(bytes,L"Pixel Music audio link v1"));
+    // Imported direct links were protected with the previous app's label.
+    // All new writes use the current purpose. Accounts are kept separate.
+    try{return wide(open(bytes,L"YadaMusic audio link v1"));}
+    catch(const std::runtime_error&){return wide(open(bytes,L"Pixel Music audio link v1"));}
 }
 }

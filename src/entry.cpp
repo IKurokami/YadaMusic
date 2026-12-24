@@ -7,16 +7,18 @@ namespace pm {
 static Config parse(){
     Config cfg;PWSTR path=nullptr;
     check(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&path));
-    cfg.root=fs::path(path)/L"PixelMusic";CoTaskMemFree(path);
+    cfg.root=fs::path(path)/L"YadaMusic";CoTaskMemFree(path);
+    // Only the default profile can import the pre-1.1 Windows library.
+    cfg.previousLibrary=cfg.root.parent_path()/L"PixelMusic";
     int argc=0;auto args=CommandLineToArgvW(GetCommandLineW(),&argc);
     for(int i=1;i<argc;i++){
         Str flag=args[i];
         auto next=[&]()->Str{return i+1<argc?args[++i]:L"";};
-        if(flag==L"--profile")cfg.root=fs::absolute(next());
+        if(flag==L"--profile"){cfg.root=fs::absolute(next());cfg.previousLibrary.clear();}
         else if(flag==L"--snapshot"){cfg.snapshot=fs::absolute(next());cfg.preview=cfg.hidden=true;}
         else if(flag==L"--expanded")cfg.fullPlayer=true;
         else if(flag==L"--cover-lyrics")cfg.fullPlayer=cfg.coverLyrics=true;
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
         else if(flag==L"--lyric-style")cfg.motionStyle=std::clamp(_wtoi(next().c_str()),0,int(kinetic::styles)-1);
         else if(flag==L"--lyric-tools")cfg.motionGroup=std::clamp(_wtoi(next().c_str()),0,int(kinetic::groups)-1);
 #endif
@@ -119,7 +121,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     if(FAILED(RoInitialize(RO_INIT_SINGLETHREADED)))return 2;
     int result=1;
     try{
-        SetCurrentProcessExplicitAppUserModelID(L"PixelMusic.Windows");
+        SetCurrentProcessExplicitAppUserModelID(L"YadaMusic.Windows");
         auto cfg=pm::parse();
         auto app=std::make_unique<pm::App>(std::move(cfg),start);
         result=app->run(instance,show);
@@ -127,7 +129,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         auto msg=pm::wide(ex.what());
         OutputDebugStringW(msg.c_str());
         if(!wcsstr(GetCommandLineW(),L"--snapshot"))
-            MessageBoxW(nullptr,msg.c_str(),L"Pixel Music could not start",MB_OK|MB_ICONERROR);
+            MessageBoxW(nullptr,msg.c_str(),L"YadaMusic could not start",MB_OK|MB_ICONERROR);
     }
     RoUninitialize();return result;
 }

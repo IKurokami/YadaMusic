@@ -21,7 +21,7 @@ static test::Frame capture(const wchar_t* app,const fs::path& profile,View page,
 int wmain(int argc,wchar_t** argv)try{
     if(argc!=2)return 2;
     check(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED));
-    auto profile=fs::temp_directory_path()/std::format(L"pixel-recents-{}-{}",GetCurrentProcessId(),GetTickCount64());
+    auto profile=fs::temp_directory_path()/std::format(L"yada-recents-{}-{}",GetCurrentProcessId(),GetTickCount64());
     if(!fs::create_directory(profile))return 2;
     bool ok=true;
     for(auto layout:{L"--dark --size 1330x858 --dpi 96",L"--light --size 620x565 --dpi 144"}){

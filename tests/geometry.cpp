@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "ui/identity.h"
 #include "audio/visualizer.h"
 #include "choreography.h"
 #include "scroll.h"
@@ -12,6 +13,24 @@
 using namespace pm;
 #define VERIFY(cond) do{ if(!(cond)){printf("Failed line %d: %s\n",__LINE__,#cond);return 1;} }while(false)
 int wmain(int argc,wchar_t** argv) try {
+    // The brand should track the same point at different refresh rates,
+    // release cleanly at the edge, and stop immediately on Reduce motion.
+    for(auto hz:{30,60,144}){
+        yada::Motion m;
+        Rect card{40,20,400,200};
+        for(int i=0;i<hz;++i)m.update(card,340,70,true,.5f,1./hz,false);
+        VERIFY(std::abs(m.x.get()-.5f)<.002f&&std::abs(m.y.get()+.5f)<.002f);
+        VERIFY(m.focus.unit()>.99f&&m.level.unit()>.99f);
+        m.update(card,140,170,true,0,1./hz,false);
+        VERIFY(m.x.get()<.5f&&m.y.get()>-.5f&&m.level.get()>0);
+        for(int i=0;i<hz*2;++i)m.update(card,440,220,true,0,1./hz,false);
+        VERIFY(!m.x.active()&&!m.y.active()&&!m.focus.active()&&!m.level.active());
+        VERIFY(m.x.get()==0&&m.y.get()==0&&m.focus.get()==0&&m.level.get()==0);
+        m.update(card,330,50,true,.1f,.03,false);
+        VERIFY(!m.update(card,330,50,true,.1f,.01,true));
+        VERIFY(!m.x.get()&&!m.y.get()&&!m.focus.get()&&!m.level.get());
+        VERIFY(!m.update({},0,0,true,0,.016,false));
+    }
     for(float width:{620.f,1000.f,1440.f})for(float height:{565.f,900.f}){
         Rect window{0,0,width,height},board=window.inset(32);
         for(Rect trigger:{Rect{20,height-66,46,46},Rect{width-210,84,180,38},Rect{24,28,38,36}}){
@@ -334,7 +353,7 @@ int wmain(int argc,wchar_t** argv) try {
         c.beginPage({20,10,200,70},t.surface);c.endPage();
         c.drawPage({20,10,200,70},true);c.drawPage({150,10,200,70});
         c.glass({14,6,460,98},t.surface.alpha(.5f),{28});
-        c.text(L"Pixel Music  ·  Đêm mùa hè",{30,12,728,58},34,t.ink,750);
+        c.text(L"YadaMusic  ·  Đêm mùa hè",{30,12,728,58},34,t.ink,750);
         c.text(L"Your mix   •   06 tracks",{30,70,430,28},17,t.sub);
         for(int i=0;i<6;i++){
             Rect b{30+125.f*i,115,100,80};c.box(b,20+i*4.f,t.accent);

@@ -1,31 +1,36 @@
 <div align="center">
-  <img src="assets/Brand.png" width="76" alt="">
-  <h1>Pixel Music</h1>
-  <p>Play your local library and YouTube Music in one Windows app.</p>
-  <p><strong><a href="https://github.com/IKurokami/pixel-music-windows/releases/download/v1.0.0/PixelMusic-Full.zip">Download v1.0.0 Full</a> &middot; <a href="https://github.com/IKurokami/pixel-music-windows/releases/download/v1.0.0/PixelMusic-Lite.zip">Download v1.0.0 Lite</a></strong><br>
-  Windows x64 &middot; Stable release · Portable ZIP · No installation required</p>
-  <p><a href="https://github.com/IKurokami/pixel-music-windows/releases/tag/v1.0.0">Release notes for v1.0.0</a> · <a href="https://github.com/IKurokami/pixel-music-windows/releases">All releases</a></p>
+  <img src="media/yadamusic.svg" width="100%" alt="YadaMusic for Windows x64. Local tracks and YouTube Music in one player.">
+  <p><strong><a href="https://github.com/IKurokami/YadaMusic/releases/download/v1.1.0/YadaMusic-Full.zip">Download Full · 59.4 MiB</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v1.1.0/YadaMusic-Lite.zip">Download Lite · 6.7 MiB</a></strong></p>
+  <p>Windows x64 &nbsp; · &nbsp; Portable ZIP &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/v1.1.0">What's new in v1.1.0</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases">All releases</a></p>
 </div>
 
-![Pixel Music playing Từng Ngày Yêu Em alongside the 10-band equalizer with dynamic album colours](media/player.jpg)
+## Start listening
 
-## Get started
+Both editions play local files and YouTube Music, show timed lyrics and support shared listening rooms. Choose **Full** for animated lyrics, dedicated fonts and Furifont readings. Choose **Lite** for a smaller download with standard lyrics and word highlighting.
 
-Choose **Full** (`60.4 MB`) for animated kinetic lyrics, dedicated fonts and Furifont readings, or **Lite** (`7.7 MB`) for synchronized lyrics with standard system fonts.
+Extract the entire ZIP into a new folder and open **YadaMusic.exe**. Use **Add music** for local songs or **Home** for YouTube Music. You can browse as a guest.
 
-Extract the entire ZIP and run **PixelMusic.exe**. Choose **Add music** to import local tracks or open **Home** to browse YouTube Music. You can listen as a guest or sign in for personalized recommendations.
+**Upgrading from a previous release?** On first launch, YadaMusic copies your existing library, playlists, saved mixes, preferences and imported lyrics into `%LOCALAPPDATA%\YadaMusic`. Your previous library stays in place. Sign in again to use your YouTube Music account. A custom `--profile` skips this import.
+
+![Chạm hoàng hôn in YadaMusic with a ten-band equalizer and a wave of light across the cover](media/player.jpg)
+
+## Follow the music
+
+Move the pointer across the **Y** in the title bar, then over the album cover. The highlight follows your movement and the bars respond to the music. Open **Settings → About YadaMusic and shortcuts** to move the light across a vinyl record. For a quieter interface, turn on **Reduce motion** in **Settings → Appearance**.
+
+[Watch the pointer interaction · 10 seconds](media/about.mp4) · [How the logo and animation work](docs/Brand.md)
 
 ## Listen together
 
-Press **Ctrl + T** or select the headphones on the navigation rail. Opening the room plays a Liquid Glass reveal with a subtle parallax background clip, a 360° spin-and-burst inner card, and a real-time **NCS-style FFT visualizer** that morphs the center album artwork to the music.
+Press **Ctrl + T** or select the headphones on the navigation rail. The room opens over the album artwork. A circular visualizer reacts to bass, mids and treble as you listen.
 
 Choose your network and **Create room**, or select a host in **Nearby rooms** and wait for approval. A private invite (`Ctrl + I`) also works when discovery is unavailable. Request or add songs from YouTube Music, see who added or moved each track, manage lobby permissions, and keep the room connected via **Back to player** — including Remix and Equalizer. Full and Lite use the same room protocol. See [room controls and connection help](LISTEN_TOGETHER.md).
 
-![Pixel Music Listen Together room with three listeners, Liquid Glass panel, and live NCS-style morphing visualizer](media/together.jpg)
+![An, Minh and Linh listening together with a shared queue and a circular visualizer](media/together.jpg)
 
 Select **?** in the lower-right corner or press **F1** for searchable keyboard shortcuts.
 
-## Pixel Remix
+## YadaMusic Remix
 
 Select a song and press **Ctrl + R** in either edition. The sparkle button in the compact player and Now playing also opens **Remix**. Pick Slowed + Reverb, Nightcore, 8D Audio, Underwater, Vintage, Karaoke or Bass Boost. Drag the cover horizontally for speed and vertically for reverb. Hold **Compare** to hear the original at the current position. **Original** restores global speed and bass settings. **Reset** starts at 1×. [Remix guide in Vietnamese](REMIX.md)
 
@@ -33,29 +38,29 @@ Select a song and press **Ctrl + R** in either edition. The sparkle button in th
 
 Under **Settings → Sound and playback**, set a nonzero Crossfade duration and choose **Beat mix** to try matching tempos. Classic is the default. Repeat-one, insufficient PCM, uncertain timing, a tempo gap over 4% or too little overlap use Classic. Online playback can reuse beat data from an earlier listen in the same session.
 
-![Pixel Remix panel with real-time presets, cover drag hint, speed and reverb sliders, and My Versions](media/remix.jpg)
+![Nửa đêm in Remix with speed, reverb and decay controls](media/remix.jpg)
 
-## See Pixel Music in action
+## See YadaMusic in action
 
-Select a thumbnail to watch a silent screen recording captured from **Pixel Music v1.0.0**.
+These silent clips use a demo library with fictional songs. Select a preview to open the recording.
 
 <p align="center">
-  <a href="media/home.mp4"><img src="media/home.jpg" width="32%" alt="Home, Explore and Equalizer"></a>
-  <a href="media/together.mp4"><img src="media/together.jpg" width="32%" alt="Listen Together transition and NCS visualizer"></a>
-  <a href="media/recents.mp4"><img src="media/recents.jpg" width="21%" alt="Switching between recent cards"></a>
-  <a href="media/compact.mp4"><img src="media/compact.jpg" width="13%" alt="Control Center in a compact window"></a>
+  <a href="media/about.mp4"><img src="media/about.jpg" width="31%" alt="The Y and eighth note on a moving vinyl record"></a>
+  <a href="media/together.mp4"><img src="media/together.jpg" width="31%" alt="Three listeners in a room"></a>
+  <a href="media/recents.mp4"><img src="media/recents.jpg" width="23%" alt="Switching between recent pages"></a>
+  <a href="media/compact.mp4"><img src="media/compact.jpg" width="13%" alt="Control center in a compact window"></a>
 </p>
 
-- [Home, Explore and Equalizer · 8 seconds](media/home.mp4) — Switch between Rock and Pop presets, return to Home, scroll grouped shelves and open Explore.
-- [Listen Together · 8 seconds](media/together.mp4) — Open the room with the Liquid Glass 360° spin-and-burst reveal, watch the live NCS-style morphing visualizer and return to the player.
-- [Multitasking · 7 seconds](media/recents.mp4) — Open Recents (`Ctrl + M`) and swipe between Home, Explore and Equalizer cards.
-- [Compact window · 10 seconds](media/compact.mp4) — Open the Liquid Glass Control Center over grouped playlists, toggle dark/light themes and open Search.
+- [Pointer and playback · 10 seconds](media/about.mp4) — Move across the title bar, album cover and About card.
+- [Listen Together · 8 seconds](media/together.mp4) — Create a private room, welcome two listeners and return to the player.
+- [Recent pages · 7 seconds](media/recents.mp4) — Switch between Remix, Library and Equalizer with the card view (`Ctrl + M`).
+- [Compact window · 8 seconds](media/compact.mp4) — Change the theme in Control center, open the drawer and try Search.
 
-### Explore & connected groups
+### Synchronized lyrics
 
-All major browsing surfaces — Home shelves and sections, Explore, Search (including video, album, artist and playlist grids), Library collections, Music tuner and queue filters — use connected groups with four-corner rounding for selected items, press-hold shape morphing, dynamic top/bottom edge rounding when scrolling, and elastic overscroll scrollbars.
+Follow the current line beside the album cover. If your track has word timing, the highlight follows each word. [Lyrics guide in Vietnamese](LYRICS.md)
 
-![Pixel Music Explore page with connected group cards across releases, moods and charts](media/explore.jpg)
+![Timed Vietnamese lyrics for Chạm hoàng hôn in the dark theme](media/lyrics.jpg)
 
 ## While listening
 
@@ -63,7 +68,7 @@ All major browsing surfaces — Home shelves and sections, Explore, Search (incl
 - **Sound** — Choose a preset, adjust ten EQ bands, boost the bass or set the crossfade between songs.
 - **Playback speed** — Open Equalizer and choose **Speed Up** to keep the original pitch or **Nightcore** to raise it. Use **−** and **+** to adjust the speed from 1.05× to 1.50×. Select **Normal** to return to 1×.
 - **Queue** — Press and hold a track, drag to **Play next** and release. Press and hold the cover in **Now playing** for a full-window preview.
-- **Lyrics** — Follow along word by word. If the selected font lacks Vietnamese accents, Pixel Music uses Google Sans Flex for the entire line. [Lyrics guide in Vietnamese](LYRICS.md)
+- **Lyrics** — If the selected font lacks Vietnamese accents, YadaMusic uses Google Sans Flex for the entire line.
 - **Control Center** — Press **Ctrl + J** or drag down from the title bar button. Press **Esc** to close it. [Gestures and shortcuts in Vietnamese](EXPRESSIVE.md)
 
 ## Checking a Windows x64 build
@@ -74,6 +79,10 @@ Run `tools\build.cmd` from the repository root with the MSVC x64 toolchain, Wind
 
 Run `tools\build.cmd` for **Lite**. Both editions build the same player interface, Listen Together, Remix and Pulse from the current source. Lite keeps synchronized lyrics, word highlighting when timing is available, captions and sync controls. It uses the UI and system fonts. The kinetic renderer, effect catalog and dedicated lyric fonts are excluded.
 
-Run `tools\build.cmd -DPIXEL_LYRIC_EFFECTS=ON` for **Full**, including animated lyrics, font selection and Furifont readings. A later run without flags selects Lite again.
+Run `tools\build.cmd -DYADA_LYRIC_EFFECTS=ON` for **Full**, including animated lyrics, font selection and Furifont readings. A later run without flags selects Lite again.
 
-The script runs the tests and writes `dist\PixelMusic-Lite.zip` or `dist\PixelMusic-Full.zip` alongside a matching unpacked folder. For an already configured CMake build, `cmake --build out --target portable` packages the selected edition without running tests.
+The script runs the tests and writes `dist\YadaMusic-Lite.zip` or `dist\YadaMusic-Full.zip` alongside a matching unpacked folder. For an already configured CMake build, `cmake --build out --target portable` packages the selected edition without running tests.
+
+## Licence and credits
+
+YadaMusic for Windows is distributed under [GNU GPL v3](LICENSE). See the [third-party notices](licenses/) for component licences and [Android project credits](licenses/Upstream.md). Both editions include these notices under **Settings → About YadaMusic and shortcuts → Open-source licences**.

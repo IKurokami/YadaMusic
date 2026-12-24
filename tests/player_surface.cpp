@@ -6,7 +6,7 @@
 using namespace pm;
 namespace {
 struct Profile {
-    fs::path root=fs::temp_directory_path()/std::format(L"PixelSurface-{}-{}",GetCurrentProcessId(),GetTickCount64());
+    fs::path root=fs::temp_directory_path()/std::format(L"YadaSurface-{}-{}",GetCurrentProcessId(),GetTickCount64());
     Profile(){if(!fs::create_directory(root))throw std::runtime_error("Could not create profile");}
     ~Profile(){std::error_code ec;fs::remove_all(root,ec);}
 };
@@ -128,6 +128,16 @@ void coverGeometry(const wchar_t* app,bool wide){
            w,lines,glass,changed,escaped);
     if(glass==0||glass==0xf8f6ee||changed<2200||escaped)
         throw std::runtime_error("The volume glass failed to refract, expand, or stay in its shoulder");
+    // Move across the same control at fractional scale. A fixed, lossless
+    // cover keeps shell thumbnail timing out of the pointer comparison.
+    if(!wide){
+        auto leftFrame=render(app,profile,L"--dpi 120 --at 10 --pointer 1005 210");
+        auto rightFrame=render(app,profile,L"--dpi 120 --at 10 --pointer 1195 390");
+        auto wave=changes(leftFrame,rightFrame,1058,422,148,34);
+        auto library=changes(leftFrame,rightFrame,200,140,550,390);
+        printf("120 DPI: %u waveform area changes, %u library changes\n",wave,library);
+        if(wave<400||library)throw std::runtime_error("Cover light did not track the pointer cleanly");
+    }
     // A square photo in a square window has less vertical slack than in
     // the usual wide window. Check the entire gap, not just the outer lip.
     if(!wide)for(int dpi:{96,120,144}){
@@ -199,7 +209,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(under||changes(idle,late,938,530,350,150)<3000)
             throw std::runtime_error("The time bar leaked through Up next");
         if(dpi!=96)continue;
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
         // Pulse.lrc starts with "Start" at 0 s and the next line is at 22 s.
         // Nothing should paint in the central cover during the long interlude.
         // Sample during the first word's 330 ms fade and again after it

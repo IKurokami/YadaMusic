@@ -1,10 +1,10 @@
 # Listen together
 
-Listen together uses the same player, queue, music search, lyrics, Remix and Equalizer as the rest of Pixel Music. Use the updated build on every computer in a room. Full and Lite use the same room protocol.
+Listen together uses the same player, queue, music search, lyrics, Remix and Equalizer as the rest of YadaMusic. Use the updated build on every computer in a room. Full and Lite use the same room protocol.
 
 ## Join or start a room
 
-1. Press **Ctrl + T** or select the headphones on the navigation rail. The profile row uses the active YouTube Music channel when available. Edit your name before joining. Select the avatar to choose a photo, change its shape, return to your account photo or remove the photo. Pixel Music remembers these choices per profile.
+1. Press **Ctrl + T** or select the headphones on the navigation rail. The profile row uses the active YouTube Music channel when available. Edit your name before joining. Select the avatar to choose a photo, change its shape, return to your account photo or remove the photo. YadaMusic remembers these choices per profile.
 2. Select the network row to cycle through available IPv4 adapters. **Refresh networks** checks for newly connected adapters.
 3. The host selects **Create room**. **Visible nearby** is on by default. Turn it off before creating the room to use private invitations only.
 4. On the same network, select the host in **Nearby rooms**. The host can accept or decline the listener in **Lobby**. Wait for acceptance before starting playback together.
@@ -39,13 +39,13 @@ In **Lobby**, select a guest to change **Request songs**, **Add without approval
 
 - One host can serve up to 15 guests. Select an on-link private IPv4 network or an available Tailscale or Radmin VPN adapter. Start the VPN before refreshing the network list. A network change requires a new room.
 - Nearby announcements on the chosen interface use UDP multicast at `239.255.77.85:47537` with TTL 1. They expose the host display name, listener count, network endpoint and a temporary public key. The private invitation, music and photos stay out of these announcements. Display names are chosen by users. Confirm who is joining before approving a request.
-- A private invitation contains a temporary TCP endpoint and a randomly generated room secret. Treat it like a password. Each connection uses [Noise](https://noiseprotocol.org/noise.html) through [snow](https://docs.rs/snow/). Pixel Music does not create router mappings, change firewall rules or maintain a public room directory.
+- A private invitation contains a temporary TCP endpoint and a randomly generated room secret. Treat it like a password. Each connection uses [Noise](https://noiseprotocol.org/noise.html) through [snow](https://docs.rs/snow/). YadaMusic does not create router mappings, change firewall rules or maintain a public room directory.
 - The host sends the app's playback before local volume using [Opus](https://opus-codec.org/) stereo at 48 kHz and a target of 160 kbit/s per listener. Output buffering and network delay affect timing. The app captures neither the microphone nor desktop audio.
 - Room members receive playback state, queue titles, artists, public video IDs, credits, artwork, display names, optional portraits, permissions, requests and recent changes. Credentials, stream URLs, unselected search results and library paths stay local.
 - Custom photos are saved as a 96 × 96 centre crop. Shared cover images are re-encoded without file metadata. Full covers use up to 2,048 pixels and 2 MiB. Queue thumbnails use up to 192 pixels and 96 KiB. Available detail depends on the original artwork.
 
-If **Nearby rooms** is empty, check the selected adapter and the host's visibility setting. Some VPNs, guest Wi-Fi networks and access points block multicast. Try the private invitation. If joining also fails, check direct connectivity and the Windows Firewall rule for Pixel Music on the host. Keep the firewall enabled.
+If **Nearby rooms** is empty, check the selected adapter and the host's visibility setting. Some VPNs, guest Wi-Fi networks and access points block multicast. Try the private invitation. If joining also fails, check direct connectivity and the Windows Firewall rule for YadaMusic on the host. Keep the firewall enabled.
 
 ## Design references
 
-The layout adapts the clock and three columns in [Caelestia's lock screen](https://github.com/caelestia-dots/shell/tree/main/modules/lock) for listeners, playback and the queue. Host controls draw on [YTM-RS Jam](https://github.com/grapedjuice/ytm-rs/blob/main/src/jam.rs). Adapter selection draws on the Windows [TailRemote direct network implementation](https://github.com/LewisOrton/tailremote/blob/main/windows/host/DirectNetwork.cpp). Pixel Music uses its own room protocol. It does not require TailRemote or Tailscale Serve.
+The layout adapts the clock and three columns in [Caelestia's lock screen](https://github.com/caelestia-dots/shell/tree/main/modules/lock) for listeners, playback and the queue. Host controls draw on [YTM-RS Jam](https://github.com/grapedjuice/ytm-rs/blob/main/src/jam.rs). Adapter selection draws on the Windows [TailRemote direct network implementation](https://github.com/LewisOrton/tailremote/blob/main/windows/host/DirectNetwork.cpp). YadaMusic uses its own room protocol. It does not require TailRemote or Tailscale Serve.

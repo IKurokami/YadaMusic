@@ -21,7 +21,7 @@ constexpr View latin=L"Ngày trong veo";
 Frame scene(){
     Frame f;
     f.text=words;f.japanese=true;
-    f.artist=L"Pixel";f.title=L"Rhythm";f.language=L"ja";
+    f.artist=L"YadaMusic";f.title=L"Rhythm";f.language=L"ja";
     f.time=1.42;f.duration=3.2;f.index=1;
     f.accent=Color::rgb(0xffcb82);
     f.previous=L"さよなら";f.previousDuration=3.8;
@@ -47,7 +47,7 @@ struct Stats {
 struct Fixture {
     Canvas canvas;
     Renderer renderer;
-    fs::path path=fs::temp_directory_path()/std::format(L"pixel-kinetic-{}.png",GetCurrentProcessId());
+    fs::path path=fs::temp_directory_path()/std::format(L"yada-kinetic-{}.png",GetCurrentProcessId());
     Fixture(){
         auto window=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,width*cols,height*rows,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
         require(window!=nullptr,"test window");
@@ -335,7 +335,7 @@ void preview(Fixture& f,const fs::path& file){
     auto& c=f.canvas;
     auto white=Color::rgb(0xfff9ff);
     c.begin(Color::rgb(0x101014));
-    c.text(L"Pixel Music",{32,12,237,43},26,white,760);
+    c.text(L"YadaMusic",{32,12,237,43},26,white,760);
     for(int column=0;column<3;++column)
         c.text(labelsOfTime[column],{272.f+434*column,14,422,42},17,white.alpha(.84f),610,Mid);
     for(int row=0;row<4;++row){

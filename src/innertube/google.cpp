@@ -6,8 +6,8 @@
 #include "library.h"
 namespace pm::yt {
 namespace {
-constexpr View purpose=L"Pixel Music desktop OAuth v1";
-constexpr View webPurpose=L"Pixel Music WebView2 session v1";
+constexpr View purpose=L"YadaMusic desktop OAuth v1";
+constexpr View webPurpose=L"YadaMusic WebView2 session v1";
 constexpr View form=L"Content-Type: application/x-www-form-urlencoded\r\n";
 constexpr auto webChannelId=L"web_sapisid";
 void wipe(Str& s){SecureZeroMemory(s.data(),s.size()*sizeof(wchar_t));s.clear();}
@@ -191,7 +191,7 @@ void AuthenticationService::signIn(bool edit,Stop stop){
     select(-1,int(index-sessions.begin()));
 }
 Str AuthenticationService::webSignIn(const Command& cmd,Stop stop){
-    if(!identity(cmd.webProfile)||!cmd.webProfile.starts_with(L"pm_"))
+    if(!identity(cmd.webProfile)||!cmd.webProfile.starts_with(L"ym_"))
         throw std::runtime_error("Start sign-in again from Accounts");
     View rawCookie=cmd.value;
     if(rawCookie.empty()||rawCookie.find_first_of(L"\r\n")!=View::npos)

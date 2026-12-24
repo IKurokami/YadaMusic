@@ -27,7 +27,7 @@ void report(const Result& r,double start){
     }
 }
 struct Temp {
-    fs::path dir=fs::temp_directory_path()/std::format(L"PixelMusic-Live-{}-{}",GetCurrentProcessId(),GetTickCount64());
+    fs::path dir=fs::temp_directory_path()/std::format(L"YadaMusic-Live-{}-{}",GetCurrentProcessId(),GetTickCount64());
     Temp(){if(!fs::create_directory(dir))throw std::runtime_error("Unable to create test directory");}
     ~Temp(){std::error_code ec;fs::remove_all(dir,ec);}
 };
@@ -106,7 +106,7 @@ int run(int argc,wchar_t** argv){
     if(command==L"--account"){
         PWSTR dir=nullptr;
         check(SHGetKnownFolderPath(FOLDERID_LocalAppData,KF_FLAG_DEFAULT,nullptr,&dir));
-        auto folder=fs::path(dir)/L"PixelMusic";CoTaskMemFree(dir);
+        auto folder=fs::path(dir)/L"YadaMusic";CoTaskMemFree(dir);
         auto begin=now();auto profile=connect(folder);
         profile->apply({Action::Restore},{});
         require(profile->status().signedIn(),"No active Google account");

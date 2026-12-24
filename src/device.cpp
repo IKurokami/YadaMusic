@@ -12,7 +12,7 @@ void Canvas::initFonts(){
             && SUCCEEDED(builder->AddFontFile(file.Get()));
     };
     wchar_t custom[32768]{};
-    auto count=GetEnvironmentVariableW(L"PIXELMUSIC_FONT",custom,32768);
+    auto count=GetEnvironmentVariableW(L"YADAMUSIC_FONT",custom,32768);
     bool external=count&&count<32768&&add(custom);
     auto dir=exeDir()/L"assets";
     add(dir/L"GoogleSansFlex.ttf");
@@ -29,7 +29,7 @@ void Canvas::initFonts(){
 }
 bool Canvas::hasLyricFont(int selection){
     if(selection<=0||selection>=lyricFontCount)return false;
-#if PIXEL_LYRIC_EFFECTS
+#if YADA_LYRIC_EFFECTS
     // Most sessions use only the UI font. Keep the optional font sets out
     // of startup, including when a particular file is absent on disk.
     if(!std::exchange(lyricChecked[selection],true)){
@@ -83,7 +83,7 @@ void Canvas::initDevice(ComPtr<ID3D11Device> ready,bool quick,bool fallback){
         D3D11_CREATE_DEVICE_BGRA_SUPPORT|D3D11_CREATE_DEVICE_SINGLETHREADED,nullptr,0,
         D3D11_SDK_VERSION,&d3,nullptr,nullptr);};
     d3=std::move(ready);
-    bool forceWarp=GetEnvironmentVariableW(L"PIXELMUSIC_WARP",nullptr,0)!=0;
+    bool forceWarp=GetEnvironmentVariableW(L"YADAMUSIC_WARP",nullptr,0)!=0;
     // Give the first real frame a short-lived WARP device. Drawing and
     // accessibility use the normal layout while the GPU driver starts.
     initial=quick&&!forceWarp&&SUCCEEDED(create(D3D_DRIVER_TYPE_WARP));
@@ -119,7 +119,7 @@ void Canvas::releaseDevice(){
     if(occlusionCookie)factory->UnregisterOcclusionStatus(occlusionCookie);
     occlusionCookie=0;occluded=false;
     page={};prior={};pageX=pageY=0;
-    images.clear();brand={};scene.Reset();gradients.clear();glows.clear();optics={};brush.Reset();target.Reset();
+    images.clear();scene.Reset();gradients.clear();glows.clear();optics={};brush.Reset();target.Reset();
     dc.Reset();device.Reset();latency.reset();swap.Reset();factory.Reset();
     if(d3){
         // Retire deferred references to the flip chain before creating its

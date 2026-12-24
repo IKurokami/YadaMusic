@@ -1,6 +1,6 @@
-# Pixel Music trên Windows
+# YadaMusic trên Windows
 
-## Pixel Remix
+## YadaMusic Remix
 
 Trong **Now playing**, chọn biểu tượng lấp lánh hoặc mở **Song options → Remix**. Có thể vào cùng trang từ **Equalizer**. Chọn một preset để thay toàn bộ hiệu ứng của lượt phát. Trong trang Remix, kéo ngang bìa để chỉnh tốc độ và kéo lên để tăng độ vang. Với bìa rộng 200 DIP, kéo sang trái 45 DIP từ 1× sẽ đưa tốc độ về 0,82×. Nhấn Esc trong lúc kéo để hủy. Giữ bìa ở ngoài trang vẫn mở Preview.
 
@@ -32,7 +32,7 @@ Nhấn **Ctrl K** để mở bảng gợi ý. Nhập tên bài, nghệ sĩ hoặ
 - Chọn **Show all** trong một nhóm để mở thêm kết quả ngay tại chỗ. Bấm **Show less** để thu gọn. Bộ lọc **Playlists** có hai lựa chọn **Featured playlists** và **Community playlists**.
 - Chọn **Library** để tìm trong thư viện và sắp xếp bài bằng **Sort**. Khi đang ở nguồn này, nhập từ khóa mới vẫn tìm trong thư viện. Chọn **YouTube Music** để tìm từ khóa đó trên mạng.
 
-Với bài có nhiều người hát, bấm tên nghệ sĩ trong trình phát hoặc **View artist** trong menu bài hát, rồi chọn từng người. Pixel Music dùng mã kênh đi kèm tên do YouTube Music trả về. Với bản ghi cũ thiếu mã của một nghệ sĩ, ứng dụng tìm riêng tên người đó trong **Artists**. Với nhạc trên máy, có thể dùng dấu chấm phẩy, **feat.** hoặc **ft.** để phân tách các tên. Dấu phẩy, dấu gạch chéo và dấu & trong tên ban nhạc được giữ nguyên.
+Với bài có nhiều người hát, bấm tên nghệ sĩ trong trình phát hoặc **View artist** trong menu bài hát, rồi chọn từng người. YadaMusic dùng mã kênh đi kèm tên do YouTube Music trả về. Với bản ghi cũ thiếu mã của một nghệ sĩ, ứng dụng tìm riêng tên người đó trong **Artists**. Với nhạc trên máy, có thể dùng dấu chấm phẩy, **feat.** hoặc **ft.** để phân tách các tên. Dấu phẩy, dấu gạch chéo và dấu & trong tên ban nhạc được giữ nguyên.
 
 ## Xem nhanh
 
@@ -48,7 +48,7 @@ Các bảng **Add music**, **Sort**, **Sleep timer** và tùy chọn bài hát m
 
 ## Cuộn và mở bảng
 
-Bấm logo **Pixel Music** để mở ngăn điều hướng kính. Trên **Home**, cách sắp xếp phụ thuộc vào từng nhóm nhạc. Các danh sách phát có thể trông như thư mục, album như bao đĩa, còn video có một ảnh lớn cạnh các ảnh nhỏ.
+Bấm logo **YadaMusic** để mở ngăn điều hướng kính. Trên **Home**, cách sắp xếp phụ thuộc vào từng nhóm nhạc. Các danh sách phát có thể trông như thư mục, album như bao đĩa, còn video có một ảnh lớn cạnh các ảnh nhỏ.
 
 - Bấm nút **Control center** trên thanh tiêu đề, nhấn **Ctrl J** hoặc kéo nút xuống để mở bảng. Kéo thanh nắm lên để thu bảng về nút cũ. Bạn có thể đổi hướng khi đang kéo hoặc nhấn **Esc** để hủy lần kéo. Khi bảng đã mở, bấm lại nút, bấm ra ngoài hoặc nhấn **Esc** để đóng.
 - Giữ chuột trái hoặc chạm vào một mục trên thanh bên trái rồi kéo dọc. Vùng chọn và trang xem trước đi theo tay, kể cả khi bạn đổi hướng. Thả ở mục cần mở. Chỉ trang được chọn mới được ghi vào lịch sử.
@@ -61,7 +61,7 @@ Khi cuộn theo chiều ngang hoặc dọc, mục đang đi qua mép thu nhỏ d
 
 ## Nhạc yêu thích và danh sách phát
 
-Sau khi đăng nhập, mở **Liked** hoặc **Playlists** trên thanh bên để xem thư viện **YouTube Music**. Nút làm mới lấy lại danh sách từ tài khoản. Chọn **On this device** để xem các bài đã đánh dấu và danh sách đã lưu trong Pixel Music. Bạn cũng có thể vuốt ngang để đổi nguồn.
+Sau khi đăng nhập, mở **Liked** hoặc **Playlists** trên thanh bên để xem thư viện **YouTube Music**. Nút làm mới lấy lại danh sách từ tài khoản. Chọn **On this device** để xem các bài đã đánh dấu và danh sách đã lưu trong YadaMusic. Bạn cũng có thể vuốt ngang để đổi nguồn.
 
 Khi bật **Settings → Start song radio and autoplay related music**, bấm riêng một bài YouTube Music trong **Liked** để tạo hàng đợi theo bài đó. Chọn **Play all** để nghe theo thứ tự danh sách hoặc **Shuffle** để phát ngẫu nhiên. Khi đang xem một album hoặc playlist thông thường, chọn một bài sẽ giữ thứ tự của album hoặc playlist.
 
@@ -69,10 +69,10 @@ Khi bật **Settings → Start song radio and autoplay related music**, bấm ri
 
 Kéo **Up next** từ dưới trình phát lên để xem hàng đợi. Bấm một bài trong hàng đợi để chuyển bài ngay trong bảng. Kéo xuống khi đã ở đầu danh sách để đóng bảng và dùng lại thanh tua. Các bộ lọc đề xuất phụ thuộc vào dữ liệu YouTube Music trả về cho bài hiện tại.
 
-Khi luồng nhạc bị gián đoạn, Pixel Music tự thử phát lại từ vị trí đang nghe, kể cả khi bạn thu nhỏ cửa sổ. Nếu bài không phát được, ứng dụng tìm bài kế tiếp trong hàng đợi. Bấm **Pause**, tua hoặc chuyển bài để hủy lần thử đang chờ. Khi mất thiết bị âm thanh hoặc máy chủ yêu cầu chờ, ứng dụng giữ nguyên bài hiện tại.
+Khi luồng nhạc bị gián đoạn, YadaMusic tự thử phát lại từ vị trí đang nghe, kể cả khi bạn thu nhỏ cửa sổ. Nếu bài không phát được, ứng dụng tìm bài kế tiếp trong hàng đợi. Bấm **Pause**, tua hoặc chuyển bài để hủy lần thử đang chờ. Khi mất thiết bị âm thanh hoặc máy chủ yêu cầu chờ, ứng dụng giữ nguyên bài hiện tại.
 
 Rê chuột lên thanh nhỏ bên phải ảnh bìa rồi kéo dọc để chỉnh âm lượng. Nhấn **L** để xem lời trong toàn cửa sổ. Xem [hướng dẫn lời bài hát](LYRICS.md) để chọn phụ đề, chỉnh thời gian hoặc thay kiểu chữ.
 
 ## Tham khảo thiết kế
 
-Giao diện Windows được vẽ trực tiếp bằng Direct2D và Direct3D. Cách thu nhỏ ở mép lấy cảm hứng từ [carousel Material 3](https://developer.android.com/develop/ui/compose/components/carousel). Pixel Music áp dụng thêm nguyên tắc này cho cuộn dọc và mục con. Bảng gợi ý dựa trên [mẫu tìm kiếm mở rộng của Material](https://developer.android.com/develop/ui/compose/components/search-bar).
+Giao diện Windows được vẽ trực tiếp bằng Direct2D và Direct3D. Cách thu nhỏ ở mép lấy cảm hứng từ [carousel Material 3](https://developer.android.com/develop/ui/compose/components/carousel). YadaMusic áp dụng thêm nguyên tắc này cho cuộn dọc và mục con. Bảng gợi ý dựa trên [mẫu tìm kiếm mở rộng của Material](https://developer.android.com/develop/ui/compose/components/search-bar).

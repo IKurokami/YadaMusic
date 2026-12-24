@@ -1,8 +1,8 @@
-# Lyric rendering in Pixel Music
+# Lyric rendering in YadaMusic
 
-[The JIZURA browser engine](https://github.com/852wa/JIZURA/tree/46a33b7efda08eab72c14e458394f6350959a798), v0.14.0, copyright 2026 hakoniwa, is included under the MIT License in `JIZURA-MIT.txt`. The effects in `src/kinetic` adapt the typography, motion, drawing and transitions to C++, DirectWrite and Direct2D. Pixel Music supplies its own playback clock, effect selection and transparent frame composition. The browser editor, audio import, video export and MP4 muxer are omitted.
+[The JIZURA browser engine](https://github.com/852wa/JIZURA/tree/46a33b7efda08eab72c14e458394f6350959a798), v0.14.0, copyright 2026 hakoniwa, is included under the MIT License in `JIZURA-MIT.txt`. The effects in `src/kinetic` adapt the typography, motion, drawing and transitions to C++, DirectWrite and Direct2D. YadaMusic supplies its own playback clock, effect selection and transparent frame composition. The browser editor, audio import, video export and MP4 muxer are omitted.
 
-[Furifont](https://github.com/antfu/furifont) Sans VF and Sans Romaji VF are bundled unchanged as `assets/FurifontSansVF.ttf` and `assets/lyrics/FurifontSansRomajiVF.ttf` under the SIL Open Font License in `Furifont-OFL.txt`. See `Furifont-data.md` for dictionary sources and credits. The font supplies readings where available. Ambiguous words and names can stay bare or have a different reading. Pixel Music loads the fonts privately without installing them system-wide.
+[Furifont](https://github.com/antfu/furifont) Sans VF and Sans Romaji VF are bundled unchanged as `assets/FurifontSansVF.ttf` and `assets/lyrics/FurifontSansRomajiVF.ttf` under the SIL Open Font License in `Furifont-OFL.txt`. See `Furifont-data.md` for dictionary sources and credits. The font supplies readings where available. Ambiguous words and names can stay bare or have a different reading. YadaMusic loads the fonts privately without installing them system-wide.
 
 The following original TrueType files from [Google Fonts](https://github.com/google/fonts/tree/main/ofl) are used by JIZURA. The private DirectWrite collection also contains these typefaces, with their individual SIL Open Font License notices in `licenses/lyrics`.
 

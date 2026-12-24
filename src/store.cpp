@@ -11,6 +11,48 @@ namespace {
 void sqlCheck(sqlite3* db,int code){
     if(code!=SQLITE_OK)throw std::runtime_error(db?sqlite3_errmsg(db):"Library unavailable");
 }
+// A read-only SQLite snapshot includes committed WAL pages, even when a
+// previous installation is still running. Never move a user's original
+// library, share browser profiles, or replace a library created in parallel.
+void importLibrary(const fs::path& from,const fs::path& to){
+    auto source=from/L"library.db",dest=to/L"library.db";
+    if(fs::exists(dest)||!fs::is_regular_file(source))return;
+    auto temp=to/std::format(L"import-{}-{}-{}.db",GetCurrentProcessId(),GetCurrentThreadId(),GetTickCount64());
+    struct Connection {
+        sqlite3* db=nullptr;
+        ~Connection(){if(db)sqlite3_close(db);}
+    };
+    try{
+        {
+            Connection src,dst;
+            int rc=sqlite3_open_v2(utf8(source.wstring()).c_str(),&src.db,SQLITE_OPEN_READONLY,nullptr);
+            sqlCheck(src.db,rc);
+            sqlite3_busy_timeout(src.db,2000);
+            rc=sqlite3_open16(temp.c_str(),&dst.db);
+            sqlCheck(dst.db,rc);
+            auto copy=sqlite3_backup_init(dst.db,"main",src.db,"main");
+            if(!copy)throw std::runtime_error(sqlite3_errmsg(dst.db));
+            rc=sqlite3_backup_step(copy,-1);
+            sqlCheck(dst.db,sqlite3_backup_finish(copy));
+            if(rc!=SQLITE_DONE)throw std::runtime_error("Close the previous player and reopen YadaMusic to import your library.");
+        }
+        if(fs::is_directory(from/L"lyrics")){
+            fs::create_directories(to/L"lyrics");
+            for(const auto& item:fs::directory_iterator(from/L"lyrics")){
+                auto& file=item.path();
+                if(item.is_regular_file()&&!item.is_symlink()&&lower(file.extension().wstring())==L".lrc")
+                    fs::copy_file(file,to/L"lyrics"/file.filename(),fs::copy_options::skip_existing);
+            }
+        }
+        if(!MoveFileW(temp.c_str(),dest.c_str())){
+            if(!fs::exists(dest))throw std::runtime_error("Could not import the previous library into YadaMusic.");
+            fs::remove(temp);
+        }
+    }catch(...){
+        std::error_code ignored;fs::remove(temp,ignored);
+        throw;
+    }
+}
 struct Query {
     sqlite3* db;
     sqlite3_stmt* st=nullptr;
@@ -39,8 +81,9 @@ struct BatchWrite {
 }
 Store::~Store(){if(sql)sqlite3_close(sql);}
 void Store::exec(const char* s){sqlCheck(sql,sqlite3_exec(sql,s,nullptr,nullptr,nullptr));}
-void Store::open(const fs::path& dir){
+void Store::open(const fs::path& dir,const fs::path& previousLibrary){
     fs::create_directories(dir);
+    if(!previousLibrary.empty())importLibrary(previousLibrary,dir);
     int status=sqlite3_open16((dir/L"library.db").c_str(),&sql);sqlCheck(sql,status);
     sqlite3_busy_timeout(sql,2000);
     exec(R"(PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size=-2048;

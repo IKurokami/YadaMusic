@@ -117,7 +117,7 @@ void App::accounts(){
         float top=hero.y+(compact?15:22);
         canvas.text(L"YouTube Music",{textX,top,textWidth,compact?35.f:44.f},compact?26.f:34.f,theme.onTint,760,Left,0,false,-.45f);
         View hint=accountBusy?L"Updating account…":starting?L"Opening YouTube Music…":opened?L"Continue in the YouTube Music window.":
-            who?View(who->name):L"Sign in here to connect Pixel Music. Your browser uses a separate account.";
+            who?View(who->name):L"Sign in here to connect YadaMusic. Your browser uses a separate account.";
         canvas.text(hint,{textX,top+(compact?34.f:47.f),textWidth,compact?38.f:32.f},
             compact?13.5f:15.f,theme.onTint.alpha(.86f),520,Left,0,true);
         auto primaryLabel=starting||opened?L"Show window":who?L"Add account":!websiteError.empty()?L"Try again":L"Sign in";
@@ -147,7 +147,7 @@ void App::accounts(){
         section(L"Saved accounts");
         rows={int(account.channels.size())+1};
         if(who)row({A::MusicAccount,Id(Op::SelectChannel),account.active},ic::person,who->name,
-            L"Connected to Pixel Music",true,who);
+            L"Connected to YadaMusic",true,who);
         for(size_t i=0;i<account.channels.size();++i){
             auto& profile=account.channels[i];
             if(&profile==who)continue;
