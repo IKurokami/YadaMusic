@@ -1,12 +1,47 @@
 #include "ui/identity.h"
 
 namespace pm::yada {
+namespace {
+constexpr float tau=2*std::numbers::pi_v<float>;
+const auto orange=Color::rgb(0xff913e),rose=Color::rgb(0xff3989),violet=Color::rgb(0x9424f9);
+const auto ice=Color::rgb(0xffedf9);
+
+// Use the About record's rim, cue lights and reflections at both sizes.
+// At title bar scale a full set of grooves would blend into a grey band.
+void platter(Canvas& c,float x,float y,float r,float orbit,float tilt,float dy,float focus,bool miniature){
+    c.circle(x,y,r+(miniature?.78f:1.4f),mix(rose,violet,.5f+.39f*dy));
+    c.circle(x,y,r,Color::rgb(0x170f26));
+    const int grooves=miniature?3:17;
+    for(int i=0;i<grooves;++i){
+        float radius=r*(miniature?.61f+i*.105f:.5f+i*.029f);
+        c.arc(x,y,radius,0,tau,miniature?.68f:.84f,ice.alpha(i%4?.085f:.18f));
+    }
+    // Keep the title bar lights on the outer groove, inside the touch target.
+    const float track=r*(miniature?.92f:1.105f);
+    c.arc(x,y,track,0,tau,miniature?.7f:.9f,ice.alpha(.26f));
+    for(int i=0;i<3;++i){
+        float a=orbit+i*tau/3.f-.38f;
+        auto ink=i==0?orange:i==1?rose:ice;
+        float px=x+track*std::cos(a),py=y+track*std::sin(a);
+        if(!miniature)c.glow({px-8,py-8,16,16},ink.alpha(.34f));
+        c.circle(px,py,miniature?1.15f+.22f*focus:1.8f+.8f*focus,ink);
+    }
+    const int steps=miniature?5:12;
+    for(int i=0;i<2;++i){
+        float a=-1.05f+i*tau*.5f+tilt;
+        for(int j=-steps;j<=steps;++j){
+            float angle=a+j*(miniature?.064f:.022f),cs=std::cos(angle),sn=std::sin(angle);
+            float start=miniature?.64f:.5f;
+            c.line(x+start*r*cs,y+start*r*sn,x+.97f*r*cs,y+.97f*r*sn,
+                miniature?1.2f:.022f*r,ice.alpha((miniature?.26f:.105f)*(1-std::abs(j)/float(steps+1))));
+        }
+    }
+}
+}
+
 // No frame sequence or full-window offscreen texture. All coordinates below
 // are DIPs and every layer is clipped to the same rounded card by its caller.
 void record(Canvas& c,Rect card,Rect disc,const Motion& motion,float entrance,float phase){
-    constexpr float tau=2*std::numbers::pi_v<float>;
-    const auto orange=Color::rgb(0xff913e),rose=Color::rgb(0xff3989),violet=Color::rgb(0x9424f9);
-    const auto ice=Color::rgb(0xffedf9);
     float focus=motion.focus.unit(),level=motion.level.unit();
     float dx=motion.x.get(),dy=motion.y.get();
     float r=disc.w*.5f,x=disc.cx()+dx*r*.042f,y=disc.cy()+dy*r*.048f;
@@ -34,27 +69,8 @@ void record(Canvas& c,Rect card,Rect disc,const Motion& motion,float entrance,fl
         c.curve(points,1.f,mix(orange,Color::rgb(0xcb79ff),t).alpha(.33f+.15f*focus));
     }
     // Orbiting cue lights move with the media clock and freeze on pause.
-    c.arc(x,y,r*1.105f,0,tau,.9f,ice.alpha(.26f));
-    for(int i=0;i<3;++i){
-        float a=phase+i*tau/3.f-.38f+dx*.22f;
-        auto ink=i==0?orange:i==1?rose:ice;
-        float px=x+r*1.105f*std::cos(a),py=y+r*1.105f*std::sin(a);
-        c.glow({px-8,py-8,16,16},ink.alpha(.34f));
-        c.circle(px,py,1.8f+.8f*focus,ink);
-    }
-    c.circle(x,y,r+1.4f,mix(rose,violet,.5f+.39f*dy));
-    c.circle(x,y,r,Color::rgb(0x170f26));
-    for(int i=0;i<17;++i)c.arc(x,y,r*(.5f+i*.029f),0,tau,.84f,ice.alpha(i%4?.085f:.18f));
-    // Two soft highlights move across the grooves independently of the label.
     float tilt=.18f*std::sin(phase)+dx*.53f+dy*.24f+.35f*(1-entrance);
-    for(int i=0;i<2;++i){
-        float a=-1.05f+i*tau*.5f+tilt;
-        for(int j=-12;j<=12;++j){
-            float angle=a+j*.022f,cs=std::cos(angle),sn=std::sin(angle);
-            c.line(x+.5f*r*cs,y+.5f*r*sn,x+.97f*r*cs,y+.97f*r*sn,
-                .022f*r,ice.alpha(.105f*(1-std::abs(j)/13.f)));
-        }
-    }
+    platter(c,x,y,r,phase+dx*.22f,tilt,dy,focus,false);
     // RMS controls the ring's height. During silence the radial ticks still
     // follow the direction of the pointer without polling the audio thread.
     for(int i=0;i<64;++i){
@@ -75,15 +91,24 @@ void record(Canvas& c,Rect card,Rect disc,const Motion& motion,float entrance,fl
     c.logo(mark,shine);
 }
 
-void badge(Canvas& c,Rect box,float dx,float dy,float hover,float drawer,float pressure){
-    float active=hover*(1-drawer);
-    Rect mark=box.move(dx*2.4f,dy*1.9f).inset(.8f*pressure);
-    if(active>.01f){
-        c.glow(box.move(dx*5,dy*4),Color::rgb(0xe73a9c).alpha(.21f*active));
-        c.glow(box.inset(5).move(-dx*4+3,dy*2),Color::rgb(0xfd963f).alpha(.16f*active));
+void Badge::draw(Canvas& c,float phase)const{
+    const float r=std::min(box.w,box.h)*.5f-2.5f;
+    if(r<=0)return;
+    const float x=box.cx()+dx*1.4f,y=box.cy()+dy*1.15f;
+    const float angle=phase+drawer*1.15f+dx*.18f;
+    platter(c,x,y,r,angle,angle+.28f*dy,dy,hover,true);
+    // The coloured ticks rotate with the vinyl. Leave the Y upright so it
+    // stays legible next to the wordmark, including on a narrow window.
+    for(int i=0;i<24;++i){
+        float a=tau*i/24.f,cs=std::cos(a+angle),sn=std::sin(a+angle);
+        float end=.77f+.055f*std::sin(5*a)+.055f*hover;
+        auto ink=mix(orange,mix(rose,violet,.5f+.5f*std::cos(a)),.5f+.5f*std::sin(a));
+        c.line(x+.67f*r*cs,y+.67f*r*sn,x+end*r*cs,y+end*r*sn,1.12f,ink);
     }
-    float phase=drawer>0?drawer:active*(.53f+.23f*dx-.10f*dy);
-    c.logo(mark,phase);
+    c.circle(x,y,.59f*r,Color::rgb(0x321a43));
+    c.arc(x,y,.59f*r,0,tau,.7f,ice.alpha(.35f));
+    float d=r*(1.05f+.04f*hover);
+    c.logo({x-d*.5f,y-d*.5f,d,d},drawer>0?drawer:hover*(.53f+.23f*dx-.10f*dy));
 }
 
 // The existing cover parallax, the highlight and the moving crest share

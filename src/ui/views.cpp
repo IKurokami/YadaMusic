@@ -33,7 +33,8 @@ float App::collectionIntro(float x,float y,float w){
     Rect art{box.r()-d-35,box.cy()-d*.5f,d,d};
     Rect sleeves{art.x-spread*(count-1)-12,y,d+spread*(count-1)+35,box.h};
     auto& stack=node({A::PlayAll,1},sleeves,L"Play collection");
-    stack.artwork=sleeves;followPointer(stack,sleeves);
+    LiftOrigin origin(*this,stack);
+    stack.artwork=screen(sleeves).intersect(hitClip);followPointer(stack,sleeves);
     float h=stack.hover.unit(),p=stack.press.unit();
     float dx=stack.tiltX.get(),dy=stack.tiltY.get();
     canvas.mask(box,29);
@@ -55,6 +56,10 @@ float App::collectionIntro(float x,float y,float w){
 }
 void App::library(){
     auto page=dest.page;
+    if(page==Page::Collection&&dest.tab==Tab::Artists&&!dest.playlist){
+        list(mainRect.y,items);
+        return;
+    }
     View caption=L"Library";
     switch(page){
     case Page::Search:searchLibrary();return;
@@ -108,6 +113,7 @@ void App::library(){
         connected({x,y,w,42},buttons,false,w<410?12.5f:14.f);
         y+=55;
     }
+    if(grouping){empty(ic::library_music,L"Organizing library…",{});return;}
     bool grid=page==Page::Playlists||(page==Page::Library&&dest.tab!=Tab::Songs);
     if(grid){
         if(groups.empty())empty(ic::queue_music,page==Page::Playlists?L"Your playlists":L"Your collection",

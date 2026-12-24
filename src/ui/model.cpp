@@ -1,21 +1,20 @@
-#include "models/home_picks.h"
 #include "ui/app.h"
 #include "audio/decoder.h"
 #include <ctime>
 #include <numeric>
 #include <sstream>
 namespace pm {
-void App::post(Call work){
+void App::post(Call work,DuringClose onClose){
     if(closing)return;
     std::scoped_lock lock(mailbox);
-    ready.push_back(std::move(work));
+    ready.push_back({std::move(work),onClose});
     if(ready.size()==1)PostMessageW(hwnd,dispatchMessage,0,0);
 }
 void App::drain(bool firstFrame){
     auto until=now()+.002;
     bool changed=false;
     for(;;){
-        Call next;
+        Deferred<Call> next;
         {
             std::scoped_lock lock(mailbox);
             if(ready.empty())break;
@@ -27,7 +26,11 @@ void App::drain(bool firstFrame){
             }
             next=std::move(ready.front());ready.pop_front();
         }
-        next();changed=true;
+        // One failed completion must not leave the rest of the mailbox
+        // waiting forever for an empty-to-nonempty transition.
+        if(finishingQueue&&next.onClose==DuringClose::Discard)continue;
+        try{next.run();}catch(const std::exception& e){messageError(wide(e.what()));}
+        changed=true;
     }
     if(changed)request();
 }
@@ -41,14 +44,14 @@ void App::messageError(Str text){showToast(std::move(text),5);island.problem=tru
 struct App::Hydration {
     Library data;
     LibraryIndex index;
-    std::map<Id,std::vector<double>> marks;
+    Bookmarks marks;
     Ids original;
     size_t cursor{};
     void build(Store& store,int startTrack,std::stop_token stop){
         data=store.read(&index,stop);
         auto& queue=data.queue;
         bool implicitQueue=queue.empty();
-        if(queue.empty())queue=index.all;
+        if(queue.empty())queue=index.all.ids();
         if(!queue.empty()){
             auto value=std::max(0,_wtoi(data.settings[L"cursor"].c_str()));
             cursor=std::min(queue.size()-1,size_t(value));
@@ -73,13 +76,15 @@ struct App::Hydration {
             if(a!=b)original.clear();
         }
         // Work proportional to saved bookmarks, not the number of songs.
+        Bookmarks::BySong positions;
         for(auto& [key,value]:data.settings){
             if(!key.starts_with(L"marks")||value.empty())continue;
             auto id=std::wcstoull(key.c_str()+5,nullptr,10);
             if(!index.tracks.contains(id)||key!=L"marks"+std::to_wstring(id))continue;
             std::wistringstream times(value);double at;
-            while(times>>at)marks[id].push_back(at);
+            while(times>>at)positions[id].push_back(at);
         }
+        marks.load(std::move(positions));
         data.settings.clear();
     }
 };
@@ -136,11 +141,21 @@ void App::load(){
         });
     });
 }
-Track* App::song(Id id){auto i=tracks.find(id);return i==tracks.end()?nullptr:&i->second;}
-bool App::available(Id id){return tracks.contains(id);}
+Track* App::song(Id id){
+    if(auto i=tracks.find(id);i!=tracks.end()){
+        i->second.syncHistory(historyRevision);
+        return &i->second;
+    }
+    auto& remote=together.temporary;
+    if(!remote.empty())if(auto i=remote.find(id);i!=remote.end())return &i->second;
+    return nullptr;
+}
+bool App::available(Id id){return song(id)!=nullptr;}
 void App::restore(ResumeState lib){
     versions=std::move(lib.pinned);
     settings=std::move(lib.settings);
+    restoreDevices();
+    deckKeys.load(settings[L"djKeys1"]);
     auto num=[&](Str name,int fallback){
         auto it=settings.find(name);return it==settings.end()?fallback:_wtoi(it->second.c_str());
     };
@@ -181,14 +196,23 @@ void App::restore(ResumeState lib){
     saveSearches=num(L"saveSearches",1)!=0;
     network.enqueue([this,n=cacheMb]{provider->cacheLimit(n/2);});
     mini=num(L"mini",0)!=0;sort=std::clamp(num(L"sort",0),0,4);descending=num(L"descending",0)!=0;
-    fx.enabled=num(L"eq",0)!=0;fx.bass=float(std::clamp(num(L"bass",0),0,12));
+    // Import the old master once. An existing profile keeps its original
+    // speed, independent bass, EQ power, curve and enhancement settings.
+    auto& global=fx.studio;
+    if(!decodeMix(settings[L"studio"],global)||!global.ownTone){
+        global=studioPreset(0);
+        global.eq.enabled=num(L"eq",0)!=0;global.bass=std::clamp(num(L"bass",0),0,12);
+        global.eq.preset=std::clamp(num(L"preset",0),-1,7);
+        for(int i=0;i<4;++i)global.eq.enhance[i]=std::clamp(num(L"enhance"+std::to_wstring(i),0),0,100);
+        for(int i=0;i<10;++i)global.eq.bands[i]=float(std::clamp(num(L"band"+std::to_wstring(i),0),-12,12));
+        auto mode=SpeedMode(std::clamp(num(L"speedMode",0),0,int(SpeedMode::SpeedUp)));
+        if(mode!=SpeedMode::Normal)global.speed=std::clamp(num(L"speedPercent",125),105,150);
+        global.keep=mode==SpeedMode::SpeedUp;
+        global.custom=global!=studioPreset(0);
+    }
     fx.beatMix=num(L"beatMix",0)!=0;
-    fx.normalize=num(L"normalize",0)!=0;fx.fade=std::clamp(num(L"fade",0),0,15);preset=std::clamp(num(L"preset",0),-1,7);
-    fx.speed.mode=SpeedMode(std::clamp(num(L"speedMode",0),0,int(SpeedMode::SpeedUp)));
-    fx.speed.percent=std::clamp(num(L"speedPercent",125),PlaybackSpeed::minimum,PlaybackSpeed::maximum);
+    fx.normalize=num(L"normalize",0)!=0;fx.fade=std::clamp(num(L"fade",0),0,15);
     eq.curve=num(L"eqCurve",0)!=0;
-    eq.lastBass=std::clamp(num(L"lastBass",5),1,12);eq.lastFade=std::clamp(num(L"lastFade",4),1,15);
-    for(int i=0;i<10;i++)fx.bands[i]=float(std::clamp(num(L"band"+std::to_wstring(i),0),-12,12));
     audio->volume=cfg.hidden||muted?0:volume;audio->update(fx);
     volumeFill.jump(muted?0:volume);
     restored=true;
@@ -208,7 +232,7 @@ void App::restore(ResumeState lib){
     }
     if(!cfg.searchText.empty())query=cfg.searchText;
     if(dest.page==Page::Search){island.submitted=query;dest.title=query;}
-    updateTheme(true);panel.jump(current&&!mini&&canvas.w()>=1030);
+    updateTheme(true);panel.jump(current&&!mini&&canvas.w()>=1030&&dest.page!=Page::Remix);
     if(cfg.paths.empty()&&cfg.autoplay&&cfg.page!=Page::Search)playPending=true;
     prepareResume();
     if(dest.page==Page::Home)loadMusic();
@@ -230,15 +254,20 @@ void App::hydrate(Hydration lib){
     playback.queue=std::move(data.queue);playback.cursor=lib.cursor;
     savedQueueSlots=std::move(lib.index.queueSlots);
     playback.original=std::move(lib.original);playback.shuffled=!playback.original.empty();
+    // A play after Clear may already belong to the new history. First
+    // filter the loaded snapshot, then merge the live recording.
+    if(historyRevision)lib.index.all.clearHistory();
     if(current&&lib.index.tracks.contains(current)){
         auto& t=lib.index.tracks.at(current);
         if(length>0)t.duration=length;
         if(playedEarly){
-            t.plays=active()->plays;t.last=active()->last;
-            if(t.music()&&std::ranges::find(lib.index.all,current)==lib.index.all.end())lib.index.all.push_back(current);
+            t.plays=active()->plays;t.last=active()->last;t.historyRevision=historyRevision;
+            if(t.music())lib.index.all.updateMusic(t);
         }
     }
-    tracks.swap(lib.index.tracks);musicRecords.swap(lib.index.music);all.swap(lib.index.all);
+    tracks.swap(lib.index.tracks);musicRecords.swap(lib.index.music);
+    libraryOrder=std::move(lib.index.all);
+    ++trackRevision;
     auto selected=playback.queue.empty()?Id{}:playback.queue[playback.cursor];
     if(current!=selected){
         // The saved slot itself was unavailable or the selected ID changed.
@@ -248,7 +277,7 @@ void App::hydrate(Hydration lib){
         }
         current=selected;
         if(current)restorePosition();
-        panel.jump(current&&!mini&&canvas.w()>=1030);
+        panel.jump(current&&!mini&&canvas.w()>=1030&&dest.page!=Page::Remix);
     }
     libraryDirty=loaded=true;
     if(readyToPlay)syncNext();
@@ -273,7 +302,8 @@ void App::hydrate(Hydration lib){
 #endif
         if(cfg.showQueue)toggleUpNext(true);
     }
-    if(cfg.listen)roomAction(A::Listen);
+    if(cfg.audioDevices)deviceAction(A::Devices);
+    else if(cfg.listen)roomAction(A::Listen);
     else if(cfg.controls)toggleControls(true);
     else if(cfg.drawer)toggleDrawer(true);
     else if(cfg.overview)toggleOverview(true);
@@ -286,7 +316,11 @@ void App::hydrate(Hydration lib){
 }
 void App::scan(Paths paths,bool launch){
     if(paths.empty())return;
-    if(!loaded){cfg.paths.insert(cfg.paths.end(),paths.begin(),paths.end());return;}
+    if(!loaded){
+        if(cfg.paths.empty())cfg.paths=std::move(paths);
+        else cfg.paths.insert(cfg.paths.end(),std::make_move_iterator(paths.begin()),std::make_move_iterator(paths.end()));
+        return;
+    }
     ++importing;request();
     auto scanFiles=[this,paths=std::move(paths),launch]{
         auto status=MFStartup(MF_VERSION);
@@ -294,10 +328,14 @@ void App::scan(Paths paths,bool launch){
         store.scan(paths,[this,launch,ids](Batch batch){
             for(auto& t:batch.tracks)t.prepare();
             post([this,b=std::move(batch),launch,ids]()mutable{
+                if(!b.tracks.empty())invalidateOrder();
                 for(auto& t:b.tracks){
                     auto id=t.id;
-                    if(auto old=song(id)){t.plays=old->plays;t.liked=old->liked;t.last=old->last;t.offset=old->offset;}
-                    else{all.push_back(id);++added;}
+                    if(auto old=song(id)){
+                        t.plays=old->plays;t.liked=old->liked;t.last=old->last;t.offset=old->offset;
+                        t.historyRevision=historyRevision;
+                    }
+                    else{libraryOrder.append(t);++added;marks.available(id,true);}
                     tracks[id]=std::move(t);
                 }
                 for(auto& [name,order]:b.lists)lists[name]=std::move(order);
@@ -327,22 +365,49 @@ void App::scan(Paths paths,bool launch){
 void App::saveTrack(Id id){
     if(together.temporary.contains(id))return;
     dirtyMusic.erase(id);
-    if(auto t=song(id))files.enqueue([this,value=*t]{store.put({value});});
+    if(auto t=song(id))files.enqueue([this,value=*t]{
+        stagedMusic.erase(value.id);
+        store.put({value});
+    });
 }
-void App::saveList(const Str& name){
+void App::saveOrder(const Str& name,const Ids& ids,OrderChange change){
+    // A single unrelated online edit used to cause a hash lookup per
+    // occurrence on every queue change. Match IDs on the file worker.
+    // Writes carrying a new snapshot always form a FIFO boundary.
+    // A partially completed cleanup may already have retired an ID
+    // that was looked up again. Retire its old snapshot before staging
+    // any newer metadata, even if this order does not yet reference it.
+    flushRetiredMusic();
+    bool coalesce=change==OrderChange::Reorder&&dirtyMusic.empty();
+    auto write=[this,name,order=ids,updates=dirtyMusic.take(),history=historyRevision]()mutable{
+        auto metadata=stagedMusic.select(std::move(updates),order,history);
+        try{store.playlist(name,order,false,metadata,Store::Cleanup::Deferred);}
+        catch(...){stagedMusic.restore(std::move(metadata));throw;}
+    };
+    if(coalesce)files.enqueueLatest(std::move(write),L"order:"+name,false);
+    else files.enqueue(std::move(write));
+    if(change==OrderChange::Contents)pruneMusic(true);
+}
+void App::saveList(const Str& name,OrderChange change){
     auto& list=lists[name];
-    if(together.guest())std::erase_if(list,[&](auto id){return together.temporary.contains(id);});
-    files.enqueue([this,name,v=list,metadata=musicUpdates(list)]{store.playlist(name,v,false,metadata);});
-    pruneMusic();
+    if(together.guest()&&!together.temporary.empty()&&
+       std::erase_if(list,[&](auto id){return together.temporary.contains(id);}))change=OrderChange::Contents;
+    saveOrder(name,list,change);
 }
-void App::saveQueue(bool keepRadio){
+void App::saveQueue(bool keepRadio,OrderChange change){
     if(together.guest())return;
+    if(shuffling)change=OrderChange::Contents;
+    resetShuffle();
+    if(together.hosting)resetRoomOrder();
+    // The tray and the island use the queue directly. Rebuilding a sorted
+    // library or re-ranking Home after a queue-only edit can cost a frame.
+    if(dest.page==Page::Queue)libraryDirty=true;
+    island.dirty=true;
     savedQueueSlots.clear(); // Store::playlist serializes contiguous slots.
     if(!keepRadio)cancelRadio();
-    files.enqueue([this,q=playback.queue,metadata=musicUpdates(playback.queue)]{store.playlist(L"",q,false,metadata);});
-    pruneMusic();syncNext();
+    saveOrder(L"",playback.queue,change);syncNext();
 }
-void App::persist(){
+void App::persist(Id changedBookmark){
     if(cfg.preview)return;
     if(!loaded){
         // Closing during hydration must not replace the real queue or saved
@@ -382,26 +447,34 @@ void App::persist(){
         settings[std::format(L"lyricPart{}",i)]=pin&&pin<=parts.size()?parts[pin-1].key:View{};
     }
 #endif
-    Str order;for(auto id:orderToSave.original)order+=std::to_wstring(id)+L" ";
-    settings[L"originalOrder"]=std::move(order);
     set(L"glassBlur",canvas.glassBlur);
     set(L"reduced",userReduced);set(L"cache",cacheMb);set(L"mini",mini);
     auto cursor=orderToSave.cursor;
     set(L"cursor",cursor<savedQueueSlots.size()?savedQueueSlots[cursor]:int(cursor));
     settings[L"resumeTrack"]=std::to_wstring(local?local->current:current);
     set(L"sort",sort);set(L"descending",descending);set(L"position",int((local?local->position:position)*1000));
-    set(L"eq",sound.enabled);set(L"bass",int(sound.bass));set(L"normalize",sound.normalize);set(L"fade",sound.fade);set(L"preset",local?local->preset:preset);
-    set(L"beatMix",sound.beatMix);
-    set(L"speedMode",int(sound.speed.mode));set(L"speedPercent",sound.speed.percent);
-    set(L"eqCurve",eq.curve);set(L"lastBass",eq.lastBass);set(L"lastFade",eq.lastFade);
-    for(int i=0;i<10;i++)set(L"band"+std::to_wstring(i),int(sound.bands[i]));
-    for(auto& [id,values]:marks){
-        if(together.temporary.contains(id))continue;
-        Str value;for(auto at:values)value+=std::to_wstring(at)+L" ";
-        settings[L"marks"+std::to_wstring(id)]=value;
-    }
+    settings[L"studio"]=encodeMix(sound.studio);
+    set(L"normalize",sound.normalize);set(L"fade",sound.fade);set(L"beatMix",sound.beatMix);
+    set(L"eqCurve",eq.curve);
     for(size_t j=0;j<10;j++)settings[L"recentSearch"+std::to_wstring(j)]=j<island.history.size()?island.history[j]:Str{};
-    files.enqueue([this,s=settings]{store.save(s);});
+    // Store::save upserts individual keys. Leave unrelated bookmarks on
+    // disk and serialize potentially long shuffled queues on the file worker.
+    if(together.temporary.contains(changedBookmark))changedBookmark=0;
+    auto save=[this,s=settings,original=orderToSave.original,changedBookmark,
+               values=changedBookmark?marks.times(changedBookmark):Bookmarks::Times{}]()mutable{
+        auto& order=s[L"originalOrder"];order.clear();
+        order.reserve(original.size()*20);
+        for(auto id:original){order+=std::to_wstring(id);order+=L' ';}
+        if(changedBookmark){
+            auto& value=s[L"marks"+std::to_wstring(changedBookmark)];value.clear();
+            for(auto at:values){value+=std::to_wstring(at);value+=L' ';}
+        }
+        store.save(s);
+    };
+    // Preference snapshots supersede one another, individual bookmark
+    // updates and all other file operations are strict FIFO boundaries.
+    if(changedBookmark)files.enqueue(std::move(save));
+    else files.enqueueLatest(std::move(save));
 }
 void App::updateTheme(bool immediate){
     BOOL animations=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
@@ -428,117 +501,71 @@ void App::rebuild(){
         auto rows=visibleRows();
         previousRows.assign(rows.begin(),rows.end());
     }
-    items.clear();groups.clear();quick.clear();daily.clear();speedDial.clear();
-    // No local list or ranking is visible on these pages. Changing to an
-    // on-device tab invalidates the view and rebuilds the appropriate list.
-    if(dest.page==Page::Settings||dest.page==Page::Accounts||dest.page==Page::Equalizer||
+    retireGroups(groups);
+    items.clear();groups.clear();artistsByName.clear();quick.clear();daily.clear();speedDial.clear();
+    itemsRevision=0;
+    if(!previewScope&&dest.page==Page::Tuner)stationRequest.request_stop();
+    grouping=false;
+    // Search also shows the top local hit above the online results.
+    // Keep its local order available when switching sources.
+    if(dest.page==Page::Settings||dest.page==Page::Accounts||
        dest.page==Page::Remix||dest.page==Page::Lyrics||dest.page==Page::Bookmarks||
-       dest.page==Page::Music||(dest.page==Page::Home&&account.signedIn()&&dest.music&&!dest.music->local)){
+       dest.page==Page::Music||((dest.page==Page::Liked||
+       (dest.page==Page::Home&&account.signedIn()))&&dest.music&&!dest.music->local)){
         collectionSeconds=0;
         return;
     }
-    Str search=searchKey(island.submitted);
     bool groupBy=dest.page==Page::Library&&dest.tab!=Tab::Songs;
-    bool libraryGroup=dest.page==Page::Collection&&!dest.playlist&&dest.tab!=Tab::Songs;
-    auto groupTitle=[&](const Track& t)->Str{
-        switch(dest.tab){
-        case Tab::Albums:return t.album;
-        case Tab::Folders:return t.online()?L"Streams":fs::path(t.path).parent_path().wstring();
-        default:return t.genre;
-        }
-    };
-    std::map<Str,Ids> grouped;
-    auto groupArtists=[&](const Track& t){
-        if(t.credits.empty()){grouped[t.artist].push_back(t.id);return;}
-        for(auto& credit:t.credits){
-            auto& members=grouped[credit.name];
-            if(members.empty()||members.back()!=t.id)members.push_back(t.id);
-        }
-    };
-    auto append=[&](Id id){
-        Track* t=song(id);if(!t)return;
-        switch(dest.page){
-        case Page::Liked:if(!t->liked)return;break;
-        case Page::History:if(!t->last)return;break;
-        case Page::Search:
-            if(!search.empty()&&!t->folded.contains(search))return;
-            break;
-        case Page::Duplicates:grouped[lower(t->title+L"\n"+t->artist)].push_back(id);return;
-        default:break;
-        }
-        if(groupBy&&dest.tab==Tab::Artists)groupArtists(*t);
-        else if(groupBy)grouped[groupTitle(*t)].push_back(id);
-        else if(libraryGroup&&!(dest.tab==Tab::Artists?t->hasArtist(dest.title):groupTitle(*t)==dest.title))return;
-        items.push_back(id);
-    };
-    if(dest.page==Page::Tuner){
-        auto& pool=dest.members.empty()?all:dest.members;
-        std::unordered_set<Id> seen;
-        for(auto id:pool)if(auto t=song(id);t&&!t->artist.empty()&&seen.insert(id).second){
-            groupArtists(*t);
-            items.push_back(id);
-        }
-        for(auto& [artistName,songs]:grouped)groups.push_back({artistName,std::move(songs)});
-        std::stable_sort(groups.begin(),groups.end(),[&](auto& a,auto& b){
-            auto rank=[&](auto& g){auto& t=tracks.at(g.ids.front());return t.plays+4u*t.liked;};
-            return rank(a)>rank(b);
-        });
-        std::erase_if(tunerArtists,[&](const auto& name){return !grouped.contains(name);});
+    if(groupBy||dest.page==Page::Tuner||dest.page==Page::Duplicates){
+        collectionSeconds=0;
+        groupLibrary(dest.tab,dest.page==Page::Duplicates);
         return;
-    }else if(dest.page==Page::Daily&&!dest.members.empty()){
-        for(auto id:dest.members)append(id);
-    }else if(dest.page==Page::Collection&&!libraryGroup){
-        const auto& members=dest.playlist?lists[dest.title]:dest.members;
-        for(auto id:members)append(id);
-    }else if(dest.page==Page::Queue)items=playback.queue;
+    }
+    collectionSeconds=0;
+    if(dest.page==Page::Queue)items=playback.queue;
     else if(dest.page==Page::Playlists){
-        for(auto& [name,ids]:lists)groups.push_back({name,ids});
-    }else for(Id id:all)append(id);
-    if(dest.page==Page::Duplicates){
-        for(auto& [name,ids]:grouped)if(ids.size()>1)items.insert(items.end(),ids.begin(),ids.end());
-    }else if(groupBy)for(auto& [name,ids]:grouped)groups.push_back({name,std::move(ids)});
-    if(dest.page==Page::Stats){
-        statPlays=statLikes=0;statSongs=items.size();
-        for(auto id:items){
-            auto& t=tracks.at(id);statPlays+=t.plays;statLikes+=t.liked;
+        // A tile needs the name and at most four covers. Look up visible
+        // playlists in lists instead of copying every song on navigation.
+        groups.reserve(lists.size());
+        for(auto& entry:lists)groups.push_back({entry.first,{}});
+    }else if(dest.page==Page::Collection){
+        if(groupMembers)selectLibrary(Page::Collection,*groupMembers);
+        else{
+            auto tab=dest.playlist?Tab::Songs:dest.tab;
+            const auto& members=dest.playlist?lists[dest.title]:
+                tab!=Tab::Songs&&dest.members.empty()?all:dest.members;
+            selectLibrary(Page::Collection,members,nullptr,tab,dest.title);
         }
-        std::erase_if(items,[&](Id id){return !tracks.at(id).plays;});
-        std::stable_sort(items.begin(),items.end(),[&](Id a,Id b){return tracks.at(a).plays>tracks.at(b).plays;});
-    }else if(dest.page==Page::History){
-        std::stable_sort(items.begin(),items.end(),[&](auto a,auto b){return tracks.at(a).last>tracks.at(b).last;});
-    }else if(dest.page==Page::Library||dest.page==Page::Liked||dest.page==Page::Search){
-        std::stable_sort(items.begin(),items.end(),[&](Id a,Id b){
-            auto& x=tracks.at(descending?b:a);auto& y=tracks.at(descending?a:b);
-            auto less=[](const Str& l,const Str& r){return CompareStringOrdinal(l.data(),int(l.size()),r.data(),int(r.size()),TRUE)==CSTR_LESS_THAN;};
-            switch(sort){
-            case 1:return less(x.artist,y.artist);
-            case 2:return less(x.album,y.album);
-            case 3:return x.duration<y.duration;
-            case 4:return x.plays>y.plays;
-            default:return less(x.title,y.title);
+    }else if(dest.page==Page::Daily&&!dest.members.empty()){
+        selectLibrary(Page::Collection,dest.members);
+    }else if(dest.page==Page::Home||dest.page==Page::Daily){
+        if(dest.page==Page::Home&&account.active<0&&all.size()<8&&dest.music){
+            // A new library can have suggestions that are not library tracks.
+            Ids pool=all;
+            std::unordered_set<Id> seen(pool.begin(),pool.end());
+            for(const auto& entry:dest.music->result->rows){
+                auto id=previewScope?stableId(L"ytm:"+entry.id):rememberMusic(entry);
+                if(id&&song(id)&&seen.insert(id).second)pool.push_back(id);
+                if(pool.size()==32)break;
             }
-        });
-    }
-    if(dest.page==Page::Home&&account.active<0&&items.size()<8&&dest.music){
-        // A new library still has real, playable suggestions. Do not count
-        // recommendations as library tracks until they are played or liked.
-        std::unordered_set<Id> seen(items.begin(),items.end());
-        for(const auto& entry:dest.music->result.rows){
-            auto id=previewScope?stableId(L"ytm:"+entry.id):rememberMusic(entry);
-            if(id&&song(id)&&seen.insert(id).second)items.push_back(id);
-            if(items.size()==32)break;
-        }
-    }
-    if(dest.page==Page::Home||(dest.page==Page::Daily&&dest.members.empty())){
-        HomePicks picksForToday;
-        for(auto id:items)if(auto t=song(id))picksForToday.add(*t);
-        picksForToday.collect(speedDial,quick);
+            selectLibrary(Page::Home,pool);
+        }else selectLibrary(Page::Home,all);
         daily=quick;
         std::mt19937 today(unsigned(std::time(nullptr)/86400));
         std::shuffle(daily.begin(),daily.end(),today);
         if(daily.size()>25)daily.resize(25);
-        if(dest.page==Page::Daily)items=daily;
-    }
+        if(dest.page==Page::Daily){
+            items=daily;
+            for(auto id:items){
+                auto t=song(id);
+                if(!t||!(t->duration>0)){collectionSeconds=0;break;}
+                collectionSeconds+=t->duration;
+            }
+        }
+    }else if(dest.page==Page::Search){
+        selectLibrary(Page::Search,all,nullptr,Tab::Songs,searchKey(island.submitted));
+    }else selectLibrary(dest.page,all);
+    if(grouping)return;
     if(!previousRows.empty())pageRows.reflow(previousRows,visibleRows());
     if(!previewScope&&dest.page==Page::Home){
         std::erase_if(pickCards,[&](const auto& p){return reduce||std::ranges::find(quick,p.first)==quick.end();});
@@ -546,27 +573,23 @@ void App::rebuild(){
     }
     // Rankings can change when playing or liking a track. Return the
     // lifted card to the same song even if it is now in a different slot.
-    if(!previewScope&&peek.key&&!peek.shown()&&!peek.removed){
-        auto type=peek.action.type;
+    if(!previewScope&&peek.key&&!peek.removed){
+        auto& source=peek.root();
+        auto type=source.action.type;
         if(type==A::SpeedDial||type==A::Quick||(type==A::Select&&dest.page!=Page::Search)){
             const auto& rows=type==A::SpeedDial?speedDial:type==A::Quick?quick:items;
-            if(size_t(peek.action.slot)>=rows.size()||rows[peek.action.slot]!=peek.id){
-                auto it=std::ranges::find(rows,peek.id);
+            if(size_t(source.action.slot)>=rows.size()||rows[source.action.slot]!=source.id){
+                auto it=std::ranges::find(rows,source.id);
                 if(it==rows.end())peek.removed=true;
-                else{peek.action.slot=int(it-rows.begin());peek.retarget=true;}
+                else{source.action.slot=int(it-rows.begin());peek.retarget=true;}
             }
-        }
-    }
-    collectionSeconds=0;
-    if(dest.page==Page::Collection||dest.page==Page::History||dest.page==Page::Liked||dest.page==Page::Daily){
-        for(auto id:items){
-            auto t=song(id);
-            if(!t||!(t->duration>0)){collectionSeconds=0;break;}
-            collectionSeconds+=t->duration;
         }
     }
 }
 void App::open(Destination next,bool returning,bool restore){
+    ++matchRevision;
+    releaseDeckKeys();deckKeys.open=false;remixJump={};
+    endDeckContact(false);
     cancelMixDrag();compareMix(false);
     closePreview(true);
     cancelGesture();
@@ -585,9 +608,14 @@ void App::open(Destination next,bool returning,bool restore){
         pageRequest.request_stop();
     }
     if(!returning){
-        if(backstack.size()>=20)backstack.erase(backstack.begin());
+        if(backstack.size()>=20){
+            auto& old=backstack.front().music;
+            if(old&&old.use_count()==1)retireMusic(std::move(old->result));
+            backstack.erase(backstack.begin());
+        }
         backstack.push_back(dest);
-    }
+    }else if(dest.music&&dest.music.use_count()==1)retireMusic(std::move(dest.music->result));
+    stationRequest.request_stop();pendingSort.reset();groupMembers.reset();
     dest=std::move(next);dest.preview.Reset();
     if(dest.page==Page::Stats)for(auto& reveal:statReveal)reveal.jump(0);
     libraryDirty=true;scroll.reset();picks={};canScroll=false;freeScrollUntil=0;focus=0;
@@ -640,7 +668,7 @@ void App::back(){
     if(drag.type!=Drag::Type::None){cancelGesture();return;}
     if(dialog()==Dialog::Together&&backInRoom())return;
     if(modal){hide(true);return;}
-    if(peek.shown()){closePreview();return;}
+    if(peek.shown()){if(!previewBack())closePreview();return;}
     if(pages.menu){toggleDrawer(false);return;}
     if(pages.recent){toggleOverview(false);return;}
     if(shade.active){toggleControls(false);return;}
@@ -650,6 +678,7 @@ void App::back(){
     if(immersive){fullscreen(false);return;}
     if(expanded){expanded=false;request();return;}
     if(searchFocus||island.hover){dismissSearch();return;}
+    if(dest.page==Page::Remix&&deckKeys.open){deckKeyAction(A::DeckKeys);return;}
     if(backstack.empty()){if(dest.page!=Page::Home)go(Page::Home);return;}
     bool restoreControls=dest.viaPanel&&dest.page==Page::Settings;
     auto d=std::move(backstack.back());backstack.pop_back();open(std::move(d),true);

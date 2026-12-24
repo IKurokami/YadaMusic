@@ -30,7 +30,7 @@ Layout layoutFor(const yt::Result& result,size_t index){
 }
 float App::homeSection(float x,float y,float w,size_t section){
     bool local=section==SIZE_MAX;
-    auto& result=dest.music->result;
+    auto& result=*dest.music->result;
     auto group=local?nullptr:&result.shelves[section];
     int total=local?int(quick.size()):int(std::min(group->count,result.rows.size()-group->first));
     if(!total)return y;
@@ -148,6 +148,14 @@ float App::homeSection(float x,float y,float w,size_t section){
         Action act{local?A::Quick:A::MusicRow,id,slot};
         auto& card=node(act,r,local?Str(label):Str(label)+L" · "+Str(catalogKind(e->kind)),selected);
         LiftOrigin origin(*this,card);
+        // Portraits occupy the same cells as their neighbours, including
+        // the offset rows in a mosaic and the sides of a spotlight.
+        auto portrait=[&](groups::Corners corners){
+            if(!e||e->kind!=yt::Kind::Channel)return false;
+            auto info=e->subtitle.empty()?catalogKind(e->kind):View(e->subtitle);
+            artistTile(card,r,label,info,{id,url},false,corners);
+            return true;
+        };
         auto h=card.hover.unit(),p=card.press.unit();
         auto b=r.inset(1.7f*p);
         auto color=i%3==0?theme.tint:i%3==1?theme.alt:mix(theme.high,theme.accent,.16f);
@@ -165,28 +173,33 @@ float App::homeSection(float x,float y,float w,size_t section){
         };
         if(row){
             auto sb=screen(b);
+            groups::Corners corners{};
             if(kind==Layout::Spotlight){
                 auto outline=groups::clipEnds(groups::ends(i-1,limit-1,24,6),sb.y,sb.b(),scroller.y,scroller.b(),24);
-                groupTile(b,{{7.f,outline.leading},{7.f,outline.trailing}},mix(theme.low,theme.tint,card.color.unit()),card,theme.ink);
+                corners={{7.f,outline.leading},{7.f,outline.trailing}};
             }else if(trackList){
                 int rowIdx=i%4,colIdx=i/4,colCount=std::min(4,limit-colIdx*4);
                 int rows=(std::min(limit,4));
                 int topCols=(limit+rows-1)/rows;
                 int rowCols=(limit-rowIdx+rows-1)/rows;
                 bool isBottom=rowIdx+1==colCount;
-                groups::Corners corners{
+                corners={
                     {rowIdx==0&&colIdx==0?22.f:6.f,rowIdx==0&&colIdx+1==topCols?22.f:6.f},
                     {isBottom&&colIdx==0?22.f:6.f,isBottom&&colIdx+1==rowCols?22.f:6.f}
                 };
                 corners=groups::clipCorners(corners,sb.y,sb.b(),scroller.y,scroller.b(),22.f,colIdx==0,colIdx+1==rowCols);
-                groupTile(b,corners,mix(theme.low,theme.tint,card.color.unit()),card,theme.ink);
             }else{
                 int rowIdx=i/cols,colIdx=i%cols;
                 int inRow=std::min(cols,std::max(0,limit-rowIdx*cols));
-                auto corners=groups::gridCell(rowIdx,colIdx,limit,cols,22.f,6.f);
+                corners=groups::gridCell(rowIdx,colIdx,limit,cols,22.f,6.f);
+                if(cols==1){
+                    auto outline=groups::ends(i,limit,22,6);
+                    corners={{outline.leading,outline.leading},{outline.trailing,outline.trailing}};
+                }
                 corners=groups::clipCorners(corners,sb.y,sb.b(),scroller.y,scroller.b(),22.f,colIdx==0,colIdx+1==inRow);
-                groupTile(b,corners,mix(theme.low,theme.tint,card.color.unit()),card,theme.ink);
             }
+            if(portrait(corners))continue;
+            groupTile(b,corners,mix(theme.low,theme.tint,card.color.unit()),card,theme.ink);
             float lead=!trackList&&kind==Layout::Chart&&b.w>272?38.f:7.f;
             if(lead>10)canvas.text(std::to_wstring(i+1),{b.x,b.y,lead,b.h},16,theme.accent,735,Mid);
             float d=b.h-13;
@@ -204,6 +217,7 @@ float App::homeSection(float x,float y,float w,size_t section){
         }else if(kind==Layout::Folders){
             // Group folder cards horizontally while keeping each tab silhouette crisp.
             auto outline=groups::ends(i,limit,24.f,7.f+2*h-2*p);
+            if(portrait({outline,outline}))continue;
             groupCell(b,outline,mix(theme.low.alpha(.58f),theme.tint,card.color.unit()),&card,theme.ink,false);
             auto inner=b.inset(8);
             float tab=23+h*3,lip=inner.b()-63;
@@ -224,29 +238,26 @@ float App::homeSection(float x,float y,float w,size_t section){
             else canvas.rotatingIcon(ic::arrow_forward,{inner.r()-36,lip+8,28,26},18,ink,-40+40*h);
         }else if(kind==Layout::Portraits||kind==Layout::Albums){
             auto outline=groups::ends(i,limit,24.f,7.f+2*h-2*p);
+            if(portrait({outline,outline}))continue;
             auto cardInk=selected?theme.onTint:theme.ink;
             groupCell(b,outline,mix(theme.low.alpha(.62f),theme.tint,card.color.unit()),&card,cardInk,false);
             auto inner=b.inset(9);
             float d=std::min(inner.w,inner.h-54);
             Rect art{inner.cx()-d*.5f,inner.y,d,d};
-            if(kind==Layout::Portraits){
-                canvas.form(art,color,Form::Cookie,1,7+24*h);
-                image(art.inset(8-5*h),d*.5f);
-            }else{
+            {
                 auto sleeve=art.inset(d*.058f).move(-d*.055f,0);
                 canvas.circle(art.r()-d*.395f,art.cy(),d*.395f,theme.ink);
                 for(int j=0;j<3;++j)canvas.box(art.center(d*.75f,d*.75f).move(d*.105f,0).inset(j*5.f),d,theme.surface.alpha(.24f),1);
                 image(sleeve.move(-4*h,0),14+8*h);
             }
-            auto align=kind==Layout::Portraits?Mid:Left;
-            float start=kind==Layout::Portraits?inner.x:art.x;
+            float start=art.x;
             Rect caption{start+2,art.b()+6,inner.r()-start-4,23};
-            float measured=canvas.text(label,caption,15.5f,cardInk,680,align);
-            if(align==Mid&&measured<caption.w)caption=caption.center(measured,caption.h);
+            canvas.text(label,caption,15.5f,cardInk,680);
             card.caption=screen(caption);card.captionSize=15.5f*pose.scale;
-            canvas.text(byline,{start+2,art.b()+29,inner.r()-start-4,20},13,selected?cardInk.alpha(.82f):theme.sub,510,align);
+            canvas.text(byline,{start+2,art.b()+29,inner.r()-start-4,20},13,selected?cardInk.alpha(.82f):theme.sub,510);
         }else if(kind==Layout::Spotlight){
             groups::Corners corners{{28.f,7.f},{28.f,7.f}};
+            if(portrait(corners))continue;
             float d=std::min(b.w*.90f,b.h-65);
             Rect disc{b.cx()-d/2,b.y+(b.h-64-d)*.5f,d,d};
             groupClip(b,corners,[&]{
@@ -280,6 +291,7 @@ float App::homeSection(float x,float y,float w,size_t section){
                 corners={{line==0&&at==0?28:seam,line==0&&at+1==rowCount?28:seam},
                          {line==1&&at==0?28:seam,line==1&&at+1==rowCount?28:seam}};
             }
+            if(portrait(corners))continue;
             groupClip(b,corners,[&]{
                 image(b,0);
                 canvas.gradient(b,0,Color::rgb(0x090719).alpha(.02f),Color::rgb(0x080412).alpha(.91f),true);

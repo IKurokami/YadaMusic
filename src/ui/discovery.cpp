@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "models/station.h"
 
 namespace pm {
 namespace {
@@ -8,64 +9,61 @@ constexpr shape::Form forms[]={shape::Form::Sunny,shape::Form::SoftSquare,shape:
 void App::openTuner(){
     // Use tracks already returned by discovery, plus the local library. The
     // station is an in-app collection. No remote playlist is created.
-    Ids pool=all;
-    std::unordered_set<Id> unique(pool.begin(),pool.end());
+    Ids pool;
+    std::unordered_set<Id> extra;
     auto add=[&](const Destination& d){
         if(!d.music)return;
         unsigned count=0;
-        for(auto& e:d.music->result.rows){
-            if(auto id=rememberMusic(e);id&&unique.insert(id).second){
-                pool.push_back(id);
-                if(++count>=120)break;
-            }
+        for(auto& entry:d.music->result->rows){
+            auto id=rememberMusic(entry);
+            auto track=song(id);
+            // Played or liked online tracks already belong to all.
+            if(!track||track->plays||track->liked||!extra.insert(id).second)continue;
+            pool.push_back(id);
+            if(++count>=120)break;
         }
     };
     add(dest);
     if(auto home=std::find_if(backstack.rbegin(),backstack.rend(),[](const auto& d){return d.page==Page::Home;});
         home!=backstack.rend())add(*home);
+    // An empty override uses the library directly.
+    if(!pool.empty())pool.insert(pool.begin(),all.begin(),all.end());
     open({Page::Tuner,Tab::Songs,L"Music tuner",std::move(pool)});
 }
 void App::buildStation(){
-    if(dest.page!=Page::Tuner||tunerArtists.empty())return;
-    std::vector<Ids> chosenGroups;
-    Ids other,station;
-    std::unordered_set<Id> selected,included;
-    for(auto& group:groups){
-        if(std::ranges::find(tunerArtists,group.title)!=tunerArtists.end()){
-            auto& pool=chosenGroups.emplace_back(group.ids);
-            selected.insert(pool.begin(),pool.end());
-            std::shuffle(pool.begin(),pool.end(),rng);
-        }else other.insert(other.end(),group.ids.begin(),group.ids.end());
+    if(dest.page!=Page::Tuner||grouping||tunerArtists.empty())return;
+    std::vector<Ids> selectedArtists;
+    for(auto& name:tunerArtists)if(auto group=findArtist(groups,artistsByName,name))
+        selectedArtists.push_back(group->ids);
+    if(selectedArtists.empty())return;
+    auto caption=tunerArtists.front()+L" radio";
+    if(tunerArtists.size()>1)caption=std::format(L"{} + {} radio",tunerArtists.front(),tunerArtists.size()-1);
+    stationRequest.request_stop();stationRequest=std::stop_source{};
+    auto stop=stationRequest.get_token();
+    auto deliver=[this,stop,caption=std::move(caption)](Ids station)mutable{
+        if(stop.stop_requested()||dest.page!=Page::Tuner||station.empty())return;
+        open({Page::Collection,Tab::Songs,std::move(caption),std::move(station)});
+    };
+    Ids pool=variety?items:Ids{};
+    if(items.size()<backgroundOrder||cfg.preview){
+        deliver(makeStation(std::move(selectedArtists),std::move(pool),variety,rng));
+        return;
     }
-    if(chosenGroups.empty())return;
-    std::erase_if(other,[&](Id id){return selected.contains(id)||!included.insert(id).second;});
-    std::shuffle(other.begin(),other.end(),rng);
-    std::shuffle(chosenGroups.begin(),chosenGroups.end(),rng);
-    // Rotate through the selected artists, then widen the selection only
-    // when requested. The first song always belongs to a chosen artist.
-    while(!chosenGroups.empty()&&station.size()<60){
-        for(auto& group:chosenGroups){
-            if(group.empty()||station.size()>=60)continue;
-            auto id=group.back();group.pop_back();
-            if(!included.insert(id).second)continue;
-            station.push_back(id);
-            int extra=variety==2?2:variety==1?1:0;
-            while(extra--&&!other.empty()&&station.size()<60){
-                station.push_back(other.back());other.pop_back();
-            }
+    sortWorker.enqueueInteractive([this,stop,selectedArtists=std::move(selectedArtists),pool=std::move(pool),
+                                  mode=variety,seed=rng(),deliver=std::move(deliver)]()mutable{
+        if(stop.stop_requested()||closing)return;
+        try{
+            std::mt19937 random(seed);
+            auto station=makeStation(std::move(selectedArtists),std::move(pool),mode,random);
+            post([deliver=std::move(deliver),station=std::move(station)]()mutable{deliver(std::move(station));});
+        }catch(...){
+            post([this,stop]{if(!stop.stop_requested())messageError(L"Couldn't create radio");});
         }
-        std::erase_if(chosenGroups,[](auto& g){return g.empty();});
-    }
-    if(station.empty())return;
-    if(variety==2&&station.size()<20)while(!other.empty()&&station.size()<20){
-        station.push_back(other.back());other.pop_back();
-    }
-    auto titleText=tunerArtists.front()+L" radio";
-    if(tunerArtists.size()>1)titleText=std::format(L"{} + {} radio",tunerArtists.front(),tunerArtists.size()-1);
-    open({Page::Collection,Tab::Songs,std::move(titleText),std::move(station)});
+    });
 }
 void App::tuner(){
     heading(L"Music tuner",ic::arrow_back);
+    if(grouping){empty(ic::radio,L"Gathering artists…",{});return;}
     float x=mainRect.x+24,w=mainRect.w-48,y=mainRect.y+80;
     if(groups.empty()){
         empty(ic::radio,L"Find an artist",L"Pick a song on Home or add music from your PC.",A::GoHome,L"Go to Home");
@@ -97,8 +95,8 @@ void App::tuner(){
             canvas.icon(i?ic::artist:ic::radio,b,26,i?theme.onAlt:theme.onAccent);
             continue;
         }
-        auto group=std::ranges::find(groups,tunerArtists[tunerArtists.size()-1-i],&Group::title);
-        if(group==groups.end())continue;
+        auto group=findArtist(groups,artistsByName,tunerArtists[tunerArtists.size()-1-i]);
+        if(!group)continue;
         canvas.form(b.inset(-3),theme.tint,shape::Form::Cookie,1,angle);
         canvas.maskForm(b,shape::Form::Cookie,1,angle);
         cover(group->ids.front(),b,0);canvas.unmask();
@@ -112,37 +110,22 @@ void App::tuner(){
     y+=54;
     beginScroll(y);
     int cols=std::clamp(int(w/143),3,10);
-    float gap=3,slot=(w+gap)/cols,s=std::min(slot-28,117.f),rh=s+55;
+    float gap=groups::gap,slot=(w+gap)/cols,s=std::min(slot-28,117.f),rh=s+55;
     int first=std::max(0,int(scroll.get()/rh)-1)*cols;
     int total=int(groups.size());
     int end=std::min(total,first+(int(scroller.h/rh)+3)*cols);
     for(int i=first;i<end;++i){
         auto& group=groups[i];
         int rowIdx=i/cols,colIdx=i%cols;
-        auto cell=Rect{x+colIdx*slot,y+rowIdx*rh,slot-gap,rh-3};
+        auto cell=Rect{x+colIdx*slot,y+rowIdx*rh,slot-gap,rh-gap};
         auto artistMotion=motion(cell);
         bool on=std::ranges::find(tunerArtists,group.title)!=tunerArtists.end();
         auto& n=node({A::TunerArtist,Id(i)},cell,L"Radio artist, "+group.title,on);
-        float f=n.select.unit(),p=n.press.unit(),h=n.hover.unit();
-        int inRow=std::min(cols,std::max(0,total-rowIdx*cols));
-        auto corners=groups::gridCell(rowIdx,colIdx,total,cols,24.f,7.f+2*h-2*p);
-        auto sc=screen(cell);
-        corners=groups::clipCorners(corners,sc.y,sc.b(),scroller.y,scroller.b(),24.f,colIdx==0,colIdx+1==inRow);
-        groupTile(cell,corners,mix(theme.low,theme.tint,n.color.unit()),n,theme.ink);
-        auto disc=Rect{cell.cx()-s*.5f,cell.y+12,s,s}.inset(3*p+3*f);
-        float angle=(i%2?-1.f:1.f)*(10+32*f+16*h);
-        if(f>.001f)canvas.form(disc.inset(-4),theme.accent.alpha(f),shape::Form::Cookie,f,angle);
-        if(f<=.001f)albumCard(n,group.ids.front(),{},disc,s*.5f,0);
-        else{
-            canvas.maskForm(disc,shape::Form::Cookie,.7f+.3f*f,angle);
-            albumCard(n,group.ids.front(),{},disc,0,0);canvas.unmask();
-        }
-        if(f>.001f){
-            auto tickBox=Rect{disc.r()-28,disc.b()-28,31,31};
-            canvas.form(tickBox,theme.accent.alpha(f),shape::Form::SoftSquare,f,45*(1-f));
-            canvas.rotatingIcon(ic::check,tickBox,20,theme.onAccent.alpha(f),-90*(1-f),true);
-        }
-        canvas.text(group.title,{cell.x+7,cell.b()-36,cell.w-14,29},14.5f,theme.ink,650,Mid);
+        LiftOrigin origin(*this,n);
+        auto corners=groups::gridCell(rowIdx,colIdx,total,cols,22,6);
+        auto sr=screen(cell);
+        corners=groups::clipCorners(corners,sr.y,sr.b(),scroller.y,scroller.b(),22,colIdx==0,colIdx+1==cols||i+1==total);
+        artistTile(n,cell,group.title,{},artistPhoto(group.ids),false,corners);
     }
     endScroll(y+(int(groups.size())+cols-1)/cols*rh);
 }
@@ -253,7 +236,7 @@ void App::moodArt(Control& n,Rect r,View name,int variant,bool compact,float par
     canvas.text(name,text.move(-2*px,0),compact?17.f:r.w<145?15.5f:18.f,ink,710,Left,0,compact,-.22f);
 }
 float App::moodsGrid(float x,float y,float w,size_t start,size_t count){
-    auto& entries=dest.music->result.rows;
+    auto& entries=dest.music->result->rows;
     int columns=std::clamp(int(w/222),2,6);
     float dx=(w+3)/columns,dy=90;
     int first=std::max(0,int((scroller.y+scroll.get()-y)/dy)-1)*columns;
@@ -293,7 +276,7 @@ void App::likedArtwork(Rect art,float radius,float hover){
     canvas.unmask();
 }
 float App::releaseGrid(float x,float y,float w,size_t start,size_t count){
-    auto& entries=dest.music->result.rows;
+    auto& entries=dest.music->result->rows;
     bool videos=entries[start].kind==yt::Kind::Video;
     int columns=std::clamp(int(w/(videos?248.f:184.f)),2,videos?5:7);
     float gap=3,pad=8;
@@ -318,6 +301,11 @@ float App::releaseGrid(float x,float y,float w,size_t start,size_t count){
         auto corners=groups::gridCell(rowIdx,colIdx,int(count),columns,24.f,7.f+2*h-2*p);
         auto sc=screen(card);
         corners=groups::clipCorners(corners,sc.y,sc.b(),scroller.y,scroller.b(),24.f,colIdx==0,colIdx+1==inRow);
+        if(entry.kind==yt::Kind::Channel){
+            artistTile(n,card,entry.title,entry.subtitle.empty()?catalogKind(entry.kind):View(entry.subtitle),
+                       {id,entry.image},false,corners);
+            continue;
+        }
         auto ink=selected?theme.onTint:theme.ink;
         groupTile(card,corners,mix(theme.low.alpha(.62f),theme.tint,n.color.unit()),n,ink);
         auto art=tile.inset(2*p);
@@ -350,24 +338,29 @@ float App::detailHero(float x,float y,float w,View caption,View subtitle,View im
     float height=w<605?137.f:184.f;
     auto r=Rect{x,y,w,height};
     if(screen(r).b()<scroller.y||screen(r).y>scroller.b())return y+height+14;
-    bool artistPage=source.kind==yt::Kind::Channel;
+    bool artistSource=source.kind==yt::Kind::Channel;
     auto heroMotion=motion(r);
     auto& n=node({A::MusicOfficial,0,-1},r,L"Open in YouTube Music");
+    LiftOrigin origin(*this,n);
     n.disabled=!source.valid();
     n.status=caption;
     followPointer(n,r);
-    auto bg=artistPage?theme.alt:theme.tint;
-    auto ink=artistPage?theme.onAlt:theme.onTint;
+    if(artistSource){
+        artistTile(n,r,caption,subtitle,artistPhoto(source,image));
+        return y+height+14;
+    }
+    auto bg=theme.tint;
+    auto ink=theme.onTint;
     canvas.box(r,28,bg);canvas.mask(r,28);
     float h=n.hover.unit();
     float s=height-23,drift=reduce?0:std::clamp(scroll.get()/height,-.5f,1.f);
     Rect art{x+14,y+12,s,s};
     art=art.move(-2*n.tiltX.get(),drift*11-2*n.tiltY.get());
     canvas.form(art.inset(-24).move(17,11),ink.alpha(.09f),shape::Form::Sunny,1,17+h*36);
-    if(!image.empty())albumCard(n,stableId(L"ytart:"+source.id),image,art,artistPage?s*.5f:22,drift,true);
+    if(!image.empty())albumCard(n,stableId(L"ytart:"+source.id),image,art,22,drift,true);
     else{
         canvas.form(art,ink.alpha(.13f),shape::Form::Clover,1,-21+h*45);
-        canvas.icon(artistPage?ic::artist:ic::album,art,s*.48f,ink,true);
+        canvas.icon(ic::album,art,s*.48f,ink,true);
     }
     auto tx=art.r()+25,tw=r.r()-tx-57;
     canvas.text(caption,{tx,r.cy()-53,tw,68},w<605?21.f:26.f,ink,755,Left,0,true,-.44f);

@@ -25,7 +25,7 @@ int main()try{
     const auto file=fs::temp_directory_path()/std::format(L"yada-motion-{}-{}.png",GetCurrentProcessId(),GetTickCount64());
     Canvas canvas;canvas.init(window);canvas.resize(800,320,96);
     const Rect card{16,16,466,148},disc{298,5,178,178},badge{24,208,64,64},cover{508,32,256,256};
-    auto render=[&](float mx,float my,float rms,bool reduce){
+    auto render=[&](float mx,float my,float rms,bool reduce,double position=0.){
         yada::Motion motion;
         for(int i=0;i<120;++i)motion.update(card,mx,my,true,rms,1./60,reduce);
         auto x=motion.x.get(),y=motion.y.get(),hover=motion.focus.unit();
@@ -33,7 +33,7 @@ int main()try{
         canvas.mask(card,23);
         yada::record(canvas,card,disc,motion,1,0);
         canvas.unmask();
-        yada::badge(canvas,badge,x,y,hover,0,0);
+        yada::Badge{badge,x,y,hover,0}.draw(canvas,reduce?0:yada::recordPhase(position));
         canvas.mask(cover,26);
         yada::coverLight(canvas,cover,x,y,hover,motion.level.unit(),0);
         canvas.unmask();
@@ -41,16 +41,18 @@ int main()try{
         return Frame(file);
     };
     auto left=render(48,49,0,false),right=render(422,130,0,false),loud=render(422,130,.4f,false);
-    auto quiet=render(48,49,0,true),quietLoud=render(422,130,.4f,true);
+    auto quiet=render(48,49,0,true),quietLoud=render(422,130,.4f,true,.6);
+    auto spinning=render(-1,-1,0,false,.6),paused=render(-1,-1,0,false,.6);
     unsigned vinyl=changed(left,right,card),logo=changed(left,right,badge),light=changed(left,right,cover);
     unsigned beat=changed(right,loud,card),wave=changed(right,loud,cover);
-    // The glow travels up to 5 DIPs beyond the glyph box. Test the glyph
-    // and its halo separately and require a stable surrounding surface.
-    unsigned halo=changed(left,right,badge.inset(-5))-logo;
-    unsigned outside=changed(left,right,{0,0,800,320})-vinyl-logo-halo-light;
+    unsigned outside=changed(left,right,{0,0,800,320})-vinyl-logo-light;
     unsigned still=changed(quiet,quietLoud,{0,0,800,320});
-    printf("Moving pixels: record %u, logo %u + halo %u, cover %u, audio %u/%u, outside %u, reduced %u\n",
-        vinyl,logo,halo,light,beat,wave,outside,still);
+    // At rest only the grooves and lights should turn with playback.
+    unsigned turn=changed(quiet,spinning,badge);
+    unsigned centre=changed(quiet,spinning,badge.center(18,18));
+    unsigned stopped=changed(spinning,paused,badge);
+    printf("Moving pixels: record %u, badge %u, cover %u, audio %u/%u, outside %u, reduced %u, spin %u, centre %u, paused %u\n",
+        vinyl,logo,light,beat,wave,outside,still,turn,centre,stopped);
     DestroyWindow(window);fs::remove(file);
-    return vinyl<1000||logo<100||light<1000||beat<500||wave<8||outside||still?1:0;
+    return vinyl<1000||logo<100||light<1000||beat<500||wave<8||outside||still||turn<100||centre||stopped?1:0;
 }catch(const std::exception& e){puts(e.what());return 2;}

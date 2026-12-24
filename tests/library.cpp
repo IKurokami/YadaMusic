@@ -5,10 +5,37 @@
 #include "audio/decoder.h"
 #include <cstdio>
 #include <fstream>
+#include <semaphore>
 #include <winsqlite/winsqlite3.h>
 using namespace pm;
 #define VERIFY(cond) do{if(!(cond)){printf("Failure at line %d: %s\n",__LINE__,#cond);return 1;}}while(false)
 int wmain()try{
+    {
+        std::binary_semaphore started{0},resume{0};
+        std::vector<int> seen;
+        Worker worker(COINIT_APARTMENTTHREADED);
+        worker.enqueue([&]{
+            APTTYPE apt{};APTTYPEQUALIFIER qualifier{};
+            if(SUCCEEDED(CoGetApartmentType(&apt,&qualifier))&&(apt==APTTYPE_STA||apt==APTTYPE_MAINSTA))
+                seen.push_back(-1);
+            started.release();
+            if(!resume.try_acquire_for(std::chrono::seconds(5)))seen.push_back(-2);
+        });
+        VERIFY(started.try_acquire_for(std::chrono::seconds(5)));
+        for(int i=1;i<=2000;++i)worker.enqueueLatest([&,i]{seen.push_back(i);});
+        worker.enqueue([&]{seen.push_back(0);});
+        worker.enqueueLatest([&]{seen.push_back(2001);});
+        worker.enqueueLatest([&]{seen.push_back(2002);});
+        for(int i=1;i<=2000;++i)worker.enqueueLatest([&,i]{seen.push_back(i);},L"order:",false);
+        worker.enqueueLatest([&]{seen.push_back(3);},L"order:Mix",false);
+        worker.enqueueLatest([&]{seen.push_back(4);},L"order:Mix",false);
+        worker.enqueueLatest([&]{seen.push_back(5);});
+        worker.enqueueLatest([&]{seen.push_back(6);},L"order:Mix",false);
+        worker.enqueue([&]{seen.push_back(7);});
+        worker.enqueueLatest([&]{seen.push_back(8);},L"order:Mix",false);
+        resume.release();worker.finish();
+        VERIFY((seen==std::vector<int>{-1,2000,0,2002,2000,4,5,6,7,8}));
+    }
     {
         Track sample;
         sample.title=L"ABC";sample.artist=L"Artist";sample.album=L"Album";
@@ -45,6 +72,41 @@ int wmain()try{
     const auto dir=exeDir()/std::format(L"test-{}-{}",GetCurrentProcessId(),GetTickCount64());
     fs::create_directories(dir);
     {
+        auto root=dir/L"slot-test";
+        Store db;db.open(root);
+        Ids ids(30001);
+        for(size_t i=0;i<ids.size();++i)ids[i]=10+i;
+        ids[3]=ids[1];
+        auto begin=now();
+        db.playlist(L"",ids);
+        auto initial=now()-begin;
+        sqlite3* handle=nullptr;
+        VERIFY(sqlite3_open16((root/L"library.db").c_str(),&handle)==SQLITE_OK);
+        // Reject full rewrites and unchanged row updates even on a fast SSD.
+        VERIFY(sqlite3_exec(handle,
+            "CREATE TRIGGER no_clear BEFORE DELETE ON entries BEGIN SELECT RAISE(ABORT,'full rewrite'); END;"
+            "CREATE TRIGGER no_repeat BEFORE UPDATE ON entries WHEN OLD.id=NEW.id "
+            "BEGIN SELECT RAISE(ABORT,'unmodified slot'); END;",nullptr,nullptr,nullptr)==SQLITE_OK);
+        std::swap(ids[1],ids[2]);
+        begin=now();db.playlist(L"",ids);
+        printf("30k queue initial write %.3f ms, adjacent move %.3f ms on file worker path\n",
+               initial*1000,(now()-begin)*1000);
+        VERIFY(db.read().queue==ids);
+        db.playlist(L"",ids);
+        std::swap(ids.front(),ids.back());
+        db.playlist(L"",ids);VERIFY(db.read().queue==ids);
+        VERIFY(sqlite3_exec(handle,"DROP TRIGGER no_clear; DROP TRIGGER no_repeat;",nullptr,nullptr,nullptr)==SQLITE_OK);
+        // A missing database slot requires compacting, even if all visible
+        // IDs match. A bulk shuffle must still replace every changed row.
+        db.remove(ids[7]);ids.erase(ids.begin()+7);db.playlist(L"",ids);
+        sqlite3_stmt* st=nullptr;
+        VERIFY(sqlite3_prepare_v2(handle,"SELECT id FROM entries WHERE name='' AND slot=7",-1,&st,nullptr)==SQLITE_OK);
+        VERIFY(sqlite3_step(st)==SQLITE_ROW&&Id(sqlite3_column_int64(st,0))==ids[7]);
+        sqlite3_finalize(st);sqlite3_close(handle);
+        std::reverse(ids.begin(),ids.end());db.playlist(L"",ids);
+        VERIFY(db.read().queue==ids);
+    }
+    {
         Pixels source{1280,853,std::vector<uint32_t>(1280*853)};
         for(unsigned y=0;y<source.height;++y)for(unsigned x=0;x<source.width;++x)
             source.data[y*source.width+x]=0xff000000u|((x%256)<<16)|((y%256)<<8)|(x+y)%256;
@@ -58,6 +120,9 @@ int wmain()try{
     {
         constexpr View thumb=L"https://lh3.googleusercontent.com/album=w120-h120-l90-rj";
         VERIFY(artworkSize(48,false)==128&&artworkSize(173,false)==384);
+        VERIFY(artworkSize(96,true)==256&&artworkSize(364,true)==640);
+        VERIFY(artworkSize(448,true)==640&&artworkSize(449,true)==1024);
+        VERIFY(artworkSize(960,true)==1280&&artworkSize(961,true)==2048);
         VERIFY(artworkSize(355,false)==512&&artworkSize(625,true)>=1024);
         VERIFY(artworkSize(1275,true)==2048);
         VERIFY(artworkVariant(thumb,128)==thumb);
@@ -256,10 +321,50 @@ int wmain()try{
         other.id=saved.id;other.pinned=true;
         rejected=false;try{db.change(VersionOp::Pin,other);}catch(...){rejected=true;}
         VERIFY(rejected);
-        saved.params=presetParams(3);db.change(VersionOp::Update,saved);
+        // Read an actual v1 payload. Upgrade only the edited version.
+        RemixParams legacy;
+        VERIFY(decodeMix(L"1 1 85 0 0 25 24 0 0 65 10 0 0 0 0 900 20 -48 75 6",legacy));
+        VERIFY(legacy==presetParams(1)&&!legacy.ownTone);
+        auto full=studioPreset(8);full.intensity=67;full.eq.bands[2]=-7;full.eq.enhance[3]=59;
+        full.bass=4;full.custom=true;
+        for(int i=0;i<=studioPresetCount;++i){
+            RemixParams roundtrip;
+            VERIFY(decodeMix(encodeMix(studioPreset(i)),roundtrip)&&roundtrip==studioPreset(i));
+        }
+        // Exercise both import directions at every slider step. Old song
+        // versions inherit fractional gains, which must survive a later save.
+        for(int i=1;i<=studioPresetCount;++i)for(int amount=0;amount<=100;++amount){
+            auto tone=studioPreset(i);tone.intensity=amount;
+            RemixParams back;
+            for(int j=1;j<=studioPresetCount;++j){
+                auto effects=studioPreset(j);effects.intensity=amount;
+                auto combined=combineStudio(effects,tone,PresetPart::EqAndBass);
+                VERIFY(decodeMix(encodeMix(combined),back)&&back==combined);
+                VERIFY(back==combineStudio(tone,effects,PresetPart::FxAndSpeed));
+            }
+            for(int j=1;j<=7;++j){
+                auto upgraded=RemixSnapshot{1,1,{presetParams(j),true}}.songSettings(tone);
+                VERIFY(upgraded.ownTone&&upgraded.overrideBass&&upgraded.eq==tone.rendered().eq);
+                VERIFY(decodeMix(encodeMix(upgraded),back)&&back==upgraded);
+            }
+        }
+        RemixParams decoded;
+        VERIFY(decodeMix(encodeMix(full),decoded)&&decoded==full);
+        auto invalid=full;invalid.eq.bands[0]=13;
+        VERIFY(!decodeMix(encodeMix(invalid),decoded)&&decoded==full);
+        invalid=full;invalid.intensity=101;
+        VERIFY(!decodeMix(encodeMix(invalid),decoded)&&!decodeMix(encodeMix(full)+L" 0",decoded));
+        invalid=full;invalid.eq.enhance[3]=-1;
+        VERIFY(!decodeMix(encodeMix(invalid),decoded));
+        saved.params=full;db.change(VersionOp::Update,saved);
+        bool broken=false;
+        auto pinned=db.versions(broken,saved.track);
+        VERIFY(!broken&&pinned.size()==1&&pinned.front().params==full);
+        VERIFY(db.read().versions.size()==2);
         db.change(VersionOp::Delete,saved);
         VERIFY(db.read().versions.size()==1);
         db.change(VersionOp::Restore,saved);
+        VERIFY(db.versions(broken,saved.track).front().params==full&&!broken);
         VERIFY(versionError(Str(61,L'a'),12,0,{}).size());
         db.scan({dir/L"Chill.m3u8"},[](Batch){},[]{return false;});
         auto r=db.read();VERIFY(r.tracks.size()==1);VERIFY(r.lists[L"Chill"].size()==2);
@@ -272,6 +377,10 @@ int wmain()try{
         auto resume=db.resume();
         VERIFY(resume.track.id==r.tracks.back().id&&resume.track.plays==24&&resume.settings.at(L"test")==L"Nhạc");
         VERIFY(!db.resume(1).track.id&&!db.resume(30000).track.id);
+        db.clearHistory();
+        auto cleared=db.resume();
+        VERIFY(!cleared.track.plays&&!cleared.track.last&&cleared.track.liked&&cleared.track.title==resume.track.title);
+        db.put({resume.track});
         {
             // Upgrade while the previous database still has live WAL pages.
             auto fresh=dir/L"YadaMusic";
@@ -292,7 +401,7 @@ int wmain()try{
             VERIFY(isolated.read().tracks.empty());
         }
         VERIFY(r.versions.size()==2);
-        VERIFY(std::ranges::any_of(r.versions,[](auto& v){return v.pinned&&v.params.orbit;}));
+        VERIFY(std::ranges::any_of(r.versions,[](auto& v){return v.pinned&&v.params.ownTone&&v.params.vintage&&v.params.intensity==67&&v.params.eq.bands[2]==-7;}));
         VERIFY(r.tracks.back().liked&&r.tracks.back().plays==24);db.remove(r.tracks.back().id);
         VERIFY(db.read().queue.size()==1);
         Track t;
@@ -341,6 +450,11 @@ int wmain()try{
         VERIFY(indexed.queue==queued.queue&&indexed.tracks.empty()&&index.music.size()==5&&index.tracks.size()==5);
         VERIFY(index.all.size()==2&&index.tracks.at(b.id).credits==b.credits&&index.tracks.at(a.id).description.empty());
         VERIFY(indexed.settings.at(L"originalOrder")==L"1 2 3 "&&indexed.settings.at(L"marks1")==L"1.25 ");
+        db.save({{L"marks2",L"4.25 8.5 "}});
+        db.save({{L"marks1",L""},{L"volume",L"71"}});
+        auto edited=db.read().settings;
+        VERIFY(edited.at(L"marks1").empty()&&edited.at(L"marks2")==L"4.25 8.5 ");
+        VERIFY(edited.at(L"originalOrder")==L"1 2 3 ");
         VERIFY(queued.queue.size()==6&&queued.queue[0]==queued.queue[1]);
         auto find=[](Library& lib,Id id){return std::ranges::find(lib.tracks,id,&Track::id);};
         auto stored=find(queued,a.id);
@@ -363,6 +477,28 @@ int wmain()try{
         db.playlist(L"Keep",{},true);
         after=db.read();VERIFY(find(after,d.id)==after.tracks.end());
         VERIFY(find(after,e.id)!=after.tracks.end());
+        // A large playlist can be deleted, then one of its entries can
+        // immediately be reclaimed before the UI finishes retiring rows.
+        using enum Store::Cleanup;
+        db.playlist(L"Temporary",{a.id,d.id},false,{a,d},Deferred);
+        db.playlist(L"Temporary",{},true,{},Deferred);
+        after=db.read();
+        VERIFY(!after.lists.contains(L"Temporary")&&find(after,d.id)!=after.tracks.end());
+        db.playlist(L"Reclaimed",{d.id,d.id},false,{},Deferred);
+        // A targeted sweep ignores newly reclaimed, liked, played, marked
+        // and still-borrowed rows. A full sweep after closing can release the latter.
+        auto held=remote(L"test_490000");
+        db.put({held});
+        db.pruneMusic({a.id,b.id,c.id,d.id,e.id,a.id});
+        after=db.read();
+        VERIFY(find(after,a.id)==after.tracks.end()&&find(after,d.id)!=after.tracks.end());
+        for(auto id:{b.id,c.id,e.id,held.id})VERIFY(find(after,id)!=after.tracks.end());
+        VERIFY((after.lists.at(L"Reclaimed")==Ids{d.id,d.id}));
+        db.playlist(L"Reclaimed",{},true,{},Deferred);
+        db.pruneMusic();
+        after=db.read();
+        VERIFY(find(after,d.id)==after.tracks.end()&&find(after,e.id)!=after.tracks.end());
+        VERIFY(find(after,held.id)==after.tracks.end());
     }
     {
         Store db;db.open(dir);

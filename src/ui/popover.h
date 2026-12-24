@@ -59,9 +59,13 @@ inline void shadow(Canvas& canvas,Rect box,float radius,float progress){
     }
 }
 inline void surface(Canvas& canvas,const Theme& theme,const Placement& target,Rect box,float radius,float progress,
-                    float pointerX,float pointerY){
+                    float pointerX,float pointerY,bool preview=false){
     if(progress<=.001f)return;
     auto colour=mix(theme.surface,theme.high,.31f);
+    if(preview){
+        canvas.previewGlass(box,radius,theme,pointerX,pointerY,progress);
+        return;
+    }
     shadow(canvas,box,radius,progress);
     // A short neck connects the two surfaces. It withdraws before the
     // menu folds back, so the rest of the window is never covered by a veil.

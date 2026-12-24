@@ -36,6 +36,52 @@ unsigned changes(const test::Frame& a,const test::Frame& b,int x,int y,int w,int
     }
     return count;
 }
+// The 1330x858 and 784x662 fixtures both have a 16-DIP bottom margin.
+// Use actual bitmap dimensions because the renderer truncates fractional pixels.
+void panelEdges(const test::Frame& frame,int dpi){
+    const float s=dpi/96.f,w=frame.w/s,h=frame.h/s,bottom=h-16;
+    auto at=[&](float x,float y){return frame.pixels.at(unsigned(y*s)*frame.w+unsigned(x*s))&0xffffff;};
+    auto bg=at(w/2-90,h-2);
+    auto handle=at(w/2,h-8);
+    if(handle==bg||at(w/2,h-6)!=handle||at(w/2,h-10)!=handle||
+       at(w/2,h-4)!=bg||at(w/2,h-12)!=bg||at(w/2,h-1)!=bg)
+        throw std::runtime_error("Navigation handle changed thickness or touches the window edge");
+    for(float sign:{-1.f,1.f})
+        if(at(w/2+60*sign,h-8)!=handle||at(w/2+65*sign,h-8)!=bg)
+            throw std::runtime_error("Unexpected navigation handle length");
+    for(float x:{102.f,w-20}){
+        if(at(x,80)!=bg||at(x,bottom-4)!=bg)
+            throw std::runtime_error("Outer panel corners lost their rounding");
+        if(w<1030){
+            auto dock=bottom-96;
+            if(at(x,dock-8)==bg||at(x,dock-2)!=bg||at(x,dock+4)==bg)
+                throw std::runtime_error("Compact page and player lost their shared edge");
+        }
+    }
+    if(w<1030)return;
+    // The large panel has a vertical gradient with no glass rim. Sample
+    // its straight edge below the corner and outside the header buttons.
+    if(at(w-16.5f,120)!=at(w-28,120))
+        throw std::runtime_error(std::format("{} DPI: unexpected rim on Now playing",dpi));
+    float left=w-16-w*.298f;
+    for(float y:{80.f,bottom-4})
+        if(at(left-8,y)==bg||at(left-2,y)!=bg||at(left+4,y)==bg)
+            throw std::runtime_error("Split page and player lost their shared edge");
+    // Sample the entire inside of the lower-left curve, excluding only
+    // its one-pixel antialias fringe. A second, rounder cut reveals the player.
+    auto sheet=at(left+19,bottom-6);
+    unsigned samples=0;
+    for(auto y=unsigned((bottom-15)*s);y<bottom*s;++y)
+        for(auto x=unsigned(left*s);x<(left+12)*s;++x){
+            float dx=std::max(0.f,(left+8)*s-(x+.5f));
+            float dy=std::max(0.f,(y+.5f)-(bottom-8)*s);
+            if(std::hypot(dx,dy)>8*s-1)continue;
+            if((frame.pixels[y*frame.w+x]&0xffffff)!=sheet)
+                throw std::runtime_error(std::format("{} DPI: gap under Up next at {},{}",dpi,x,y));
+            ++samples;
+        }
+    printf("%d DPI: %u pixels flush with the player at the lower-left drawer corner\n",dpi,samples);
+}
 // Make a bright, asymmetric, lossless cover in memory. Unlike a comparison
 // between two player frames, this catches a constant dark veil or a zoom.
 void testArt(const fs::path& output,UINT w,UINT h){
@@ -201,8 +247,11 @@ int wmain(int argc,wchar_t** argv)try{
         auto volume=changes(idle,large,1269,220,25,170);
         printf("%d DPI: %u Up next changes, %u cover changes, %u fader changes\n",dpi,lip,art,volume);
         if(lip||art||volume<900)throw std::runtime_error("Hover escaped control or fader did not expand");
-        if(dpi==120)continue;
+        panelEdges(idle,dpi);
+        panelEdges(shot(L"--size 784x662"),dpi);
         auto early=shot(L"--play --up-next --at 5");
+        panelEdges(early,dpi);
+        if(dpi==120)continue;
         auto late=shot(L"--play --up-next --at 46");
         auto under=changes(early,late,938,539,344,79);
         printf("%d DPI: %u changed pixels in the covered time bar\n",dpi,under);

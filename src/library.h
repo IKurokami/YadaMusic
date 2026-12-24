@@ -1,7 +1,9 @@
 #pragma once
 #include "models/track.h"
+#include "models/library_order.h"
 #include "audio/remix.h"
 #include <thread>
+#include <objbase.h>
 #include <atomic>
 #include <map>
 #include <deque>
@@ -15,7 +17,8 @@ using Lists=std::map<Str,Ids>;
 using Paths=std::vector<fs::path>;
 using Call=std::function<void()>;
 class Worker {
-    struct Task {Call work;bool interactive;};
+    struct Task {Call work;bool interactive;bool replaceable=false;Str series;};
+    DWORD apartment=COINIT_MULTITHREADED;
     std::mutex mutex;
     std::condition_variable cv;
     std::deque<Task> tasks;
@@ -24,14 +27,23 @@ class Worker {
     void run();
     void push(Task task,bool front);
 public:
+    Worker()=default;
+    explicit Worker(DWORD model):apartment(model){}
     std::function<void(Str)> error;
     bool cancelled()const{return stopped.load();}
     void enqueue(Call work,bool front=false){push({std::move(work),false},front);}
     // Keep FIFO order, e.g. resolving a song must follow account restore.
     void enqueueInteractive(Call work,bool front=false){push({std::move(work),true},front);}
+    // Only adjacent snapshots of the same series supersede one another.
+    // A regular task always keeps its place, including metadata writes.
+    void enqueueLatest(Call work,Str series={},bool interactive=true){
+        push({std::move(work),interactive,true,std::move(series)},false);
+    }
     void finish(bool discard=false);
     ~Worker(){finish();}
 };
+Str encodeMix(const RemixParams&);
+bool decodeMix(const Str&,RemixParams&);
 struct Version {
     Id id{},track{};
     Str name;
@@ -59,8 +71,8 @@ struct ResumeState {
 };
 struct LibraryIndex {
     std::unordered_map<Id,Track> tracks;
-    std::unordered_set<Id> music;
-    Ids all;
+    Ids music;
+    LibraryOrder all;
     // Allocated only for a queue with missing or unsupported entries.
     std::vector<int> queueSlots;
 };
@@ -82,6 +94,7 @@ class Store {
     sqlite3* sql=nullptr;
     void exec(const char*);
     void writeTracks(const std::vector<Track>& tracks);
+    void removeUnusedMusic();
 public:
     ~Store();
     void open(const fs::path&,const fs::path& previousLibrary={});
@@ -91,8 +104,13 @@ public:
     Version change(VersionOp,Version);
     void put(const std::vector<Track>& tracks);
     void remove(Id id);
+    void clearHistory();
     void save(const Settings&);
-    void playlist(const Str& name,const Ids& ids,bool erase=false,const std::vector<Track>& metadata={});
+    enum class Cleanup {Immediate,Deferred};
+    void playlist(const Str& name,const Ids& ids,bool erase=false,const std::vector<Track>& metadata={},
+                  Cleanup cleanup=Cleanup::Immediate);
+    void pruneMusic();
+    void pruneMusic(const Ids& retired);
     void scan(const Paths&,const std::function<void(Batch)>& send,const std::function<bool()>& cancel);
 };
 }

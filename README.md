@@ -1,88 +1,103 @@
 <div align="center">
-  <img src="media/yadamusic.svg" width="100%" alt="YadaMusic for Windows x64. Local tracks and YouTube Music in one player.">
-  <p><strong><a href="https://github.com/IKurokami/YadaMusic/releases/download/v1.1.0/YadaMusic-Full.zip">Download Full · 59.4 MiB</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v1.1.0/YadaMusic-Lite.zip">Download Lite · 6.7 MiB</a></strong></p>
-  <p>Windows x64 &nbsp; · &nbsp; Portable ZIP &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/v1.1.0">What's new in v1.1.0</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases">All releases</a></p>
+  <h1>YadaMusic</h1>
+  <p>Keep the song in view while you browse. Mix two tracks, follow the lyrics or invite friends to sing.</p>
+  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.0.0/YadaMusic-Full.zip">Windows Full</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.0.0/YadaMusic-Lite.zip">Windows Lite</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
+  <a href="media/v2-riza.jpg"><img src="media/v2-riza.jpg" width="100%" alt="RIZA’s blue artist page beside Eve’s AIYOU in Now playing"></a>
+  <a href="media/v2-artist.jpg"><img src="media/v2-artist.jpg" width="49%" alt="Elektronomia’s top songs with On &amp; On by Cartoon, Jéja and Daniel Levi"></a>
+  <a href="media/v2-decks.jpg"><img src="media/v2-decks.jpg" width="49%" alt="On &amp; On and Sky High loaded on the two Remix decks"></a>
+  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">What changed</a></p>
 </div>
 
-## Start listening
+## Get YadaMusic
 
-Both editions play local files and YouTube Music, show timed lyrics and support shared listening rooms. Choose **Full** for animated lyrics, dedicated fonts and Furifont readings. Choose **Lite** for a smaller download with standard lyrics and word highlighting.
+| Platform | Download | What you get |
+| --- | --- | --- |
+| Windows x64 · **2.0.0 stable** | [Full ZIP · 59.8 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.0.0/YadaMusic-Full.zip) | The complete player with animated lyrics, dedicated lyric fonts and Furifont readings. |
+| Windows x64 · **2.0.0 stable** | [Lite ZIP · 7.1 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.0.0/YadaMusic-Lite.zip) | The same player, rooms, Remix and Pulse with standard timed lyrics and word highlighting. |
+| Android 8+ · **0.2.0 preview** | [APK · 4.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-Android-0.2.0-preview.apk) | A debug-signed test build with background playback, a local music scanner and Remix Studio. |
+| iOS & iPadOS 18+ · **0.2.0 preview** | [Simulator · 8.2 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-Simulator.zip) · [Xcode project](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-source.zip) | An unsigned Simulator app for Mac. To run it on an iPhone or iPad, build and sign the project in Xcode. |
 
-Extract the entire ZIP into a new folder and open **YadaMusic.exe**. Use **Add music** for local songs or **Home** for YouTube Music. You can browse as a guest.
+Download the SHA-256 checksums from the [Windows release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.0.0) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
 
-**Upgrading from a previous release?** On first launch, YadaMusic copies your existing library, playlists, saved mixes, preferences and imported lyrics into `%LOCALAPPDATA%\YadaMusic`. Your previous library stays in place. Sign in again to use your YouTube Music account. A custom `--profile` skips this import.
+**On Windows**, extract the whole ZIP into a new folder and open `YadaMusic.exe`. Choose **Add music** for local files or **Home** to browse YouTube Music. Guest browsing works without an account. Sign in for your personal library.
 
-![Chạm hoàng hôn in YadaMusic with a ten-band equalizer and a wave of light across the cover](media/player.jpg)
+**Upgrading from Pixel Music** brings your default library, playlists, saved mixes, preferences and imported lyrics into `%LOCALAPPDATA%\YadaMusic` on first launch. The old profile stays in place. Sign in again for personalized results. A custom `--profile` keeps its data separate.
 
-## Follow the music
+**On mobile**, play your own audio, make playlists, reorder the queue and follow line-timed LRC lyrics. Android can browse the online catalog as a guest. iOS can save YouTube Music links and open them again. Online playback opens outside the app. The mobile previews do not yet include account sync, shared rooms, DJ decks or Pulse. See the [Android guide](android/README.md) and [iPhone and iPad guide](ios/README.md).
 
-Move the pointer across the **Y** in the title bar, then over the album cover. The highlight follows your movement and the bars respond to the music. Open **Settings → About YadaMusic and shortcuts** to move the light across a vinyl record. For a quieter interface, turn on **Reduce motion** in **Settings → Appearance**.
+## Browse without losing your place
 
-[Watch the pointer interaction · 10 seconds](media/about.mp4) · [How the logo and animation work](docs/Brand.md)
-
-## Listen together
-
-Press **Ctrl + T** or select the headphones on the navigation rail. The room opens over the album artwork. A circular visualizer reacts to bass, mids and treble as you listen.
-
-Choose your network and **Create room**, or select a host in **Nearby rooms** and wait for approval. A private invite (`Ctrl + I`) also works when discovery is unavailable. Request or add songs from YouTube Music, see who added or moved each track, manage lobby permissions, and keep the room connected via **Back to player** — including Remix and Equalizer. Full and Lite use the same room protocol. See [room controls and connection help](LISTEN_TOGETHER.md).
-
-![An, Minh and Linh listening together with a shared queue and a circular visualizer](media/together.jpg)
-
-Select **?** in the lower-right corner or press **F1** for searchable keyboard shortcuts.
-
-## YadaMusic Remix
-
-Select a song and press **Ctrl + R** in either edition. The sparkle button in the compact player and Now playing also opens **Remix**. Pick Slowed + Reverb, Nightcore, 8D Audio, Underwater, Vintage, Karaoke or Bass Boost. Drag the cover horizontally for speed and vertically for reverb. Hold **Compare** to hear the original at the current position. **Original** restores global speed and bass settings. **Reset** starts at 1×. [Remix guide in Vietnamese](REMIX.md)
-
-**Save as** adds a local version for this song. Choose **Use by default for this song** to apply it on future plays. Unsaved drafts stay in memory until exit. Direct links without a stable song ID are preview-only. Playback effects never modify the source or export audio. Karaoke attenuates centered stereo content and may reduce instruments.
-
-Under **Settings → Sound and playback**, set a nonzero Crossfade duration and choose **Beat mix** to try matching tempos. Classic is the default. Repeat-one, insufficient PCM, uncertain timing, a tempo gap over 4% or too little overlap use Classic. Online playback can reuse beat data from an earlier listen in the same session.
-
-![Nửa đêm in Remix with speed, reverb and decay controls](media/remix.jpg)
-
-## See YadaMusic in action
-
-These silent clips use a demo library with fictional songs. Select a preview to open the recording.
+Open an artist on the left while the current track stays on the right. Hold a song to preview its credits, queue it next or save it to a playlist. Press **Esc** to step back. For a collaboration, select the artist names to see each artist separately.
 
 <p align="center">
-  <a href="media/about.mp4"><img src="media/about.jpg" width="31%" alt="The Y and eighth note on a moving vinyl record"></a>
-  <a href="media/together.mp4"><img src="media/together.jpg" width="31%" alt="Three listeners in a room"></a>
-  <a href="media/recents.mp4"><img src="media/recents.jpg" width="23%" alt="Switching between recent pages"></a>
-  <a href="media/compact.mp4"><img src="media/compact.jpg" width="13%" alt="Control center in a compact window"></a>
+  <a href="media/v2-preview.jpg"><img src="media/v2-preview.jpg" width="49%" alt="Previewing On &amp; On over the library while Mortals stays in Now playing"></a>
+  <a href="media/v2-queue.jpg"><img src="media/v2-queue.jpg" width="49%" alt="The Up next drawer beside a seven-song NCS library"></a>
 </p>
 
-- [Pointer and playback · 10 seconds](media/about.mp4) — Move across the title bar, album cover and About card.
-- [Listen Together · 8 seconds](media/together.mp4) — Create a private room, welcome two listeners and return to the player.
-- [Recent pages · 7 seconds](media/recents.mp4) — Switch between Remix, Library and Equalizer with the card view (`Ctrl + M`).
-- [Compact window · 8 seconds](media/compact.mp4) — Change the theme in Control center, open the drawer and try Search.
+- **Up next** lets you hold a row and drag it into place. **Play all next** and **Add all to queue** keep the displayed order, even when a song appears twice.
+- **Local artist portraits** use `artist.jpg` next to a song or in the artist folder above an album. PNG and WebP work too.
+- **Settings → General → Appearance** controls Liquid Glass blur and Reduce motion. Set blur to 0% for a clear preview or raise it to soften the background. [See the compact controls](media/v2-compact.jpg).
+- **Lyrics** follow the current line and highlight words when the file includes word timing. The Full edition adds kinetic effects. [Lyrics and timing](LYRICS.md) · [Gestures and previews](EXPRESSIVE.md)
 
-### Synchronized lyrics
+## Mix two tracks or save a sound
 
-Follow the current line beside the album cover. If your track has word timing, the highlight follows each word. [Lyrics guide in Vietnamese](LYRICS.md)
+Press **Ctrl + R** to open Remix. In **Decks**, load a song on each side, set a cue, loop a section and use the crossfader. Open **DJ keys** with **Ctrl + /** to customize the two pad banks. [Deck layout](docs/DDJ-FLX4.md) · [Remix controls](REMIX.md)
 
-![Timed Vietnamese lyrics for Chạm hoàng hôn in the dark theme](media/lyrics.jpg)
+![Sound Studio applying the Bass Club preset to Sky High with a ten-band equalizer](media/v2-studio.jpg)
 
-## While listening
+Try **Studio → This song → Full mix → Lo-fi Café**. Switch to **EQ + bass** and select **Bass Club** to change the tone while keeping the tape effect. Hold **Compare** to hear the original. **Save as** stores a version for that track. Choose **All songs** to edit the shared default. Editing leaves the original files intact.
 
-- **Pulse rhythm game** — Choose a song, then press **Ctrl + G** or select **Z X** in Now playing. [How to play and tune a map](PULSE.md)
-- **Sound** — Choose a preset, adjust ten EQ bands, boost the bass or set the crossfade between songs.
-- **Playback speed** — Open Equalizer and choose **Speed Up** to keep the original pitch or **Nightcore** to raise it. Use **−** and **+** to adjust the speed from 1.05× to 1.50×. Select **Normal** to return to 1×.
-- **Queue** — Press and hold a track, drag to **Play next** and release. Press and hold the cover in **Now playing** for a full-window preview.
-- **Lyrics** — If the selected font lacks Vietnamese accents, YadaMusic uses Google Sans Flex for the entire line.
-- **Control Center** — Press **Ctrl + J** or drag down from the title bar button. Press **Esc** to close it. [Gestures and shortcuts in Vietnamese](EXPRESSIVE.md)
+For headphone cueing, open **Settings → Playback → Audio devices**. Choose your speakers as **Main output**, a different device as **Second output** and **DJ cue** as the mode. Press **CUE** on the incoming deck to hear it before moving the crossfader. [Audio routing](REMIX.md#thiết-bị-âm-thanh)
 
-## Checking a Windows x64 build
+## Listen together and sing
 
-Run `tools\build.cmd` from the repository root with the MSVC x64 toolchain, Windows SDK, Rust, FFmpeg and the native build dependencies available. Run `ctest --test-dir out -C Release --output-on-failure` to repeat the offline suite. For a muted playback run, use `out\audio_test.exe --soak "path-to-song.mp3" 605 7`. Omit the final 7 for the baseline. Use a song at least 30 seconds long. The reported p95 measures the time from a speed update to seeing the changed rate at the WASAPI callback, excluding speaker latency.
+Press **Ctrl + T** on Windows. Select a network and choose **Create room** or **Create karaoke room**. Friends on the same LAN or VPN can use **Nearby rooms** or a private invite from **Ctrl + I**. Both Windows editions can join the same room.
 
-## Portable Windows builds
+<p align="center">
+  <a href="media/v2-room.jpg"><img src="media/v2-room.jpg" width="49%" alt="The Listen together lobby with Blank by Disfigure and the upcoming tracks"></a>
+  <a href="media/v2-karaoke.jpg"><img src="media/v2-karaoke.jpg" width="49%" alt="The karaoke room creation button beside Heroes Tonight by Janji and Johnning"></a>
+</p>
 
-Run `tools\build.cmd` for **Lite**. Both editions build the same player interface, Listen Together, Remix and Pulse from the current source. Lite keeps synchronized lyrics, word highlighting when timing is available, captions and sync controls. It uses the UI and system fonts. The kinetic renderer, effect catalog and dedicated lyric fonts are excluded.
+Register for a solo, open a duet or join a partner. The host manages turns and can reduce vocals. Microphones start muted. **Ctrl + Shift + M** toggles sharing and **Hear myself** controls local monitoring. The backing track follows a shared clock. Live voices can still arrive late over a VPN. [Room setup and timing](LISTEN_TOGETHER.md)
 
-Run `tools\build.cmd -DYADA_LYRIC_EFFECTS=ON` for **Full**, including animated lyrics, font selection and Furifont readings. A later run without flags selects Lite again.
+## Find your way around
 
-The script runs the tests and writes `dist\YadaMusic-Lite.zip` or `dist\YadaMusic-Full.zip` alongside a matching unpacked folder. For an already configured CMake build, `cmake --build out --target portable` packages the selected edition without running tests.
+| Keys | Action |
+| --- | --- |
+| **F1** or **?** | Search keyboard shortcuts. |
+| **Ctrl + K** | Search for music. |
+| **Ctrl + J** | Open Control center. |
+| **Ctrl + M** | Switch between recent pages. |
+| **Ctrl + G** | Play [Pulse](PULSE.md) with the selected song. |
+| **Shift + F10** | Open the menu for the focused item. |
 
-## Licence and credits
+<p align="center">
+  <a href="media/v2-player.jpg"><img src="media/v2-player.jpg" width="49%" alt="Expanded Now playing with the sunset artwork of On &amp; On"></a>
+  <a href="media/v2-about.jpg"><img src="media/v2-about.jpg" width="49%" alt="Settings and About showing YadaMusic Full 2.0.0 beside Heroes Tonight"></a>
+</p>
 
-YadaMusic for Windows is distributed under [GNU GPL v3](LICENSE). See the [third-party notices](licenses/) for component licences and [Android project credits](licenses/Upstream.md). Both editions include these notices under **Settings → About YadaMusic and shortcuts → Open-source licences**.
+The screenshots show real catalog entries and album artwork in YadaMusic for Windows. The downloads do not include the displayed tracks. [About the logo and the vinyl animation](docs/Brand.md)
+
+## Build from source
+
+On Windows, use MSVC with C++23 and the Windows SDK, CMake, Ninja, Rust with Cargo and FFmpeg. Run one of these commands from the repository root.
+
+```bat
+tools\build.cmd
+tools\build.cmd -DYADA_LYRIC_EFFECTS=ON
+```
+
+The first command builds Lite and the second builds Full. Each runs tests and writes a portable ZIP and unpacked folder under `dist`. Add `-DYADA_INTERACTIVE_TESTS=ON` to include desktop interaction tests. Live and account tests are disabled by default. To repeat tests or package the configured edition, run the following commands in the build environment.
+
+```bat
+ctest --test-dir out --output-on-failure
+cmake --build out --target portable
+```
+
+Build the [Android preview](android/README.md#build) with JDK 17 and the Gradle wrapper. On macOS, use Xcode 26.1 or later and run `sh ios/check.sh` for the [iOS checks](ios/README.md).
+
+## License and credits
+
+[GNU GPL v3](LICENSE) · [Third-party notices](licenses/) · [Upstream credits](licenses/Upstream.md)
+
+Windows users can also open **Settings → About → Open-source licences**.

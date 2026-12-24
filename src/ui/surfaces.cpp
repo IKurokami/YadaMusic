@@ -34,6 +34,24 @@ Rect App::presentedPage()const{
     auto scalePage=1-slide/mainRect.w;
     return mainRect.center(mainRect.w-slide,mainRect.h*scalePage).move(slide*.5f,0);
 }
+groups::Corners App::paneCorners(Rect page,int index,float outer)const{
+    if(!current)return {{outer,outer},{outer,outer}};
+    // Follow the actual edges through resizing, minimizing and drag reversals.
+    // Between the two resting layouts both edges are free to round off.
+    float side=std::max({std::abs(playerRect.x-page.r()-paneGap),
+        std::abs(playerRect.y-page.y),std::abs(playerRect.b()-page.b())});
+    float below=std::max({std::abs(playerRect.y-page.b()-paneGap),
+        std::abs(playerRect.x-page.x),std::abs(playerRect.r()-page.r())});
+    float lift=overview::smooth(std::min(side,below)/paneRadius);
+    // Only the player exposes a new outside edge as Recents takes over.
+    if(index==1&&pages.inOverview()){
+        auto travel=pages.landing()?1-pages.home.unit():pages.overview.unit();
+        lift=std::max(lift,overview::smooth(3*travel));
+    }
+    auto ends=groups::ends(index,2,outer,groups::inner,lift);
+    if(below<side)return {{ends.leading,ends.leading},{ends.trailing,ends.trailing}};
+    return {ends,ends};
+}
 void App::pageLayer(){
     auto r=presentedPage();
     if(previewReady&&canvas.hasPrevious()&&!backstack.empty()&&!backstack.back().preview)
@@ -44,7 +62,7 @@ void App::pageLayer(){
         auto u=pages.home.unit();
         float k=.94f+.06f*u;
         auto incoming=r.center(r.w*k,r.h*k).move(0,18*(1-u));
-        canvas.mask(incoming,34);
+        canvas.mask(incoming,paneCorners(incoming));
         canvas.drawPage(incoming,false,range(u,.03f,.8f));
         canvas.unmask();
         return;
@@ -52,11 +70,11 @@ void App::pageLayer(){
     if(pages.inOverview())return;
     auto thumbnail=backPreview&&(!previewReady||!canvas.hasPrevious())&&!backstack.empty()
         ?backstack.back().preview.Get():nullptr;
-    canvas.mask(r,34);
+    canvas.mask(r,paneCorners(r));
     if((pages.swapping||pages.quick.unit()<1)&&!reduce)slidePages();
     else if(shade.entering&&canvas.hasPrevious())canvas.drawPage(r,true);
     else if(pagePull.x!=0&&!reduce){
-        canvas.box(r,34,theme.high);
+        canvas.box(r,0,theme.high);
         canvas.drawPage(r.move(pagePull.get(),0));
     }
     else if(shade.returning||reduce||(!backPreview&&nav.unit()>=.99999f)||(!canvas.hasPrevious()&&!thumbnail))
@@ -126,9 +144,10 @@ void App::settingsLayer(){
     if(shade.returning)shade.origin=controls::settings(controls::destination(canvas.w(),canvas.h()));
     auto r=mix(shade.origin,mainRect,t);
     float s=range(t,.12f,.88f);
-    auto radius=std::lerp(23.f,34.f,t);
-    canvas.box(r,radius,mix(theme.accent,theme.surface,s));
-    canvas.mask(r,radius);canvas.drawPage(r,shade.returning,s);canvas.unmask();
+    auto radius=std::lerp(23.f,paneRadius,t);
+    canvas.mask(r,paneCorners(r,0,radius));
+    canvas.box(r,0,mix(theme.accent,theme.surface,s));
+    canvas.drawPage(r,shade.returning,s);canvas.unmask();
     if(s<1)canvas.rotatingIcon(ic::settings,r,25+28*t,theme.onAccent.alpha(1-s),180*shade.gear.unit(),true);
     if(shade.entering&&t<.82f)blockBelow();
 }
@@ -161,15 +180,18 @@ void App::controlCenter(){
     auto r=shade.surface=controls::surface(source,target,shade.open.get());
     shade.grip=shade.settings={};
     float radius=std::min(r.h*.5f,std::lerp(source.h*.5f,36.f,t));
-    canvas.box({0,0,canvas.w(),canvas.h()},0,Color::rgb(0x080911).alpha((dark?.22f:.16f)*t));
-    popover::shadow(canvas,r,radius,t);
-    if(canvas.solidMaterials&&trigger)
-        canvas.box({source.cx()-10,source.cy(),20,r.y-source.cy()+10},8,theme.surface);
-    // Only the silhouette changes. Keep the original clear glass at every
-    // point on the path and tuck its upper rim under the trigger.
-    float join=range(t,0,.18f);
-    auto anchor=source.inset(6*join);
-    if(t>0)canvas.panelGlass(r,radius,theme,mx,my,1,trigger?anchor:Rect{},36*join);
+    if(peek.key){
+        if(t>0)canvas.previewGlass(r,radius,theme,mx,my);
+    }else{
+        canvas.box({0,0,canvas.w(),canvas.h()},0,Color::rgb(0x080911).alpha((dark?.22f:.16f)*t));
+        popover::shadow(canvas,r,radius,t);
+        if(canvas.solidMaterials&&trigger)
+            canvas.box({source.cx()-10,source.cy(),20,r.y-source.cy()+10},8,theme.surface);
+        // Tuck the upper rim under the trigger as the panel unfolds.
+        float join=range(t,0,.18f);
+        auto anchor=source.inset(6*join);
+        if(t>0)canvas.panelGlass(r,radius,theme,mx,my,1,trigger?anchor:Rect{},36*join);
+    }
     if(trigger)controlTrigger(*trigger);
     if(t<=.12f)return;
     auto priorCount=visible.size();
@@ -233,7 +255,7 @@ void App::controlContent(Rect target,float t){
     };
     tile(0,A::CycleTheme,dark?ic::dark_mode:ic::light_mode,L"Dark theme",dark?L"On":L"Off",dark);
     tile(1,A::Dynamic,ic::palette,L"Album colours",dynamic?L"Dynamic":L"Default",dynamic);
-    tile(2,A::ToggleEQ,ic::equalizer,L"Equalizer",fx.enabled?L"On":L"Off",fx.enabled);
+    tile(2,{A::Nav,Id(Page::Remix)},ic::equalizer,L"Remix",L"EQ & effects",dest.page==Page::Remix);
     tile(3,A::Normalize,ic::graphic_eq,L"ReplayGain",fx.normalize?L"On":L"Off",fx.normalize);
     tile(4,A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled?L"On":L"Off",playback.shuffled,!current);
     tile(5,A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,L"Repeat",

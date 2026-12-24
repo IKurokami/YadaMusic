@@ -3,6 +3,7 @@
 #include <shlobj.h>
 #include <roapi.h>
 #include <fstream>
+#include <map>
 namespace pm {
 static Config parse(){
     Config cfg;PWSTR path=nullptr;
@@ -16,6 +17,7 @@ static Config parse(){
         auto next=[&]()->Str{return i+1<argc?args[++i]:L"";};
         if(flag==L"--profile"){cfg.root=fs::absolute(next());cfg.previousLibrary.clear();}
         else if(flag==L"--snapshot"){cfg.snapshot=fs::absolute(next());cfg.preview=cfg.hidden=true;}
+        else if(flag==L"--peek")cfg.previewItems.push_back(next());
         else if(flag==L"--expanded")cfg.fullPlayer=true;
         else if(flag==L"--cover-lyrics")cfg.fullPlayer=cfg.coverLyrics=true;
 #if YADA_LYRIC_EFFECTS
@@ -24,6 +26,7 @@ static Config parse(){
 #endif
         else if(flag==L"--up-next")cfg.showQueue=true;
         else if(flag==L"--together")cfg.listen=true;
+        else if(flag==L"--audio-devices")cfg.audioDevices=true;
         else if(flag==L"--scroll")cfg.previewScroll=std::clamp(float(_wtof(next().c_str())),0.f,100000.f);
         else if(flag==L"--report")cfg.report=fs::absolute(next());
         else if(flag==L"--size"){
@@ -50,7 +53,7 @@ static Config parse(){
         else if(flag==L"--page"){
             auto name=next();
             static const std::map<Str,Page> pages{{L"library",Page::Library},{L"queue",Page::Queue},
-                {L"lyrics",Page::Lyrics},{L"eq",Page::Equalizer},{L"remix",Page::Remix},{L"settings",Page::Settings},{L"stats",Page::Stats},
+                {L"lyrics",Page::Lyrics},{L"eq",Page::Remix},{L"remix",Page::Remix},{L"settings",Page::Settings},{L"stats",Page::Stats},
                 {L"liked",Page::Liked},{L"playlists",Page::Playlists},{L"tuner",Page::Tuner},{L"history",Page::History},
                 {L"explore",Page::Music},{L"charts",Page::Music},{L"moods",Page::Music},{L"releases",Page::Music},
                 {L"music",Page::Home},{L"accounts",Page::Accounts}};
@@ -64,7 +67,7 @@ static Config parse(){
 }
 void App::validateScenario(){
     static int i=0;
-    inputStamp=now();
+    if(!inputStamp)inputStamp=now();
     switch(i++%16){
     case 0:go(Page::Library);break;
     case 1:wheel(-360);break;
@@ -75,7 +78,7 @@ void App::validateScenario(){
     case 6:if(playing)skip(1);break;
     case 7:go(Page::Lyrics);break;
     case 8:go(Page::Queue);break;
-    case 9:go(Page::Equalizer);break;
+    case 9:go(Page::Remix);break;
     case 10:mini=true;break;
     case 11:mini=false;break;
     case 12:go(Page::Home);break;
@@ -92,6 +95,56 @@ void Metrics::write(const fs::path& file,const Audio& audio,bool software,double
     };
     auto between=[](double from,double to){return from>0&&to>from?(to-from)*1000:0.;};
     auto signal=audio.firstSignal.load();
+    // Aggregate after shutdown so profiling does not affect the render loop.
+    std::vector<double> totals,beforeDraw,inputDraw,submit,endDraw,present,commandTimes;
+    struct Control {
+        std::vector<double> commands,frames;
+        double bufferMax{};
+    };
+    std::map<std::pair<int,unsigned>,Control> byControl;
+    std::vector<double> micDisables,micFrames;
+    Command worst{};
+    for(auto command:commands){
+        commandTimes.push_back(command.ms);
+        byControl[{int(command.type),command.operation}].commands.push_back(command.ms);
+        if(command.micDisable)micDisables.push_back(command.ms);
+        if(command.ms>worst.ms)worst=command;
+    }
+    // Several commands can share a frame. Only attribute a frame to a
+    // control when it was the sole command after the first input stamp.
+    // A discarded stamp (e.g. while minimized) has no later attribution.
+    for(auto& sample:inputs){
+        auto index=sample.wait.firstCommand;
+        if(index>=sample.commandCount||sample.commandCount-index!=1)continue;
+        auto& command=commands[index];
+        auto& control=byControl.at({int(command.type),command.operation});
+        control.frames.push_back(sample.total());
+        control.bufferMax=std::max(control.bufferMax,sample.wait.buffer);
+        if(command.micDisable)micFrames.push_back(sample.total());
+    }
+    // Report all exercised controls. A slow operation used only once can
+    // otherwise disappear below the overall 95th percentile.
+    std::string breakdown;
+    for(auto& [key,control]:byControl){
+        if(!breakdown.empty())breakdown+=',';
+        auto p95=value(control.commands,.95),frameP95=value(control.frames,.95);
+        breakdown+=std::format(R"({{"type":{},"operation":{},"samples":{},"p95":{:.4f},"max":{:.4f},)"
+                               R"("singleCommandFrames":{},"inputToPresentP95":{:.3f},"inputToPresentMax":{:.3f},"bufferWaitMax":{:.3f}}})",
+                               key.first,key.second,control.commands.size(),p95,control.commands.back(),
+                               control.frames.size(),frameP95,control.frames.empty()?0.:control.frames.back(),control.bufferMax);
+    }
+    Response slowest{},slowestWait{};
+    for(auto sample:inputs){
+        totals.push_back(sample.total());
+        beforeDraw.push_back(sample.beforeDraw);
+        inputDraw.push_back(sample.draw);
+        submit.push_back(sample.submit);
+        endDraw.push_back(sample.submit-sample.present);
+        present.push_back(sample.present);
+        if(sample.total()>slowest.total())slowest=sample;
+        if(sample.beforeDraw>slowestWait.beforeDraw)slowestWait=sample;
+    }
+    const auto& wait=slowestWait.wait;
     std::ofstream f(file);
     f<<std::format(R"({{
 "firstPresentMs":{:.3f},"libraryPresentMs":{:.3f},"interactiveMs":{:.3f},
@@ -100,6 +153,19 @@ void Metrics::write(const fs::path& file,const Audio& audio,bool software,double
 "monitorHz":{:.2f},"presents":{},"intervalSamples":{},"intervalP50":{:.3f},"intervalP95":{:.3f},"intervalP99":{:.3f},
 "drawP50":{:.3f},"drawP95":{:.3f},"drawP99":{:.3f},
 "responseSamples":{},"inputToPresentP95":{:.3f},"inputToPresentP99":{:.3f},
+"inputToDrawP95":{:.3f},"inputDrawP95":{:.3f},"inputSubmitP95":{:.3f},
+"inputEndDrawP95":{:.3f},"inputPresentP95":{:.3f},
+"slowestResponse":{{"beforeDraw":{:.3f},"draw":{:.3f},"submit":{:.3f},"present":{:.3f},"commandCount":{}}},
+"longestInputWait":{{"ms":{:.3f},"buffer":{:.3f},"pacing":{:.3f},"previousFrame":{:.3f},"message":{},"timer":{},"handlerMs":{:.3f}}},
+"longestMessage":{{"message":{},"timer":{},"ms":{:.3f}}},
+"batchSamples":{},"batchP95":{:.3f},"batchMax":{:.3f},
+"catalogBatches":{},"catalogReadyP50":{:.3f},"catalogReadyP95":{:.3f},"catalogReadyMax":{:.3f},
+"prepareEditorMs":{:.4f},"firstComposeMs":{:.4f},
+"commandSamples":{},"commandP95":{:.4f},"commandP99":{:.4f},
+"slowestCommand":{{"type":{},"operation":{},"ms":{:.4f}}},
+"commandsByControl":[{}],
+"micDisableSamples":{},"micDisableMax":{:.4f},
+"micDisableFrames":{},"micDisableInputToPresentMax":{:.3f},
 "audioFrames":{},"underruns":{},"software":{},"firstAudioMs":{:.3f},"prepared":{},"transitions":{},
 "searchMs":{:.3f},"serviceRequests":{},"bodyBytes":{},"decodedBytes":{},"connectionsReused":{},
 "memoryHits":{},"diskHits":{},"coalesced":{},"retries":{},
@@ -109,7 +175,18 @@ void Metrics::write(const fs::path& file,const Audio& audio,bool software,double
         between(start,playIntent),between(start,signal),between(playIntent,signal),between(playIntent,audio.firstPresentation),
         hz,presents,intervals.size(),
         value(intervals,.5),value(intervals,.95),value(intervals,.99),value(draws,.5),value(draws,.95),value(draws,.99),
-        inputs.size(),value(inputs,.95),value(inputs,.99),audio.frames.load(),audio.underruns.load(),software,
+        inputs.size(),value(totals,.95),value(totals,.99),
+        value(beforeDraw,.95),value(inputDraw,.95),value(submit,.95),
+        value(endDraw,.95),value(present,.95),
+        slowest.beforeDraw,slowest.draw,slowest.submit,slowest.present,slowest.commandCount,
+        slowestWait.beforeDraw,wait.buffer,wait.pacing,wait.previousFrame,wait.handler.number,wait.handler.timer,wait.handler.ms,
+        longest.number,longest.timer,longest.ms,batches.size(),value(batches,.95),value(batches,1),
+        catalogReady.size(),value(catalogReady,.5),value(catalogReady,.95),value(catalogReady,1),
+        prepareEditorMs,firstComposeMs,
+        commands.size(),value(commandTimes,.95),value(commandTimes,.99),
+        int(worst.type),worst.operation,worst.ms,breakdown,micDisables.size(),value(micDisables,1),
+        micFrames.size(),value(micFrames,1),
+        audio.frames.load(),audio.underruns.load(),software,
         audio.firstAudioMs.load(),audio.prepared.load(),audio.transitions.load(),search,
         service.requests,service.transferred,service.bytes,service.reused,service.memoryHits,service.diskHits,
         service.coalesced,service.retries,service.playerReplies,service.adTimelines,service.audioFormats,service.directFormats,

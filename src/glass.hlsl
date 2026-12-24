@@ -9,7 +9,15 @@ cbuffer Surface : register(b0) {
     float4 interaction;
     float4 tint;
     float4 animation; // blur strength, copy dimensions, opacity
+    float4 rotation;  // cos(angle), sin(angle), left and top edge radii
+    float4 blur;      // mip level, largest texel size, tap spacing, unused
 };
+float2 rotateToLocal(float2 v) {
+    return float2(v.x*rotation.x+v.y*rotation.y,-v.x*rotation.y+v.y*rotation.x);
+}
+float2 rotateToWorld(float2 v) {
+    return float2(v.x*rotation.x-v.y*rotation.y,v.x*rotation.y+v.y*rotation.x);
+}
 float4 vsMain(uint i:SV_VertexID):SV_Position {
     float2 p=float2((i<<1)&2, i&2);
     return float4(p*float2(2,-2)+float2(-1,1),0,1);
@@ -18,8 +26,8 @@ float roundBox(float2 p,float2 dimensions,float radius) {
     float2 q=abs(p)-dimensions+radius;
     return length(max(q,0))+min(max(q.x,q.y),0)-radius;
 }
-float distanceAt(float2 pos) {
-    float a=roundBox(pos-bounds.xy,bounds.zw,optics.x);
+float distanceAt(float2 pos,float2 p,float radius) {
+    float a=roundBox(p,bounds.zw,radius);
     if(optics.y<=0)return a;
     float b=roundBox(pos-other.xy,other.zw,min(other.z,other.w));
     // Keep the SDF exact outside the join. Evaluating b+(a-b) there
@@ -27,13 +35,28 @@ float distanceAt(float2 pos) {
     float overlap=saturate(1.-abs(a-b)/optics.y);
     return min(a,b)-.25*optics.y*overlap*overlap;
 }
-// The clear preset in liquid-glass.js, evaluated in physical pixels. There is
-// one texture level, no neighbouring taps and no frosted pass. Fractional
-// coordinates need bilinear interpolation just as in the reference.
+// Sample within the part of the backdrop copied for this lens.
 SamplerState linearClamp : register(s0);
 float3 readAt(float2 pos) {
     float2 px=clamp(pos-sampleBox.xy,.5,animation.yz-.5);
     return scene.SampleLevel(linearClamp,px*sampleBox.zw,0).rgb;
+}
+float3 softSample(float2 pos) {
+    // The scratch texture can be larger than the current copy. Even the
+    // outer bilinear samples must stay within fully populated mip texels.
+    float margin=.5*blur.y;
+    float2 limit=floor(animation.yz/blur.y)*blur.y-margin;
+    float2 px=clamp(pos-sampleBox.xy,margin,limit);
+    return scene.SampleLevel(linearClamp,px*sampleBox.zw,blur.x).rgb;
+}
+float3 softScene(float2 pos) {
+    // A normalized 1:2:1 kernel on both axes after prefiltering. Sampling
+    // the original text at widely spaced offsets leaves multiple copies.
+    float2 dx=float2(blur.z,0),dy=dx.yx;
+    float3 sum=4.*softSample(pos);
+    sum+=2.*(softSample(pos+dx)+softSample(pos-dx)+softSample(pos+dy)+softSample(pos-dy));
+    sum+=softSample(pos+dx+dy)+softSample(pos-dx+dy)+softSample(pos+dx-dy)+softSample(pos-dx-dy);
+    return sum/16.;
 }
 float2 foldedOffset(float2 p,float2 halfSize,float scale) {
     float2 edge=max(0,(halfSize-abs(p))/scale);
@@ -45,15 +68,19 @@ float2 foldedOffset(float2 p,float2 halfSize,float scale) {
 float4 psMain(float4 vertex:SV_Position):SV_Target {
     float2 pos=vertex.xy;
     float2 halfSize=bounds.zw;
-    float2 p=pos-bounds.xy;
-    float d=distanceAt(pos);
+    float2 pWorld=pos-bounds.xy;
+    float2 p=rotateToLocal(pWorld);
+    float r=p.y<0.?rotation.w:optics.x;
+    if(p.x<0.)r=min(r,rotation.z);
+    float d=distanceAt(pos,p,r);
     float2 dd=float2(ddx(d),ddy(d));
     float aa=max(.45,abs(dd.x)+abs(dd.y));
     clip(.5-d);
     // A transparent cover lens shares a single silhouette with the fader.
     // Only the bevel and its side chamber bend pixels. Album lettering in
     // the flat centre remains at its original resolution and colour.
-    [branch] if(optics.w>.5) {
+    bool preview=optics.w>1.5;
+    [branch] if(optics.w>.5 && !preview) {
         float dp=optics.z;
         float2 normal=dd*rsqrt(dot(dd,dd)+1.e-6);
         float depthDip=max(-d,0.)/dp;
@@ -92,7 +119,12 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         return float4(lerp(original,lerp(body,1.,shine),coverage),1);
     }
     float scale=max(.001,min(halfSize.x/141.5,halfSize.y/194.5));
-    float r=optics.x;
+    // The zero setting leaves the interior bit-exact. Blur covers the
+    // whole pane, but only the 14 DIP rim bends the scene underneath.
+    if(preview){
+        if(animation.x<=0. && d < -14.*optics.z)discard;
+        scale=min(scale,.47*optics.z);
+    }
     float depth=max(-d,0.);
     float2 offset=foldedOffset(p,halfSize,scale);
     float blend=smoothstep(.28,1.,r/min(halfSize.x,halfSize.y));
@@ -106,14 +138,17 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float proximity=exp2(-dot(delta,delta)/9300.);
     float bend=1.+proximity*interaction.z*.086+interaction.w*.012;
     offset*=77.75*scale*bend;
-    float2 q=pos+offset;
-    float2 split=offset*(.63*.032);
+    if(preview)offset*=.46*(1.-smoothstep(3.,14.,depth/optics.z));
+    float2 worldOffset=rotateToWorld(offset);
+    float2 q=pos+worldOffset;
+    float2 split=worldOffset*(.63*.032);
     float3 base=scene.Load(int3(int2(pos-sampleBox.xy),0)).rgb;
     float3 lens=base;
-    [branch] if(dot(offset,offset)>.00001)
+    [branch] if(blur.z>0.)lens=softScene(q);
+    else if(dot(offset,offset)>.00001)
         lens=float3(readAt(q+split).r,readAt(q).g,readAt(q-split).b);
     float frost=animation.x;
-    [branch] if(frost>0.) {
+    [branch] if(frost>0. && blur.z<=0.) {
         float2 tap=float2(1.,0.)*(1.+4.*frost)*optics.z;
         float3 blurred=lens*4.;
         [unroll] for(int i=0;i<4;++i) {
@@ -143,11 +178,12 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         float3 night=tinted*min(1.,sqrt(.069/max(luminance,.001)));
         c=lerp(lerp(tinted,night,inkZone*saturate(tint.a*6.)),c,daylight);
     }
-    c=lerp(c,tint.rgb,.76*frost);
+    if(!preview)c=lerp(c,tint.rgb,.76*frost);
     float diagonal=abs(dot(p/halfSize,float2(.5,.5)));
     float light=.24+.25*smoothstep(.05,.83,diagonal);
     float rim=1.-smoothstep(.12*scale,.78*scale+aa*.68,abs(d));
     float shine=.29+proximity*.13;
+    if(preview)shine+=.52;
     // A white reflection alone disappears against a bright page. Pair it
     // with a narrow inner shadow, strongest opposite the light source.
     float facing=saturate(.5+dot(dd,float2(-.3,-.4)));

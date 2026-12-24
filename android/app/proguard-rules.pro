@@ -1,0 +1,1 @@
+-keep class dev.yada.music.Native { native <methods>; }

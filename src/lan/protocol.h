@@ -8,14 +8,15 @@ using Json=nlohmann::json;
 constexpr size_t maxPacket=49152, songsPerChunk=20, pictureChunk=12288;
 enum class Type:unsigned char {
     Hello,Welcome,Name,State,Clock,Audio,Command,Ping,Full,Photo,
-    Suggest,Withdraw,Receipt,Vote,Edit,Order,Want,Picture,Waiting,Denied,Collection,QueuePatch
+    Suggest,Withdraw,Receipt,Vote,Edit,Order,Want,Picture,Waiting,Denied,Collection,QueuePatch,
+    Turn,Microphone,Voice,Timing,TimedAudio
 };
 Str label(View,size_t limit);
 Str displayName(View);
 double seconds(const Json&);
 bool videoId(View);
 bool validSuggestion(const Song&,View video);
-std::string suggest(const Song&,View video,Placement);
+std::string suggest(const Song&,View video,Placement,Singing=Singing::None);
 Suggestion readSuggestion(std::string_view);
 std::string change(const Edit&);
 Edit readChange(std::string_view);

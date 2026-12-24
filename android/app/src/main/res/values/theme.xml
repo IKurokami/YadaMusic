@@ -1,0 +1,7 @@
+<resources>
+    <color name="icon_surface">#FFF4EC</color>
+    <style name="Theme.Yada" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/icon_surface</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

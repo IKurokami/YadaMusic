@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Generation and idle lifetime follow ytm-rs audio.rs. Only the control worker
-// opens, starts, stops and releases the shared-mode Windows audio endpoint.
+// opens, starts, stops and releases the shared-mode Windows audio endpoints.
 #include "audio/dsp.h"
 #include <miniaudio.h>
 #include <cmath>
@@ -16,57 +16,117 @@ Audio::Presentation Audio::presentation()const noexcept{
 
 struct Audio::Endpoint {
     Audio& audio;
-    ma_device device{};
-    bool open{},running{};
-    std::atomic<bool> drained{},interrupted{};
+    ma_device device{},aux{};
+    bool open{},running{},auxOpen{},split{};
+    std::atomic<bool> drained{},interrupted{},pauseDrained{},auxInterrupted{};
+    AuxOutput fifo;
+    unsigned auxStream{};
+    unsigned stream{},pauseFrames{},primeFrames{};
     unsigned serial{},offset{},occurrence{},drainFrames{},missingFrames{};
     float level;
-    PeakLimiter limiter;
+    PeakLimiter limiter,phones;
+    lan::BackingDelay backing;
+    lan::timing::FrameClock clock;
     HitSounds hits;
     explicit Endpoint(Audio& owner):audio(owner),level(owner.volume){}
     ~Endpoint(){close();}
+    void closeAux(bool lost=false){
+        if(!auxOpen)return;
+        {
+            std::scoped_lock lock(audio.mutex);
+            auto route=audio.auxRoute.load();
+            if(lost&&route.stream)audio.auxFailed=true;
+            audio.auxRoute.store({0,route.cue});
+        }
+        ma_device_uninit(&aux);
+        auxOpen=false;
+    }
     void stop(){
         if(running){
             audio.rendering=0;
             running=false;
             if(ma_device_stop(&device)!=MA_SUCCESS)close();
         }
+        closeAux();
     }
     void close(){
         audio.rendering=0;
         if(open)ma_device_uninit(&device);
         open=running=false;
+        closeAux();
     }
-    bool prepare(){
-        if(!open){
-            auto config=ma_device_config_init(ma_device_type_playback);
-            config.playback.format=ma_format_f32;
-            config.playback.channels=2;
-            config.playback.shareMode=ma_share_mode_shared;
-            config.sampleRate=rate;
-            config.periodSizeInMilliseconds=10;
-            config.periods=3;
-            config.wasapi.usage=ma_wasapi_usage_pro_audio;
-            config.noFixedSizedCallback=MA_TRUE;
-            config.noClip=MA_TRUE;
-            config.pUserData=this;
-            config.dataCallback=[](ma_device* d,void* out,const void*,ma_uint32 frames){
-                static_cast<Endpoint*>(d->pUserData)->mix(static_cast<float*>(out),frames);
-            };
-            config.notificationCallback=[](const ma_device_notification* note){
-                if(note->type!=ma_device_notification_type_stopped)return;
-                auto* endpoint=static_cast<Endpoint*>(note->pDevice->pUserData);
-                endpoint->interrupted=true;
-                SetEvent(endpoint->audio.control);
-            };
-            const ma_backend backends[]{ma_backend_wasapi};
-            if(ma_device_init_ex(backends,1,nullptr,&config,&device)!=MA_SUCCESS)return false;
-            open=true;
+    bool init(ma_device& target,View id,ma_device_data_proc callback){
+        ma_device_id selected{};
+        auto config=ma_device_config_init(ma_device_type_playback);
+        if(!id.empty()){
+            if(id.size()>=std::size(selected.wasapi)||id.contains(L'\0'))return false;
+            std::copy(id.begin(),id.end(),selected.wasapi);
+            config.playback.pDeviceID=&selected;
+            config.wasapi.noAutoStreamRouting=MA_TRUE;
         }
-        return true;
+        config.playback.format=ma_format_f32;
+        config.playback.channels=2;
+        config.playback.shareMode=ma_share_mode_shared;
+        config.sampleRate=rate;
+        config.periodSizeInMilliseconds=10;
+        config.periods=3;
+        config.wasapi.usage=ma_wasapi_usage_pro_audio;
+        config.noFixedSizedCallback=MA_TRUE;
+        config.noClip=MA_TRUE;
+        config.pUserData=this;
+        config.dataCallback=callback;
+        config.notificationCallback=[](const ma_device_notification* note){
+            if(note->type!=ma_device_notification_type_stopped)return;
+            auto* endpoint=static_cast<Endpoint*>(note->pDevice->pUserData);
+            if(note->pDevice==&endpoint->aux)endpoint->auxInterrupted=true;
+            else endpoint->interrupted=true;
+            SetEvent(endpoint->audio.control);
+        };
+        const ma_backend backends[]{ma_backend_wasapi};
+        return ma_device_init_ex(backends,1,nullptr,&config,&target)==MA_SUCCESS;
+    }
+    bool prepare(View id){
+        if(!open)open=init(device,id,[](ma_device* d,void* out,const void*,ma_uint32 frames){
+            static_cast<Endpoint*>(d->pUserData)->mix(static_cast<float*>(out),frames);
+        });
+        return open;
+    }
+    bool startAux(View id,unsigned version){
+        auxInterrupted=false;
+        auxOpen=init(aux,id,[](ma_device* d,void* out,const void*,ma_uint32 frames){
+            auto& self=*static_cast<Endpoint*>(d->pUserData);
+            auto route=self.audio.auxRoute.load();
+            if(!route.stream||self.audio.quit||self.serial!=self.audio.generation)return;
+            auto data=static_cast<float*>(out);
+            self.fifo.read(route.stream,data,frames);
+            if(route.cue)self.phones.process(data,frames);
+        });
+        if(!auxOpen)return false;
+        phones={};
+        bool routeMatches;
+        {
+            std::scoped_lock lock(audio.mutex);
+            routeMatches=!audio.quit&&audio.playing&&serial==audio.generation&&version==audio.outputVersion;
+            if(routeMatches){
+                if(!++auxStream)++auxStream;
+                audio.auxRoute.store({auxStream,audio.auxRoute.load().cue});
+            }
+        }
+        if(routeMatches&&ma_device_start(&aux)==MA_SUCCESS)return true;
+        closeAux();
+        return false;
     }
     bool start(){
         interrupted=false;
+        backing.reset();
+        pauseFrames=0;pauseDrained=false;
+        if(!++stream)++stream;
+        clock={};
+        // Shared-mode WASAPI can request several periods back to back
+        // while its queue is empty. Fill those slots with silence before
+        // timestamping the first shared beat against a full device queue.
+        primeFrames=audio.broadcast.targetMs?unsigned(std::lround(
+            double(device.wasapi.actualBufferSizeInFramesPlayback)*rate/device.playback.internalSampleRate)):0;
         level=audio.volume.load();
         running=ma_device_start(&device)==MA_SUCCESS;
         if(running)audio.rendering=serial;
@@ -77,8 +137,51 @@ struct Audio::Endpoint {
     // pre-silenced. No locks, network calls, allocation or decoder work here.
     void mix(float* data,unsigned count) noexcept {
         auto& a=audio;
-        if(a.quit||!a.playing||serial!=a.generation||drained)return;
+        if(a.quit||serial!=a.generation||drained)return;
+        const auto route=a.auxRoute.load();
+        if(route.cue&&split){
+            // Do not play queued split-channel headphones through the master.
+            backing.reset();limiter={};split=false;
+        }
         auto callback=now();
+        double queueSeconds=double(device.wasapi.actualBufferSizeInFramesPlayback)/device.playback.internalSampleRate;
+        auto output=unsigned(std::lround(1000.*(queueSeconds+double(PeakLimiter::delay)/rate)));
+        a.broadcast.outputMs.store(output,std::memory_order_relaxed);
+        auto targetMs=a.broadcast.targetMs.load(std::memory_order_relaxed);
+        auto extra=lan::timing::extra(targetMs,output);
+        if(primeFrames&&targetMs&&a.playing){
+            primeFrames-=std::min(primeFrames,count);
+            return;
+        }
+        primeFrames=0;
+        auto playBacking=[&](float* pcm,unsigned frames){
+            backing.process(pcm,frames,extra);
+            // Follow the delayed beat and its tail in the room artwork.
+            // The meter stays before local mute, monitoring and hit sounds.
+            if(extra&&a.visualizer.active.load(std::memory_order_relaxed))
+                a.visualizer.push(pcm,frames);
+        };
+        auto observed=lan::timing::frameAt(callback);
+        auto due=clock.advance(observed,count)+(output+extra)*lan::timing::framesPerMs;
+        if(!a.playing){
+            // The other devices already hold the last packets. Play out
+            // exactly the same tail without advancing the decoder or mic.
+            if(pauseDrained)return;
+            if(extra){
+                // Until the device actually stops, keep a contiguous Opus
+                // timeline. A quick resume can happen at any callback.
+                if(a.broadcast.active.load(std::memory_order_relaxed))
+                    a.broadcast.push(data,count,{due,stream});
+                playBacking(data,count);
+                for(unsigned i=0;i<count*2;++i)data[i]*=level;
+                limiter.process(data,count);
+                if(route.stream&&!route.cue)fifo.push(route,data,count);
+                pauseFrames+=count;
+                if(pauseFrames<backing.tail()+output*48+lan::timing::packet)return;
+            }
+            pauseDrained=true;SetEvent(a.control);return;
+        }
+        if(pauseFrames){pauseFrames=0;pauseDrained=false;}
         unsigned signal=a.firstSignal.load(std::memory_order_relaxed)?0:count;
         if(a.pendingHits.load(std::memory_order_relaxed))hits.trigger(a.pendingHits.exchange(0));
         unsigned r=a.read.load(std::memory_order_relaxed),done=0;
@@ -95,7 +198,7 @@ struct Audio::Endpoint {
                 // Give WASAPI time to consume the last partial buffer before
                 // resetting the endpoint. Adjacent prepared songs have no EOF block.
                 drainFrames+=count-done;
-                if(drainFrames>=rate/20){
+                if(drainFrames>=std::max(rate/20u,output*48u)+backing.tail()){
                     a.read.store(r+1,std::memory_order_release);SetEvent(a.space);
                     drained=true;SetEvent(a.control);
                 }
@@ -116,8 +219,8 @@ struct Audio::Endpoint {
             // Only the track, including its effects, before this device's gain
             // and local hit sounds. No loopback capture or microphone input.
             if(a.broadcast.active.load(std::memory_order_relaxed))
-                a.broadcast.push(b.samples.data()+2*offset,n);
-            if(a.visualizer.active.load(std::memory_order_relaxed))
+                a.broadcast.push(b.samples.data()+2*offset,n,{due+done,stream});
+            if(!extra&&a.visualizer.active.load(std::memory_order_relaxed))
                 a.visualizer.push(b.samples.data()+2*offset,n);
             if(signal==count){
                 for(unsigned i=0;i<n;++i){
@@ -128,17 +231,34 @@ struct Audio::Endpoint {
                 }
             }
             float target=a.volume.load(std::memory_order_relaxed);
+            if(route.stream&&route.cue)fifo.push(route,b.cue.data()+offset,n);
+            split=b.splitCue&&!route.cue;
             for(unsigned i=0;i<n;++i){
                 float left=b.samples[2*(offset+i)],right=b.samples[2*(offset+i)+1];
+                if(split){
+                    right=(left+right)*.5f;
+                    left=b.cue[offset+i];
+                }
                 energy+=left*left+right*right;
-                level+=std::clamp(target-level,-.003f,.003f);
-                data[2*(done+i)]=left*level;
-                data[2*(done+i)+1]=right*level;
+                data[2*(done+i)]=left;
+                data[2*(done+i)+1]=right;
             }
+            // Keep the local volume and mute controls immediate, including
+            // when a distant singer needs a long music buffer.
+            playBacking(data+2*done,n);
+            for(unsigned i=0;i<n;++i){
+                level+=std::clamp(target-level,-.003f,.003f);
+                data[2*(done+i)]*=level;
+                data[2*(done+i)+1]*=level;
+            }
+            const bool monitor=a.mic.active();
+            if(monitor)a.mic.mix(data+2*done,n,target*a.micGain.load(std::memory_order_relaxed));
             hits.mix(data+2*done,n,target);
-            limiter.process(data+2*done,n,b.processed);
+            limiter.process(data+2*done,n,b.processed||monitor);
             offset+=n;done+=n;
             if(serial==a.generation){
+                if(b.deckStamp){a.deckTime=b.deckTime;a.deckStamp=b.deckStamp;}
+                a.meterA=b.meterA;a.meterB=b.meterB;
                 a.transition=b.transition;a.monoMix=b.mono;a.orbitPan=b.pan;
                 a.playbackRate.store(b.speed,std::memory_order_relaxed);
                 a.position=std::max(0.,b.start+(double(offset)-done)*b.speed/rate);
@@ -148,20 +268,31 @@ struct Audio::Endpoint {
         }
         // Include the pre-silenced tail so the final delayed frames also
         // reach the device during EOF drain or an underrun.
-        if(done<count)limiter.process(data+2*done,count-done);
+        if(done<count){
+            if(extra&&a.broadcast.active.load(std::memory_order_relaxed))
+                a.broadcast.push(data+2*done,count-done,{due+done,stream});
+            playBacking(data+2*done,count-done);
+            for(unsigned i=done*2;i<count*2;++i)data[i]*=level;
+            limiter.process(data+2*done,count-done);
+        }
+        // Mirror the final local signal, including the gain ramp and tails.
+        if(route.stream&&!route.cue)fifo.push(route,data,count);
         if(!done||serial!=a.generation)return;
         // miniaudio prepares a period before waiting for space to write
         // it. Account for the shared endpoint queue and limiter lookahead,
         // not the decoder's much longer ring. Hardware can add more delay.
-        double queueSeconds=double(device.wasapi.actualBufferSizeInFramesPlayback)/device.playback.internalSampleRate;
+        // While synchronized, anchor the lyrics to the exact same first
+        // frame as the Opus stream, including the smoothed callback time.
+        double firstDue=callback+(targetMs?double(int32_t(due-observed))/rate:
+                                         queueSeconds+double(PeakLimiter::delay)/rate);
         ++a.stampVersion;
         a.stampGeneration=serial;
         a.stampEnd=sourceEnd;
-        a.stampWall=callback+queueSeconds+double(done+PeakLimiter::delay)/rate;
+        a.stampWall=firstDue+double(done)/rate;
         ++a.stampVersion;
         if(signal<done&&!a.firstSignal.load(std::memory_order_relaxed)){
             a.firstSignal=callback;
-            a.firstPresentation=callback+queueSeconds+double(signal+PeakLimiter::delay)/rate;
+            a.firstPresentation=firstDue+double(signal)/rate;
         }
         a.frames.fetch_add(done,std::memory_order_relaxed);
         a.rms.store(std::sqrt(energy/(2*done)),std::memory_order_relaxed);
@@ -176,19 +307,38 @@ void Audio::render(){
     auto apartment=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
     {
         Endpoint device(*this);
-        unsigned recovery=0;
+        Outputs routes;
+        unsigned version=0,recovery=0;
+        double retryMain=0,retryAux=0;
         while(!quit){
-            // Releasing an inactive WASAPI endpoint avoids holding a device open
-            // indefinitely after pause, stop or a server refusal.
+            // A device loss can stop the backend without a notification.
+            // Check live devices periodically and release idle ones as before.
             auto idle=requestedAt.load()>0?30000u:6000u;
-            if(WaitForSingleObject(control,device.open&&!device.running?idle:INFINITE)==WAIT_TIMEOUT){
+            bool live=device.running||retryMain>0;
+            if(WaitForSingleObject(control,live?1000u:device.open?idle:INFINITE)==WAIT_TIMEOUT&&!live){
                 device.close();continue;
             }
             if(quit)break;
+            if(version!=outputVersion){
+                Outputs next;
+                {
+                    std::scoped_lock lock(mutex);
+                    next=outputs;version=outputVersion;
+                }
+                // Keep the reader, partial block and transport intact. Only a
+                // different main device needs to interrupt the main callback.
+                if(routes.mainId!=next.mainId){
+                    device.close();
+                    recovery=0;retryMain=0;
+                }else device.closeAux();
+                routes=std::move(next);
+                retryAux=0;
+            }
             if(device.serial!=generation){
                 device.stop();
                 device.serial=generation;
                 device.offset=device.occurrence=device.drainFrames=device.missingFrames=recovery=0;
+                retryMain=retryAux=0;
                 device.drained=false;
                 device.level=volume;
                 device.limiter={};
@@ -204,37 +354,49 @@ void Audio::render(){
                     if(window)PostMessageW(window,finished,device.serial,0);
                 }
             }
+            if(device.running&&(device.interrupted||ma_device_get_state(&device.device)==ma_device_state_stopped))
+                device.close();
             if(!playing){
+                if(device.running&&broadcast.targetMs&&!device.pauseDrained)continue;
                 device.stop();
                 device.hits.reset();
                 pendingHits=0;
+                retryMain=retryAux=0;
             }
-            if(device.running&&device.interrupted.exchange(false)){
-                device.close();
-                if(++recovery>2){report(outputError,device.serial,L"Audio output disconnected");continue;}
+            if(!device.running){
+                // Only touch the consumer cursor while the callback is stopped.
+                auto r=read.load(std::memory_order_relaxed);
+                while(r!=write.load(std::memory_order_acquire)&&ring[r%capacity].serial!=device.serial){
+                    if(device.serial!=generation)break;
+                    read.store(++r,std::memory_order_release);
+                    SetEvent(space);
+                }
+                if(!playing||!current||device.serial!=generation||now()<retryMain)continue;
+                // Overlap opening WASAPI with the decoder or network request.
+                // Keep the PCM safety margin before starting the callback.
+                bool available=device.prepare(routes.mainId);
+                if(quit||!playing||device.serial!=generation||version!=outputVersion)continue;
+                auto end=write.load(std::memory_order_acquire);
+                if(r==end||(end-r<prebuffer&&ring[(end-1)%capacity].count))continue;
+                if(!available||!device.start()){
+                    if(quit||!playing||device.serial!=generation||version!=outputVersion)continue;
+                    if(++recovery<=2)retryMain=now()+.5;
+                    else report(outputError,device.serial,L"Windows audio output is unavailable");
+                    continue;
+                }
+                // Avoid reopening in a tight loop if a driver reports a
+                // successful start and immediately drops the endpoint.
+                retryMain=now()+.5;recovery=0;
             }
-            if(device.running)continue;
-            // Only touch the consumer cursor while the callback is stopped.
-            auto r=read.load(std::memory_order_relaxed);
-            while(r!=write.load(std::memory_order_acquire)&&ring[r%capacity].serial!=device.serial){
-                if(device.serial!=generation)break;
-                read.store(++r,std::memory_order_release);
-                SetEvent(space);
-            }
-            // A short-lived resume can initialise shared mode, never start it.
-            // Failure here is silent. A real Play will try the current device.
-            if(prepareOutput.exchange(false)&&!playing&&current&&device.serial==generation)
-                device.prepare();
-            if(!playing||device.serial!=generation)continue;
-            // Overlap opening WASAPI with the decoder or network request.
-            // Keep the PCM safety margin before starting the callback.
-            bool available=device.prepare();
-            if(quit||!playing||device.serial!=generation)continue;
-            auto end=write.load(std::memory_order_acquire);
-            if(r==end||(end-r<prebuffer&&ring[(end-1)%capacity].count))continue;
-            if(!available||!device.start()){
-                if(++recovery<=2)SetEvent(control);
-                else report(outputError,device.serial,L"Windows audio output is unavailable");
+            if(routes.auxId.empty()||quit||!playing||device.serial!=generation||version!=outputVersion)continue;
+            if(device.auxOpen&&(device.auxInterrupted||ma_device_get_state(&device.aux)==ma_device_state_stopped))
+                device.closeAux(true);
+            if(!device.auxOpen&&now()>=retryAux){
+                bool startedAux=device.startAux(routes.auxId,version);
+                retryAux=now()+(startedAux?.5:2.);
+                // A previous open must never set a failure on a newer route.
+                std::scoped_lock lock(mutex);
+                if(version==outputVersion&&device.serial==generation&&playing)auxFailed=!startedAux;
             }
         }
     }

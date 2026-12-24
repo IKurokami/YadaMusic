@@ -118,11 +118,23 @@ void App::player(Rect bottom,Rect side,Rect full){
     bool onCover=lyricMix>.001f;
     float open=std::lerp(split,1.f,grown);
     float opaque=enter(open,.19f,.96f);
-    float outerRadius=immersive?0.f:34.f*(1-lyricMix);
-    if(!immersive&&!onCover)canvas.glass(r,theme.surface.alpha(.51f),{outerRadius,.12f,0,0});
-    if(opaque>0&&(dark||immersive||onCover))canvas.gradient(r,outerRadius,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
-    if(onCover)canvas.box(r,outerRadius,Color::rgb(0x000000).alpha(lyricMix));
-    canvas.mask(r,outerRadius);hitClip=r;
+    auto corners=paneCorners(presentedPage(),1,immersive?0.f:paneRadius*(1-lyricMix));
+    // Crossfade the mini-player lens into the large player's own surface.
+    // At full size the background never samples the scene behind it.
+    const bool panelBackground=!immersive&&!onCover;
+    if(panelBackground&&opaque<1){
+        Lens glass{corners.bottom.trailing,.12f};
+        glass.leftRadius=corners.bottom.leading;
+        glass.topRadius=corners.top.trailing;
+        glass.opacity=1-opaque;
+        canvas.glass(r,theme.surface.alpha(.51f),glass);
+    }
+    canvas.mask(r,corners);hitClip=r;
+    if(opaque>0){
+        if(panelBackground)canvas.box(r,0,(dark?theme.surface:theme.panel).alpha(opaque));
+        canvas.gradient(r,0,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
+    }
+    if(onCover)canvas.box(r,0,Color::rgb(0x000000).alpha(lyricMix));
     // Derive all three resting geometries before interpolation. Changing
     // orientation while the player expands must not change its target midway.
     constexpr float helpSlot=44;
@@ -147,7 +159,7 @@ void App::player(Rect bottom,Rect side,Rect full){
             large?L"Collapse player":L"Minimize player",theme.surface.alpha(.68f),ink,22);
         float edge=r.r()-(large?157:111);
         if(together.status.live)roomBadge({r.x+63,top,std::min(180.f,edge-r.x-127),38},RoomEntry::Player);
-        else canvas.text(L"Now playing",{r.x+63,top,edge-r.x-127,38},15,ink,680);
+        else canvas.text(L"Now playing",{r.x+63,top,edge-r.x-127,38},edge-r.x<223?14.f:15.f,ink,680);
         auto& game=node(A::Pulse,{edge-59,top,56,38},L"Pulse · Play with Z / X  (Ctrl + G)");
         auto pad=game.unclipped.inset(game.press.unit()*1.5f);
         canvas.box(pad,18,theme.accent);
@@ -234,7 +246,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         coverGlass(crop,radius,1.f,true);
         if(lyricMix<.65f||stage.controls.unit()<.45f)visible.resize(count);
     }
-    canvas.mask(r,outerRadius);
+    canvas.mask(r,corners);
     if(lyricMix>=.36f){
         layer(enter(lyricMix,.36f,.96f),[&]{stagePlayer(r,crop,radius,firstControl,artworkButton);});
         canvas.unmask();return;
@@ -289,7 +301,8 @@ void App::player(Rect bottom,Rect side,Rect full){
         auto& songTitle=node({together.temporary.contains(current)?A::FindRecording:A::OpenAlbum,current},titleBox,t->title);
         titleLine(songTitle,t->title,titleBox.move(shift,0),font,mix(ink,theme.accent,songTitle.hover.unit()*.72f).alpha(opacity),700+int(60*open));
         if(keyboard&&focus==songTitle.key)canvas.box(titleBox,9,theme.accent,2);
-        auto subtitle=mixState.choice.enabled?std::format(L"{:.2f}× · {} · {}",resolveSpeed(fx.speed,mixState).ratio(),mixTitle(),t->artist):t->artist;
+        auto subtitle=mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset?
+            std::format(L"{:.2f}× · {} · {}",resolveSpeed(fx,mixState).ratio(),mixTitle(),t->artist):t->artist;
         if(together.status.live)subtitle=roomCredit(playback.cursor,subtitle,false);
         if(playing&&audio->transition)subtitle=(audio->transition==2?L"Beat mix · ":L"Crossfade · ")+subtitle;
         auto& by=node({together.temporary.contains(current)?A::FindRecording:A::OpenArtist,current},byBox,subtitle);
@@ -320,8 +333,8 @@ void App::player(Rect bottom,Rect side,Rect full){
         bool selected=dest.page==Page::Remix;
         auto bg=selected?theme.accent:theme.surface.alpha(.6f);
         auto fg=selected?theme.onAccent:ink;
-        if(remixWidth>40)pill({A::Nav,Id(Page::Remix)},remix,ic::auto_awesome,L"Remix",bg,fg,selected);
-        else button({A::Nav,Id(Page::Remix)},remix,ic::auto_awesome,L"Remix",bg,fg,22,20,selected,selected);
+        if(remixWidth>40)pill({A::Nav,Id(Page::Remix)},remix,ic::graphic_eq,L"Remix",bg,fg,selected);
+        else button({A::Nav,Id(Page::Remix)},remix,ic::graphic_eq,L"Open Remix",bg,fg,22,20,selected,selected);
         connected({r.r()-92-helpSlot,cy-20,82,40},{
             {A::Lyrics,ic::lyrics,L"Lyrics",false,Tone::Track},
             {{A::Expand,0,2},ic::keyboard_arrow_up,L"Expand player",false,Tone::Track}
@@ -333,11 +346,9 @@ void App::player(Rect bottom,Rect side,Rect full){
         float x=sliderRect.x,y=sliderRect.b();
         canvas.text(timeText(scrub>=0?scrub:position),{x,y,62,21},12.5f,sub,620);
         Str formatLabel=t->format;
-        if(mixState.choice.enabled)formatLabel=std::format(L"{:.2f}× · {}",resolveSpeed(fx.speed,mixState).ratio(),mixTitle());
-        else if(fx.speed.mode!=SpeedMode::Normal){
-            formatLabel=std::format(L"{:.2f}×",fx.speed.ratio());
-            if(sliderRect.w>245)formatLabel=(fx.speed.mode==SpeedMode::Nightcore?L"Nightcore  ·  ":L"Speed Up  ·  ")+formatLabel;
-        }else if(t->hz&&sliderRect.w>237)formatLabel+=std::format(L"  ·  {:g} kHz",t->hz/1000.);
+        if(mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset)
+            formatLabel=std::format(L"{:.2f}× · {}",resolveSpeed(fx,mixState).ratio(),mixTitle());
+        else if(t->hz&&sliderRect.w>237)formatLabel+=std::format(L"  ·  {:g} kHz",t->hz/1000.);
         float tag=std::min(sliderRect.w-116.f,canvas.text(formatLabel,{0,0,200,25},11,{},650)+20);
         Rect badge{sliderRect.cx()-tag/2,y,tag,21};
         canvas.box(badge,11,ink.alpha(.07f));canvas.text(formatLabel,badge,11,sub,650,Mid);
@@ -351,8 +362,7 @@ void App::player(Rect bottom,Rect side,Rect full){
             {A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled,Tone::Track},
             {A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,playback.repeat==0?L"Repeat off":playback.repeat==1?L"Repeat all":L"Repeat one",playback.repeat!=0,Tone::Track},
             {A::Lyrics,ic::lyrics,L"Lyrics",dest.page==Page::Lyrics,Tone::Track},
-            {{A::Nav,Id(Page::Remix)},ic::auto_awesome,L"Remix",dest.page==Page::Remix,Tone::Track},
-            {{A::Nav,Id(Page::Equalizer)},ic::graphic_eq,L"Equalizer",dest.page==Page::Equalizer,Tone::Track}
+            {{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Remix",dest.page==Page::Remix,Tone::Track}
         });
     });
     if(open>.86f){

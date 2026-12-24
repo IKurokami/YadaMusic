@@ -92,6 +92,9 @@ public:
     }
     void reset(){mode=Mode::Rest;previousTime=0;pending=remaining=0;limit=0;raw.jump(0);}
     void jump(double x){settle(x);}
+    // Suspend a covered list at the last displayed position. Discard any
+    // pending wheel impulse, fling or follow target before it reappears.
+    void stop(){settle(raw.x);}
     void to(double goal){
         if(reduced){settle(goal);return;}
         if(mode==Mode::Follow&&raw.goal==clamp(goal))return;

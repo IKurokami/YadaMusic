@@ -1,9 +1,12 @@
 #pragma once
 #include "models/track.h"
+#include "audio/aux_output.h"
 #include "audio/remix.h"
+#include "audio/mic.h"
 #include "audio/visualizer.h"
 #include "lan/audio_pipe.h"
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 #include <thread>
 #include <optional>
@@ -39,35 +42,50 @@ struct PlaybackSpeed {
     int percent=125;
     bool wide{};
     double tempo=1;
+    int key{};
     double base()const{return mode==SpeedMode::Normal?1.:std::clamp(percent,wide?70:minimum,maximum)*.01;}
     double ratio()const{return base()*tempo;}
     bool operator==(const PlaybackSpeed&)const=default;
 };
-inline PlaybackSpeed resolveSpeed(PlaybackSpeed general,const RemixSnapshot& mix){
-    if(!mix.choice.enabled||mix.compare)return general;
-    auto p=mix.resolve();
+struct Effects {
+    bool operator==(const Effects&)const=default;
+    RemixParams studio=studioPreset(0);
+    bool normalize{};
+    int fade{};
+    bool beatMix{};
+};
+inline PlaybackSpeed playbackSpeed(const RemixParams& p){
     if(p.speed==100)return {};
     return {p.keep?SpeedMode::SpeedUp:SpeedMode::Nightcore,p.speed,true};
 }
-struct Effects {
-    bool operator==(const Effects&)const=default;
-    bool enabled=false,normalize=false;
-    int fade=0;
-    bool beatMix{};
-    float bass=0;
-    std::array<float,10> bands{};
-    PlaybackSpeed speed;
-    static constexpr std::array<float,10> hz{31.25f,62.5f,125,250,500,1000,2000,4000,8000,16000};
-};
+inline PlaybackSpeed resolveSpeed(const Effects& fx,const RemixSnapshot& mix){
+    return playbackSpeed(mix.resolve(fx.studio));
+}
 struct AudioInfo { double duration{}; unsigned hz{},bits{},channels{}; };
 AudioInfo probe(const Str& path);
+struct DjMix;
 struct Audio {
     static constexpr UINT changed=WM_APP+10,finished=WM_APP+11,failed=WM_APP+12,ready=WM_APP+13,started=WM_APP+14;
+    static constexpr UINT micChanged=WM_APP+15;
     static constexpr int rate=48000;
     std::atomic<int> transition{};
+    std::atomic<double> deckTime{};
+    std::atomic<unsigned> deckStamp{},deckEnded{},deckError{},drums{};
+    std::atomic<float> meterA{},meterB{};
+    void perform(std::shared_ptr<const DjMix> mix){
+        std::scoped_lock lock(mutex);console=std::move(mix);++fxVersion;SetEvent(space);
+    }
     std::atomic<bool> monoMix{};
+    // Transient backing-track processing on the room host only.
+    std::atomic<bool> roomVocals{};
     std::atomic<float> orbitPan{};
     std::atomic<float> volume{.7f},rms{};
+    // Empty IDs select the Windows default for main and disable the second
+    // device. Keep cue true for missing headphones to mute private audio.
+    void setOutputs(std::wstring mainId,std::wstring auxId,bool cue);
+    std::atomic<bool> auxFailed{};
+    Microphone mic;
+    std::atomic<float> micGain{.24f};
     AudioScope visualizer;
     lan::AudioPipe broadcast;
     std::atomic<bool> playing{};
@@ -88,7 +106,9 @@ struct Audio {
     std::atomic<HRESULT> error{};
     static constexpr HRESULT outputError=HRESULT_FROM_WIN32(ERROR_DEVICE_NOT_CONNECTED);
     std::atomic<double> retryAt{};
-    explicit Audio(HWND wnd):window(wnd){}
+    explicit Audio(HWND wnd):mic([wnd](Microphone::Status s){
+        if(wnd)PostMessageW(wnd,micChanged,s.generation,LPARAM(s.state));
+    }),window(wnd){}
     ~Audio();
     void load(Source first,Source next={},double from=0,bool start=true);
     void prime(Source first,double from);
@@ -118,25 +138,40 @@ private:
         bool processed,mono;
         float pan;
         int transition;
+        unsigned deckStamp;
+        double deckTime;
+        float meterA,meterB;
+        bool splitCue;
+        std::array<float,blockSize> cue;
     };
     std::unique_ptr<Block[]> ring;
     std::atomic<unsigned> read{},write{};
     std::atomic<unsigned> rendering{};
     std::mutex mutex;
+    struct Outputs {
+        std::wstring mainId,auxId;
+    } outputs;
+    std::atomic<AuxOutput::Route> auxRoute{};
+    std::atomic<unsigned> outputVersion{};
     Str reason;
     std::atomic<double> requestedAt{};
     Source requested,queued;
-    std::stop_source transfer;
+    // Only decode publishes a live reader. Pending seeks need no stop state.
+    std::stop_source transfer{std::nostopstate};
+    unsigned transferGeneration{};
+    std::condition_variable transferChanged;
     Id queuedAfter{};
     double initial{};
     Effects effects;
+    std::shared_ptr<const DjMix> console;
     RemixSnapshot snapshot,incoming;
     std::atomic<unsigned> fxVersion{},nextVersion{};
-    std::atomic<bool> quit{},prepareOutput{};
+    std::atomic<bool> quit{};
     Handle work{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
     Handle control{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
     Handle space{CreateEventW(nullptr,FALSE,FALSE,nullptr)};
-    std::thread producer,consumer;
+    std::thread producer,consumer,interrupter;
+    void interruptReads();
     void decode();
     struct Endpoint;
     void render();

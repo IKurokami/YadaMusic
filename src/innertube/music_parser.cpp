@@ -29,8 +29,7 @@ Str title(Node o,const char* key="title"){
     auto val=label(sub(o,key));
     return val.empty()?str(o,key).substr(0,1024):val;
 }
-Str thumbnail(Node renderer){
-    auto root=first(renderer,{"thumbnail","thumbnailRenderer","foregroundThumbnail","musicThumbnailRenderer"});
+Str thumbnailUrl(Node root){
     if(!root)return {};
     if(auto nested=first(root,{"musicThumbnailRenderer","croppedSquareThumbnailRenderer"}))root=nested;
     if(auto inner=sub(root,"thumbnail"))root=inner;
@@ -42,6 +41,15 @@ Str thumbnail(Node renderer){
         if(url.empty()||(best<512?w>best:(w>=512&&w<best))){best=w;url=std::move(href);}
     },24);
     return url;
+}
+Str thumbnail(Node renderer,bool channel){
+    // Some artist renderers provide a separate portrait over a release
+    // banner. Only prefer an explicit, usable image from this channel.
+    if(channel){
+        for(auto key:{"foregroundThumbnail","avatar"})
+            if(auto url=thumbnailUrl(sub(renderer,key));!url.empty())return url;
+    }
+    return thumbnailUrl(first(renderer,{"thumbnail","thumbnailRenderer","foregroundThumbnail","musicThumbnailRenderer"}));
 }
 int clockSeconds(View input){
     int value=0,total=0,fields=0,digits=0;
@@ -167,7 +175,7 @@ Entry item(Node r,Filter filter){
     e.title=label(primary);
     if(e.title.empty())e.title=title(r);
     if(e.title.empty())return {};
-    e.image=thumbnail(r);
+    e.image=thumbnail(r,e.kind==Kind::Channel);
     e.seconds=clockSeconds(title(r,"lengthText"));
     if(!e.seconds)e.seconds=clockSeconds(label(column(r,0,true)));
     byline(e,column(r,1));byline(e,column(r,2));byline(e,column(r,3));
@@ -230,7 +238,19 @@ struct CatalogParser {
         }
         if(auto text=title(h);!text.empty())out.title=text;
         if(auto text=title(h,"subtitle");!text.empty())out.subtitle=text;
-        if(auto href=thumbnail(h);!href.empty())out.image=href;
+        if(query.source.kind==Kind::Channel){
+            auto audience=title(h,"monthlyListenerCount");
+            auto subscription=path(h,{"subscriptionButton","subscribeButtonRenderer"});
+            auto followers=title(subscription,"subscriberCountText");
+            if(!followers.empty()&&followers.find(L' ')==Str::npos)
+                followers+=followers==L"1"?L" subscriber":L" subscribers";
+            if(!followers.empty()||!audience.empty()){
+                out.subtitle=std::move(followers);
+                if(!out.subtitle.empty()&&!audience.empty())out.subtitle+=L"  ·  ";
+                out.subtitle+=audience;
+            }
+        }
+        if(auto href=thumbnail(h,query.source.kind==Kind::Channel);!href.empty())out.image=href;
         if(flag(h,"isEditable"))out.editable=true;
         each(h,"buttons",[&](Node b){
             auto icon=str(path(b,{"buttonRenderer","icon"}),"iconType");

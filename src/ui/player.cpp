@@ -19,7 +19,7 @@ Source App::nextSong(){
     if(next)if(auto t=song(playback.queue[*next])){auto src=playSource(*t);src.remix=initialMix(t->id);src.repeatOne=playback.repeat==2;return src;}
     return {};
 }
-void App::syncNext(){if(current&&!together.guest())audio->setNext(current,nextSong());}
+void App::syncNext(){if(current&&!finishingQueue&&!together.guest())audio->setNext(current,nextSong());}
 void App::prepareResume(){
     if(!restored||resumeHandled||together.guest())return;
     auto t=active();
@@ -52,25 +52,50 @@ void App::startRadio(Id id){
     start({id});
     extendRadio(-1,true);
 }
-void App::start(Ids order,size_t index,bool random){
+void App::start(Ids order,size_t index,bool random,Call started,uint64_t checkedAt){
     if(order.empty())return;
-    Id selected=order[std::min(index,order.size()-1)];
+    if(!publishingMusic)cancelMusicBatch(true);
+    index=std::min(index,order.size()-1);
     if(together.guest()){
-        suggestTrack(selected,together.status.can(lan::SkipSongs)?lan::Placement::Now:lan::Placement::End);return;
+        suggestTrack(order[index],together.status.can(lan::SkipSongs)?lan::Placement::Now:lan::Placement::End);return;
     }
-    std::erase_if(order,[&](Id id){return !available(id);});if(order.empty())return;
-    if(index>=order.size()||order[index]!=selected)index=std::min(size_t(std::find(order.begin(),order.end(),selected)-order.begin()),order.size()-1);
+    resetShuffle();
+    if(random&&order.size()>=backgroundOrder){
+        shuffleAsync(std::move(order),0,current,[this,started=std::move(started)](Ids shuffled,Ids original){
+            if(together.guest()||pulse.active())return;
+            replaceQueue(std::move(shuffled),0,std::move(original));
+            if(started)started();
+        });
+        return;
+    }
+    if(checkedAt!=trackRevision){
+        index=filterPlayable(order,index,[&](Id id){return available(id);});
+        if(order.empty())return;
+    }
+    Ids original;
+    if(random){original=order;shuffleSongs(order,0,rng,playback.lookup,current);index=0;}
+    replaceQueue(std::move(order),index,std::move(original));
+    if(started)started();
+}
+void App::replaceQueue(Ids order,size_t index,Ids original){
     if(together.hosting){
-        together.ledger.rows.clear();together.published.reset();
+        together.ledger.rows.clear();
         roomActivity(roomActor()+L" started a new queue");
     }
-    playback.reset(std::move(order),index,random,rng);
-    moveTo(playback.cursor);saveQueue();libraryDirty=true;
+    playback.reset(std::move(order),index,false,rng);
+    playback.shuffled=!original.empty();playback.original=std::move(original);
+    moveTo(playback.cursor);saveQueue();
 }
-void App::moveTo(size_t index,double from,bool playNow){
+void App::moveTo(size_t index,double from,bool playNow,bool loadDeckA){
     if(index>=playback.queue.size())return;
+    cancelMusicBatch();
     if(together.guest()){sendRoomEdit(lan::Change::Jump,index,SIZE_MAX,from);return;}
     auto t=song(playback.queue[index]);if(!t)return;
+    if(finishingQueue){
+        playback.cursor=index;current=t->id;position=from;length=t->duration;
+        return;
+    }
+    resetShuffle();
     if(pulse.active())leavePulse(false);
     cancelRecovery();
     bool different=current!=t->id;
@@ -81,8 +106,17 @@ void App::moveTo(size_t index,double from,bool playNow){
         previousCover=current;
         trackDirection=index<playback.cursor?-1:1;
     }
-    leaveMix();playback.cursor=index;current=t->id;
+    leaveMix(loadDeckA);playback.cursor=index;current=t->id;
     mixState=initialMix(current);mixUndo.reset();
+    if(loadDeckA){
+        auto& left=decks.deck[0];left.stop.request_stop();left={};left.id=current;
+        auto& m=decks.mix;
+        auto strip=m.side[0].strip;
+        m.side[0]={};m.side[0].strip=strip;m.sync=-1;
+        m.holdA=m.runB&&!playNow;
+        playNow=playNow||m.runB;
+        scanDeck(0);publishDecks();
+    }
     position=from;scrub=-1;length=t->duration;playing=playNow;
     recordPlay=playNow;playbackProblem.clear();
     if(playNow||from>0){audio->load(playSource(*t),nextSong(),from,playNow);readyToPlay=true;}
@@ -96,13 +130,17 @@ void App::markPlayed(){
         if(island.mode==IslandMode::Upcoming&&island.preview==current&&island.art.w>0)setFlight(current,island.art);
         island.announceUntil=now()+2;SetTimer(hwnd,13,2010,nullptr);
     }
-    if(t->music()&&std::ranges::find(all,current)==all.end())all.push_back(current);
-    ++t->plays;t->last=std::time(nullptr);saveTrack(current);
+    ++t->plays;t->last=std::time(nullptr);
+    if(t->music()&&libraryOrder.updateMusic(*t))invalidateOrder();
+    saveTrack(current);
+    invalidateOrder(4);invalidateOrder(5);
     if(loaded)extendRadio();else playedEarly=true;
-    if(dest.page==Page::History||dest.page==Page::Stats||dest.page==Page::Home||t->music())libraryDirty=true;
+    bool ranking=sort==4&&(dest.page==Page::Library||dest.page==Page::Liked||dest.page==Page::Search);
+    if(dest.page==Page::History||dest.page==Page::Stats||dest.page==Page::Home||ranking||t->music())libraryDirty=true;
     request();
 }
 void App::switched(bool count){
+    resetShuffle();
     lyricClock={};
     upNext.recenter=true;
     if(!radio&&filterSeed&&filterSeed!=current)cancelRadio();
@@ -191,6 +229,8 @@ void App::reportPlaybackError(){
     messageError(reason);request();
 }
 void App::play(){
+    if(finishingQueue)return;
+    cancelMusicBatch();
     if(together.guest()){roomCommand(playing?lan::Command::Pause:lan::Command::Play);return;}
     if(!playing&&!metrics.playIntent)metrics.playIntent=now();
     if((!current&&!loaded)||(active()&&active()->music()&&!resumeHandled&&accountBusy)){
@@ -212,11 +252,14 @@ void App::play(){
         audio->pause(false);
         // A ready notification for a paused prefetch is deliberately silent.
         // Consume its actual duration now if the decoder already reported it.
-        if(auto duration=audio->duration.load();duration>0)active()->duration=length=duration;
+        if(auto duration=audio->duration.load();duration>0){
+            length=duration;
+            updateDuration(*active(),length);
+        }
         syncNext();
         if(!loaded&&!textWaiting)readLines();
     }else if(!readyToPlay||audio->current!=current||FAILED(audio->error)){
-        if(active()&&mixState.track==current&&(!loaded||mixState.choice.enabled||mixState.choice.dirty||mixState.choice.version)){
+        if(active()&&mixState.track==current&&(!loaded||mixState.choice.enabled||mixState.choice.dirty||mixState.choice.version||studioGlobal||mixUndo||decks.engaged)){
             cancelRecovery();playing=recordPlay=readyToPlay=true;playbackProblem.clear();
             if(length>0&&position>=length-.05)position=0;
             audio->load(playSource(*active()),nextSong(),position,true);switched(false);request();
@@ -326,11 +369,22 @@ void App::setVolume(float v){
     if(next==volume&&!muteChanged)return;
     volume=next;muted=volume==0;audio->volume=cfg.hidden?0:volume;
     if(muteChanged)request();else requestLevel();
-    if(together.guest()&&!pulse.active())together.room->volume(cfg.hidden?0:volume);
+    if(together.room&&!pulse.active())together.room->volume(cfg.hidden?0:volume);
 }
 void App::adjust(Action a,double value,bool final){
     switch(a.type){
-    case A::MixValue:remixAction({a.type,a.arg,int(std::round(value))});break;
+    case A::Peek:
+        if(peek.shown()&&!modal&&a==peek.command(A::Seek)&&peek.id){
+            peek.cue=value;
+            if(final&&previewCurrent(peek)){
+                seek(value);peek.cue=-1;
+            }
+            request();
+        }
+        break;
+    case A::DeckValue:deckAdjust(a,value,final);break;
+    case A::Enhance:case A::Band:case A::MixValue:
+        remixAction({a.type,a.arg,int(std::round(value))},final);break;
     case A::PulseDim:
         if(pulse.phase==Phase::Setup||pulse.phase==Phase::Paused)
             pulse.dim=std::clamp(int(std::round(value)),0,100);
@@ -344,13 +398,11 @@ void App::adjust(Action a,double value,bool final){
         int v=int(std::round(value));
         if(field==v)return;
         field=v;
-        if(a.arg!=4)pulse.chart=pm::rhythm::generate(pulse.analysis,opt,resolveSpeed(fx.speed,mixState).ratio());
+        if(a.arg!=4)updatePulseChart();
         break;
     }
     case A::Seek:scrub=value;if(final)seek(value);break;
     case A::Volume:setVolume(float(value));return; // setVolume invalidates only the fader when possible.
-    case A::Band:fx.bands[a.arg]=float(std::round(value));fx.enabled=true;preset=-1;applyFx();break;
-    case A::Bass:fx.bass=float(std::round(value));applyFx();break;
     case A::Fade:fx.fade=int(std::round(value));applyFx();break;
     case A::GlassBlur:
         canvas.glassBlur=std::clamp(int(std::round(value)),0,100);
@@ -359,7 +411,10 @@ void App::adjust(Action a,double value,bool final){
     case A::Cache:cacheMb=int(std::round(value/8)*8);
         if(!cacheMb&&primedGeneration&&active()&&active()->music())releasePrime();
         if(final)files.enqueue([this,n=cacheMb]{trimCache(cfg.root/L"cache",n-n/2);provider->cacheLimit(n/2);});break;
-    case A::Scroll:setScroll(value,false);break;
+    case A::Scroll:
+        if(dialog()==Dialog::Shortcuts)menuScroll().jump(value);
+        else setScroll(value,false);
+        break;
     case A::Offset:if(auto t=active()){
         t->offset=int(std::round(value/10)*10);if(final)saveTrack(current);freeScrollUntil=0;
     }break;

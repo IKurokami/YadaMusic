@@ -7,6 +7,7 @@
 #include "ui/lift.h"
 #include "ui/popover.h"
 #include "ui/row_motion.h"
+#include "ui/shortcut_motion.h"
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -24,6 +25,22 @@ void run(ScrollMotion& s,int hz,double seconds){
     s.advance(seconds-frames/double(hz));
 }
 void testHz(int hz){
+    // Opening a nested preview can interrupt any kind of list motion.
+    // Time spent on its child must not be applied to the hidden list.
+    for(int input=0;input<4;++input){
+        ScrollMotion list;list.bounds(1600,480,false);list.jump(120);
+        list.advanceTo(1);
+        if(input<2)list.wheel(192,input==1);
+        else if(input==2){list.grab();list.drag(42,.025);list.release();}
+        else list.to(470);
+        list.advanceTo(1.+1./hz);
+        auto row=list.get();
+        VERIFY(row>120&&list.active());
+        list.stop();
+        VERIFY(!list.advanceTo(31)&&list.get()==row&&list.velocity()==0);
+        list.wheel(96,false);run(list,hz,2);
+        VERIFY(std::abs(list.get()-row-96)<.001);
+    }
     ScrollMotion a;a.bounds(1400,520,false);
     a.jump(200);
     a.wheel(96,false);VERIFY(a.velocity()==0);
@@ -218,12 +235,124 @@ void liftPaths(){
         VERIFY(!open.active()&&open.x==0);
         open.to(1);VERIFY(!lift::advance(open,1./hz,true)&&open.x==1);
     }
+    // A busy frame must not turn the lift into a multi-second animation.
+    // Preserve the initial handoff and settle at the exact target.
+    for(int hz:{12,15,20,24}){
+        Spring open;
+        for(double goal:{1.,0.}){
+            open.to(goal);
+            lift::advance(open,1./144.,false);
+            for(int frame=0;frame<hz&&open.active();++frame){
+                double before=open.x;
+                lift::advance(open,1./hz,false);
+                VERIFY(std::abs(open.x-before)<.32);
+                VERIFY(goal?open.x>before:open.x<before);
+            }
+            VERIFY(!open.active()&&open.x==goal);
+        }
+    }
+    VERIFY(lift::artistHeight({0,0,534,395})==248);
+    // Navigation changes the foreground, never the original long press.
+    Rect songFrame{36,150,792,372},listing{140,18,584,650};
+    for(bool back:{false,true}){
+        auto a=back?listing:songFrame,b=back?songFrame:listing;
+        auto first=lift::pageTurn(a,b,0,back);
+        VERIFY(first.frame.x==a.x&&first.frame.h==a.h);
+        VERIFY(first.outgoing==1&&first.incoming==0);
+        VERIFY(first.leaving.map(a).x==a.x&&first.leaving.map(a).y==a.y);
+        VERIFY(back?first.entering.dx<0:first.entering.dx>0);
+        for(double hz:{24.,60.,90.,120.,240.}){
+            float t=0,prior=0;
+            int frames=0;
+            while(t<1&&frames<120){
+                auto pose=lift::pageTurn(a,b,t,back);
+                VERIFY(pose.frame.w>=listing.w&&pose.frame.w<=songFrame.w);
+                VERIFY(pose.frame.h<=listing.h&&pose.frame.h>=songFrame.h);
+                VERIFY(pose.incoming>=prior&&pose.incoming+pose.outgoing>.5f);
+                VERIFY(std::min(pose.incoming,pose.outgoing)<.27f);
+                if(pose.incoming>=.85f)VERIFY(pose.frame.h>=b.h-30);
+                if(pose.outgoing>=.85f)VERIFY(pose.frame.h>=a.h-30);
+                VERIFY(pose.entering.scale==1&&pose.leaving.scale>=.95f);
+                prior=pose.incoming;
+                t=lift::turnStep(t,1/hz,back,false);++frames;
+            }
+            VERIFY(t==1&&frames/hz>=.30&&frames/hz<.42);
+        }
+        auto mid=lift::pageTurn(a,b,.42f,back);
+        auto reverse=lift::pageTurn(mid.frame,a,0,!back);
+        VERIFY(reverse.frame.x==mid.frame.x&&reverse.frame.h==mid.frame.h);
+        auto end=lift::pageTurn(a,b,lift::turnStep(0,.01,back,true),back);
+        VERIFY(end.frame.w==b.w&&end.frame.y==b.y&&end.outgoing==0&&end.incoming==1);
+        VERIFY(end.entering.dx==0&&end.entering.dy==0);
+    }
+    for(auto trigger:{Rect{230,480,192,50},Rect{76,165,305,43},Rect{550,520,42,42}}){
+        Rect end{245,42,352,435};
+        for(int i=0;i<=100;++i){
+            auto shell=mix(trigger,end,i*.01f);
+            auto fit=lift::pickerPose(shell,end);
+            auto contents=fit.map(end);
+            VERIFY(contents.x>=shell.x-.001f&&contents.y>=shell.y-.001f);
+            VERIFY(contents.r()<=shell.r()+.001f&&contents.b()<=shell.b()+.001f);
+            auto item=fit.then({0,-94}).map({267,250,308,45});
+            VERIFY(std::abs(fit.inverse(item).y-156.f)<.001f);
+            if(i==100)VERIFY(fit.scale==1&&fit.dx==0&&fit.dy==0);
+        }
+    }
+    for(int h=565;h<=790;++h)for(int rows:{1,2,3,4,16}){
+        auto sheet=lift::sheet({0,0,620,float(h)},{30,90,220,75},false,rows,180);
+        auto stride=lift::portraitStride(sheet.rows.h,rows);
+        auto visible=sheet.rows.h/stride;
+        VERIFY(stride>=150&&stride<=225);
+        VERIFY(std::abs(visible-std::round(visible))<.001f);
+        VERIFY(visible>=std::min(2,rows)&&visible<=rows+.001f);
+        if(h>=696&&rows==3)VERIFY(std::abs(visible-3)<.001f);
+    }
+    for(Rect viewport:{Rect{0,0,1242,562},Rect{0,0,1860,855},Rect{0,0,3140,1270}}){
+        float height=lift::artistHeight(viewport);
+        VERIFY(height>=viewport.h*.54f||height==576.f);
+        VERIFY(height>=std::min(viewport.w*.285f,576.f));
+        VERIFY(viewport.h-height>=188.f);
+    }
     unsigned tested=0;
     for(auto view:{Rect{0,0,620,565},Rect{0,0,760,980},Rect{0,0,1248,760},Rect{0,0,1920,1080}}){
         for(int i=0;i<=16;++i)for(int j=0;j<=16;++j){
             for(auto source:{Rect{0,0,156,211},Rect{0,0,349,59},Rect{0,0,view.w-122,63},Rect{0,0,view.w*.61f,220}}){
                 source.x=(view.w-source.w)*i/16;source.y=(view.h-source.h)*j/16;
                 auto art=source.h<100?Rect{source.x+9,source.cy()-22,44,44}:source.center(140,140);
+                for(bool split:{false,true}){
+                    auto player=lift::playerSheet(view,source,split);
+                    VERIFY(player.header.b()<player.menu.y&&player.header.w-player.art.w>264);
+                    VERIFY(player.header.h>=166+54+53&&player.art.x>=player.header.x);
+                    auto width=player.header.w-player.art.w-38;
+                    for(int count=0;count<=4;++count){
+                        auto controls=lift::playerControls(width,count);
+                        VERIFY(controls.playWidth>=50&&controls.pitch>=46);
+                        VERIFY(controls.playWidth+controls.pitch*count<=width+.01f);
+                    }
+                    for(int size:{0,2,9,30000}){
+                        auto layout=lift::sheet(view,source,split,size,60);
+                        VERIFY(layout.frame.x>=17&&layout.frame.y>=17&&layout.frame.r()<=view.r()-17);
+                        VERIFY(layout.frame.b()<=view.b()-17&&layout.menu.h>=44&&layout.rows.h>=174);
+                        VERIFY(layout.rows.b()<layout.menu.y&&layout.header.b()<layout.menu.y);
+                        VERIFY(layout.header.intersect(layout.rows).w<=0||layout.header.intersect(layout.rows).h<=0);
+                        VERIFY(layout.art.w>=80&&layout.art.w==layout.art.h&&layout.art.b()<=layout.header.b());
+                        auto artist=lift::artistSheet(view,source,size,split?88.f:60.f);
+                        VERIFY(artist.frame.x>=17&&artist.frame.y>=17&&artist.frame.r()<=view.r()-17);
+                        VERIFY(artist.frame.b()<=view.b()-17&&artist.rows.h>=119.99f);
+                        VERIFY(artist.art.x==artist.frame.x&&artist.art.y==artist.frame.y&&artist.art.w==artist.frame.w);
+                        VERIFY(artist.menu.y>=artist.art.y+120&&artist.menu.b()<artist.art.b());
+                        VERIFY(artist.menu.h>=60&&artist.menu.w>=300&&artist.rows.y>artist.art.b());
+                        for(float y:{.27f,.45f}){
+                            auto crop=lift::portraitCrop(y,1.f,artist.art,true);
+                            VERIFY(crop>=0&&crop<=1);
+                            auto eye=y*artist.art.w-crop*(artist.art.w-artist.art.h);
+                            VERIFY(eye>artist.art.h*.18f&&eye<artist.art.h*.39f);
+                        }
+                        VERIFY(artist.rows.b()<=artist.frame.b()-15&&artist.rows.w>=400);
+                    }
+                    auto single=lift::artistSheet(view,source,1,88);
+                    VERIFY(std::abs(single.rows.h-88)<.01f);
+                }
                 for(bool video:{false,true})for(int n=1;n<=3;n++){
                     auto m=lift::layout(view,source,art,n,video);
                     auto h=m.hero;
@@ -296,7 +425,139 @@ void railMotion(){
     }
     printf("Sidebar continuous travel, endpoints and release verified at %u samples.\n",samples);
 }
+void shortcutWave(){
+    using namespace shortcutMotion;
+    for(auto view:{Rect{0,0,576,592},Rect{0,0,1440,900},Rect{0,0,1920,540},Rect{0,0,720,1230},Rect{0,0,640,3200}}){
+        TileGrid grid(view.w,view.h);
+        VERIFY(std::abs(grid.y(grid.rows))<.001f&&grid.y(0)==view.h);
+        VERIFY(std::abs(grid.x(1,0)-grid.x(0,0)-.5f*grid.pitch)<.001f);
+        for(int i=0;i<=grid.rows;++i){
+            auto left=grid.tile(i,0,0).face,right=grid.tile(i,grid.columns,0).face;
+            VERIFY(left.x<=0&&right.r()>=view.w);
+            float highest=view.h,lowest=-view.h;
+            for(int j=0;j<=grid.columns;++j){
+                const auto initial=grid.tile(i,j,0);
+                VERIFY(initial.opacity==1&&initial.elevation==0&&initial.angle==0);
+                VERIFY(initial.source.w>grid.pitch&&initial.source.h*.75f>grid.rise);
+                VERIFY(std::abs(initial.face.x-initial.source.x)<.001f);
+                VERIFY(std::abs(initial.face.y-initial.source.y)<.001f);
+                const auto rising=grid.tile(i,j,.116f+.72f*i/grid.rows);
+                if(rising.opacity>.5f&&initial.face.cx()>=0&&initial.face.cx()<=view.w){
+                    highest=std::min(highest,rising.face.cy());
+                    lowest=std::max(lowest,rising.face.cy());
+                }
+                auto previous=initial;
+                bool floated=false;
+                for(int frame=1;frame<=120;++frame){
+                    const auto tile=grid.tile(i,j,frame/120.f);
+                    VERIFY(tile.source.x==initial.source.x&&tile.source.y==initial.source.y);
+                    VERIFY(tile.face.cy()<=previous.face.cy()+.001f);
+                    VERIFY(tile.opacity<=previous.opacity&&tile.elevation>=previous.elevation);
+                    const float crest=1+lead-travel*frame/120.f;
+                    if(crest<=1&&tile.opacity>.01f)VERIFY(tile.face.b()<=view.h*crest);
+                    if(tile.opacity>.5f&&tile.face.cy()<initial.face.cy()-.3f*grid.pitch)floated=true;
+                    previous=tile;
+                }
+                VERIFY(floated&&previous.opacity==0);
+            }
+            // Parallax must be visible on every course of the grid.
+            VERIFY(lowest-highest>.25f*grid.pitch);
+        }
+        // The original pixels remain pinned to each face as neighbouring
+        // pieces diverge. A single pan or zoom cannot satisfy this check.
+        const int j=grid.columns/2;
+        const auto a=grid.tile(0,j,.14f),b=grid.tile(0,j+1,.14f);
+        VERIFY(std::abs(a.face.cy()-b.face.cy())>1.f);
+        VERIFY(a.opacity>0&&b.opacity>0&&a.angle!=b.angle);
+    }
+    Transition entry;
+    VERIFY(entry.crest()>1&&entry.sweeping());
+    for(float y:{1.f,.75f,.5f,.25f,0.f}){
+        const float start=entry.arrival(y);
+        entry.elapsed=start;
+        VERIFY(std::abs(entry.crest()-y)<.0001f);
+        VERIFY(entry.opacity(start)==0&&entry.hover(start)==0);
+        entry.elapsed=start+fade+.001f;
+        VERIFY(entry.opacity(start)==1&&entry.hover(start)==0);
+        entry.elapsed=start+peak;
+        VERIFY(entry.hover(start)>.999f);
+        entry.elapsed=start+rest+.001f;
+        VERIFY(entry.hover(start)==0&&entry.opacity(start)==1);
+    }
+    VERIFY(!entry.sweeping());
+    for(int columns:{2,3,4}){
+        entry={};
+        entry.advance(0,1440,900,false);
+        std::vector<Cue> cues;
+        for(int col=columns-1;col>=0;--col)
+            for(int y=150;y<900;y+=46)cues.push_back({float(col)*300,float(y)});
+        std::vector<Cue*> rows;
+        for(auto& cue:cues)rows.push_back(&cue);
+        entry.schedule(rows);
+        float last=-step;
+        for(auto row:rows){
+            VERIFY(row->start>=last+step&&row->start>=entry.arrival(row->y/900));
+            last=row->start;
+        }
+        VERIFY(rows.front()->x==0&&rows.front()->y>rows.back()->y);
+        VERIFY(rows.back()->x==300*(columns-1)&&rows.back()->y==150);
+        size_t shown=0;
+        while(!entry.done){
+            entry.advance(.1,1440,900,false);
+            entry.schedule(rows);
+            size_t visible=std::ranges::count_if(rows,[&](auto row){return entry.opacity(row->start)>0;});
+            VERIFY(visible>=shown&&visible<=shown+1);
+            shown=visible;
+            VERIFY(entry.elapsed<4);
+        }
+        VERIFY(shown==rows.size()&&entry.elapsed>=last+rest);
+    }
+    entry={};
+    entry.advance(.5,960,640,false);
+    VERIFY(entry.elapsed<=step);
+    entry.advance(.016,740,640,false);
+    VERIFY(entry.done&&!entry.sweeping()&&entry.opacity(10)==1);
+    entry={};
+    entry.advance(.016,960,640,true);
+    VERIFY(entry.done&&!entry.sweeping()&&entry.hover(0)==0);
+    // Closing a filtered page, or midway through the entrance, must not
+    // restart the sequence or jump to a different tile on interruption.
+    for(bool settled:{false,true}){
+        entry={};
+        entry.advance(0,960,640,settled);
+        entry.elapsed=.26f;
+        float initial=entry.progress();
+        const float nearRow=std::max(0.f,entry.crest()+.03f);
+        entry.target(false);
+        entry.advance(.001,960,640,false);
+        VERIFY(entry.visibility(nearRow)>.999f);
+        entry.advance(.019,960,640,false);
+        for(int i=0;i<3;++i)entry.advance(.02,960,640,false);
+        float partial=entry.progress();
+        VERIFY(partial>0&&partial<initial&&entry.animating());
+        const float edge=entry.crest();
+        VERIFY(entry.visibility(edge)==0&&entry.visibility(edge-.05f)==0);
+        VERIFY(std::abs(entry.visibility(edge+.5f*trail)-.5f)<.0001f);
+        VERIFY(entry.visibility(edge+trail)>.999f);
+        entry.target(true);
+        VERIFY(entry.progress()==partial);
+        entry.advance(.02,960,640,false);
+        VERIFY(entry.progress()>partial);
+        entry.target(false);
+        entry.advance(.02,960,640,false);
+        VERIFY(std::abs(entry.progress()-partial)<.0001f);
+        VERIFY(std::abs(entry.visibility(edge+.5f*trail)-.5f)<.0001f);
+        entry.target(true);
+        for(int i=0;i<4;++i)entry.advance(.02,960,640,false);
+        VERIFY(std::abs(entry.progress()-initial)<.0001f&&entry.elapsed==.26f);
+        VERIFY(entry.visibility(nearRow)>.999f);
+        entry.target(false);
+        for(int i=0;i<14;++i)entry.advance(.02,960,640,false);
+        VERIFY(!entry.animating()&&entry.progress()==0&&entry.visibility(.5f)==0);
+    }
+}
 int main(){
+    shortcutWave();
     for(int hz:{30,60,120}){
         RowMotion rows;rows.end=7;
         rows.edit(4,1,false);
@@ -328,6 +589,23 @@ int main(){
     inputSurfaces();
     liftPaths();
     viewportMotion();
+    for(float scale:{1.f,.8f,.55f}){
+        constexpr groups::Corners wide{{34,8},{34,8}},compact{{34,34},{8,8}};
+        for(float t:{0.f,.25f,.5f,.75f,1.f}){
+            auto joined=overview::cardCorners(wide,t,scale);
+            for(auto row:{joined.top,joined.bottom})
+                VERIFY(row.leading==34*scale&&row.trailing==8*scale);
+            auto outline=overview::cardCorners(compact,t,scale,3);
+            auto face=overview::cardCorners(compact,t,scale);
+            VERIFY(outline.top.trailing==face.top.trailing+3&&outline.bottom.leading==face.bottom.leading+3);
+        }
+        auto start=overview::cardCorners(compact,0,scale);
+        auto mid=overview::cardCorners(compact,.5f,scale);
+        auto end=overview::cardCorners(compact,1,scale);
+        VERIFY(start.top.trailing==34*scale&&start.bottom.leading==8*scale);
+        VERIFY(mid.top.trailing==21*scale&&mid.bottom.leading==21*scale);
+        for(auto row:{end.top,end.bottom})VERIFY(row.leading==34*scale&&row.trailing==8*scale);
+    }
     for(float lag:{-.7f,0.f,.7f}){
         auto prev=overview::pose(-2,lag,1);
         for(int i=-1999;i<=2000;++i){

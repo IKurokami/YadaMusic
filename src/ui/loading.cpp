@@ -29,6 +29,10 @@ ShapeBeat beat(double seconds,size_t order,bool still){
 }
 void App::loadingArt(Rect photo,float radius,size_t key,float alpha){
     if(photo.w<1||photo.h<1||alpha<=0)return;
+    if(previewControls){
+        canvas.icon(ic::music_note,photo,std::min(photo.w,photo.h)*.38f,theme.accent.alpha(alpha));
+        return;
+    }
     auto b=beat(clock,key%53,reduce);
     float size=std::min(photo.w,photo.h);
     auto fill=mix(theme.tint,theme.alt,.45f+.32f*b.x);
@@ -52,8 +56,8 @@ void App::loadingFrame(){
     if(page.busy){
         loading.waiting=true;
         // Only guest Home shows locally ranked picks before the online shelves.
-        loading.home=dest.page==Page::Home&&account.active<0&&!accountBusy&&quick.empty()&&page.result.rows.empty();
-        loading.firstRow=page.result.rows.size();
+        loading.home=dest.page==Page::Home&&account.active<0&&!accountBusy&&quick.empty()&&page.result->rows.empty();
+        loading.firstRow=page.result->rows.size();
         loading.progress=1;
         loading.shapes.clear();
         loading.sample=clock;
@@ -126,7 +130,9 @@ void App::placeholder(Placeholder item){
     auto bounds=screen(item.kind==Placeholder::Heading?item.title:item.surface);
     if(bounds.b()<scroller.y||bounds.y>scroller.b()||bounds.x>scroller.r()||bounds.r()<scroller.x)return;
     paintPlaceholder(item,loading.shapes.size());
-    if(reduce)return;
+    // A local ranking may still be pending after the network transition.
+    // Only the active transition owns geometry for the next frame.
+    if(reduce||!loading.waiting)return;
     // Keep the last presented screen geometry. On completion it can be
     // different from the final row height, column count and scroll offset.
     for(auto* box:{&item.surface,&item.photo,&item.title,&item.byline})*box=screen(*box);

@@ -6,7 +6,12 @@ struct MediaKeys {
     std::unique_ptr<Impl> impl;
     MediaKeys(HWND,UINT);
     ~MediaKeys();
-    void update(Track*,bool,double,double,double);
+    struct Info {
+        Id id{};
+        Str title,artist,album;
+        bool operator==(const Info&)const=default;
+    };
+    void update(Info,bool,double,double,double);
 };
 struct Accessibility {
     struct Data;

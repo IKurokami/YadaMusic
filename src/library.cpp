@@ -12,7 +12,10 @@ void Worker::push(Task task,bool front){
     std::scoped_lock lock(mutex);
     if(stopped)return;
     if(!thread.joinable())thread=std::thread(&Worker::run,this);
-    if(front)tasks.emplace_front(std::move(task));else tasks.emplace_back(std::move(task));
+    if(task.replaceable&&!tasks.empty()&&tasks.back().replaceable&&tasks.back().series==task.series)
+        tasks.back()=std::move(task);
+    else if(front)tasks.emplace_front(std::move(task));
+    else tasks.emplace_back(std::move(task));
     cv.notify_one();
 }
 void Worker::finish(bool discard){
@@ -27,7 +30,7 @@ void Worker::finish(bool discard){
     cv.notify_one();if(thread.joinable())thread.join();
 }
 void Worker::run(){
-    CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    const auto initialized=CoInitializeEx(nullptr,apartment);
     int priority=THREAD_PRIORITY_NORMAL;
     for(;;){
         Task task;
@@ -41,7 +44,7 @@ void Worker::run(){
         try{task.work();}catch(const std::exception& e){if(error)error(wide(e.what()));}
         catch(...){if(error)error(L"Unexpected background error");}
     }
-    CoUninitialize();
+    if(SUCCEEDED(initialized))CoUninitialize();
 }
 Str readText(const fs::path& path,size_t limit){
     std::ifstream in(path,std::ios::binary|std::ios::ate);if(!in)return {};

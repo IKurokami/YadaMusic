@@ -1,4 +1,5 @@
 #include "ui/native_edit.h"
+#include "ui/shortcut_key.h"
 #include <commctrl.h>
 #include <imm.h>
 #include <richedit.h>
@@ -30,13 +31,34 @@ NativeEdit::NativeEdit()=default;
 NativeEdit::~NativeEdit(){
     if(child&&IsWindow(child))DestroyWindow(child);
     services.reset();if(font)DeleteObject(font);
-    if(module)FreeLibrary(module);
+    if(auto loaded=module.load())FreeLibrary(loaded);
+}
+bool NativeEdit::preload(){
+    if(module.load())return true;
+    auto loaded=LoadLibraryExW(L"Msftedit.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if(!loaded)return false;
+    // A first keystroke can beat the background loader. Keep exactly
+    // one module reference even when both requests reach LoadLibrary.
+    HMODULE empty{};
+    if(!module.compare_exchange_strong(empty,loaded))FreeLibrary(loaded);
+    return true;
+}
+bool NativeEdit::prepare(HWND h){
+    if(child)return true;
+    if(!module.load())return false;
+    try{create(h);}
+    catch(const std::exception&){
+        // Speculative preparation must not prevent startup. The next
+        // explicit bind still has its normal initialization/error path.
+        if(child)DestroyWindow(child);
+        child=nullptr;services.reset();
+    }
+    return true;
 }
 void NativeEdit::create(HWND h){
     owner=h;
+    if(!preload())throw std::runtime_error("Microsoft RichEdit is unavailable");
     services=std::make_unique<Services>();
-    module=LoadLibraryExW(L"Msftedit.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if(!module)throw std::runtime_error("Microsoft RichEdit is unavailable");
     child=CreateWindowExW(0,MSFTEDIT_CLASS,L"",WS_CHILD|ES_LEFT|ES_AUTOHSCROLL|ES_NOHIDESEL,
         0,0,260,23,h,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!child)throw std::runtime_error("Unable to initialize text input");
@@ -135,7 +157,17 @@ bool NativeEdit::poll(MSG& msg){
     return PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)!=0;
 }
 bool NativeEdit::keystroke(const MSG& m){
-    if(!token||m.hwnd!=child||!services||!services->keys)return false;
+    if(!token||m.hwnd!=child)return false;
+    // Route search shortcuts before TSF can consume the key or translate
+    // a Vietnamese tone mark. A live composition always gets first refusal.
+    if(m.message==WM_KEYDOWN&&GetKeyState(VK_CONTROL)<0&&GetKeyState(VK_MENU)>=0){
+        auto vk=shortcut::key(UINT(m.wParam),m.lParam,shortcut::language());
+        if((vk=='K'||vk=='F')&&!composing()){
+            PostMessageW(owner,command,vk,MAKELPARAM(TRUE,GetKeyState(VK_SHIFT)<0));
+            return true;
+        }
+    }
+    if(!services||!services->keys)return false;
     if(m.wParam==VK_RETURN){
         if(m.message==WM_KEYUP)guardEnter=0;
         if(m.message==WM_KEYDOWN&&composing())guardEnter=1;
@@ -157,9 +189,12 @@ LRESULT CALLBACK NativeEdit::subclass(HWND h,UINT m,WPARAM w,LPARAM l,UINT_PTR i
         if(w==IMN_OPENCANDIDATE)e.candidate=true;
         if(w==IMN_CLOSECANDIDATE)e.candidate=false;
         break;
+    case WM_SYSKEYDOWN:
     case WM_KEYDOWN:{
-        bool ctrl=GetKeyState(VK_CONTROL)<0,shift=GetKeyState(VK_SHIFT)<0;
-        bool isCommand=w==VK_RETURN||w==VK_ESCAPE||w==VK_TAB||w==VK_F11||
+        bool ctrl=GetKeyState(VK_CONTROL)<0&&GetKeyState(VK_MENU)>=0,shift=GetKeyState(VK_SHIFT)<0;
+        bool preview=e.token==1&&w==VK_F10&&shift&&!ctrl;
+        if(m==WM_SYSKEYDOWN&&!preview)break;
+        bool isCommand=preview||w==VK_RETURN||w==VK_ESCAPE||w==VK_TAB||w==VK_F11||
             (e.scrollKeys&&(w==VK_PRIOR||w==VK_NEXT||(e.contents.empty()&&(w==VK_HOME||w==VK_END))))||
             (ctrl&&(w=='K'||w=='F'))||((w==VK_UP||w==VK_DOWN)&&!shift&&!ctrl);
         if(isCommand){

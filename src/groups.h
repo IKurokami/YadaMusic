@@ -45,7 +45,12 @@ struct Stack {
     }
 };
 // Only the four exposed corners of a rectangular grid get the large radius.
-struct Corners {Ends top,bottom;};
+struct Corners {
+    Ends top,bottom;
+    bool uniform()const{
+        return top.leading==top.trailing&&top.leading==bottom.leading&&top.leading==bottom.trailing;
+    }
+};
 inline Corners grid(int row,int col,int rows,int cols,float outer,float seam){
     auto outside=ends(col,cols,outer,seam);
     Ends inside{seam,seam};

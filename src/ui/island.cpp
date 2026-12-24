@@ -29,6 +29,7 @@ void App::islandPointer(float x,float y,bool leaving){
 }
 void App::dismissSearch(){
     auto& i=island;
+    localSuggestions.reset();
     KillTimer(hwnd,14);suggestionRequest.request_stop();remoteSuggestions={};
     if(searchFocus)lostFocus();
     i.hover=false;i.hoverAt=i.leaveAt=0;i.holdOff=now()+.65;
@@ -56,7 +57,9 @@ void App::refreshSuggestions(){
         if(!t||(!key.empty()&&!t->folded.contains(key)))return;
         out.push_back({t->title,t->artist,id});
     };
-    const auto& candidates=key.empty()&&!quick.empty()?quick:all;
+    bool sliced=!key.empty()&&!cfg.preview&&all.size()>=backgroundOrder;
+    if(!sliced)localSuggestions.reset();
+    const auto& candidates=sliced?suggestionMatches(key):key.empty()&&!quick.empty()?quick:all;
     auto& matches=remoteSuggestions.matches;
     auto limit=key.empty()?3u:remoteSuggestions.terms.empty()&&matches.empty()?5u:2u;
     for(Id id:candidates){take(id);if(out.size()>=limit)break;}
@@ -165,11 +168,12 @@ void App::islandMotion(){
     if(playing&&remaining<=leadTime&&remaining>-.25&&playback.repeat!=2&&!playback.queue.empty()){
         if(auto upcoming=playback.next())next=playback.queue[*upcoming];
     }
-    i.mode=IslandPriority{searchFocus,i.hover,clock<toastUntil&&!toast.empty(),importing>0||lookup,
+    bool previewing=peek.key&&peek.root().action.type==A::Suggestion;
+    i.mode=IslandPriority{searchFocus||previewing,i.hover,clock<toastUntil&&!toast.empty(),importing>0||lookup,
           track&&clock<i.announceUntil,available(next),displayLyrics,playing&&track}.resolve();
-    if(modal||(dest.page==Page::Search&&!query.empty()&&!i.presenting()&&i.mode!=IslandMode::Notice))
+    if((modal&&!previewing)||(dest.page==Page::Search&&!query.empty()&&!i.presenting()&&i.mode!=IslandMode::Notice))
         i.mode=IslandMode::Rest;
-    if(i.presenting())refreshSuggestions();
+    if(i.presenting()&&!previewing&&!dwell.hold)refreshSuggestions();
     if(!wasOpen&&i.presenting())i.energyUntil=clock+2.5;
     bool switched=before!=i.mode||i.preview!=next||i.lastTrack!=current||i.index!=line;
     if(switched){
@@ -229,7 +233,8 @@ void App::drawIsland(){
     if(r.w<80)return;
     float emphasis=i.emphasis.unit();
     float reveal=i.open.unit();
-    float shadow=i.depth.unit();
+    bool previewing=peek.key&&peek.root().action.type==A::Suggestion;
+    float shadow=peek.key?0.f:i.depth.unit();
     if(shadow>.001f)canvas.box({0,0,canvas.w(),canvas.h()},0,Color::rgb(0x08131d).alpha((dark?.19f:.12f)*shadow));
     auto detailInk=mix(theme.sub,theme.ink,.54f);
     if(searchFocus){
@@ -243,7 +248,8 @@ void App::drawIsland(){
     // Share the exact animated contour between optics and content masking.
     auto tint=mix(theme.surface,theme.low,.10f*reveal);
     Lens lens{corner,reduce?0:i.lighting.unit(),float(i.phase),rhythm.unit(),mx,my};
-    canvas.glass(r,tint.alpha(std::lerp(.26f,.57f,reveal)),lens);
+    if(previewing)canvas.previewGlass(r,corner,theme,mx,my);
+    else canvas.glass(r,tint.alpha(std::lerp(.26f,.57f,reveal)),lens);
     if(keyboard&&focus==search.key)canvas.box(r.inset(-1.5f),corner+1,theme.accent,2);
     canvas.mask(r,corner);
     Rect icon{top.x+9+emphasis*4,top.y,32,top.h};
@@ -337,12 +343,24 @@ void App::drawIsland(){
             bool shortcut=item.shortcut!=Shortcut::None;
             auto remote=item.match>=0&&size_t(item.match)<remoteSuggestions.matches.size()?
                 &remoteSuggestions.matches[item.match]:nullptr;
+            if(remote&&remote->kind==yt::Kind::Channel){
+                Action action=open&&u>.32f?Action(A::Suggestion,item.track,int(index)):Action(A::None);
+                auto& n=node(action,hit,item.label+L" · "+item.sub,selected);
+                if(n.key==focus||selected)i.anchor=screen(hit);
+                LiftOrigin origin(*this,n);
+                auto photo=artistPhoto(*remote,{});
+                photo.browse=false;
+                if(u<1)canvas.mask(hit,0,u);
+                artistTile(n,hit,item.label,item.sub,photo);
+                if(u<1)canvas.unmask();
+                continue;
+            }
             float hover=0;
             auto ink=selected?theme.onTint:theme.ink;
             auto secondary=selected?theme.onTint:theme.sub;
             auto base=selected?theme.tint:mix(theme.surface,theme.high,direct?.71f:shortcut?.36f:.48f);
             auto radius=std::lerp(14.f,22.f,selected?1.f:0.f);
-            canvas.box(hit,radius,base.alpha((selected?.97f:.81f)*u));
+            if(!previewing)canvas.box(hit,radius,base.alpha((selected?.97f:.81f)*u));
             if(open&&u>.32f){
                 auto label=direct?L"Search for "+item.label:remote?item.label+L" · "+item.sub:item.label;
                 auto& n=node(direct?Action(A::SubmitSearch,1):Action(A::Suggestion,item.track,int(index)),hit,label,selected);
@@ -354,12 +372,12 @@ void App::drawIsland(){
             if(item.track)cover(item.track,thumb,11);
             else if(remote&&!remote->image.empty()){
                 auto key=stableId((remote->track()?L"ytm:":L"ytart:")+remote->id);
-                musicCover(key,remote->image,thumb,remote->kind==yt::Kind::Channel?19.f:11.f,false);
+                musicCover(key,remote->image,thumb,11.f,false);
             }else{
                 bool releases=item.shortcut==Shortcut::Releases;
                 bool moods=item.shortcut==Shortcut::Moods;
                 auto mark=shortcut?(releases?ic::album:moods?ic::graphic_eq:ic::trending_up):
-                    remote?(remote->track()?ic::play_circle:remote->kind==yt::Kind::Channel?ic::person:ic::album):
+                    remote?(remote->track()?ic::play_circle:ic::album):
                     item.recent?ic::history:ic::search;
                 auto form=shortcut?(releases?shape::Form::SoftSquare:moods?shape::Form::Clover:shape::Form::Cookie):
                     shape::Form::SoftSquare;

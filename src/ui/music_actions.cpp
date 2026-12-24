@@ -1,5 +1,4 @@
 #include "ui/app.h"
-#include <shellapi.h>
 #include "ui/music_site.h"
 
 namespace pm {
@@ -48,6 +47,7 @@ void App::accountAction(yt::Command cmd){
             account=std::move(status);
             if(dialog()==Dialog::Together&&!together.room)roomProfile();
             if(switched||(error.empty()&&(command==Op::SignOut||command==Op::UsePublic||command==Op::WebSignIn))){
+                cancelMusicBatch(true);
                 closePreview(true);
                 confirmSiteClear=false;
                 pageRequest.request_stop();cancelRadio();
@@ -68,7 +68,8 @@ void App::accountAction(yt::Command cmd){
                 }else if(dest.music){
                     if(dest.page!=Page::Search)dest.music->local=false;
                     loading={};libraryDirty=true;
-                    dest.music->result={};dest.music->query.token.clear();
+                    retireMusic(std::exchange(dest.music->result,std::make_shared<yt::Result>()));
+                    dest.music->query.token.clear();
                     dest.music->busy=dest.music->received=false;
                     dest.music->error.clear();dest.music->addSong=0;dest.music->index();
                     if(dest.page==Page::Music&&command!=Op::Restore){dest.page=Page::Home;dest.music->query={yt::Page::Discover};}
@@ -98,8 +99,8 @@ void App::musicAction(Action a){
     auto page=dest.music;
     auto selected=song(a.arg);
     auto entry=[&]()->yt::Entry{
-        if(!page||a.slot<0||size_t(a.slot)>=page->result.rows.size())return {};
-        return page->result.rows[a.slot];
+        if(!page||a.slot<0||size_t(a.slot)>=page->result->rows.size())return {};
+        return page->result->rows[a.slot];
     };
     switch(a.type){
     case A::Catalog:
@@ -135,7 +136,7 @@ void App::musicAction(Action a){
         }
         break;
     case A::MusicCorrection:
-        if(page&&!page->result.correctedQuery.empty())submitSearch(page->result.correctedQuery);
+        if(page&&!page->result->correctedQuery.empty())submitSearch(page->result->correctedQuery);
         break;
     case A::MusicRow:{
         auto row=entry();if(!row.valid())break;
@@ -147,38 +148,36 @@ void App::musicAction(Action a){
         if(page&&a.arg<page->shelves.size())page->shelves[a.arg].step(a.slot);
         break;
     case A::MusicSiteOpen:
-        if(!a.arg||!musicSite().activate())openMusicSite(L"https://music.youtube.com/");
+        openMusicInBrowser(L"https://music.youtube.com/");
         break;
     case A::MusicSiteClear:confirmSiteClear=!confirmSiteClear;break;
     case A::MusicClearConfirm:
         confirmSiteClear=false;
         if(account.webSignedIn())accountAction({Op::SignOut,{},account.channels[account.active].id});
-        else musicSite().clear();
         break;
     case A::MusicWebSignIn:
         if(!accountBusy)musicSite().signIn(!cfg.hidden);
         break;
     case A::MusicBrowser:
-        if(INT_PTR(ShellExecuteW(hwnd,L"open",L"https://music.youtube.com/signin?next=%2F",
-            nullptr,nullptr,SW_SHOWNORMAL))<=32)messageError(L"Set a default browser to open YouTube Music");
+        openMusicInBrowser(L"https://music.youtube.com/signin?next=%2F");
         break;
     case A::MusicWeb:
-        openMusicSite(a.arg==Id(P::Library)?L"https://music.youtube.com/library":
+        openMusicInBrowser(a.arg==Id(P::Library)?L"https://music.youtube.com/library":
             a.arg==Id(P::MyPlaylists)?L"https://music.youtube.com/library/playlists":
             a.arg==Id(P::Albums)?L"https://music.youtube.com/library/albums":
             a.arg==Id(P::History)?L"https://music.youtube.com/history":L"https://music.youtube.com/downloads");
         break;
     case A::MusicShelf:
-        if(page&&a.arg<page->result.shelves.size()){
-            auto& shelf=page->result.shelves[a.arg];
+        if(page&&a.arg<page->result->shelves.size()){
+            auto& shelf=page->result->shelves[a.arg];
             if(shelf.more.valid())openMusic({P::Details,{},shelf.more});
-            else if(shelf.first<page->result.rows.size()){
+            else if(shelf.first<page->result->rows.size()){
                 auto allRows=std::make_shared<CatalogPage>();
                 allRows->query.page=P::Details;
-                allRows->result.title=shelf.title;
-                auto first=page->result.rows.begin()+shelf.first;
-                auto count=std::min(shelf.count,page->result.rows.size()-shelf.first);
-                allRows->result.rows.assign(first,first+count);
+                allRows->result->title=shelf.title;
+                auto first=page->result->rows.begin()+shelf.first;
+                auto count=std::min(shelf.count,page->result->rows.size()-shelf.first);
+                allRows->result->rows.assign(first,first+count);
                 allRows->received=true;allRows->index();
                 open({Page::Music,Tab::Songs,shelf.title,{},false,std::move(allRows)});
             }
@@ -204,8 +203,8 @@ void App::musicAction(Action a){
     }
     case A::MusicPlay:case A::MusicShuffle:
         if(page){
-            auto it=std::ranges::find_if(page->result.rows,[](auto& v){return v.track();});
-            if(it!=page->result.rows.end())playMusic(size_t(it-page->result.rows.begin()),
+            auto it=std::ranges::find_if(page->result->rows,[](auto& v){return v.track();});
+            if(it!=page->result->rows.end())playMusic(size_t(it-page->result->rows.begin()),
                 a.type==A::MusicShuffle?StartMode::Shuffle:StartMode::All,false);
         }break;
     case A::MusicQuality:
@@ -246,11 +245,11 @@ void App::musicAction(Action a){
     }
     case A::MusicPlaylist:case A::MusicRename:{
         pendingCommand={Op::CreatePlaylist};
-        if(a.type==A::MusicRename&&page&&page->result.editable){
+        if(a.type==A::MusicRename&&page&&page->result->editable){
             pendingCommand={Op::RenamePlaylist,page->query.source};pendingCommand.target.editable=true;
         }
         show(Dialog::OnlineList);
-        if(pendingCommand.action==Op::RenamePlaylist)input=page->result.title;
+        if(pendingCommand.action==Op::RenamePlaylist)input=page->result->title;
         focusField(true);break;
     }
     case A::MusicCommit:
@@ -258,13 +257,13 @@ void App::musicAction(Action a){
         pendingCommand.value=input;hide();accountAction(pendingCommand);break;
     case A::MusicAdd:
         if(selected&&selected->music())openMusic({P::MyPlaylists},a.arg);
-        else if(page&&page->result.editable&&page->addSong){
+        else if(page&&page->result->editable&&page->addSong){
             auto target=page->query.source;target.editable=true;
             if(auto t=song(page->addSong);t&&t->music())accountAction({Op::AddItem,target,t->path.substr(4)});
         }
         break;
     case A::MusicRemove:
-        if(page&&page->result.editable){
+        if(page&&page->result->editable){
             auto row=entry();if(!row.track()||row.item.empty())break;
             auto target=page->query.source;target.editable=true;target.item=row.item;
             pendingCommand={Op::RemoveItem,target,row.id};show(Dialog::OnlineRemove);

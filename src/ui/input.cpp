@@ -1,56 +1,62 @@
 #include "ui/app.h"
-#include <shobjidl.h>
 #include <imm.h>
 namespace pm {
 void App::importDialog(bool folders,bool lyric){
-    ComPtr<IFileOpenDialog> dlg;
-    if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dlg)))){showToast(L"File picker unavailable");return;}
-    DWORD options{};dlg->GetOptions(&options);
-    dlg->SetOptions(options|FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST|FOS_NOCHANGEDIR|
-        (folders?FOS_PICKFOLDERS:0)|(lyric?0:FOS_ALLOWMULTISELECT));
-    COMDLG_FILTERSPEC music[]={{L"Audio and playlists",L"*.mp3;*.wav;*.flac;*.m4a;*.aac;*.ogg;*.opus;*.wma;*.mp4;*.aif;*.aiff;*.ape;*.alac;*.m4b;*.m3u;*.m3u8;*.pls;*.oga;*.webm"},{L"All files",L"*.*"}};
-    COMDLG_FILTERSPEC lines[]={{L"Lyrics",L"*.lrc;*.ttml;*.txt"}};
-    if(!folders)dlg->SetFileTypes(lyric?1:2,lyric?lines:music);
-    dlg->SetTitle(lyric?L"Import lyrics":folders?L"Add music folders":L"Add music or playlists");
-    if(FAILED(dlg->Show(hwnd)))return;
-    ComPtr<IShellItemArray> result;if(FAILED(dlg->GetResults(&result)))return;
-    DWORD count=0;result->GetCount(&count);Paths paths;
-    for(DWORD i=0;i<count;i++){
-        ComPtr<IShellItem> item;PWSTR file=nullptr;
-        if(SUCCEEDED(result->GetItemAt(i,&item))&&SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&file))){
-            paths.emplace_back(file);CoTaskMemFree(file);
-        }
-    }
-    if(!lyric){scan(std::move(paths),false);return;}
-    if(!paths.empty()&&current)files.enqueue([this,id=current,path=paths.front()]{
-        auto data=readText(path);auto value=parseLyrics(data);
-        if(value.lines.empty())throw std::runtime_error("Empty or invalid lyrics file");
-        auto dir=cfg.root/L"lyrics";fs::create_directories(dir);
-        if(!writeText(dir/std::format(L"{}.lrc",id),data))throw std::runtime_error("Could not save lyrics");
-        post([this,id,value=std::move(value)]()mutable{
-            if(current==id){
-                lyricRequest.request_stop();lyricRequest=std::stop_source{};textWaiting=lookup=lyricsNeedLength=false;
-                setLyrics(std::move(value));
-            }
+    if(preparingExport||filePicker.active())return;
+    using enum FilePicker::Kind;
+    auto kind=lyric?Lyrics:folders?Folders:Songs;
+    // A song can finish while the dialog is open. Keep the original
+    // destination for the imported lyrics, even after an automatic skip.
+    filePicker.open(hwnd,FilePicker::choose(kind),[this,lyric,id=current](std::optional<Paths> paths){
+        if(!paths){showToast(L"File picker unavailable");return;}
+        if(paths->empty())return;
+        if(!lyric){scan(std::move(*paths),false);return;}
+        if(id)files.enqueue([this,id,path=std::move(paths->front())]{
+            auto data=readText(path);auto value=parseLyrics(data);
+            if(value.lines.empty())throw std::runtime_error("Empty or invalid lyrics file");
+            auto dir=cfg.root/L"lyrics";fs::create_directories(dir);
+            if(!writeText(dir/std::format(L"{}.lrc",id),data))throw std::runtime_error("Could not save lyrics");
+            post([this,id,value=std::move(value)]()mutable{
+                if(current==id){
+                    lyricRequest.request_stop();lyricRequest=std::stop_source{};textWaiting=lookup=lyricsNeedLength=false;
+                    setLyrics(std::move(value));
+                }
+            });
         });
     });
 }
 void App::exportDialog(){
-    for(auto id:items)if(auto t=song(id);t&&(t->online()||t->path.empty())){
-        messageError(L"Export only local files. Streaming links stay protected in this profile.");return;
-    }
-    ComPtr<IFileSaveDialog> dlg;
-    if(FAILED(CoCreateInstance(CLSID_FileSaveDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dlg))))return;
-    COMDLG_FILTERSPEC type{L"UTF-8 playlist",L"*.m3u8"};dlg->SetFileTypes(1,&type);
-    dlg->SetDefaultExtension(L"m3u8");dlg->SetFileName(dest.title.c_str());
-    if(FAILED(dlg->Show(hwnd)))return;
-    ComPtr<IShellItem> item;PWSTR path=nullptr;
-    if(FAILED(dlg->GetResult(&item))||FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&path)))return;
-    Str file(path);CoTaskMemFree(path);Str content=L"#EXTM3U\n";
-    for(auto id:items)if(auto s=song(id))content+=s->path+L"\n";
-    files.enqueue([this,file,content=std::move(content)]{
-        if(!writeText(file,content))throw std::runtime_error("Playlist export failed");
-        post([this]{showToast(L"Playlist exported");});
+    if(preparingExport||filePicker.active())return;
+    // Keep the requested order, including duplicate tracks. Copy the local
+    // paths in bounded slices and never send a stream URL to the writer.
+    preparingExport=true;
+    collectInSlices([this,ids=items,name=dest.title,rows=std::vector<Str>{},at=size_t{}]()mutable{
+        if(!at)rows.reserve(ids.size());
+        auto end=std::min(at+128,ids.size());
+        for(;at<end;++at)if(auto t=song(ids[at])){
+            if(t->online()||t->path.empty()){
+                preparingExport=false;
+                files.enqueue([release=std::move(rows)]{});
+                messageError(L"Export only local files. Streaming links stay protected in this profile.");
+                return false;
+            }
+            rows.push_back(t->path);
+        }
+        if(at<ids.size())return true;
+        preparingExport=false;
+        filePicker.open(hwnd,FilePicker::choose(FilePicker::Kind::Playlist,std::move(name)),
+            [this,rows=std::move(rows)](std::optional<Paths> paths)mutable{
+                if(!paths)showToast(L"File picker unavailable");
+                // Release a large snapshot on the file thread even on cancel.
+                files.enqueue([this,paths=std::move(paths),rows=std::move(rows)]{
+                    if(!paths||paths->empty())return;
+                    Str content=L"#EXTM3U\n";
+                    for(auto& path:rows){content+=path;content+=L'\n';}
+                    if(!writeText(paths->front(),content))throw std::runtime_error("Playlist export failed");
+                    post([this]{showToast(L"Playlist exported");});
+                });
+            });
+        return false;
     });
 }
 Str& App::field(){
@@ -118,7 +124,8 @@ bool App::fieldPointer(UINT msg,float x,float y){
 void App::editField(Rect r,View value,Action a,bool selected){
     if(a.type!=A::Search){
         auto& n=node(a,r,L"Text field");n.edit=true;
-        canvas.box(r,15,theme.low);canvas.box(r,15,selected?theme.accent:theme.muted,selected?2.f:1.f);r=r.inset(12);
+        if(!previewControls)canvas.box(r,15,theme.low);
+        canvas.box(r,15,selected?theme.accent:theme.muted,selected?2.f:1.f);r=r.inset(12);
     }
     if(!selected){canvas.text(value,r,15,theme.ink,500);return;}
     editText(r,value,theme.ink,theme.accent);
@@ -135,24 +142,27 @@ void App::editText(Rect r,View value,Color ink,Color accent){
 }
 void App::key(UINT vk,bool ctrl,bool shift){
     if(editor.composing())return;
-    if(!modal&&peek.shown()){
-        if(vk==VK_SHIFT||vk==VK_CONTROL||vk==VK_MENU)return;
-        if(vk==VK_ESCAPE){
-            if(keyboard)focusControl(peek.key);
-            closePreview();return;
-        }
-        if(!ctrl&&vk==VK_TAB){
-            if(!peek.held)cycleFocus(shift,A::Peek);
+    if(peek.shown()&&(vk==VK_BROWSER_BACK||
+       (dialogDepth&&vk==VK_BACK&&!typing&&!ctrl&&dialogs[dialogDepth-1].fromPreview))){
+        back();return;
+    }
+    if(!modal&&!peek.shown()&&shift&&!ctrl&&vk==VK_F10){
+        // Arrow keys in the native search field move the suggestion
+        // highlight without moving Win32 focus away from the editor.
+        if(searchFocus){
+            for(auto n:accessible)if(n->action.type==A::Suggestion&&n->action.slot==island.choice){
+                if(openPreview(*n,true))focusControl(n->key);
+                break;
+            }
             return;
         }
-        if(!ctrl&&keyboard&&(vk==VK_SPACE||vk==VK_RETURN)){
-            if(auto n=byKey(focus);n&&n->action.type==A::Peek){
-                activate(n);return;
-            }
-        }
+        if(keyboard)if(auto n=byKey(focus);n&&openPreview(*n,true))return;
+    }
+    if(!modal&&peek.shown()){
+        if(previewKey(vk,ctrl,shift))return;
     }
     if(!modal)closePreview();
-    if(drag.type==Drag::Type::Rail||drag.type==Drag::Type::Shade){
+    if(drag.type==Drag::Type::Rail||drag.type==Drag::Type::Shade||drag.hold.from>=0){
         if(vk==VK_ESCAPE)cancelGesture();
         return;
     }
@@ -161,6 +171,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
         action(A::Fullscreen);return;
     }
     if(vk==VK_ESCAPE){
+        if(decks.contact.active){cancelContact();return;}
         if(mixDrag.held){cancelMixDrag();return;}
         if(!modal&&!immersive&&!coverLyrics&&!filter.empty()&&dest.page==Page::Library&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active)action(A::ClearFilter);
         else back();return;
@@ -172,8 +183,36 @@ void App::key(UINT vk,bool ctrl,bool shift){
     if(vk==VK_F1&&!modal&&!searchFocus&&!typing&&!drag.active&&!mixDrag.held&&!pressed){
         action(A::Shortcuts);return;
     }
+    if(dialog()==Dialog::Artists&&!ctrl&&!drag.active&&!artistChoices.empty()){
+        // A key burst can select an offscreen credit before its row exists.
+        // Keep the index on this layer until the list reveals the target.
+        auto& pendingIndex=dialogs[dialogDepth-1].pendingArtist;
+        auto item=keyboard?byKey(focus):nullptr;
+        int index=pendingIndex>=0?pendingIndex:item&&item->action.type==A::ChooseArtist?item->action.slot:-1;
+        int last=int(artistChoices.size())-1;
+        if((vk==VK_RETURN||vk==VK_SPACE)&&pendingIndex>=0){
+            action({A::ChooseArtist,chosen,pendingIndex});return;
+        }
+        bool tab=vk==VK_TAB&&index>=0&&(shift?index>0:index<last);
+        if(tab||vk==VK_HOME||vk==VK_END||vk==VK_UP||vk==VK_DOWN||vk==VK_PRIOR||vk==VK_NEXT){
+            bool up=tab?shift:vk==VK_UP||vk==VK_PRIOR;
+            int step=vk==VK_PRIOR||vk==VK_NEXT?DialogLayer::listRows:1;
+            if(vk==VK_HOME||vk==VK_END)pendingIndex=vk==VK_HOME?0:last;
+            else if(index<0)pendingIndex=up?last:0;
+            else pendingIndex=std::clamp(index+(up?-step:step),0,last);
+            keyboard=true;request();return;
+        }
+        if(vk==VK_TAB)pendingIndex=-1;
+    }
+    if(dialog()==Dialog::AudioDevices||dialog()==Dialog::Endpoint){
+        if(vk==VK_UP||vk==VK_DOWN){cycleFocus(vk==VK_UP);return;}
+        if(dialog()==Dialog::Endpoint&&(vk==VK_NEXT||vk==VK_PRIOR)){
+            deviceAction({A::Devices,DevicePage,vk==VK_NEXT?1:-1});return;
+        }
+    }
     if(dialog()==Dialog::Shortcuts){
         if(ctrl&&(vk=='F'||vk=='K')){
+            menuScroll().to(0);
             typing=true;focusField(true);return;
         }
         auto& list=menuScroll();
@@ -241,6 +280,11 @@ void App::key(UINT vk,bool ctrl,bool shift){
         request();return;
     }
     if(auto n=byKey(focus);n&&keyboard){
+        if(n->action.type==A::SettingsSection&&!ctrl&&(vk==VK_LEFT||vk==VK_RIGHT||vk==VK_UP||vk==VK_DOWN)){
+            cycleFocus(vk==VK_LEFT||vk==VK_UP,A::SettingsSection);
+            if(auto tab=byKey(focus))activate(tab);
+            return;
+        }
         if(n->action.type==A::Reorder&&(vk==VK_UP||vk==VK_DOWN)){
             int from=n->action.slot,target=from+(vk==VK_UP?-1:1);
             if(target>=0&&target<int(items.size())){
@@ -254,13 +298,15 @@ void App::key(UINT vk,bool ctrl,bool shift){
         if(vk==VK_RETURN||vk==VK_SPACE){activate(n);return;}
         if(n->range&&(vk==VK_HOME||vk==VK_END)){setValue(n->key,vk==VK_HOME?n->lo:n->hi);return;}
         if(n->range&&(vk==VK_UP||vk==VK_RIGHT||vk==VK_LEFT||vk==VK_DOWN)){
-            double step=n->action.type==A::Volume?.05:n->action.type==A::Seek?5:1;
+            double step=n->action.type==A::Volume?.05:n->action.type==A::Seek?5:n->action.type==A::Cache?8:1;
             setValue(n->key,n->value+((vk==VK_UP||vk==VK_RIGHT)?step:-step));return;
         }
         if(vk==VK_APPS){context(n->action);return;}
     }
+    const bool remixKey=vk=='E'||(ctrl&&vk=='R');
     if(dialog()==Dialog::Together&&!drag.active){
-        if(ctrl&&vk=='I')roomAction({A::Listen,Together::Copy});
+        if(remixKey)roomAction({A::Listen,Together::Remix});
+        else if(ctrl&&vk=='I')roomAction({A::Listen,Together::Copy});
         else if(vk==VK_SPACE||vk==VK_MEDIA_PLAY_PAUSE)roomAction({A::Listen,Together::Toggle});
         else if((ctrl&&vk==VK_LEFT)||vk==VK_MEDIA_PREV_TRACK)roomCommand(lan::Command::Previous);
         else if((ctrl&&vk==VK_RIGHT)||vk==VK_MEDIA_NEXT_TRACK)roomCommand(lan::Command::Next);
@@ -273,6 +319,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
         return;
     }
     if(modal||shade.active||pages.active()||drag.active)return;
+    if(remixKey){action({A::Nav,Id(Page::Remix)});return;}
     if(upNext.open&&(vk==VK_HOME||vk==VK_END||vk==VK_NEXT||vk==VK_PRIOR)){
         auto& list=upNext.list;
         list.to(vk==VK_HOME?0:vk==VK_END?list.maximum():list.goal()+(vk==VK_NEXT?.9:-.9)*list.page());
@@ -294,12 +341,11 @@ void App::key(UINT vk,bool ctrl,bool shift){
     case 'M':action(A::Mute);break;
     case 'B':if(ctrl)addBookmark();break;
     case 'Q':go(Page::Queue);break;
-    case 'E':go(Page::Equalizer);break;
     case 'O':if(ctrl)importDialog(shift);break;
     case 'N':if(ctrl)action(A::CreateList);break;
     case 'F':action(A::Expand);break;
     case 'S':action(A::Shuffle);break;
-    case 'R':if(ctrl)action({A::Nav,Id(Page::Remix)});else action(A::Repeat);break;
+    case 'R':action(A::Repeat);break;
     case VK_BACK:back();break;
     default:break;
     }

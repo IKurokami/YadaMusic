@@ -4,6 +4,7 @@
 #include "innertube/rust_backend.h"
 #include "models/profile_photo.h"
 #include "ui/search_index.h"
+#include "ui/preview_index.h"
 #include "vault.h"
 #include <cstdio>
 #include <fstream>
@@ -25,6 +26,77 @@ struct Profile {
     Profile(){REQUIRE(fs::create_directory(folder));}
     ~Profile(){std::error_code ec;fs::remove_all(folder,ec);}
 };
+void previewShelves(){
+    for(int count=2;count<=35;++count){
+        PreviewGrid grid{count,std::min(count,3),true};
+        REQUIRE(grid.first(0)==0&&grid.first(grid.rows())==count);
+        for(int i=0;i<count;++i){
+            int row=grid.rowOf(i),col=i-grid.first(row),width=grid.width(row);
+            REQUIRE(width>=2&&width<=3&&col>=0&&col<width);
+            auto corners=groups::grid(row,col,grid.rows(),width,22,6);
+            REQUIRE(corners.top.leading==(i==0?22:6));
+            REQUIRE(corners.top.trailing==(i+1==grid.width(0)?22:6));
+            REQUIRE(corners.bottom.leading==(i==grid.first(grid.rows()-1)?22:6));
+            REQUIRE(corners.bottom.trailing==(i+1==count?22:6));
+            for(int jump:{-5,-1,0,1,5}){
+                int target=grid.vertical(i,jump);
+                REQUIRE(target>=0&&target<count);
+                REQUIRE(grid.rowOf(target)==std::clamp(row+jump,0,grid.rows()-1));
+                if(!jump)REQUIRE(target==i);
+            }
+        }
+    }
+    Result page;
+    page.rows={{Kind::Song,L"broken"},{Kind::Song,L"abcdefg0001"},{Kind::Song,L"abcdefg0001"},
+               {Kind::Video,L"bad"},{Kind::Video,L"abcdefg0002"},{Kind::Song,L"abcdefg0003"}};
+    page.shelves={{L"Top songs",0,3},{L"Empty",3,1},{L"Videos",4,2},{L"Bad range",999,SIZE_MAX}};
+    page.more=L"next";
+    REQUIRE(!sharePreview(page));
+    trimPreview(page,3);
+    REQUIRE(sharePreview(page));
+    {
+        auto old=page;
+        old.more=L"next";
+        REQUIRE(!sharePreview(old));
+        old.more.clear();
+        old.shelves.push_back({L"Empty",0,0});
+        REQUIRE(!sharePreview(old));
+        old.shelves.clear();
+        old.rows.push_back({Kind::Song,L"bad"});
+        REQUIRE(!sharePreview(old));
+        old.rows.pop_back();
+        auto row=old.rows.front();
+        old.rows.resize(previewLimit,row);
+        REQUIRE(sharePreview(old));
+        old.rows.push_back(row);
+        REQUIRE(!sharePreview(old));
+    }
+    REQUIRE(page.rows.size()==3&&page.rows[0].same(page.rows[1]));
+    REQUIRE(page.rows.back().id==L"abcdefg0002"&&page.more.empty()&&page.limited);
+    REQUIRE(page.shelves.size()==2&&page.shelves[0].first==0&&page.shelves[0].count==2);
+    REQUIRE(page.shelves[1].first==2&&page.shelves[1].count==1);
+    PreviewSections sections;
+    sections.build(page,L"Artist");
+    REQUIRE(sections.shelf(0)==0&&sections.shelf(1)==-1&&sections.shelf(2)==1);
+    // The last song in one shelf and first in the next keep their outer
+    // corners even when the viewport starts halfway through a section.
+    auto first=sections.outline(0,3,22,6),last=sections.outline(1,3,22,6),single=sections.outline(2,3,22,6);
+    REQUIRE(first.leading==22&&first.trailing==6&&last.leading==6&&last.trailing==22);
+    REQUIRE(single.leading==22&&single.trailing==22);
+    constexpr auto h=PreviewSections::height;
+    for(float stride:{51.f,60.f,88.f}){
+        REQUIRE(sections.top(0,stride)==h&&sections.top(2,stride)==2*stride+2*h);
+        REQUIRE(sections.rowAt(-3,stride)==0&&sections.rowAt(0,stride)==0);
+        REQUIRE(sections.rowAt(2*stride+h-1,stride)==1);
+        REQUIRE(sections.rowAt(2*stride+h,stride)==2);
+        REQUIRE(sections.rowAt(2*stride+2*h,stride)==2);
+        REQUIRE(sections.rowAt(sections.top(3,stride),stride)==3);
+    }
+    sections.build({},L"");
+    auto middle=sections.outline(1,3,22,6);
+    REQUIRE(middle.leading==6&&middle.trailing==6);
+    REQUIRE(sections.shelf(0)<0&&sections.top(2,60)==120&&sections.rowAt(119,60)==1);
+}
 void searchGroups(){
     Result page;
     page.rows={{Kind::Video,L"bad"},{Kind::Channel,L"MPLAabcd"},{Kind::Album,L"MPREabcd"},
@@ -280,6 +352,9 @@ void metadata(){
         {"musicCardShelfRenderer":{
           "title":{"runs":[{"text":"Nghệ sĩ"}]},
           "onTap":{"browseEndpoint":{"browseId":"UC1234567890123456789012"}},
+          "thumbnail":{"thumbnails":[{"url":"https://lh3.googleusercontent.com/release","width":1600}]},
+          "foregroundThumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[
+            {"url":"https://yt3.googleusercontent.com/performer","width":512}]}}},
           "subtitle":{"runs":[{"text":"48K monthly audience"}]},
           "contents":[
             {"musicResponsiveListItemRenderer":{
@@ -303,6 +378,24 @@ void metadata(){
     REQUIRE(result.rows.size()==3&&result.shelves.size()==2&&result.more==L"more-items");
     auto& artist=result.rows.front();auto& track=result.rows[1];
     REQUIRE(artist.kind==Kind::Channel&&artist.artist==L"Nghệ sĩ"&&artist.subtitle==L"48K monthly audience");
+    REQUIRE(artist.image==L"https://yt3.googleusercontent.com/performer");
+    auto detail=yt::detail::catalog(parse(R"({
+        "header":{"musicImmersiveHeaderRenderer":{
+            "thumbnail":{"thumbnails":[{"url":"https://lh3.googleusercontent.com/banner","width":1200}]},
+            "avatar":{"thumbnails":[{"url":"https://yt3.googleusercontent.com/portrait","width":768}]},
+            "monthlyListenerCount":{"runs":[{"text":"48K monthly audience"}]},
+            "subscriptionButton":{"subscribeButtonRenderer":{"subscriberCountText":{"runs":[{"text":"1.2K"}]}}}
+        }},"contents":{"musicShelfRenderer":{"contents":[]}}
+    })"),{Page::Details,{},artist});
+    REQUIRE(detail.subtitle==L"1.2K subscribers  ·  48K monthly audience");
+    REQUIRE(detail.image==L"https://yt3.googleusercontent.com/portrait");
+    auto fallback=yt::detail::catalog(parse(R"({
+        "header":{"musicVisualHeaderRenderer":{
+            "foregroundThumbnail":{"thumbnails":[{"url":"https://example.org/ignored","width":500}]},
+            "thumbnail":{"thumbnails":[{"url":"https://lh3.googleusercontent.com/banner","width":1024}]}
+        }},"contents":{"musicShelfRenderer":{"contents":[]}}
+    })"),{Page::Details,{},artist});
+    REQUIRE(fallback.image==L"https://lh3.googleusercontent.com/banner");
     REQUIRE(track.title==L"Bài hát"&&track.artist==artist.title&&track.channel==artist.id&&track.seconds==225);
     REQUIRE(result.rows[2].kind==Kind::Album&&result.shelves[1].first==2);
     q.token=result.more;REQUIRE(yt::detail::catalog(data,q).more.empty());
@@ -571,6 +664,7 @@ int main(){
         personalHome();puts("Account identity, signed-out detection and personalized Home shelves passed");
         metadata();puts("Catalog, continuation, lyrics and metadata parsing passed");
         collaborators();puts("Linked artists, guest IDs, duplicates, punctuation and legacy credits passed");
+        previewShelves();puts("Artist preview sections, duplicate tracks and viewport mapping passed");
         searchGroups();puts("Search grouping, original row actions and responsive lead layout passed");
         formats();puts("Direct-format selection and playback restrictions passed");
         caching();puts("Cache bounds, expiry, refresh, reuse and cancellation passed");

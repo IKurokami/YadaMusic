@@ -2,11 +2,20 @@
 #include "ui/app.h"
 #include "ui/popover.h"
 #include "ui/room_motion.h"
+#include "ui/room_icons.h"
 
 namespace pm {
 namespace {
 constexpr Id largeArt=0x8000000000000000ull;
 float phase(float value,float from,float to){return flow::smooth((value-from)/(to-from));}
+struct PlayerArt {float scale,space;Rect box;};
+PlayerArt playerArt(Rect area,float s,bool karaoke){
+    const float extra=karaoke?48.f:0.f;
+    const float a=std::min(s,area.h/(484+extra*.5f));
+    const float edge=std::min(area.w-39*a,area.h-(289+extra)*a);
+    const float space=std::max(0.f,area.h-edge-(289+extra)*a);
+    return {a,space,{area.cx()-edge*.5f,area.y+(49+extra)*a+space*.29f,edge,edge}};
+}
 }
 void App::roomCounter(Rect box,const Theme& colors,float opacity){
     const auto& room=together.status;
@@ -18,8 +27,12 @@ void App::roomCounter(Rect box,const Theme& colors,float opacity){
 void App::roomBadge(Rect box,RoomEntry entry){
     auto& room=together.status;
     if(!room.live||box.w<28)return;
-    auto& n=node({A::Listen,Together::Open,int(entry)},box,L"Return to listening room",true);
-    n.status=std::format(L"{} listening · {} requests",room.people.size(),room.requests.size());
+    auto singer=room.member(room.music.karaoke.singer);
+    auto& n=node({A::Listen,Together::Open,int(entry)},box,singer?L"Return to karaoke room":L"Return to listening room",true);
+    n.status=singer?L"Current singer · "+singerNames(room.music.onStage()):
+        std::format(L"{} listening · {} requests",room.people.size(),room.requests.size());
+    if(together.startingMic)n.status+=L" · Starting mic · Ctrl + Shift + M to cancel";
+    else if(together.sharingMic)n.status+=L" · Mic live · Ctrl + Shift + M to mute";
     if(launchingFrom(entry)){n.hideTooltip=true;return;}
     auto b=box.inset(1.6f*n.press.unit());
     canvas.box(b,b.h/2,theme.tint);
@@ -29,11 +42,14 @@ void App::roomBadge(Rect box,RoomEntry entry){
 void App::roomMark(Rect b,Color ink,float opacity){
     auto& room=together.status;
     float x=b.x+std::min(22.f,b.w*.5f);
-    for(int i=0;i<4;++i){
+    if(room.music.karaoke.singer)canvas.icon(together.sharingMic?ic::mic:ic::mic_off,{x-12,b.y,24,b.h},20,
+        (together.sharingMic?theme.red:ink).alpha(opacity),true);
+    else for(int i=0;i<4;++i){
         float h=playing&&!reduce?float(11+6*std::sin(clock*7+i*2.1)):6+3.f*(i%3);
         canvas.box({x-8+4.5f*i,b.cy()-h*.5f,2.8f,h},1.4f,ink.alpha(opacity));
     }
-    auto label=b.w>128?std::format(L"Together · {}",room.people.size()):std::to_wstring(room.people.size());
+    auto label=b.w>128?std::format(L"{} · {}",room.music.karaoke.singer?L"Karaoke":L"Together",room.people.size()):
+        std::to_wstring(room.people.size());
     if(b.w>54)canvas.text(label,{x+16,b.y,b.r()-x-24,b.h},13.5f,ink.alpha(opacity),690);
     if(!room.knocks.empty()||!room.requests.empty())canvas.circle(b.r()-4,b.y+5,5,theme.accent.alpha(opacity));
 }
@@ -44,8 +60,7 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
     auto& room=t.status;
     const Rect full{0,0,canvas.w(),canvas.h()};
     const float u=reduce?1.f:layer.reveal.unit();
-    const float p=reduce?1.f:layer.reveal.get();
-    const bool settled=reduce||(u>=1.f&&std::abs(p-1.f)<.0005f);
+    const bool settled=u>=1.f&&layer.background.covered();
     const float s=immersive?std::clamp(std::min(full.w/1280,full.h/780),.9f,2.75f):
         std::clamp(std::min(full.w/1370,full.h/840),.9f,1.45f);
     const float width=std::min(full.w-36*s,1190*s);
@@ -60,43 +75,37 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
     Rect player{lobby.r()+gap,inside.y,(narrow?inside.r():queue.x-gap)-lobby.r()-gap,inside.h};
     if(activePanel){popup=full;menuList={};}
     hitClip=full;
-    if(u<=.001f||height<1)return;
+    if(!layer.roomVisible()||width<1||height<1)return;
     if(activePanel&&!reduce&&(room.music.playing||t.busy||t.bassEnv>.002f||t.energyEnv>.002f))moving=true;
     struct Restore {Theme& target;Theme saved;~Restore(){target=saved;}} restore{theme,theme};
     tick(t.color,slowEffect);tick(t.sleeve,slow);tick(t.badge,fast);tick(t.detail,spatial);
-    tick(t.arrival,slow);tick(t.queueSlide,spatial);tick(t.tab,spatial);tick(t.connection,{270,.85});
-    tick(t.knockReveal,{290,.86});tick(t.countPulse,{420,.64});tick(t.livePill,{310,.82});
+    tick(t.arrival,slow);tick(t.queueSlide,spatial);tick(t.tab,spatial);
+    tick(t.connection,{300,.96});
+    t.livePill.to(room.live?1:0);
+    tick(t.livePill,{300,.94});
+    tick(t.knockReveal,{290,.88});tick(t.countPulse,{420,.64});
     tick(t.avatar,{335,.89});tick(t.shapeMotion,{185,.69});tick(t.nearbyMotion,spatial);
     t.playShape.to(room.music.playing);tick(t.playShape,{105,.78});
     moving|=t.rows.advance(dt,reduce);
     for(auto& row:t.presence){tick(row.appear,spatial);tick(row.slot,spatial);}
     std::erase_if(t.presence,[](const auto& row){return !row.appear.active()&&row.appear.goal==0;});
     if(t.paletteReady)theme=t.before.blend(t.palette,t.color.unit());
-    // The wallpaper and the new controls share a reveal. The window
-    // controls are always drawn separately at their animated positions.
-    auto origin=layer.source.w>0?layer.source:Rect{20,full.h-66,46,46};
-    auto transition=roomMotion::at(origin,board,full,p);
-    auto reveal=transition.sheet;
-    float originRadius=std::min(origin.w,origin.h)*.5f;
-    float squareRadius=std::min(reveal.w,reveal.h)*.26f;
-    auto radius=transition.radiusBlend<=.35f
-        ?std::lerp(originRadius,squareRadius,transition.radiusBlend/.35f)
-        :std::lerp(squareRadius,40*s,(transition.radiusBlend-.35f)/.65f);
-    radius=std::min({reveal.w*.5f,reveal.h*.5f,radius});
+    const auto origin=layer.source.w>0?layer.source:Rect{20,full.h-66,46,46};
+    const auto transition=roomMotion::at(origin,board,40*s,u);
+    const bool badge=layer.subject.slot!=int(RoomEntry::Rail);
+    const bool karaoke=room.live&&room.music.karaoke.singer;
+    const auto coverBox=playerArt(player,s,karaoke).box;
     const float headerY=std::min(20*s,(board.y-39*s)*.5f);
     const float trailing=full.w-(immersive?59:205)*s;
     const Rect screenButton{trailing,headerY,(immersive?42.f:45.5f)*s,40*s};
-    bool badge=layer.subject.slot!=int(RoomEntry::Rail);
-    auto launch=badge?restore.saved.tint:room.live?restore.saved.accent:restore.saved.high;
     const auto& roomPalette=t.paletteReady?t.palette:theme;
     auto cardSurface=roomPalette.bg.alpha(dark?.55f:.59f);
-    auto fill=mix(launch,cardSurface,phase(transition.burstBlend,0.f,.58f));
     // Sample the cover wallpaper and liquid glass once at full resolution.
     // No drop shadow and no 1px border on the inner card.
     int wallResolution=current?canvas.imageSize(current|largeArt):0;
     if(!wallResolution&&current)wallResolution=-canvas.imageSize(current);
-    if(u>.001f&&(!t.wallpaper.bitmap||t.wallId!=current||t.wallQuality!=wallResolution||
-       t.wallSeed!=t.paletteSeed||t.wallDark!=dark)){
+    if(!t.wallpaper.bitmap||t.wallId!=current||t.wallQuality!=wallResolution||
+       t.wallSeed!=t.paletteSeed||t.wallDark!=dark){
         t.wallId=current;t.wallQuality=wallResolution;t.wallSeed=t.paletteSeed;t.wallDark=dark;
         canvas.swapPage(t.wallpaper);
         canvas.beginPage(full,roomPalette.bg);
@@ -108,63 +117,26 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
         }
         canvas.gradient(full,0,roomPalette.bg.alpha(dark?.45f:.58f),roomPalette.bg.alpha(dark?.57f:.68f),true);
         canvas.endPage();canvas.swapPage(t.wallpaper);
-        t.wallBlur=-1;
+        t.wallBlur=-1;t.prepared=0;
     }
-    auto wallpaper=[&](float alpha,Rect target){
-        canvas.swapPage(t.wallpaper);canvas.drawPage(target,false,alpha);canvas.swapPage(t.wallpaper);
+    auto wallpaper=[&](Rect target){
+        canvas.swapPage(t.wallpaper);canvas.drawPage(target);canvas.swapPage(t.wallpaper);
     };
-    if(u>.25f&&(!t.glass.bitmap||t.wallBlur!=canvas.glassBlur||t.solid!=canvas.solidMaterials)){
+    if(settled&&(!t.glass.bitmap||t.wallBlur!=canvas.glassBlur||t.solid!=canvas.solidMaterials)){
         t.wallBlur=canvas.glassBlur;t.solid=canvas.solidMaterials;
         canvas.beginLayer(t.glass,roomPalette.bg);
-        wallpaper(1,full);
+        wallpaper(full);
         canvas.panelGlass(board,40*s,roomPalette,-500,-500,1);
         canvas.box(board,40*s,cardSurface);
         canvas.endLayer(t.glass);
     }
-    // Outer background keeps its expanding clip reveal with subtle parallax drift
-    // and zoom settle. Inner card flies at launcher size, expands to a square,
-    // rotates 1 turn (overlapping the burst), and settles with rotating content.
-    const float spinAngle=settled?0.f:std::fmod(transition.angle,360.f);
-    const bool rotated=!settled&&std::abs(spinAngle)>.05f&&std::abs(spinAngle-360.f)>.05f;
-    if(settled){
-        canvas.drawLayer(t.glass,full,full);
-    }else{
-        if(transition.background<1)canvas.mask(transition.wallpaper,30*s*(1-transition.background));
-        wallpaper(phase(u,.015f,.21f),transition.wallpaperDest);
-        if(transition.background<1)canvas.unmask();
-        D2D1_MATRIX_3X2_F savedTransform{};
-        if(rotated){
-            canvas.context()->GetTransform(&savedTransform);
-            canvas.context()->SetTransform(
-                D2D1::Matrix3x2F::Rotation(spinAngle,{reveal.cx(),reveal.cy()})*savedTransform);
-        }
-        auto refract=phase(transition.burstBlend,0.f,.55f);
-        if(refract<1)canvas.box(reveal,radius,fill);
-        if(refract>0){
-            canvas.mask(reveal,radius);
-            canvas.drawLayer(t.glass,board,reveal,refract);
-            canvas.unmask();
-        }
-        if(transition.icon>0){
-            auto mark=badge?restore.saved.onTint:room.live?restore.saved.onAccent:restore.saved.ink;
-            auto ink=mix(mark,theme.onAccent,phase(transition.burstBlend,0.f,.4f));
-            if(badge&&transition.radiusBlend<.08f)roomMark(reveal.center(origin.w,origin.h),ink,transition.icon);
-            else{
-                float iconSize=std::clamp(std::min(reveal.w,reveal.h)*.44f,23.f,56.f);
-                canvas.icon(ic::headphones,reveal,iconSize,ink.alpha(transition.icon),room.live||transition.radiusBlend>.08f);
-                if(room.live&&transition.radiusBlend<.08f)roomCounter(reveal.center(origin.w,origin.h),restore.saved,transition.icon);
-            }
-        }
-        if(rotated)canvas.context()->SetTransform(savedTransform);
-    }
-    // Keep the room at its final pixel grid behind the moving clip.
-    // Only the caption buttons travel between the two title bars.
+    // Lay out text and controls once at their final resolution.
     auto paintGroup=[&](int part,bool interactive){
         if(narrow&&part==0){
             Rect tabs{lobby.x,lobby.y,lobby.w,42*s};
             if(room.live){
                 connected(tabs,{
-                    {{A::Listen,T::Members},ic::group_work,L"Lobby",!t.upcoming,Tone::Glass,true},
+                    {{A::Listen,T::Members},ic::people,L"Lobby",!t.upcoming,Tone::Glass,true},
                     {{A::Listen,T::Upcoming},ic::queue_music,L"Up next",t.upcoming&&t.panel==T::Panel::Queue,Tone::Glass,true},
                     {{A::Listen,T::Inbox},ic::playlist_add,L"Requests",t.upcoming&&t.panel==T::Panel::Requests,Tone::Glass},
                     {{A::Listen,T::History},ic::history,L"Room activity",t.upcoming&&t.panel==T::Panel::Activity,Tone::Glass}
@@ -192,7 +164,11 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
             auto y=headerY;
             auto chrome=theme.surface.alpha(.77f);
             button({A::Listen,T::Return},{18*s,y,40*s,40*s},ic::arrow_back,L"Back to player",chrome,theme.ink,21*s);
-            canvas.text(L"Listen together",{70*s,y,195*s,40*s},19*s,theme.ink,730);
+            Rect heading{69*s,y,177*s,40*s};
+            if(karaoke)node({A::Text,0,203},heading,L"Karaoke room");
+            canvas.icon(karaoke?ic::mic:ic::headphones,{heading.x,y,23*s,heading.h},21*s,theme.accent,true);
+            canvas.text(karaoke?L"Karaoke room":L"Listen together",
+                        {heading.x+29*s,y,heading.w-29*s,heading.h},19*s,theme.ink,730);
             float liveU=t.livePill.unit();
             if(liveU>.01f&&full.w>884*s){
                 auto label=std::format(L"{} listening",room.people.size());
@@ -204,32 +180,57 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
                 canvas.circle(mark.x+16*s,mark.cy(),4*s*(1.f+.35f*(pulse-1.f)*10.f),theme.accent.alpha(liveU));
                 if(liveU>.25f){
                     canvas.clip(mark);
-                    canvas.text(label,{mark.x+29*s,mark.y,std::max(1.f,mark.w-35*s),mark.h},13*s,theme.ink.alpha(phase(liveU,.25f,.9f)),610);
+                    canvas.text(label,{mark.x+29*s,mark.y,91*s,mark.h},13*s,theme.ink.alpha(liveU),610);
                     canvas.unclip();
                 }
             }
-            if(current){
-                bool wide=full.w>850*s;
-                float w=(wide?240:92)*s;
-                connected({trailing-w-12*s,y,w,40*s},{
-                    {{A::Listen,T::Remix},ic::auto_awesome,L"Remix",false,Tone::Track,wide},
-                    {{A::Listen,T::Equalizer},ic::equalizer,L"Equalizer",false,Tone::Track,wide}
-                },false,13.5f*s);
-            }
+            const float remixWidth=104*s;
+            connected({trailing-remixWidth-12*s,y,remixWidth,40*s},{
+                {{A::Listen,T::Remix},ic::graphic_eq,L"Remix",false,Tone::Track,true}
+            },false,13.5f*s);
             auto& screenMode=node(A::Fullscreen,screenButton,immersive?L"Exit full screen":L"Full screen");
             groupCell(screenButton,groups::ends(0,immersive?1:4,20*s,6*s),
                 theme.surface.alpha(.64f),&screenMode,theme.onTint,false);
             canvas.icon(immersive?ic::close_fullscreen:ic::open_in_full,
                 screenButton.move(0,screenMode.press.unit()-screenMode.hover.unit()),21*s,theme.onTint);
-            if(!t.error.empty()||(!t.feedback.empty()&&clock<t.feedbackUntil)){
+            if(karaoke&&room.music.karaoke.interactive){
+                bool error=!t.error.empty();
+                View notice=error?View(t.error):clock<t.feedbackUntil?View(t.feedback):View{};
+                roomVoice({0,board.b()+6*s,full.w,36*s},s,notice,error);
+            }else if(!t.error.empty()||(!t.feedback.empty()&&clock<t.feedbackUntil)){
                 bool error=!t.error.empty();
                 auto text=error?View(t.error):View(t.feedback);
                 float w=std::min(full.w-25*s,canvas.text(text,{0,0,700*s,40*s},13.5f*s,{},610)+43*s);
                 Rect notice{full.cx()-w/2,board.b()+8*s,w,33*s};
                 canvas.box(notice,17*s,error?theme.red:theme.tint);
                 canvas.text(text,notice,13.5f*s,error?theme.surface:theme.onTint,610,Mid);
+            }else if(karaoke){
+                auto notice=Rect{0,board.b()+6*s,full.w,36*s};
+                if(t.hosting){
+                    auto input=audio->mic.status();
+                    bool mic=input.enabled();
+                    auto buttons=notice.center(std::min(full.w-24*s,512*s),36*s);
+                    pill({A::Listen,T::Monitor},{buttons.x,buttons.y,148*s,buttons.h},ic::mic,
+                        input.state==Microphone::State::Starting?L"Starting mic…":mic?L"Local mic on":L"Local mic off",mic?theme.accent:chrome,
+                        mic?theme.onAccent:theme.ink,mic,13*s);
+                    notice={buttons.x+155*s,buttons.y,buttons.w-155*s,buttons.h};
+                }
+                canvas.text(L"Only music is shared. Your microphone stays local.",
+                    notice,13*s,theme.ink,580,Mid);
             }
         }
+    };
+    // The empty player uses the same glyph as the launcher. Keep it out
+    // of the cached text layer until the rotating glyph has faded away.
+    auto emptyPlayerMark=[&]{
+        const float alpha=badge?transition.content:transition.placeholder;
+        if(room.music.current()||alpha<=0)return;
+        const auto dest=transition.contentRect;
+        const float k=dest.w/board.w;
+        const auto box=dest.center(coverBox.w*k,coverBox.h*k)
+            .move((coverBox.cx()-board.cx())*k,(coverBox.cy()-board.cy())*k);
+        const float angle=reduce?0.f:float(std::sin(clock*.78)*4.32);
+        canvas.rotatingIcon(karaoke?ic::mic:ic::headphones,box,box.w*.38f,theme.onTint.alpha(alpha),angle,true);
     };
     if(settled){
         t.prepared=0;
@@ -264,48 +265,88 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
                 }
             }
         }
+        canvas.drawLayer(t.glass,full,full);
         for(int part=0;part<4;++part)paintGroup(part,activePanel);
+        emptyPlayerMark();
         if(!immersive)windowButtons(screenButton,1,restore.saved.ink);
         if(activePanel&&t.avatar.unit()>.001f)avatarPanel(s);
         return;
     }
-    // Prepare the full-resolution room content early before the inner card reveals it.
-    constexpr float start[]{.01f,.04f,.07f,.10f};
-    if(t.prepared<4&&u>=start[t.prepared]){
+    // Spread preparation over the first frames. A dismissal needs the
+    // complete snapshot immediately, even after a resize.
+    if(t.prepared<4){
         const auto count=visible.size();
         canvas.beginOverlay(t.foreground,t.prepared==0);
         do{
             paintGroup(t.prepared++,false);
-        }while(t.prepared<4&&transition.content>.001f);
+        }while(t.prepared<4&&transition.content>0);
         canvas.endLayer(t.foreground);
         visible.resize(count);
         hitClip=full;
     }
+    // Keep the wallpaper and room chrome inside the moving launch clip.
+    const auto background=layer.background.at(origin,full);
+    if(!layer.background.covered())canvas.mask(background.clip,background.radius);
+    wallpaper(background.dest);
     if(t.prepared==4){
-        if(transition.content>.001f){
-            // Inner content briefly rotates along with the bursting card until 360 deg.
-            D2D1_MATRIX_3X2_F savedTransform{};
-            if(rotated){
-                canvas.context()->GetTransform(&savedTransform);
-                canvas.context()->SetTransform(
-                    D2D1::Matrix3x2F::Rotation(spinAngle,{reveal.cx(),reveal.cy()})*savedTransform);
-            }
-            canvas.mask(reveal,radius);
-            canvas.drawLayer(t.foreground,board,transition.contentRect,transition.content);
-            canvas.unmask();
-            if(rotated)canvas.context()->SetTransform(savedTransform);
-        }
-        // No delayed entrance for Remix, Equalizer, Back or Full screen.
-        // Reveal them in place, at the same instant as their background.
-        if(transition.background<1)canvas.mask(transition.wallpaper,30*s*(1-transition.background));
         Rect header{0,0,full.w,board.y};
         Rect status{0,board.b(),full.w,full.b()-board.b()};
         canvas.drawLayer(t.foreground,header,header);
         canvas.drawLayer(t.foreground,status,status);
-        if(transition.background<1)canvas.unmask();
+    }
+    if(!layer.background.covered())canvas.unmask();
+    const auto reveal=transition.sheet;
+    const auto& colors=restore.saved;
+    const float cardAngle=badge?0.f:transition.sheetAngle;
+    const float glassAlpha=badge?transition.content:transition.glass;
+    // Evaluate live rotated Liquid Glass directly against the moving parallax
+    // wallpaper and underlying app UI throughout the entire spin, before
+    // applying the D2D transform for the card contents.
+    if(glassAlpha>0&&!canvas.solidMaterials){
+        const float turnWeight=std::min(1.f,std::abs(cardAngle)/10.f);
+        const float rad=cardAngle*.017453292519943295f;
+        const float sheenX=reveal.cx()-reveal.w*.34f*std::cos(rad)+reveal.w*.42f*std::sin(rad);
+        const float sheenY=reveal.y+reveal.h*.12f;
+        const float lightX=std::lerp(-500.f,sheenX,turnWeight);
+        const float lightY=std::lerp(-500.f,sheenY,turnWeight);
+        canvas.panelGlass(reveal,transition.radius,roomPalette,lightX,lightY,glassAlpha,{},0,cardAngle);
+    }
+    // Rotate the clip, tint and content around the same point. Wide
+    // text badges keep their baseline level throughout the hand-off.
+    D2D1_MATRIX_3X2_F saved{};
+    if(!badge){
+        canvas.context()->GetTransform(&saved);
+        canvas.context()->SetTransform(D2D1::Matrix3x2F::Rotation(
+            cardAngle,{reveal.cx(),reveal.cy()})*saved);
+    }
+    const float pillAlpha=canvas.solidMaterials?transition.icon:1.f-glassAlpha;
+    if(pillAlpha>0)
+        canvas.box(reveal,transition.radius,(badge?colors.tint:room.live?colors.accent:colors.high).alpha(pillAlpha));
+    if(transition.content>0){
+        canvas.mask(reveal,transition.radius);
+        canvas.box(reveal,transition.radius,cardSurface.alpha(cardSurface.a*transition.content));
+        canvas.drawLayer(t.foreground,board,transition.contentRect,transition.content);
+        emptyPlayerMark();
+        canvas.unmask();
+    }
+    if(!badge)canvas.context()->SetTransform(saved);
+    if(transition.icon>0){
+        // Aim the headphones at the actual cover, including the offset
+        // player column in narrow layouts. The counter stays upright.
+        const auto target=badge?board:coverBox;
+        const float k=1.f+u*(badge?.5f:2.3f);
+        const float x=std::lerp(origin.cx(),target.cx(),u);
+        const float y=std::lerp(origin.cy(),target.cy(),u);
+        ItemScope mark(*this,pose.then({x-origin.cx()*k,y-origin.cy()*k,k}));
+        if(badge)roomMark(origin,colors.onTint,transition.icon);
+        else{
+            canvas.rotatingIcon(ic::headphones,origin,23,(room.live?colors.onAccent:colors.ink).alpha(transition.icon),
+                transition.iconAngle,room.live);
+            if(room.live)roomCounter(origin,colors,transition.icon);
+        }
     }
     if(activePanel)blockBelow();
-    if(!immersive)windowButtons(screenButton,transition.caption,restore.saved.ink);
+    if(!immersive)windowButtons(screenButton,u,colors.ink);
 }
 
 void App::roomPlayer(Rect area,float s,float open){
@@ -313,23 +354,68 @@ void App::roomPlayer(Rect area,float s,float open){
     auto& t=together;auto& room=t.status;auto& m=room.music;
     auto entry=m.current();
     auto group=motion(area,open,1,flow::Axis::None);
-    float a=std::min(s,area.h/484);
+    auto singer=room.live?room.member(m.karaoke.singer):nullptr;
+    auto [a,space,art]=playerArt(area,s,singer!=nullptr);
     auto line=[&](float top,float h){return Rect{area.x,top,area.w,h*a};};
-    float edge=std::min(area.w-39*a,area.h-289*a);
-    float space=std::max(0.f,area.h-edge-289*a);
+    const float edge=art.w;
     float y=area.y+space*.19f;
-    SYSTEMTIME time{};GetLocalTime(&time);
-    constexpr View days[]{L"Sun",L"Mon",L"Tue",L"Wed",L"Thu",L"Fri",L"Sat"};
-    auto calendar=std::format(L"{}  {:02}",days[time.wDayOfWeek],time.wDay);
-    auto stamp=std::format(L"{:02}:{:02}",(time.wHour+11)%12+1,time.wMinute);
-    auto clockBox=line(y,33).center(196*a,32*a);
-    auto day=Rect{clockBox.x,clockBox.y+2*a,69*a,28*a};
-    canvas.box(day,14*a,theme.tint.alpha(.82f));
-    canvas.text(calendar,day,12.5f*a,theme.onTint,680,Mid);
-    canvas.text(stamp,{day.r()+7*a,clockBox.y,78*a,clockBox.h},23.5f*a,theme.ink,710,Mid);
-    canvas.text(time.wHour<12?L"AM":L"PM",{clockBox.r()-40*a,clockBox.y+2*a,36*a,clockBox.h},14*a,theme.accent,730,Mid);
-    y+=49*a+space*.1f;
-    auto art=area.center(edge,edge);art.y=y;
+    if(singer){
+        auto singerBar=line(y,42).center(std::min(area.w-6*a,352*a),42*a);
+        auto turn=m.onStage();
+        auto names=singerNames(turn);
+        const bool choose=entry&&m.karaoke.interactive;
+        const float inset=(choose?61:47)*a;
+        const float nameWidth=canvas.text(names,{0,0,32000,22*a},15*a,{},710);
+        auto who=singerBar;
+        if(t.hosting){
+            auto width=std::min(124*a,singerBar.w*.43f);
+            // Make room for both singers before trimming either name.
+            if(nameWidth+inset+width+4*a>singerBar.w)width=std::min(width,80*a);
+            const bool showNext=nameWidth+inset+width+4*a<=singerBar.w;
+            if(!showNext)width=singerBar.h;
+            who.w-=width+4*a;
+            connected({singerBar.r()-width,y,width,singerBar.h},{
+                {{A::Listen,T::NextSinger},ic::person_next,L"Next singer",false,Tone::Soft,showNext,1,room.people.size()<2,false,L"Next"}
+            },false,13*a);
+        }
+        auto label=(turn.partner?L"Duet · ":L"Current singer · ")+names;
+        auto& card=node(choose?Action{A::Listen,T::Singers,int(entry->key)}:Action{A::Text,singer->id,201},who,label);
+        if(choose)card.status=turn.open?L"Open duet · View singers":L"Choose singers or open a duet";
+        groupCell(who,{21*a,21*a},theme.tint,choose?&card:nullptr,theme.onTint,false);
+        canvas.icon(roomIcons::singers(turn),{who.x+8*a,y,25*a,who.h},21*a,theme.onTint,true);
+        View role=turn.open?(turn.lead==room.me?L"Duet open":L"Join duet"):turn.partner?L"Duet":
+                  turn.includes(room.me)?L"Your turn":L"Current singer";
+        const float width=who.w-inset;
+        if(auto partner=room.member(turn.partner);partner&&nameWidth>width){
+            Rect first{who.x+37*a,y+2*a,width,19*a};
+            titleLine(card,singer->name,first,13*a,theme.onTint,680);
+            titleLine(card,partner->name,first.move(0,first.h),13*a,theme.onTint,680);
+        }else{
+            canvas.text(role,{who.x+37*a,y+2*a,width,16*a},11.5f*a,theme.onTint,540);
+            titleLine(card,names,{who.x+37*a,y+17*a,width,22*a},15*a,theme.onTint,710);
+        }
+        if(choose)canvas.icon(ic::chevron_right,{who.r()-23*a,y,20*a,who.h},17*a,theme.onTint);
+        const bool reduced=m.karaoke.reduceVocals;
+        auto controls=singerBar.move(0,47*a);
+        const auto reduction=t.hosting?Action{A::Listen,T::ReduceVocals}:Action{A::Text,0,202};
+        connected(controls,{
+            {{A::Listen,T::Lyrics},ic::lyrics,L"Open lyrics",false,Tone::Filled,true,.9f,!entry,false,L"Lyrics"},
+            {reduction,reduced?ic::check:ic::graphic_eq,
+             t.hosting?L"Reduce vocals":reduced?L"Vocals reduced":L"Reduction off",reduced,Tone::Track,true,1.1f,
+             false,false,t.hosting?L"Reduce":reduced?L"Reduced":L"Original"}
+        },false,13*a);
+    }else{
+        SYSTEMTIME time{};GetLocalTime(&time);
+        constexpr View days[]{L"Sun",L"Mon",L"Tue",L"Wed",L"Thu",L"Fri",L"Sat"};
+        auto calendar=std::format(L"{}  {:02}",days[time.wDayOfWeek],time.wDay);
+        auto stamp=std::format(L"{:02}:{:02}",(time.wHour+11)%12+1,time.wMinute);
+        auto clockBox=line(y,33).center(196*a,32*a);
+        auto day=Rect{clockBox.x,clockBox.y+2*a,69*a,28*a};
+        canvas.box(day,14*a,theme.tint.alpha(.82f));
+        canvas.text(calendar,day,12.5f*a,theme.onTint,680,Mid);
+        canvas.text(stamp,{day.r()+7*a,clockBox.y,78*a,clockBox.h},23.5f*a,theme.ink,710,Mid);
+        canvas.text(time.wHour<12?L"AM":L"PM",{clockBox.r()-40*a,clockBox.y+2*a,36*a,clockBox.h},14*a,theme.accent,730,Mid);
+    }
     auto arrive=t.arrival.unit(),fresh=t.sleeve.unit();
     float breathe=reduce?0.f:float(std::sin(clock*1.08))*t.playShape.unit();
     float playingShape=t.playShape.unit();
@@ -424,12 +510,11 @@ void App::roomPlayer(Rect area,float s,float open){
         canvas.form(r.move(-edge*.105f,edge*.025f),theme.alt.alpha(.58f),shape::Form::Clover,.83f,-27-turn);
         canvas.form(r.move(edge*.105f,-edge*.02f),theme.ink.alpha(.13f),shape::Form::Fan,open,26+turn);
         canvas.form(r,theme.tint,shape::Form::Cookie,open,-9+turn);
-        canvas.rotatingIcon(ic::headphones,r,edge*.38f,theme.onTint,turn*.72f,true);
     }
     y=art.b()+18*a+space*.18f;
     auto songTitle=line(y,34);
     View name=entry?View(entry->title):t.guest()?L"Waiting for music":L"Choose a song";
-    Str by=entry?(room.live?roomCredit(m.cursor,entry->artist,false):entry->artist):
+    Str by=entry?(room.live?roomCredit(playback.cursor,entry->artist,false):entry->artist):
         room.live?L"Build the queue together":L"Listen with friends nearby";
     auto& n=node({A::Text,0,200},songTitle,name);
     n.status=by;
@@ -438,7 +523,15 @@ void App::roomPlayer(Rect area,float s,float open){
         canvas.text(t.priorSong.artist,line(y+34*a,21).move(0,-19*a*arrive),14*a,theme.sub.alpha(1-arrive),500,Mid);
     }
     canvas.text(name,songTitle.move(0,19*a*(1-t.arrival.get())),23*a,theme.ink.alpha(arrive),735,Mid);
-    canvas.text(by,line(y+34*a,21).move(0,15*a*(1-t.arrival.get())),14*a,theme.ink.alpha(.8f*arrive),550,Mid);
+    auto credit=line(y+34*a,21).move(0,15*a*(1-t.arrival.get()));
+    auto secondary=theme.ink.alpha(.8f*arrive);
+    // The stage already names the singers. Keep the recording artist visible.
+    if(singer&&entry&&!entry->artist.empty()){
+        const float artistWidth=canvas.text(entry->artist,{0,0,32000,credit.h},14*a,{},550);
+        credit=credit.center(std::min(credit.w,artistWidth+24*a),credit.h);
+        canvas.icon(ic::artist,{credit.x,credit.y,18*a,credit.h},17*a,secondary,true);
+        canvas.text(entry->artist,{credit.x+22*a,credit.y,credit.w-22*a,credit.h},14*a,secondary,550);
+    }else canvas.text(by,credit,14*a,secondary,550,Mid);
     y+=66*a+space*.1f;
     auto w=std::min(301*a,area.w-24*a);
     auto seek=line(y,30).center(w,29*a);

@@ -7,9 +7,9 @@ using namespace pm;
 namespace {
 void require(bool value,const char* reason){if(!value)throw std::runtime_error(reason);}
 void verify(){
-    require(MusicSite::allowed(L"https://music.youtube.com/",true),"YouTube Music origin");
-    require(MusicSite::allowed(L"https://accounts.google.com/",true),"Google sign-in origin");
-    require(MusicSite::allowed(L"https://ACCOUNTS.GOOGLE.COM:443/ServiceLogin",true),"Normalized Google origin");
+    require(MusicSite::allowed(L"https://music.youtube.com/"),"YouTube Music origin");
+    require(MusicSite::allowed(L"https://accounts.google.com/"),"Google sign-in origin");
+    require(MusicSite::allowed(L"https://ACCOUNTS.GOOGLE.COM:443/ServiceLogin"),"Normalized Google origin");
     for(auto uri:{L"https://accounts.google.com.vn/accounts/SetSID",
         L"https://accounts.google.co.jp/accounts/SetSID",
         L"https://accounts.google.de/accounts/SetSID",
@@ -21,8 +21,7 @@ void verify(){
         L"https://families.google.com/",
         L"https://youtube.com/",
         L"https://accounts.youtube.com/accounts/SetSID"}){
-        require(!MusicSite::allowed(uri,true),"Sign-in redirect must not be an initial URL");
-        require(MusicSite::allowed(uri,false),"Google sign-in redirect host rejected");
+        require(MusicSite::allowed(uri),"Google sign-in redirect host rejected");
     }
     for(auto uri:{L"https://music.youtube.com.evil.invalid/",L"https://evil.invalid@music.youtube.com/",
         L"http://music.youtube.com/",L"file:///sample.txt",L"https://music.youtube.com:7000/",L"javascript:void(0)",
@@ -60,23 +59,21 @@ void live(){
         }
         require(!failed&&done(),"WebView2 operation incomplete");
     };
-    site.show(L"https://music.youtube.com/",false);
-    until([&]{return success;});
-    require(host==L"music.youtube.com"||host==L"consent.youtube.com","Unexpected website origin");
-    puts("YouTube Music navigation succeeded inside isolated WebView2");
-    site.close();require(closed,"Window stayed open");closed=success=false;
     site.signIn(false);until([&]{return success;});
     auto first=site.profile();
     require(first.starts_with(L"ym_"),"No isolated sign-in profile");
     require(host==L"accounts.google.com"||host==L"consent.google.com"||host==L"consent.youtube.com",
             "Sign-in did not reach the official Google account page");
-    require(site.activate(),"Sign-in window disappeared");
+    site.signIn(false);
+    require(site.activate()&&site.profile()==first,"Sign-in window was replaced");
     puts("The website sign-in page opened without entering credentials");
     site.close();require(closed,"Window stayed open");closed=success=false;
     site.signIn(false);until([&]{return success;});
     require(site.profile()!=first,"Add account reused the previous sign-in");
     site.close();closed=false;
-    site.clear();until([&]{return closed&&cleared;});
+    // Closing an unfinished sign-in already schedules its profile for deletion.
+    // Exercise sign-out with a separate named profile.
+    site.clear(L"ym_test_signout");until([&]{return closed&&cleared;});
     require(!fs::exists(dir/L"google.dat"),"Website created a native grant");
     puts("Website data cleared, controller closed, no native grant");
 }

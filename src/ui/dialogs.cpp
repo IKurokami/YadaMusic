@@ -1,7 +1,9 @@
 #include "ui/app.h"
+#include "ui/lift.h"
 #include "ui/popover.h"
 namespace pm {
 void App::overlay(DialogLayer& layer,size_t level){
+    PreviewControls foreground(*this,layer.fromPreview);
     bool exit=level>=dialogDepth;
     bool active=level+1==dialogDepth;
     auto showing=layer.kind;
@@ -27,7 +29,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     if(showing==Dialog::Shortcuts||showing==Dialog::Together){
         if(showing==Dialog::Together)roomPanel(layer,active);
         else shortcutPanel(layer,active);
-        if(exit&&showing==Dialog::Together&&sheet.unit()>.001f){
+        if(exit&&layer.roomVisible()){
             // Keep just the moving window controls live on the way back.
             std::erase_if(visible,[](auto n){
                 return n->action.type!=A::Minimize&&n->action.type!=A::Maximize&&n->action.type!=A::Close;
@@ -37,12 +39,17 @@ void App::overlay(DialogLayer& layer,size_t level){
     }
     float w=std::min(422.f,canvas.w()-32.f);
     auto t=song(chosen);
+    bool playlistSource=layer.fromPreview?layer.sourceIndex>=0:
+        dest.playlist&&layer.subject.type!=A::Expand&&layer.subject.type!=A::Jump;
     int rows=0;Str headline;
     float height=0;
     switch(showing){
+    case Dialog::AudioDevices:case Dialog::Endpoint:
+        headline=deviceTitle(layer);height=showing==Dialog::AudioDevices?510.f:448.f;
+        w=std::min(476.f,canvas.w()-32.f);break;
     case Dialog::VersionName:headline=editingOp==VersionOp::Rename?L"Rename version":L"Save as";height=327;break;
     case Dialog::VersionUpdate:headline=L"Update version?";height=226;break;
-    case Dialog::VersionsMenu:headline=editingMix.name;rows=6;break;
+    case Dialog::VersionsMenu:headline=editingMix.name;rows=9;break;
     case Dialog::Add:headline=L"Add music";rows=3;break;
     case Dialog::More:
         headline=t?t->title:L"Song options";
@@ -54,8 +61,8 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::OnlineRemove:headline=L"Remove from YouTube playlist?";height=220;break;
     case Dialog::SignOut:headline=L"Sign out of YouTube Music?";height=232;break;
     case Dialog::NewList:headline=L"New playlist";height=226;break;
-    case Dialog::AddTo:headline=L"Add to playlist";rows=1+std::min(6,int(lists.size()));break;
-    case Dialog::Artists:headline=L"Choose artist";rows=std::min(6,int(artistChoices.size()));break;
+    case Dialog::AddTo:headline=L"Add to playlist";rows=1+std::min(DialogLayer::listRows,int(lists.size()));break;
+    case Dialog::Artists:headline=L"Choose artist";rows=std::min(DialogLayer::listRows,int(artistChoices.size()));break;
     case Dialog::Remove:headline=L"Remove song?";height=221;break;
     case Dialog::DeleteList:headline=L"Delete playlist?";height=218;break;
     case Dialog::ConfirmClear:headline=L"Clear history?";height=218;break;
@@ -63,19 +70,19 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::Timer:headline=L"Sleep timer";rows=stopAt?6:5;break;
     case Dialog::Sort:headline=L"Sort songs";rows=5;break;
     case Dialog::Edit:headline=L"Edit library details";height=406;break;
-    case Dialog::About:headline=L"About";height=362;w=std::min(canvas.w()-32,514.f);break;
     case Dialog::Source:headline=L"Add from a link";height=270;break;
     default:return;
     }
     if(rows){
-        height=92+rows*49.f;
-        w=std::min(w,showing==Dialog::More||showing==Dialog::AddTo||showing==Dialog::Add?352.f:320.f);
+        height=92+rows*(showing==Dialog::Artists?60.f:49.f);
+        w=std::min(w,showing==Dialog::More||showing==Dialog::AddTo||showing==Dialog::Add||
+                     showing==Dialog::Artists?352.f:320.f);
     }
     // Keep the cover actions visible. When the preferred menu would run
     // into the dock, tighten its margins first and keep 40-DIP buttons.
     bool fromCover=level==0&&peek.coverStage&&rows;
-    bool tight=fromCover&&height>peek.menu.y-22;
-    float pitch=tight?42.f:47.f;
+    bool tight=(fromCover&&height>peek.menu.y-22)||(layer.fromPreview&&rows&&height>canvas.h()-24);
+    float pitch=tight?42.f:showing==Dialog::Artists?60.f:47.f;
     if(tight)height=70+rows*pitch;
     height=std::min(height,canvas.h()-24);
     Rect full{0,0,canvas.w(),canvas.h()};
@@ -90,17 +97,23 @@ void App::overlay(DialogLayer& layer,size_t level){
     auto target=popover::place(full,anchor,w,height,level>0);
     auto origin=dialogSource.w>0?dialogSource.center(std::min(92.f,dialogSource.w),std::min(48.f,dialogSource.h)):
         target.box.center(88,48);
-    auto shell=mix(origin,target.box,1-(1-u)*(1-u));
-    auto r=shell.center(w,height).move(0,(1-sheet.get())*14);
+    // The playlist picker grows out of the actual button and folds back
+    // to it. Let the rows follow the moving glass in both directions.
+    bool playlistPicker=layer.fromPreview&&showing==Dialog::AddTo;
+    if(playlistPicker&&dialogSource.w>0)origin=dialogSource;
+    auto shell=mix(origin,target.box,playlistPicker?u:1-(1-u)*(1-u));
+    auto r=playlistPicker?target.box:shell.center(w,height).move(0,(1-sheet.get())*14.f);
     if(active){popup=shell;menuList={};}
     auto radius=std::min({18+10*u,shell.w*.5f,shell.h*.5f});
-    popover::surface(canvas,theme,target,shell,radius,u,mx,my);
+    popover::surface(canvas,theme,target,shell,radius,u,mx,my,layer.fromPreview);
     hitClip=shell;
     canvas.mask(shell,radius,std::clamp((u-.19f)*1.68f,0.f,1.f));
-    // A child can sit over bright cover art or another set of labels.
-    // Tint only its interior to keep the glass edge and button link clear.
-    if(peek.key||level||showing==Dialog::About)canvas.box(shell.inset(1),radius-1,theme.surface.alpha(showing==Dialog::About?.83f:.72f));
+    ItemScope content(*this,playlistPicker?lift::pickerPose(shell,r):pose);
     Rect body=r.inset(tight?12.f:22.f);
+    if(!layer.fromPreview&&(showing==Dialog::VersionsMenu||showing==Dialog::VersionName||showing==Dialog::VersionUpdate||
+       showing==Dialog::AudioDevices||showing==Dialog::Endpoint))
+        canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.965f));
+    else if(level&&!layer.fromPreview)canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.72f));
     float x=body.x,y=body.y,wide=body.w;
     canvas.text(headline,{x+5,y,wide-49,38},w<380?20.f:23.f,theme.ink,710);
     button(A::Cancel,{body.r()-38,y-1,39,39},ic::close,L"Dismiss",theme.low,theme.sub,21);
@@ -111,7 +124,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     auto flush=[&]{
         if(!count)return;
         float extent=float(count)*pitch-2;
-        connected({x,y,wide,extent},std::span(choices).first(count),true,15,u);
+        connected({x,y,wide,extent},std::span(choices).first(count),true,15,playlistPicker?1.f:u);
         y+=extent+(tight?4:8);count=0;
     };
     auto option=[&](Action a,wchar_t glyph,View label,bool on=false,bool red=false){
@@ -120,6 +133,12 @@ void App::overlay(DialogLayer& layer,size_t level){
         ++count;
     };
     auto ok=[&](Action a,View text,bool destructive=false){
+        if(layer.fromPreview){
+            connected({body.r()-225,body.b()-44,225,44},{
+                {A::Cancel,0,L"Cancel",false,Tone::Glass,true,.78f},
+                {a,0,text,false,destructive?Tone::Negative:Tone::Filled,true}});
+            return;
+        }
         pill(A::Cancel,{body.r()-225,body.b()-44,94,44},0,L"Cancel",theme.low,theme.sub);
         pill(a,{body.r()-121,body.b()-44,121,44},0,text,destructive?theme.red:theme.accent,destructive?theme.surface:theme.onAccent);
     };
@@ -145,6 +164,8 @@ void App::overlay(DialogLayer& layer,size_t level){
         flush();
     };
     switch(showing){
+    case Dialog::AudioDevices:case Dialog::Endpoint:
+        devicePanel(layer,{x,y,wide,body.b()-y});break;
     case Dialog::Add:
         option(A::Files,ic::file_open,L"Choose songs or a playlist");
         option(A::Directory,ic::create_new_folder,L"Add a folder");
@@ -184,16 +205,20 @@ void App::overlay(DialogLayer& layer,size_t level){
         option(A::Edit,ic::edit,L"Edit library details");
         option(A::Details,ic::info,L"Track details");
         flush();
-        if(dest.playlist&&layer.subject.type!=A::Expand&&layer.subject.type!=A::Jump)
+        if(playlistSource)
             option(A::RemoveFromList,ic::playlist_remove,L"Remove from playlist",false,true);
         else option(A::Remove,ic::delete_,L"Remove from library",false,true);
     }break;
     case Dialog::VersionsMenu:
-        option({A::VersionAction,0,1},ic::play_arrow,L"Play");
+        option({A::VersionAction,0,1},ic::play_arrow,L"Apply full mix");
+        option({A::VersionAction,0,12},ic::equalizer,L"Use EQ and bass");
+        option({A::VersionAction,0,13},ic::auto_awesome,L"Use effects and speed");
+        option({A::VersionAction,0,14},ic::library_music,L"Use for all songs");
+        flush();
         option({A::VersionAction,0,2},ic::refresh,L"Update");
         option({A::VersionAction,0,3},ic::edit,L"Rename");
         option({A::VersionAction,0,4},ic::add,L"Duplicate");
-        option({A::VersionAction,0,5},ic::favorite,editingMix.pinned?L"Clear default":L"Set as default",editingMix.pinned);
+        option({A::VersionAction,0,5},ic::favorite,editingMix.pinned?L"Clear song default":L"Default for this song",editingMix.pinned);
         option({A::VersionAction,0,6},ic::delete_,L"Delete",false,true);break;
     case Dialog::VersionUpdate:
         canvas.text(L"Replace “"+editingMix.name+L"” for "+editingSong+L"?",{x,y,wide,62},15,theme.ink,550,Left,0,true);
@@ -234,20 +259,52 @@ void App::overlay(DialogLayer& layer,size_t level){
         if(!artists){option(A::NewList,ic::add,L"New playlist");flush();}
         int total=int(artists?artistChoices.size():lists.size());
         if(total==0)break;
-        Rect area{x,y,wide,std::min(6,total)*pitch};
-        if(active)menuList=area.intersect(popup);
-        listScroll.bounds(std::max(0,total-6)*pitch,area.h,reduce);
+        int shown=std::min(DialogLayer::listRows,total);
+        Rect area{x,y,wide,shown*pitch-(artists?groups::gap:0.f)};
+        if(active)menuList=screen(area).intersect(popup);
+        listScroll.bounds((total-shown)*pitch,area.h,reduce);
+        if(artists&&active&&layer.pendingArtist>=0){
+            if(!keyboard||layer.pendingArtist>=total)layer.pendingArtist=-1;
+            else{
+                float top=layer.pendingArtist*pitch;
+                listScroll.jump(std::clamp(listScroll.get(),top-(shown-1)*pitch,top));
+            }
+        }
         int start=std::max(0,int(listScroll.get()/pitch)-1);
-        canvas.clip(area);hitClip=area.intersect(shell);translate(0,-listScroll.get());
+        int end=std::min(total,start+shown+3);
+        // The viewport is one continuous group, even halfway through a
+        // scroll. The last gap belongs outside its rounded bottom edge.
+        bool curvedClip=artists&&total>shown;
+        if(curvedClip)canvas.mask(area,21);else canvas.clip(area);
+        hitClip=screen(area).intersect(shell);
+        auto base=pose;
+        place(base.then({0,-listScroll.get()}));
         y+=start*pitch;
         if(artists){
-            for(int i=start;i<std::min(total,start+9);i++)
-                option({A::ChooseArtist,chosen,i},ic::artist,artistChoices[i].name);
+            // The player, the song menu and a nested preview all present
+            // the same credits. Keep the surrounding menu's own material.
+            PreviewControls credits(*this);
+            for(int i=start;i<end;++i){
+                auto& credit=artistChoices[i];
+                Rect row{x,y,wide,pitch-groups::gap};
+                auto& n=node({A::ChooseArtist,chosen,i},row,credit.name);
+                if(active&&layer.pendingArtist==i&&u>=.36f&&n.bounds.h>0){
+                    focus=n.key;layer.pendingArtist=-1;
+                }
+                auto photo=creditPhoto(credit,t,layer.creditPhotos,active&&n.bounds.h>0);
+                auto ends=groups::clipEnds(groups::ends(i,total,21,6),n.unclipped.y,n.unclipped.b(),
+                                           hitClip.y,hitClip.b(),21);
+                groups::Corners corners{{ends.leading,ends.leading},{ends.trailing,ends.trailing}};
+                artistTile(n,row,credit.name,{},photo,false,corners);
+                y+=pitch;
+            }
         }else{
             auto it=std::next(lists.begin(),std::min(start,total));
-            for(int i=start;i<std::min(total,start+9);i++,it++)option({A::SaveList,Id(i)},ic::queue_music,it->first);
+            for(int i=start;i<end;i++,it++)option({A::SaveList,Id(i)},ic::queue_music,it->first);
         }
-        flush();translate();canvas.unclip();hitClip=shell;
+        flush();place(base);
+        if(curvedClip)canvas.unmask();else canvas.unclip();
+        hitClip=shell;
         if(auto guide=scrollThumb(listScroll,area.h,area.h,28.f,16.f);guide.max>0)
             canvas.box({body.r()+5,area.y+guide.offset,4,guide.size},2,theme.muted);
     }break;
@@ -296,46 +353,24 @@ void App::overlay(DialogLayer& layer,size_t level){
         if(t->music()){
             if(account.canEdit()){
                 bool liked=dest.music&&!dest.music->local&&dest.music->query.page==yt::Page::Likes&&
-                    std::ranges::any_of(dest.music->result.rows,[&](const auto& row){
+                    std::ranges::any_of(dest.music->result->rows,[&](const auto& row){
                         return row.track()&&row.id==View(t->path).substr(4);
                     });
                 pill({A::MusicRate,chosen,int(liked)},{x,body.b()-43,wide*.5f-5,43},ic::favorite,liked?L"Unlike online":L"Like online",theme.tint,theme.onTint);
                 pill({A::MusicAdd,chosen},{x+wide*.5f+5,body.b()-43,wide*.5f-5,43},ic::playlist_add,L"Online playlist",theme.tint,theme.onTint);
             }else{
                 pill({A::Like,chosen},{x,body.b()-43,wide*.5f-5,43},ic::favorite,t->liked?L"Unlike locally":L"Like locally",theme.tint,theme.onTint);
-                pill(dest.playlist?A::RemoveFromList:A::Remove,{x+wide*.5f+5,body.b()-43,wide*.5f-5,43},ic::delete_,L"Remove locally",theme.low,theme.red);
+                pill(playlistSource?A::RemoveFromList:A::Remove,{x+wide*.5f+5,body.b()-43,wide*.5f-5,43},ic::delete_,
+                     playlistSource?L"Remove from list":L"Remove locally",theme.low,theme.red);
             }
         }
         if(!t->online())pill(A::Reveal,{x,body.b()-43,209,43},ic::folder_open,L"Show in File Explorer",theme.tint,theme.onTint);
-    }break;
-    case Dialog::About:{
-        Rect hero{x,y,wide,148};
-        constexpr auto product=YADA_LYRIC_EFFECTS?L"YadaMusic Full":L"YadaMusic Lite";
-        constexpr auto caption=YADA_LYRIC_EFFECTS?L"WINDOWS   /   FULL":L"WINDOWS   /   LITE";
-        auto paper=Color::rgb(0xfff6fc);
-        canvas.mask(hero,23);
-        float d=std::min(178.f,wide*.42f);
-        Rect disc{hero.r()-d*1.02f,hero.cy()-.48f*d,d,d};
-        recordArea=active?hero.intersect(hitClip):Rect{};
-        auto signal=playing?audio->rms.load(std::memory_order_relaxed):0.f;
-        moving|=recordMotion.update(hero,mx,my,active&&!touching&&recordArea.has(mx,my),signal,dt,reduce);
-        float phase=reduce?0.f:float(std::fmod(position*2,2*std::numbers::pi));
-        yada::record(canvas,hero,disc,recordMotion,reduce?1.f:u,phase);
-        canvas.text(caption,{x+18,y+23,wide-36,21},11,Color::rgb(0xffbc95),700,Left,0,false,1.5f);
-        canvas.text(L"YadaMusic",{x+16,y+43,wide*.56f,53},39,paper,800,Left,0,false,-1.2f);
-        canvas.text(L"Version " YADA_APP_VERSION L"  ·  GPLv3",{x+18,y+98,wide-36,26},14,paper,600);
-        canvas.unmask();
-        node({A::Text,1},hero,product).status=L"Version " YADA_APP_VERSION L"  ·  GPLv3";
-        float half=(wide-8)*.5f;
-        pill(A::Project,{x,body.b()-98,half,44},ic::public_,L"Project on GitHub",theme.low,theme.ink);
-        pill(A::Notices,{x+half+8,body.b()-98,half,44},ic::library_books,L"Open-source licences",theme.low,theme.ink);
-        pill(A::Shortcuts,{x,body.b()-44,wide,44},ic::keyboard,L"Keyboard shortcuts",theme.tint,theme.onTint);
     }break;
     default:break;
     }
     flush();canvas.unmask();
     hitClip=full;
     if(exit)visible.resize(priorCount);
-    else if(u<.36f)visible.clear();
+    else if(u<(playlistPicker?.70f:.36f))visible.clear();
 }
 }

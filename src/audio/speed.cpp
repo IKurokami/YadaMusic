@@ -9,7 +9,7 @@ PlaybackReader::~PlaybackReader()=default;
 
 void PlaybackReader::configure(PlaybackSpeed value){
     speed=value;
-    if(speed.base()==1&&speed.tempo==1){
+    if(speed.base()==1&&speed.tempo==1&&!speed.key){
         processor.reset();
         return;
     }
@@ -18,6 +18,7 @@ void PlaybackReader::configure(PlaybackSpeed value){
         processor->setChannels(2);
         processor->setSampleRate(Audio::rate);
     }
+    processor->setPitchSemiTones(std::clamp(speed.key,-12,12));
     processor->setRate(speed.mode==SpeedMode::Nightcore?speed.base():1.);
     processor->setTempo((speed.mode==SpeedMode::SpeedUp?speed.base():1.)*speed.tempo);
     processor->clear();
@@ -68,7 +69,7 @@ unsigned PlaybackReader::pull(float* dest,unsigned frames,PlaybackSpeed value){
     unsigned blend=0;
     // Release a beat match on the existing time stretcher. Replaying its
     // lookahead for every small tempo step creates repeated transients.
-    if(processor&&!eof&&speed.mode==value.mode&&speed.base()==value.base()&&
+    if(processor&&!eof&&speed.key==value.key&&speed.mode==value.mode&&speed.base()==value.base()&&
        value.tempo!=1&&speed.tempo!=1&&value.tempo!=speed.tempo){
         speed=value;
         processor->setTempo((speed.mode==SpeedMode::SpeedUp?speed.base():1.)*speed.tempo);

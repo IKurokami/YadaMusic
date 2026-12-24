@@ -11,10 +11,13 @@ results and the online Home feed do not gate the first frame.
    credits, saved settings and pinned mix. The query skips the bookmark range
    and the serialized shuffle order. An implicit queue can use the last saved
    track ID. Account restoration runs separately.
-2. The window draws the actual controls on a temporary WARP device. The GPU
-   worker only creates the Direct3D device. The window thread owns presentation,
-   the switch to the GPU, and device loss recovery. Preview captures and
-   explicit software rendering keep their normal single-device paths.
+2. The window uses a single Direct3D device and swap chain from the first
+   frame. Hardware initialization runs alongside the library read. This
+   avoids a second set of surfaces and a second upload of the first covers.
+   Driver startup can delay the first frame. If hardware creation or
+   presentation setup fails, the window retries with WARP. Set
+   `YADAMUSIC_WARP=1` to exercise the software path. The window thread
+   owns presentation and device loss recovery.
 3. A separate message starts the full library read. The file worker builds the
    lookup tables, validates shuffle state, and decodes bookmarks. The UI takes
    ownership of these containers and preserves the active playback clock.
@@ -60,8 +63,8 @@ process creation and loading the executable.
 - `playButtonMs` measures the first frame with an enabled Play control.
 - `resumeReadMs`, `indexReadyMs` and `libraryPresentMs` separate the small
   selection read, completion of indexing, and display of the full library.
-- `graphicsReadyMs` and `deviceReadyMs` separate initial rendering setup from
-  the final device becoming available.
+- `graphicsReadyMs` records initial rendering setup. `deviceReadyMs` starts
+  at the same value and updates when a device is recovered.
 - `playRequestMs` records the first Play intent, including a request made while
   the account is being restored.
 - `launchToAudioMs` and `playToAudioMs` end at the first output callback
@@ -75,15 +78,15 @@ process creation and loading the executable.
   playhead and reveal starvation during playback.
 
 For comparisons, alternate the builds on the same profile and display mode.
-Compare process CPU time and private memory at Play availability, then again
-at a fixed time after launch. Report cold network playback separately from
-local playback and from Play after a short wait. A zero startup event indicates
-that it was never observed.
+Compare process CPU time and private working set at Play availability, then
+again at a fixed time after launch. Record total working set (including
+shared pages) and private commit separately. Sample through a long series
+of track changes with distinct covers to check whether memory stabilizes.
+Report cold network playback separately from local playback and from Play
+after a short wait. A zero startup event indicates that it was never observed.
 
 ## References
 
 The startup order follows [Microsoft's guidance on time to interaction](https://learn.microsoft.com/en-us/windows/apps/develop/performance/app-startup-performance)
 and [SQLite's indexed lookup model](https://www.sqlite.org/queryplanner.html).
-The device handoff uses [Direct3D thread ownership](https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-render-multi-thread-intro)
-and [DXGI resource trimming](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_3/nf-dxgi1_3-idxgidevice3-trim).
 The audio estimate is based on the [WASAPI endpoint buffer](https://learn.microsoft.com/en-us/windows/win32/coreaudio/stream-management).

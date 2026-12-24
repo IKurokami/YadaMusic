@@ -92,11 +92,11 @@ void App::albumCard(Control& n,Id id,View url,Rect r,float radius,float drift,bo
 float App::shelf(float x,float y,float w,View titleText,int section){
     auto& strip=*carousel(section);
     strip.bounds={};
-    auto remote=section>=0?&dest.music->result.shelves[section]:nullptr;
-    int count=remote?int(std::min(remote->count,dest.music->result.rows.size()-remote->first)):int(quick.size());
+    auto remote=section>=0?&dest.music->result->shelves[section]:nullptr;
+    int count=remote?int(std::min(remote->count,dest.music->result->rows.size()-remote->first)):int(quick.size());
     if(!count)return y;
     strip.configure(w,count,reduce);
-    auto category=remote&&dest.music->result.rows[remote->first].kind==yt::Kind::Category;
+    auto category=remote&&dest.music->result->rows[remote->first].kind==yt::Kind::Category;
     const float stride=strip.stride,side=stride-gap;
     const float height=category?std::clamp(side*.65f,99.f,136.f):side;
     const float cardH=category?height:side+46;
@@ -145,7 +145,7 @@ float App::shelf(float x,float y,float w,View titleText,int section){
         auto vertical=motion({left,sy,side,local.h},1,0,flow::Axis::Y,false);
         auto horizontal=motion(slotRect,1,0,flow::Axis::X,!scrolling);
         int slot=remote?int(remote->first)+i:i;
-        auto entry=remote?&dest.music->result.rows[slot]:nullptr;
+        auto entry=remote?&dest.music->result->rows[slot]:nullptr;
         bool playable=!entry||entry->track();
         auto id=entry?stableId((playable?L"ytm:":L"ytart:")+entry->id):quick[i];
         auto track=entry?nullptr:song(id);
@@ -166,6 +166,11 @@ float App::shelf(float x,float y,float w,View titleText,int section){
         auto outline=groups::clipEnds(groups::ends(i,count,24.f,6.f+2*hover-2*p),
             slotRect.x,slotRect.r(),local.x,local.r(),24.f);
         auto ink=selected?theme.onTint:theme.ink;
+        if(entry&&entry->kind==yt::Kind::Channel){
+            auto info=entry->subtitle.empty()?catalogKind(entry->kind):View(entry->subtitle);
+            artistTile(card,slotRect,name,info,{id,entry->image},false,groups::Corners{outline,outline});
+            continue;
+        }
         if(category){
             groups::Corners corners{outline,outline};
             Rect art=tile;art.y+=lift;art.h-=2*lift;
@@ -181,7 +186,7 @@ float App::shelf(float x,float y,float w,View titleText,int section){
         float inset=std::min((side-2*pad)*.24f,2.f*p+(side-2*pad)*.11f*enter);
         Rect fullArt{left+pad+inset,sy+pad+lift+inset,side-2*(pad+inset),side-2*(pad+inset)};
         auto visArt=fullArt.intersect(tile);
-        float base=entry&&entry->kind==yt::Kind::Channel?fullArt.w*.5f:std::min(20.f,fullArt.w*.14f);
+        float base=std::min(20.f,fullArt.w*.14f);
         float radius=std::min(.5f*std::min(fullArt.w,fullArt.h),base+hover*8-4*p+enter*side*.18f);
         if(visArt.w>2){
             canvas.mask(visArt,std::min(radius,visArt.w*.5f));
@@ -272,7 +277,7 @@ float App::localHome(float x,float y,float w){
         y=homeSection(x,y,w,SIZE_MAX);
         if(loading.home&&loading.progress<1)canvas.unmask();
     }
-    else if(loading.home&&loading.waiting){
+    else if(grouping||(loading.home&&loading.waiting)){
         y=loadingShelf(x,y,w,true);
         return loadingMixes(x,y,w);
     }
@@ -296,6 +301,7 @@ float App::mixTiles(float x,float y,float w){
         auto flow=motion(r);
         auto action=any?(i?A::Daily:A::Mix):(i?A::Search:A::Import);
         auto& n=node(action,r,any?(i?L"Daily mix":L"Play your mix"):(i?L"Search for music":L"Add music"));
+        LiftOrigin origin(*this,n);
         followPointer(n,r);
         float hover=n.hover.unit(),p=n.press.unit(),dx=n.tiltX.get(),dy=n.tiltY.get();
         float scrollDepth=reduce?0.f:std::clamp((screen(r).cy()-scroller.cy())/scroller.h,-.5f,.5f);
@@ -313,6 +319,7 @@ float App::mixTiles(float x,float y,float w){
             if(!i){
                 float d=std::min(h*1.12f,tile*.45f);
                 auto disc=b.center(d,d).move(tile*.27f+dx*7,-10+dy*6-scrollDepth*14);
+                n.artwork=screen(disc).intersect(hitClip);
                 canvas.form(disc.inset(-12),ink.alpha(.11f),shape::Form::Sunny,1,18+hover*35-54*enter);
                 if(any){
                     canvas.maskForm(disc,shape::Form::Cookie,clamp01(1-p*.53f-enter*.51f),-12+34*hover-25*p-56*enter);
@@ -330,6 +337,7 @@ float App::mixTiles(float x,float y,float w){
             }else{
                 float side=std::min(h*.67f,tile*.255f);
                 Rect top{b.r()-side-pad,b.cy()-.5f*side,side,side};
+                n.artwork=screen(top).intersect(hitClip);
                 if(any)for(int j=std::min(3,int(daily.size()))-1;j>=0;--j){
                     float d=side-j*3;
                     auto art=top.center(d,d).move(-j*(side*.18f+hover*4)+dx*4*(1-j),-j*5+dy*(6-j*4)+scrollDepth*(12-j*6));

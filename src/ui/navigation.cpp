@@ -31,7 +31,6 @@ PageLabel captionFor(const Destination& d){
     case Page::Playlists:return {ic::queue_music,L"Playlists"};
     case Page::Settings:return {ic::settings,L"Settings"};
     case Page::Remix:return {ic::graphic_eq,L"Remix"};
-    case Page::Equalizer:return {ic::equalizer,L"Equalizer"};
     case Page::Queue:return {ic::queue_music,L"Play queue"};
     case Page::Lyrics:return {ic::lyrics,L"Lyrics"};
     case Page::Stats:return {ic::bar_chart,L"Listening stats"};
@@ -54,20 +53,15 @@ void App::arriveHome(){
     arrival.jump(reduce?1:0);arrival.to(1);
     request();
 }
-void App::homeIndicator(){
-    float w=canvas.w(),h=canvas.h();
-    pages.grip={w*.5f-57,h-16,114,16};
+void App::homeIndicator(Rect area){
+    // The gesture target floats over the existing layout, including the
+    // bottom resize strip. Only the handle itself paints pixels.
+    pages.grip={area.cx()-80,area.b()-16,160,16};
     auto& n=node(A::Overview,pages.grip,L"Recent pages",pages.recent);
     n.hideTooltip=true;
     float over=n.hover.unit(),p=n.press.unit();
-    float wide=94+6*over,depth=std::min(w<740?10.f:13.f,11+2*over);
-    Rect lip{(w-wide)*.5f,h-depth,wide,depth+1};
-    canvas.maskEdge(lip,true);
-    canvas.box(lip,0,Color::rgb(0x000000));
-    float line=42+6*over-4*p;
-    canvas.box({(w-line)*.5f,h-depth*.5f-1.5f,line,3},2,
-        Color::rgb(0xffffff).alpha(keyboard&&focus==n.key?1.f:.68f+.28f*over));
-    canvas.unmask();
+    auto handle=area.center(126+18*over-12*p,6);
+    canvas.box(handle,3,keyboard&&focus==n.key?theme.accent:theme.ink.alpha(.76f+.24f*over));
 }
 void App::toggleDrawer(bool show){
     if(show){
@@ -215,16 +209,17 @@ void App::slidePages(){
     auto source=held&&!backstack.empty()?backstack.back().preview.Get():nullptr;
     bool recent=held&&(!previewReady||!canvas.hasPrevious());
     float gap=22*sine;
-    float radius=34+6*sine;
+    auto edges=paneCorners(r);
     auto pane=[&](bool next,float dx){
         Rect box=r.inset(18*sine).move(dx,6*sine);
-        canvas.mask(box,radius);
-        if(next&&recent&&!source)canvas.box(box,radius,theme.surface);
+        auto scale=std::min(box.w/r.w,box.h/r.h);
+        canvas.mask(box,overview::cardCorners(edges,sine,scale));
+        if(next&&recent&&!source)canvas.box(box,0,theme.surface);
         else if(next&&recent)canvas.drawPreview(box,source);
         else canvas.drawPage(box,held?next:!next);
         canvas.unmask();
     };
-    canvas.box(r,33,theme.high);
+    canvas.box(r,0,theme.high);
     pane(false,pages.sign*u*(r.w+gap));
     pane(true,-pages.sign*(1-u)*(r.w+gap));
 }
@@ -272,7 +267,7 @@ void App::drawDrawer(){
     float width=std::clamp(full.w*.31f,332.f,388.f);
     if(t<.001f)return;
     // The whole sequence is a function of one reversible spring, including
-    // during a drag. The glass unfolds from the badge, then the groups fan
+    // during a drag. The glass unfolds below the badge, then the groups fan
     // out from their shared leading edge as the viewport reaches them.
     auto phase=[&](float index){
         float delay=.055f+index*.047f;
@@ -283,8 +278,11 @@ void App::drawDrawer(){
     float radius=std::lerp(18.f,32.f,t);
     auto brand=brandRect();
     Rect surface=pages.sheet={12,76,std::lerp(brand.w,width,travel),std::lerp(3.f,height,travel)};
-    canvas.box({0,71,full.w,full.h-71},0,Color::rgb(0x070812).alpha((dark?.24f:.16f)*t));
-    canvas.panelGlass(surface,radius,theme,mx,my,1,brand,42*t);
+    if(peek.key)canvas.previewGlass(surface,radius,theme,mx,my);
+    else{
+        canvas.box({0,71,full.w,full.h-71},0,Color::rgb(0x070812).alpha((dark?.24f:.16f)*t));
+        canvas.panelGlass(surface,radius,theme,mx,my);
+    }
     drawBrand();
     auto size=visible.size();
     scope=26;
@@ -441,6 +439,7 @@ void App::drawOverview(){
     }
     // A stable stack avoids swapping two overlapping cards at the midpoint
     // of a flick. Hit testing follows this same order from front to back.
+    auto edges=paneCorners(presentedPage());
     auto draw=[&](int i,float position){
         auto& card=pages.order[i];
         auto index=card.index;
@@ -475,12 +474,17 @@ void App::drawOverview(){
         n.artwork=frame;
         followPointer(n,frame);
         auto face=frame.inset(t*(4*n.press.unit()-2*n.hover.unit()));
-        float radius=std::min(std::lerp(34.f,29.f,t),face.h*.15f);
+        // Only the live card transitions to and from the full-size page.
+        auto cardProgress=index<0?pages.overview.unit():1.f;
+        auto cardScale=std::min(face.w/r.w,face.h/r.h);
+        auto corners=[&](float outset=0.f){
+            return overview::cardCorners(edges,cardProgress,cardScale,outset);
+        };
         auto shadow=Color::rgb(0x050716).alpha(opacity*t);
         canvas.glow({face.x-face.w*.12f,face.b()-75,face.w*1.24f,155},shadow.alpha(.21f));
-        for(int k=9;k>0;--k)canvas.box(face.inset(-k*.94f).move(0,1.15f*k),radius+k,
+        for(int k=9;k>0;--k)canvas.box(face.inset(-k*.94f).move(0,1.15f*k),corners(k*.94f),
             shadow.alpha(.024f-.0022f*k));
-        canvas.mask(face,radius,opacity);
+        canvas.mask(face,corners(),opacity);
         canvas.box(face,0,theme.surface);
         // Preserve the continuous hover strength on pointer-down. Resetting
         // the overscan here would shift the content at the drag threshold.
@@ -499,8 +503,8 @@ void App::drawOverview(){
         }
         canvas.box(face,0,Color::rgb(0x050614).alpha(.18f*depth*t));
         canvas.unmask();
-        canvas.box(face,radius,theme.surface.alpha(.34f*t*opacity),1);
-        if(keyboard&&focus==n.key)canvas.box(face.inset(-3),radius+3,hue,3);
+        canvas.box(face,corners(),theme.surface.alpha(.34f*t*opacity),1);
+        if(keyboard&&focus==n.key)canvas.box(face.inset(-3),corners(3),hue,3);
         if(header>0){
             auto anchor=Rect{face.x+8-11*lag,face.y-48,face.w-17,40};
             canvas.mask(full,0,header*(1-depth*.4f)*opacity);
@@ -537,7 +541,7 @@ void App::drawOverview(){
             connected(strip,{
                 {{A::Nav,Id(Page::Library)},ic::library_music,L"Library",false,Tone::Surface,true},
                 {{A::Nav,Id(Page::Music)},ic::explore,L"Explore",false,Tone::Surface,true},
-                {{A::Nav,Id(Page::Equalizer)},ic::equalizer,L"Equalizer",false,Tone::Surface,true}
+                {{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Remix",false,Tone::Surface,true}
             });
         }
         canvas.unmask();

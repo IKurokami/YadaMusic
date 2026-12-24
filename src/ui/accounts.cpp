@@ -121,11 +121,10 @@ void App::accounts(){
         canvas.text(hint,{textX,top+(compact?34.f:47.f),textWidth,compact?38.f:32.f},
             compact?13.5f:15.f,theme.onTint.alpha(.86f),520,Left,0,true);
         auto primaryLabel=starting||opened?L"Show window":who?L"Add account":!websiteError.empty()?L"Try again":L"Sign in";
-        Action launch=starting||opened?Action{A::MusicSiteOpen,1}:Action{A::MusicWebSignIn};
         float bottom=hero.b()-(compact?63.f:73.f);
         auto label=opened?L"Show YouTube Music window":starting?L"Connecting to YouTube Music":
             who?L"Add YouTube Music account":L"Sign in to YouTube Music";
-        auto& primary=node(launch,{textX,bottom,166,46},label);
+        auto& primary=node(A::MusicWebSignIn,{textX,bottom,166,46},label);
         primary.disabled=accountBusy;
         auto box=Rect{textX,bottom,166,46}.inset(1.6f*primary.press.unit());
         canvas.box(box,23-9*primary.press.unit(),accent);
@@ -212,15 +211,15 @@ void App::accounts(){
     const bool signOut=!accountBusy&&!who&&account.active>=0;
     const bool config=!accountBusy&&account.client&&std::ranges::none_of(account.channels,[](auto& p){return !p.web;});
     int extra=int(edits)+int(signOut)+int(config);
-    rows={1+int(who!=nullptr)+(confirmSiteClear?0:1+extra)};
-    row(A::MusicSiteOpen,ic::language,L"Open YouTube Music website");
-    if(who)row(A::MusicBrowser,ic::open_in_new,L"Open in browser",L"Uses your browser’s own Google account");
-    if(confirmSiteClear){
+    const bool canClear=account.webSignedIn();
+    rows={1+(canClear&&confirmSiteClear?0:int(canClear)+extra)};
+    row(A::MusicSiteOpen,ic::open_in_new,L"Open YouTube Music in browser",L"Uses your browser’s own Google account");
+    if(canClear&&confirmSiteClear){
         canvas.text(L"Sign out of this profile and clear its website data?",{x+5,y,w-10,36},15,theme.ink,600);y+=43;
         connected({x,y,w,46},{{A::MusicSiteClear,ic::close,L"Cancel",false,Tone::Surface,true},
             {A::MusicClearConfirm,ic::logout,L"Clear website data",false,Tone::Danger,true}});y+=55;
         rows={extra};
-    }else row(A::MusicSiteClear,ic::logout,L"Clear YouTube Music website data");
+    }else if(canClear)row(A::MusicSiteClear,ic::logout,L"Clear YouTube Music sign-in data");
     if(edits)row({A::MusicAccount,Id(Op::EnableEdits)},ic::edit,L"Allow online playlist and rating changes");
     if(signOut)row({A::MusicAccount,Id(Op::SignOut)},ic::logout,L"Sign out and remove this account");
     if(config)row({A::MusicAccount,Id(Op::RemoveConfig)},ic::delete_,L"Remove saved sign-in settings");

@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Link this provider only into the catalog test player. The UI, queue,
+// database and decoder are real. All media comes from the test origin.
+#include "stream_origin.h"
+#include "innertube/youtube.h"
+
+namespace pm::yt {
+namespace {
+Handle gate(const wchar_t* name){
+    auto path=std::format(L"Local\\YadaMusic.Pulse.{}.{}",GetCurrentProcessId(),name);
+    return Handle(CreateEventW(nullptr,FALSE,FALSE,path.c_str()));
+}
+auto reading=gate(L"reading"),stopping=gate(L"stopping"),resume=gate(L"resume");
+}
+YouTubeMusic::YouTubeMusic(const fs::path&){}
+std::unique_ptr<YouTubeMusic> connect(const fs::path& profile){return std::make_unique<YouTubeMusic>(profile);}
+Status YouTubeMusic::status()const{return {};}
+Result YouTubeMusic::get(const Query& q,Stop stop){
+    Result result;
+    if(q.page==Page::Explore){
+        result.rows={{Kind::Channel,L"UC0123456789012345678901",L"Fixture artist"},
+                     {Kind::Playlist,L"PLtest",L"Fixture playlist"},
+                     {Kind::Radio,L"RDtest",L"Fixture station"}};
+        return result;
+    }
+    if(q.page!=Page::Details&&q.page!=Page::Radio)return {};
+    result.title=q.source.title;
+    int base=q.source.kind==Kind::Channel?0:q.source.kind==Kind::Playlist?10000:20000;
+    for(int i=0;i<2500&&!stop.stop_requested();++i){
+        if(i==1){
+            result.rows.push_back({Kind::Album,L"MPREtest",L"Album link"});
+            continue;
+        }
+        auto n=base+(i==3?0:i);
+        Entry row{Kind::Song,std::format(L"test_{:06}",n),std::format(L"Fixture {:05}",n),
+                  L"First artist, Second artist, Third artist"};
+        row.seconds=83;
+        row.album=std::format(L"Fixture album number {}",n/12);
+        row.credits={{L"First artist",L"UC0123456789012345678901"},
+                     {L"Second artist",L"UC0123456789012345678902"},
+                     {L"Third artist",L"UC0123456789012345678903"}};
+        result.rows.push_back(std::move(row));
+    }
+    if(q.page==Page::Radio)result.chips.push_back({L"Fixture filter",{},true});
+    return result;
+}
+Str YouTubeMusic::apply(const Command&,Stop){return {};}
+Suggestions YouTubeMusic::suggestions(View,Stop){return {};}
+Str YouTubeMusic::lyrics(View,Stop){return {};}
+ResolveStream YouTubeMusic::resolver(View video,Quality){
+    if(video==L"pulseCancel")return [](Stop stop)->StreamLease{
+        // A resolver may need to finish a blocking operation in its
+        // cancellation callback before the decoder can release its state.
+        Handle done(CreateEventW(nullptr,FALSE,FALSE,nullptr));
+        std::stop_callback cancel(stop,[&]{
+            SetEvent(stopping);
+            WaitForSingleObject(resume,10000);
+            SetEvent(done);
+        });
+        SetEvent(reading);
+        WaitForSingleObject(done,12000);
+        throw std::runtime_error("Simulated analysis cancelled");
+    };
+    return [](Stop){
+        static StreamOrigin origin;
+        return StreamLease{origin.base+L"/audio.m4a"};
+    };
+}
+std::string YouTubeMusic::artwork(View,Stop){return {};}
+Statistics YouTubeMusic::stats()const{return {};}
+void YouTubeMusic::cacheLimit(size_t){}
+void YouTubeMusic::clearCache(){}
+}

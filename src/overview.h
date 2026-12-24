@@ -1,4 +1,5 @@
 #pragma once
+#include "groups.h"
 #include <algorithm>
 #include <cmath>
 #include <array>
@@ -34,6 +35,16 @@ struct Swipe {
 inline float smooth(float v){
     v=std::clamp(v,0.f,1.f);
     return v*v*(3-2*v);
+}
+// Recents always groups to the right, even when the player was below the
+// page. Expand borders in screen units after scaling the face.
+inline groups::Corners cardCorners(groups::Corners page,float progress,float scale,float outset=0){
+    auto t=smooth(progress);
+    auto row=[&](groups::Ends edges){
+        return groups::Ends{std::lerp(edges.leading,page.top.leading,t)*scale+outset,
+                            std::lerp(edges.trailing,groups::inner,t)*scale+outset};
+    };
+    return {row(page.top),row(page.bottom)};
 }
 inline float pull(float travel,float height){
     float u=std::max(0.f,travel/std::max(1.f,height*.34f));

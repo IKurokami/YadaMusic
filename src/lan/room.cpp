@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "lan/network.h"
 #include <bcrypt.h>
-#include <miniaudio.h>
 #include <opus.h>
 #include "lan/protocol.h"
+#include "lan/voice.h"
+#include "lan/playout.h"
 #include <deque>
 #include <unordered_set>
 #include <cmath>
@@ -32,6 +33,17 @@ unsigned takeNumber(std::string_view& data){
     std::memcpy(&id,data.data(),sizeof(id));data.remove_prefix(sizeof(id));
     return id;
 }
+std::string voiceData(const VoiceChat::Packet& packet){
+    return number(packet.stamp)+number(packet.backing)+packet.opus;
+}
+struct VoiceLink {
+    bool ready{};
+    LinkTiming timing;
+    double probeAt{},window{};
+    unsigned packets{},lastTarget{},outputMs=30;
+    int rtt()const{return int(std::lround(timing.rtt));}
+    unsigned jitter()const{return unsigned(std::lround(timing.jitter));}
+};
 bool present(const Music& m,unsigned id){
     unsigned key=id&~fullArt;
     return key&&m.order&&std::ranges::find(*m.order,key,&Song::key)!=m.order->end();
@@ -86,6 +98,7 @@ struct Peer {
     unsigned knock{},revision{};
     size_t nextSong{};
     Member member;
+    VoiceLink voice;
     std::unordered_map<unsigned,Photo> portraits;
     std::deque<unsigned> needs;
     Assembly collection{1};
@@ -167,58 +180,72 @@ struct Player {
     AudioPipe samples;
     AudioPipe* external;
     AudioScope* scope;
-    ma_device device{};
-    unsigned prefill{};
+    unsigned prefill{},generation{};
+    std::unique_ptr<MusicPlayout> schedule;
+    std::atomic<bool> synchronized{};
+    std::atomic<unsigned> clockOffset{};
+    timing::FrameClock clock;
     float level{};
-    bool buffering=true,open{};
+    bool buffering=true;
+    RoomOutput speaker{RoomOutput::Kind::Music,[this](float* out,unsigned n){mix(out,n);}};
     Player(std::atomic<float>& volume,AudioPipe* sink,AudioScope* analyzer):gain(volume),external(sink),scope(analyzer){}
-    ~Player(){if(open)ma_device_uninit(&device);}
+    unsigned outputMs()const{return external?external->outputMs.load():speaker.outputMs();}
     bool start(bool vpn){
         if(!decoder)return false;
-        if(external)return true;
         prefill=frame*(vpn?4:2);
-        auto cfg=ma_device_config_init(ma_device_type_playback);
-        cfg.playback.format=ma_format_f32;
-        cfg.playback.channels=2;
-        cfg.sampleRate=sampleRate;
-        cfg.periodSizeInMilliseconds=10;
-        cfg.periods=3;
-        cfg.pUserData=this;
-        cfg.dataCallback=[](ma_device* dev,void* out,const void*,ma_uint32 count){
-            static_cast<Player*>(dev->pUserData)->mix(static_cast<float*>(out),count);
-        };
-        const ma_backend backends[]{ma_backend_wasapi};
-        open=ma_device_init_ex(backends,1,nullptr,&cfg,&device)==MA_SUCCESS;
-        return open&&ma_device_start(&device)==MA_SUCCESS;
+        return external||speaker.start();
+    }
+    void synchronize(unsigned offset){
+        if(!external&&!schedule)schedule=std::make_unique<MusicPlayout>();
+        clockOffset=offset;
+        synchronized.store(true,std::memory_order_release);
     }
     void mix(float* out,unsigned count)noexcept{
-        unsigned ready=samples.available();
-        if(buffering&&ready<prefill)return;
-        // Bound catch-up after a VPN stall instead of playing an old backlog.
-        if(ready>prefill+frame*3)samples.read(nullptr,ready-prefill);
-        auto n=samples.read(out,count);
-        buffering=n<count;
-        if(scope&&n>0&&scope->active.load(std::memory_order_relaxed))scope->push(out,n);
+        if(synchronized.load(std::memory_order_acquire)){
+            unsigned first=clock.advance(timing::frameAt(now()),count);
+            schedule->mix(out,count,first+(clockOffset.load()+outputMs())*48);
+        }else{
+            unsigned ready=samples.available();
+            if(buffering&&ready<prefill)return;
+            // Keep the original low-latency path for ordinary rooms.
+            if(ready>prefill+frame*3)samples.read(nullptr,ready-prefill);
+            auto n=samples.read(out,count);
+            buffering=n<count;
+        }
+        if(scope&&scope->active.load(std::memory_order_relaxed))scope->push(out,count);
         float target=gain.load(std::memory_order_relaxed);
-        for(unsigned i=0;i<n;++i){
+        for(unsigned i=0;i<count;++i){
             level+=std::clamp(target-level,-.003f,.003f);
             out[2*i]*=level;
             out[2*i+1]*=level;
         }
     }
-    bool play(std::string_view bytes){
+    bool play(std::string_view bytes,AudioPipe::Stamp stamp={}){
+        if(stamp.generation&&generation!=stamp.generation){
+            if(schedule)schedule->clear();
+            opus_decoder_ctl(decoder.get(),OPUS_RESET_STATE);
+            generation=stamp.generation;
+        }
         if(bytes.empty()||bytes.size()>1500)return false;
         float pcm[frame*2];
         if(opus_decode_float(decoder.get(),reinterpret_cast<const unsigned char*>(bytes.data()),int(bytes.size()),pcm,frame,0)!=frame)
             return false;
-        (external?*external:samples).push(pcm,frame);
+        if(external){external->push(pcm,frame,stamp);return true;}
+        // Retry a lost local output without interrupting the room connection.
+        speaker.start();
+        if(stamp.generation){
+            if(schedule)schedule->push(pcm,stamp.due);
+        }else samples.push(pcm,frame);
         return true;
     }
 };
 }
 
 struct Room::Impl {
+    explicit Impl(VoiceIO io):pendingMusicId(std::move(io.musicId)),voices(std::move(io)){}
     std::mutex mutex;
+    std::optional<std::wstring> pendingMusicId;
+    VoiceChat voices;
     Status model;
     Member local;
     AudioScope scope;
@@ -234,11 +261,40 @@ struct Room::Impl {
     std::unordered_set<unsigned> wanted;
     std::vector<unsigned> pending;
     std::weak_ptr<const Queue> longOrder;
-    size_t orderStart{};
+    QueueWindow window;
+    std::vector<std::shared_ptr<const Queue>> retiredOrders;
+    void discardDenied(){
+        std::erase_if(collections,[&](auto& c){
+            if(c.allowed(model.member(c.member)))return false;
+            receipts.emplace_back(c.member,Response::Denied);
+            retiredOrders.push_back(std::move(c.songs));
+            return true;
+        });
+    }
+    void commitMusic(Music,Audio::Presentation);
     bool dirty{};
     unsigned nextRequest=1;
     std::atomic<float> gain{};
-    std::jthread worker;
+    std::atomic<int> musicOffset{};
+
+    // Under mutex, before the worker takes the roster or outgoing batch.
+    // Starting capture never advertises a live mic. Send the state before
+    // the first guest voice packet, including after a rapid off/on.
+    bool announcedMic{};
+    std::jthread worker; // Join before destroying any of the state it uses.
+    bool syncMicrophone(){
+        if(!model.live||!model.music.karaoke.interactive)return false;
+        const bool live=voices.enabled();
+        if(live!=announcedMic){
+            announcedMic=live;
+            if(model.host){model.people.front().mic=live;dirty=true;}
+            else{
+                std::erase_if(outgoing,[](auto& item){return item.first==Type::Microphone;});
+                outgoing.emplace_back(Type::Microphone,std::string(1,char(live)));
+            }
+        }
+        return live;
+    }
 
     void discardOldArt(const Music& m){
         // A request may have been travelling in either direction when a
@@ -273,9 +329,24 @@ struct Room::Impl {
     }
     void fail(Str error){
         std::scoped_lock guard(mutex);
+        voices.enable(false);
+        voices.volume(0);
+        musicOffset=0;
+        model.latency={};
         model.live=model.waiting=false;
         model.error=std::move(error);
         model.invite.clear();model.people.clear();model.knocks.clear();model.requests.clear();
+        model.music.karaoke={};
+    }
+    bool rotateSinger(){
+        auto& singer=model.music.karaoke.singer;
+        auto it=std::ranges::find(model.people,singer,&Member::id);
+        if(it==model.people.end()||model.people.size()<2)return false;
+        if(++it==model.people.end())it=model.people.begin();
+        singer=it->id;
+        if(auto song=model.music.current())model.music.karaoke.turns.erase(song->key);
+        dirty=true;
+        return true;
     }
     void host(std::stop_token,Network,AudioPipe&,bool);
     void join(std::stop_token,Str,bool,AudioPipe*,std::optional<Nearby>);
@@ -302,6 +373,7 @@ bool Room::Impl::admitGuest(Peer& p,double time){
 void Room::Impl::disconnect(unsigned id){
     std::scoped_lock guard(mutex);
     std::erase_if(model.knocks,[&](auto& m){return m.id==id;});
+    model.removeSinger(id);
     std::erase_if(model.people,[&](auto& m){return m.id==id;});
     std::erase_if(model.requests,[&](auto& r){return r.member==id;});
     for(auto& r:model.requests)std::erase(r.votes,id);
@@ -337,6 +409,21 @@ bool Room::Impl::readGuest(Peer& p,Type type,std::string_view payload,unsigned& 
     auto person=std::ranges::find(model.people,p.member.id,&Member::id);
     if(person==model.people.end())return false;
     auto reply=[&](Response result){p.queue(Type::Receipt,std::string(1,char(result)));return true;};
+    if(type==Type::Microphone){
+        if(!model.music.karaoke.interactive||payload.size()!=1||uint8_t(payload[0])>1)return false;
+        p.voice.ready=true;
+        bool sending=payload.front()!=0;
+        if(!sending)voices.silence(person->id);
+        if(sending!=person->mic){person->mic=p.member.mic=sending;dirty=true;}
+        return true;
+    }
+    if(type==Type::Turn){
+        auto key=takeNumber(payload);
+        if(payload.size()!=1||uint8_t(payload.front())>unsigned(Turn::Leave))return false;
+        auto result=model.changeTurn(person->id,key,Turn(payload.front()));
+        if(result!=Response::Added)return reply(result);
+        dirty=true;return true;
+    }
     if(type==Type::Photo){
         if(time-p.photoWindow>=1){p.photoWindow=time;p.photoChanges=0;}
         if(++p.photoChanges>12)return reply(Response::Busy);
@@ -369,7 +456,13 @@ bool Room::Impl::readGuest(Peer& p,Type type,std::string_view payload,unsigned& 
         if(++p.suggestions>12||model.requests.size()>=maxRequests||std::ranges::count(model.requests,person->id,&Suggestion::member)>=5)
             return reply(Response::Busy);
         auto r=readSuggestion(payload);
-        if(std::ranges::any_of(model.requests,[&](const auto& pending){return pending.video==r.video;}))
+        if(r.singing!=Singing::None){
+            if(!model.music.karaoke.interactive)return reply(Response::Denied);
+            if(!model.turnAvailable())return reply(Response::Busy);
+        }
+        if(std::ranges::any_of(model.requests,[&](const auto& pending){
+            return pending.video==r.video&&(r.singing==Singing::None||pending.member==person->id);
+        }))
             return reply(Response::Duplicate);
         r.id=nextRequest++;r.member=person->id;
         r.direct=(person->access&AddSongs)&&(r.placement!=Placement::Now||(person->access&SkipSongs));
@@ -471,8 +564,10 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
         return fail(L"Couldn’t start audio sharing.");
     std::vector<Member> people{local};
     std::vector<Suggestion> inbox;
+    bool karaoke{};
     {
         std::scoped_lock guard(mutex);
+        karaoke=model.music.karaoke.interactive;
         model.invite=invite.format();model.address=network.address;model.network=network.name;
         model.me=1;model.people=people;model.live=true;model.advertising=bool(beacon);
     }
@@ -481,12 +576,41 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
     unsigned nextId=2,revision=0;
     double lastClock=0,checkNetwork=now()+2,announceAt=0;
     bool changed=true;
+    Latency latency;
+    timing::RoomDelay roomDelay;
+    unsigned generation=0;
+    int lookahead=0;
+    if(opus_encoder_ctl(encoder.get(),OPUS_GET_LOOKAHEAD(&lookahead))!=OPUS_OK)
+        return fail(L"Couldn’t read the audio encoder delay.");
+    // Send a new mic's roster change before its first frame, even when
+    // the announcement and the voice arrived in a single socket read.
+    std::vector<std::pair<unsigned,std::string>> speaking;
+    auto relay=[&](unsigned sender,std::string_view packet){
+        // Sender IDs come from admitted connections, never from the wire.
+        speaking.emplace_back(sender,number(sender).append(packet));
+    };
+    auto voiceFrame=[&](Peer& p,std::string_view packet,double time){
+        auto& link=p.voice;
+        if(!link.ready||!p.member.mic||packet.size()<9||packet.size()>520)return false;
+        if(time-link.window>=1){link.window=time;link.packets=0;}
+        if(++link.packets>125)return true;
+        auto opus=packet;
+        auto stamp=takeNumber(opus),backing=takeNumber(opus);
+        int elapsed=int(VoiceChat::tick()-stamp);
+        if(elapsed>1200||elapsed< -100||backing>timing::maxDelay)return true;
+        auto wait=timing::voiceWait(elapsed,backing,latency.music,link.jitter(),voices.outputMs());
+        if(!voices.receive(p.member.id,opus,wait))return false;
+        relay(p.member.id,packet);
+        return true;
+    };
     while(!stop.stop_requested()){
+        speaking.clear();
         WSAPOLLFD poll[maxPeople+6]{{listener.fd,POLLRDNORM}};
         auto count=peers.size();
         for(size_t i=0;i<count;++i)poll[i+1]={peers[i]->socket.fd,POLLRDNORM};
-        if(WSAPoll(poll,ULONG(count+1),source.active?5:25)<0||poll[0].revents&(POLLERR|POLLHUP|POLLNVAL))
+        if(WSAPoll(poll,ULONG(count+1),voices.enabled()?3:source.active?5:25)<0||poll[0].revents&(POLLERR|POLLHUP|POLLNVAL))
             return fail(L"Room closed. Check your network.");
+        if(stop.stop_requested())return;
         double time=now();
         if(time>=checkNetwork){
             checkNetwork=time+2;
@@ -505,22 +629,86 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
         for(size_t i=count;i>0;--i){
             auto& p=*peers[i-1];
             auto read=[&](Type type,std::string_view payload){
-                try{return readGuest(p,type,payload,nextId,time);}
+                try{
+                    if(type==Type::Voice)return voiceFrame(p,payload,time);
+                    if(type==Type::Timing&&p.voice.ready&&payload.size()==16){
+                        auto& link=p.voice;
+                        auto echo=takeNumber(payload),arrival=takeNumber(payload),reply=takeNumber(payload);
+                        auto output=takeNumber(payload);
+                        if(output>timing::maxDelay)return false;
+                        if(link.timing.received(echo,arrival,reply,VoiceChat::tick())){
+                            link.outputMs=output;
+                            if(link.timing.samples==1)link.probeAt=time;
+                        }
+                        return true;
+                    }
+                    return readGuest(p,type,payload,nextId,time);
+                }
                 catch(const std::exception&){return false;}
             };
             auto events=poll[i].revents;
             if(p.failed||events&(POLLERR|POLLHUP|POLLNVAL)||time-p.lastReceive>(p.member.id||p.knock?10:5)||
                (!p.member.id&&!p.knock&&time>p.deadline)||
                !admitGuest(p,time)||((events&POLLRDNORM)&&!p.receive(read,&invite,beacon?privateKey.data():nullptr))){
-                if(auto id=p.member.id?p.member.id:p.knock)disconnect(id);
+                if(auto id=p.member.id?p.member.id:p.knock){voices.silence(id);disconnect(id);}
                 peers.erase(peers.begin()+i-1);
             }
         }
         std::vector<std::pair<unsigned,Response>> replies;
+        std::vector<std::shared_ptr<const Queue>> retired;
+        Music m;
+        bool transmitting;
+        unsigned published{};
+        Audio::Presentation presentation;
         {
             std::scoped_lock guard(mutex);
+            transmitting=syncMicrophone();
+            published=timing::tick(model.updated);
+            presentation=model.presentation;
             if(dirty){people=model.people;inbox=model.requests;dirty=false;changed=true;}
+            // Copy the singer and the roster under the same lock, including
+            // when the host advances to a newly admitted guest.
+            if(people.size()>1&&(changed||time-lastClock>=.2))m=model.music;
             replies.swap(receipts);
+            retired.swap(retiredOrders);
+        }
+        if(karaoke){
+            const bool playing=(changed||time-lastClock>=.2)?m.playing:previous.playing;
+            unsigned base=source.outputMs,required=0,jitter=0;
+            int worst=-1;
+            for(auto& peer:peers)if(peer->voice.ready){
+                auto& link=peer->voice;
+                worst=std::max(worst,link.rtt());
+                jitter=std::max(jitter,link.jitter());
+                if(link.timing.samples){
+                    auto lead=timing::lead(unsigned(link.rtt()),link.jitter(),link.outputMs);
+                    required=std::max({required,lead,base});
+                }
+            }
+            auto target=roomDelay.update(required,time);
+            source.targetMs=target;
+            latency={worst,jitter,std::max(base,target),timing::extra(target,base),required>timing::maxDelay};
+            {
+                std::scoped_lock guard(mutex);
+                model.latency=latency;
+            }
+            for(auto& peer:peers)if(peer->voice.ready){
+                auto& link=peer->voice;
+                auto tick=VoiceChat::tick();
+                if(link.timing.pending&&tick-link.timing.probe<2500)continue;
+                if(time<link.probeAt&&link.lastTarget==target)continue;
+                link.probeAt=time+(link.timing.samples<4?.25:1.);
+                link.lastTarget=target;
+                link.timing.sent(tick);
+                peer->queue(Type::Timing,number(tick)+number(unsigned(link.rtt()+1))+
+                            number(link.jitter())+number(target)+number(link.timing.offset));
+            }
+            for(int i=0;i<3&&transmitting;++i){
+                auto packet=voices.capture(VoiceChat::tick(),playing?latency.music:0);
+                if(packet.opus.empty())break;
+                relay(local.id,voiceData(packet));
+            }
+            voices.pump();
         }
         if(beacon&&(time>=announceAt||people.size()!=listing.people)){
             listing.people=unsigned(people.size());beacon->announce(listing);announceAt=time+.85;
@@ -532,6 +720,7 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
             for(auto& p:peers)if(!p->flush())p->failed=true;
             continue;
         }
+        if(stop.stop_requested())return;
         if(!source.active){
             source.clear();source.active=true;
             opus_encoder_ctl(encoder.get(),OPUS_RESET_STATE);
@@ -540,8 +729,6 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
             for(auto& p:peers)if(p->member.id)p->queue(type,payload);
         };
         if(changed||time-lastClock>=.2){
-            Music m;
-            {std::scoped_lock guard(mutex);m=model.music;}
             bool seek=std::abs(m.position-previous.position)>.8;
             previous.position=m.position;
             if(changed||seek||m!=previous){
@@ -561,17 +748,59 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
                     return found==people.end()||!found->photo;
                 });
                 previous=std::move(m);
-            }else broadcast(Type::Clock,Json{m.position}.dump());
+            }else if(!karaoke)broadcast(Type::Clock,Json{m.position}.dump());
+            // Anchor lyrics to the host's original position sample, including
+            // time spent waiting for the next room tick and network transport.
+            if(karaoke){
+                Json clockData{previous.position,published};
+                // Keep the two original fields and the small clock envelope.
+                // Source time and the actual scheduled endpoint are in ms.
+                if(presentation.wall>0&&previous.current()){
+                    clockData.push_back(unsigned(std::lround(std::clamp(presentation.sourceEnd,0.,604800.)*1000)));
+                    clockData.push_back(timing::tick(presentation.wall));
+                }
+                broadcast(Type::Clock,clockData.dump());
+            }
             lastClock=time;changed=false;
         }
-        if(source.available()>frame*5)source.read(nullptr,source.available()-frame*2);
-        while(source.available()>=frame){
+        for(auto& [sender,packet]:speaking){
+            auto who=std::ranges::find(people,sender,&Member::id);
+            if(who==people.end()||!who->mic)continue;
+            for(auto& dest:peers)if(dest->voice.ready&&dest->member.id!=sender&&dest->output.size()<pictureChunk)
+                dest->queue(Type::Voice,packet);
+        }
+        // Karaoke may still have time to deliver a burst after a CPU stall.
+        // Keep the original short queue for rooms without scheduled audio.
+        if(!karaoke&&source.available()>frame*5)source.read(nullptr,source.available()-frame*2);
+        while(!stop.stop_requested()&&source.available()>=frame){
             float samples[frame*2];
-            source.read(samples,frame);
+            AudioPipe::Stamp stamp;
+            if(!source.readMusic(samples,frame,stamp))continue;
+            if(karaoke&&stamp.generation&&int32_t(stamp.due-timing::frameAt(now()))< -int(frame))continue;
+            if(karaoke&&stamp.generation&&generation!=stamp.generation){
+                generation=stamp.generation;
+                opus_encoder_ctl(encoder.get(),OPUS_RESET_STATE);
+            }
             unsigned char encoded[1500];
             int n=opus_encode_float(encoder.get(),samples,frame,encoded,sizeof(encoded));
             if(n<0)return fail(L"Audio sharing stopped. Reopen the room.");
-            broadcast(Type::Audio,{reinterpret_cast<const char*>(encoded),size_t(n)});
+            std::string_view bytes{reinterpret_cast<const char*>(encoded),size_t(n)};
+            if(!karaoke)broadcast(Type::Audio,bytes);
+            else{
+                // Compensate Opus lookahead: the first decoded sample belongs
+                // this many frames before the encoder input. A headless source
+                // can provide raw PCM without a WASAPI presentation stamp.
+                if(!stamp.generation){
+                    stamp.due=timing::frameAt(now())+latency.music*48-source.available()-frame;
+                    stamp.generation=1;
+                }
+                auto timed=number(stamp.due-unsigned(lookahead))+number(stamp.generation);
+                timed.append(bytes);
+                for(auto& p:peers)if(p->member.id){
+                    if(p->voice.ready)p->queue(Type::TimedAudio,timed);
+                    else p->queue(Type::Audio,bytes);
+                }
+            }
         }
         for(auto& p:peers){
             sendExtra(*p,previous,revision,people);
@@ -622,8 +851,13 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
     Assembly assembly;
     Incoming incoming;
     bool receivingOrder=false;
+    bool voiceReady=false,clockReady=false;
+    ListenerDelay listener;
+    unsigned clockOffset{};
+    auto hostTime=[&]{return VoiceChat::tick()+clockOffset;};
     auto commit=[&]{
         if(status.music.order&&status.music.cursor>=status.music.order->size())return false;
+        if(status.music.karaoke.singer!=status.music.onStage().lead)return false;
         status.live=true;
         std::scoped_lock guard(mutex);
         if(status.music.order!=model.music.order)discardOldArt(status.music);
@@ -659,8 +893,20 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
             return status.me>1;
         }
         if(type==Type::State){
+            auto old=status.people;
             unsigned revision=readSnapshot(status,payload);
+            status.presentation={};
             if(!status.member(status.me))return false;
+            if(!voiceReady&&status.music.karaoke.interactive){
+                // This acknowledges the optional protocol extension. Older
+                // clients continue receiving ordinary stereo packets only.
+                host.queue(Type::Microphone,std::string(1,0));voiceReady=true;
+            }
+            if(voiceReady&&!status.music.karaoke.interactive)return false;
+            for(auto& prior:old)if(prior.mic){
+                auto person=status.member(prior.id);
+                if(!person||!person->mic)voices.silence(prior.id);
+            }
             if(revision!=assembly.revision){
                 assembly={revision};receivingOrder=revision!=0;
                 if(!receivingOrder)status.music.order.reset();
@@ -678,7 +924,42 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
             }
             return true;
         }
-        if(type==Type::Audio)return player.play(payload);
+        if(type==Type::Timing&&voiceReady&&payload.size()==20){
+            auto arrival=VoiceChat::tick();
+            auto sent=takeNumber(payload),sample=takeNumber(payload),variation=takeNumber(payload);
+            auto target=takeNumber(payload),offset=takeNumber(payload);
+            if(sample>2001||variation>2000||target>timing::maxDelay)return false;
+            auto delay=player.outputMs();
+            auto rtt=sample?sample-1:0;
+            listener.update(target,rtt,variation,delay,now(),musicOffset.load());
+            host.queue(Type::Timing,number(sent)+number(arrival)+number(VoiceChat::tick())+number(listener.outputBudget));
+            if(!sample)return true;
+            clockOffset=offset;
+            clockReady=true;
+            player.synchronize(clockOffset);
+            auto base=timing::minimumLead(rtt,delay);
+            auto localTarget=listener.musicTarget();
+            status.latency={int(rtt),variation,localTarget,timing::extra(localTarget,base),
+                            listener.overflow.target!=0,listener.correction};
+            std::scoped_lock guard(mutex);model.latency=status.latency;
+            return true;
+        }
+        if(type==Type::TimedAudio&&voiceReady){
+            auto due=takeNumber(payload),generation=takeNumber(payload);
+            if(!generation)return false;
+            if(clockReady&&!listener.schedule(due,timing::frameAt(now())+clockOffset*48))return true;
+            return player.play(payload,{due,generation});
+        }
+        if(type==Type::Voice&&voiceReady){
+            auto sender=takeNumber(payload),stamp=takeNumber(payload),backing=takeNumber(payload);
+            int elapsed=int(hostTime()-stamp);
+            auto person=status.member(sender);
+            if(!person||!person->mic||sender==status.me||!clockReady||elapsed>1200||elapsed< -100||backing>timing::maxDelay)
+                return true;
+            auto wait=timing::voiceWait(elapsed,backing,listener.common,status.latency.jitter,voices.outputMs());
+            return voices.receive(sender,payload,wait);
+        }
+        if(type==Type::Audio)return (voiceReady&&!output)||player.play(payload);
         if(type==Type::Receipt&&payload.size()==1&&uint8_t(payload[0])<=uint8_t(Response::Stale)){
             std::scoped_lock guard(mutex);
             status.response=model.response=Response(payload[0]);model.receipt=++status.receipt;
@@ -701,10 +982,25 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
             return true;
         }
         if(type==Type::Clock&&payload.size()<64){
-            status.music.position=seconds(Json::parse(payload).at(0));status.updated=now();
+            auto message=Json::parse(payload);
+            status.music.position=seconds(message.at(0));status.updated=now();
+            status.presentation={};
+            if(clockReady&&message.size()>1){
+                auto tick=timing::tick(status.updated)+clockOffset;
+                if(message.size()==4){
+                    auto source=message.at(2).get<unsigned>();
+                    auto due=message.at(3).get<unsigned>()+unsigned(listener.localOffset());
+                    auto ahead=int32_t(due-tick);
+                    if(source<=604800000&&ahead<=1800)
+                        status.presentation={source*.001,status.updated+std::max(-2000,ahead)*.001};
+                }
+                auto age=int32_t(tick-message.at(1).get<unsigned>());
+                status.updated-=std::clamp(age,0,1200)*.001;
+            }
             if(!receivingOrder){
                 std::scoped_lock guard(mutex);
                 model.music.position=status.music.position;model.updated=status.updated;
+                model.presentation=status.presentation;
             }
             return true;
         }
@@ -715,8 +1011,15 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
         std::vector<std::pair<Type,std::string>> outgoingPackets;
         Collection part;
         size_t start{};
+        bool transmitting;
         {
-            std::scoped_lock guard(mutex);requests.swap(commands);outgoingPackets.swap(outgoing);
+            std::scoped_lock guard(mutex);
+            if(pendingMusicId){
+                if(!output)player.speaker.setDevice(std::move(*pendingMusicId));
+                pendingMusicId.reset();
+            }
+            transmitting=syncMicrophone();
+            requests.swap(commands);outgoingPackets.swap(outgoing);
             if(upload.songs&&host.output.size()<pictureChunk){
                 part=upload;start=sent;sent+=songsPerChunk;
                 if(sent>=upload.songs->size()){upload={};sent=0;}
@@ -724,11 +1027,19 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
         }
         for(auto c:requests)host.queue(Type::Command,std::string(1,char(c)));
         for(auto& [type,data]:outgoingPackets)host.queue(type,data);
+        if(voiceReady){
+            for(int i=0;i<3&&transmitting&&clockReady;++i){
+                auto packet=voices.capture(hostTime(),status.music.playing?listener.common:0);
+                if(packet.opus.empty())break;
+                if(host.output.size()<pictureChunk)host.queue(Type::Voice,voiceData(packet));
+            }
+            voices.pump();
+        }
         if(part.songs)host.queue(Type::Collection,std::string(1,char(part.placement))+order(*part.songs,1,start));
         if((status.me||status.waiting)&&now()-host.lastSend>2)host.queue(Type::Ping);
         if(!host.flush())break;
         WSAPOLLFD poll{fd,POLLRDNORM};
-        if(WSAPoll(&poll,1,part.songs?5:25)<0||poll.revents&(POLLERR|POLLHUP|POLLNVAL))break;
+        if(WSAPoll(&poll,1,voices.enabled()?3:(part.songs||voiceReady)?5:25)<0||poll.revents&(POLLERR|POLLHUP|POLLNVAL))break;
         if((poll.revents&POLLRDNORM)&&!host.receive(read))break;
         if(now()-host.lastReceive>8)break;
         if(now()>=checkRoute){
@@ -741,21 +1052,34 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
 }
 
 Room::Room(std::unique_ptr<Impl> ptr):impl(std::move(ptr)){}
-Room::~Room()=default;
-std::unique_ptr<Room> Room::host(const Network& network,Str name,AudioPipe& source,Photo photo,unsigned shape,bool discoverable){
-    auto ptr=std::make_unique<Impl>();
+Room::~Room(){requestStop();}
+void Room::requestStop(){
+    impl->worker.request_stop();
+    std::scoped_lock guard(impl->mutex);
+    impl->voices.enable(false);
+    impl->musicOffset=0;
+    volume(0);
+    impl->scope.active=false;
+}
+std::unique_ptr<Room> Room::host(const Network& network,Str name,AudioPipe& source,Photo photo,unsigned shape,
+                                 bool discoverable,RoomMode mode,VoiceIO voice){
+    auto ptr=std::make_unique<Impl>(std::move(voice));
     ptr->model.host=true;
     ptr->local={1,displayName(name),std::move(photo),allAccess,shape%shapeCount};
+    if(mode==RoomMode::Karaoke)ptr->model.music.karaoke={ptr->local.id,true,true};
     ptr->worker=std::jthread([s=ptr.get(),network,&source,discoverable](std::stop_token stop){
+        std::scoped_lock owner(source.hostOwner);
+        if(stop.stop_requested())return;
         try{s->host(stop,network,source,discoverable);}
         catch(const std::exception&){s->fail(L"Couldn’t keep the room open.");}
-        source.active=false;
+        source.active=false;source.targetMs=0;
     });
     return std::unique_ptr<Room>(new Room(std::move(ptr)));
 }
-std::unique_ptr<Room> Room::join(Str invite,Str name,float volume,bool localOnly,AudioPipe* output,Photo photo,unsigned shape,std::optional<Nearby> nearby){
-    auto ptr=std::make_unique<Impl>();
+std::unique_ptr<Room> Room::join(Str invite,Str name,float volume,bool localOnly,AudioPipe* output,Photo photo,unsigned shape,std::optional<Nearby> nearby,VoiceIO voice){
+    auto ptr=std::make_unique<Impl>(std::move(voice));
     ptr->gain=std::clamp(volume,0.f,1.f);
+    ptr->voices.volume(volume);
     ptr->local={0,displayName(name),std::move(photo),0,shape%shapeCount};
     ptr->worker=std::jthread([s=ptr.get(),invite=std::move(invite),localOnly,output,nearby](std::stop_token stop){
         try{s->join(stop,invite,localOnly,output,nearby);}
@@ -767,42 +1091,139 @@ Status Room::status()const{
     std::scoped_lock guard(impl->mutex);
     return impl->model;
 }
-void Room::publish(Music music){
+size_t QueueWindow::start(size_t count,size_t cursor){
+    if(count<=maxQueue)return 0;
+    constexpr size_t half=maxQueue/2;
+    auto first=(cursor/half)*half;
+    if(first)first-=half/2;
+    return std::min(first,count-maxQueue);
+}
+bool QueueWindow::matches(const Queue& rows,size_t cursor)const{
+    if(cursor>=rows.size())return false;
+    if(!keys)return first==0&&rows.size()<=maxQueue;
+    return rows.size()==maxQueue&&keys->size()>maxQueue&&first<=keys->size()-maxQueue&&
+           first==start(keys->size(),first+cursor)&&
+           std::ranges::equal(rows,std::span(*keys).subspan(first,maxQueue),{},&Song::key);
+}
+bool Room::publish(Music music,std::span<const Registration> added,Audio::Presentation presentation,
+                   QueueWindow window){
     std::scoped_lock guard(impl->mutex);
     auto& s=impl->model;
-    if(!s.host)return;
+    if(!s.host)return false;
+    music.karaoke=s.music.karaoke;
     if(!music.order||music.order->empty()){
-        music.order.reset();music.cursor=0;
-    }else if(music.cursor>=music.order->size())return;
-    else if(music.order->size()>maxQueue){
-        // A library can exceed the wire limit. Slide a bounded window
-        // without changing occurrence IDs or truncating the host's queue.
-        size_t half=maxQueue/2;
-        size_t first=(music.cursor/half)*half;
-        if(first)first-=half/2;
-        first=std::min(first,music.order->size()-maxQueue);
-        if(impl->longOrder.lock()==music.order&&impl->orderStart==first&&s.music.order){
-            music.order=s.music.order;
-        }else{
-            impl->longOrder=music.order;impl->orderStart=first;
+        music.order.reset();music.cursor=0;window={};
+        impl->longOrder.reset();
+    }else if(music.order->size()>maxQueue){
+        // Non-UI callers may supply a complete order. Reuse the same
+        // window across transport updates and only rebuild on a boundary.
+        if(music.cursor>=music.order->size()||window.keys)return false;
+        auto first=QueueWindow::start(music.order->size(),music.cursor);
+        bool same=impl->longOrder.lock()==music.order;
+        if(same)window=impl->window;
+        else{
+            auto keys=std::make_shared<QueueKeys>();
+            keys->reserve(music.order->size());
+            for(auto& row:*music.order)keys->push_back(row.key);
+            window.keys=std::move(keys);
+        }
+        if(same&&window.first==first)music.order=s.music.order;
+        else{
+            impl->longOrder=music.order;
             auto begin=music.order->begin()+first;
             music.order=std::make_shared<const Queue>(begin,begin+maxQueue);
+            window.first=first;
         }
         music.cursor-=unsigned(first);
-    }else impl->longOrder.reset();
-    if(s.music.order!=music.order)impl->discardOldArt(music);
+    }else{
+        // Validate every occurrence on replacement, including interior
+        // edits. Transport ticks reuse the same two immutable snapshots.
+        if(music.order==s.music.order&&window.keys==impl->window.keys&&window.first==impl->window.first){
+            if(!music.current()||(window.keys&&window.first!=QueueWindow::start(
+                    window.keys->size(),window.first+music.cursor)))return false;
+        }else if(!window.matches(*music.order,music.cursor))return false;
+        impl->longOrder.reset();
+    }
+    s.updateTurns(music,added,window.keys?std::span(*window.keys):std::span<const unsigned>{});
+    s.stagedTurns=0;
+    impl->window=std::move(window);
+    impl->commitMusic(std::move(music),presentation);
+    return true;
+}
+void Room::refreshPlayback(Music music,Audio::Presentation presentation){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    auto song=music.current();
+    if(!s.host||!song||!s.music.order)return;
+    auto& order=*s.music.order;
+    if(auto playing=s.music.current();playing&&playing->key==song->key)music.cursor=s.music.cursor;
+    else{
+        auto it=std::ranges::find(order,song->key,&Song::key);
+        if(it==order.end())return;
+        music.cursor=unsigned(it-order.begin());
+    }
+    music.order=s.music.order;
+    music.karaoke=s.music.karaoke;
+    // Pending additions and their reserved slots belong to the next order.
+    s.updateTurns(music,{});
+    impl->commitMusic(std::move(music),presentation);
+}
+void Room::Impl::commitMusic(Music music,Audio::Presentation presentation){
+    auto& s=model;
+    if(s.music.order!=music.order){
+        discardOldArt(music);
+        // Keep the final reference off the UI thread, including while
+        // hosting alone. The network loop drops it outside the model lock.
+        if(s.music.order&&s.music.order->size()>=1024)retiredOrders.push_back(s.music.order);
+    }
     if(music.activity.size()>maxActivity)music.activity.resize(maxActivity);
     if(music.shared!=s.music.shared){
         for(auto& p:s.people)if(p.id!=s.me)
             p.access=music.shared?p.access|playbackAccess:p.access&~playbackAccess;
         for(auto& r:s.requests)if(r.placement==Placement::Now&&!music.shared)r.direct=false;
-        impl->commands.clear();impl->dirty=true;
+        commands.clear();dirty=true;
     }
-    if(s.music.order!=music.order||s.music.playing!=music.playing||s.music.cursor!=music.cursor||
+    if(s.music.karaoke!=music.karaoke||s.music.order!=music.order||s.music.playing!=music.playing||s.music.cursor!=music.cursor||
        s.music.sound!=music.sound||s.music.repeat!=music.repeat||s.music.shuffled!=music.shuffled||
-       s.music.filters!=music.filters||s.music.activity!=music.activity)impl->dirty=true;
+       s.music.filters!=music.filters||s.music.activity!=music.activity)dirty=true;
     s.music=std::move(music);
+    s.presentation=presentation;
     s.updated=now();
+}
+bool Room::reserveTurn(){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    if(!s.host||!s.turnAvailable())return false;
+    ++s.stagedTurns;
+    return true;
+}
+bool Room::sing(unsigned key,Turn action,unsigned selected){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    if(s.host){
+        // Only the host sees the unsliced order of a very large library.
+        auto& keys=impl->window.keys;
+        if(s.changeTurn(s.me,key,action,selected,keys?std::span(*keys):std::span<const unsigned>{})!=Response::Added)return false;
+        impl->dirty=true;
+    }else{
+        if(action>Turn::Leave||selected||impl->outgoing.size()>=64||
+           Status(s).changeTurn(s.me,key,action)!=Response::Added)return false;
+        impl->outgoing.emplace_back(Type::Turn,number(key)+char(action));
+    }
+    return true;
+}
+bool Room::nextSinger(){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    return s.host&&s.live&&s.music.karaoke.singer&&impl->rotateSinger();
+}
+bool Room::setVocalReduction(bool enabled){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    if(!s.host||!s.live||!s.music.karaoke.singer)return false;
+    s.music.karaoke.reduceVocals=enabled;
+    impl->dirty=true;
+    return true;
 }
 bool Room::admit(unsigned id,bool accept){
     std::scoped_lock guard(impl->mutex);
@@ -831,7 +1252,40 @@ void Room::profile(Photo photo,unsigned shape){
         impl->outgoing.emplace_back(Type::Photo,wire::profile({0,{},std::move(photo),0,shape}));
     }
 }
-void Room::volume(float value){impl->gain=std::clamp(value,0.f,1.f);}
+void Room::volume(float value){
+    impl->gain=std::clamp(value,0.f,1.f);
+    impl->voices.volume(value);
+}
+Microphone::State Room::microphoneState()const{return impl->voices.state();}
+bool Room::microphone()const{return impl->voices.enabled();}
+bool Room::monitoring()const{return impl->voices.monitoring();}
+int Room::musicOffset()const{return impl->musicOffset.load();}
+bool Room::setMusicOffset(int ms){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    if(s.host||!s.live||!s.music.karaoke.interactive||impl->worker.get_stop_token().stop_requested())return false;
+    impl->musicOffset=std::clamp(ms,-timing::maxMusicOffset,timing::maxMusicOffset);
+    return true;
+}
+bool Room::setMonitor(bool on,float gain){
+    std::scoped_lock guard(impl->mutex);
+    return impl->voices.monitor(on,gain);
+}
+void Room::setDevices(std::wstring musicId,std::wstring voiceId,std::wstring micId){
+    std::scoped_lock guard(impl->mutex);
+    if(impl->worker.get_stop_token().stop_requested())return;
+    if(!impl->model.host)impl->pendingMusicId=std::move(musicId);
+    impl->voices.setDevices(std::move(voiceId),std::move(micId));
+    impl->syncMicrophone();
+}
+bool Room::setMicrophone(bool on){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    if(on&&(!s.live||!s.music.karaoke.interactive||impl->worker.get_stop_token().stop_requested()))return false;
+    if(!impl->voices.enable(on))return false;
+    impl->syncMicrophone();
+    return true;
+}
 AudioScope& Room::visualizer()noexcept{return impl->scope;}
 void Room::send(Command c){
     std::scoped_lock guard(impl->mutex);
@@ -863,6 +1317,7 @@ bool Room::setAccess(unsigned member,unsigned access){
     if(person==s.people.end())return false;
     if(!(access&RequestSongs))access&=~AddSongs;
     person->access=access;
+    impl->discardDenied();
     for(auto& r:s.requests)if(r.member==member&&(!(access&AddSongs)||(!(access&SkipSongs)&&r.placement==Placement::Now)))r.direct=false;
     std::erase_if(impl->edits,[&](auto& edit){return edit.member==member;});
     impl->commands.clear();impl->dirty=true;
@@ -879,42 +1334,59 @@ bool Room::requireApproval(bool approval){
     }
     // Switching to direct additions is not consent to play older requests.
     if(approval)for(auto& r:s.requests)r.direct=false;
+    if(approval)impl->discardDenied();
     impl->dirty=true;
     return true;
 }
-bool Room::suggest(Song song,Str video,Placement placement){
+bool Room::suggest(Song song,Str video,Placement placement,Singing singing){
     song.title=label(song.title,128);song.artist=label(song.artist,96);
     std::scoped_lock guard(impl->mutex);
     if(impl->model.host||!impl->model.can(RequestSongs)||impl->outgoing.size()>=64||
-       !validSuggestion(song,video)||placement>Placement::Now)return false;
-    impl->outgoing.emplace_back(Type::Suggest,wire::suggest(song,video,placement));
+       !validSuggestion(song,video)||placement>Placement::Now||singing>Singing::Duet||
+       (singing!=Singing::None&&!impl->model.music.karaoke.interactive))return false;
+    impl->outgoing.emplace_back(Type::Suggest,wire::suggest(song,video,placement,singing));
+    return true;
+}
+bool CollectionBuilder::append(View title,View artist,double duration,View video){
+    if(!valid||songs.size()>=maxCollection)return valid=false;
+    Song row{label(title,128),label(artist,96),duration,unsigned(songs.size()+1),Str(video)};
+    if(!validSuggestion(row,row.video))return valid=false;
+    songs.push_back(std::move(row));
     return true;
 }
 bool Room::enqueue(Queue songs,Placement where){
     if(songs.empty()||songs.size()>maxCollection||where>Placement::Now)return false;
-    unsigned key=0;
-    for(auto& song:songs){
-        song={label(song.title,128),label(song.artist,96),song.duration,++key,std::move(song.video)};
-        if(!validSuggestion(song,song.video))return false;
-    }
+    CollectionBuilder selection;
+    selection.reserve(songs.size());
+    for(auto& song:songs)
+        if(!selection.append(song.title,song.artist,song.duration,song.video))return false;
+    return enqueuePrepared(std::move(selection),where);
+}
+bool Room::enqueuePrepared(CollectionBuilder&& selection,Placement where){
+    if(!selection.valid||selection.empty()||where>Placement::Now)return false;
     std::scoped_lock guard(impl->mutex);
     auto& s=impl->model;
     if(s.host||impl->upload.songs||!s.can(AddSongs)||!s.can(EditQueue)||
        (where==Placement::Now&&!s.can(SkipSongs)))return false;
-    impl->upload={std::make_shared<const Queue>(std::move(songs)),where};return true;
+    impl->upload={std::make_shared<const Queue>(std::move(selection.songs)),where};return true;
 }
-std::vector<Collection> Room::takeCollections(){
+Collection Room::pendingCollection()const{
     std::scoped_lock guard(impl->mutex);
-    if(!impl->model.host)return {};
-    auto batches=std::exchange(impl->collections,{});
-    std::erase_if(batches,[&](auto& c){
-        auto p=impl->model.member(c.member);
-        bool denied=!p||!(p->access&AddSongs)||!(p->access&EditQueue)||
-             (c.placement==Placement::Now&&!(p->access&SkipSongs));
-        impl->receipts.emplace_back(c.member,denied?Response::Denied:Response::Added);
-        return denied;
-    });
-    return batches;
+    if(!impl->model.host||!impl->model.live||impl->collections.empty())return {};
+    return impl->collections.front();
+}
+std::optional<Str> Room::finishCollection(const Collection& batch,bool accept){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    auto& inbox=impl->collections;
+    if(!s.host||!s.live||inbox.empty()||inbox.front().songs!=batch.songs)return {};
+    auto c=std::move(inbox.front());
+    inbox.erase(inbox.begin());
+    auto p=s.member(c.member);
+    bool allowed=c.allowed(p);
+    impl->receipts.emplace_back(c.member,!allowed?Response::Denied:accept?Response::Added:Response::Declined);
+    if(!allowed||!accept)return {};
+    return p->name;
 }
 bool Room::decide(unsigned id,bool accepted,bool requireDirect){
     std::scoped_lock guard(impl->mutex);
@@ -922,6 +1394,9 @@ bool Room::decide(unsigned id,bool accepted,bool requireDirect){
     if(!s.host||!s.live)return false;
     auto it=std::ranges::find(s.requests,id,&Suggestion::id);
     if(it==s.requests.end()||(requireDirect&&!it->direct))return false;
+    // Move the reservation from the inbox to the next publish under
+    // one lock. An incoming claim cannot take the just-approved slot.
+    if(accepted&&it->singing!=Singing::None)++s.stagedTurns;
     impl->receipts.emplace_back(it->member,accepted?Response::Added:Response::Declined);
     s.requests.erase(it);impl->dirty=true;
     return true;

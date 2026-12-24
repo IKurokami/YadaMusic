@@ -208,7 +208,7 @@ void lettering(Fixture& f){
         count+=int(lyricParts(group).size());
     }
     require(slot==Layout&&adjacentTextGroup(slot,-1)==Treatment&&count==1035,"unexpected player catalog");
-    for(int i=0;i<groups;++i)if(!textGroup(i))require(plan.keys[i].empty(),"scene FX selected for lyrics");
+    for(int i=0;i<kinetic::groups;++i)if(!textGroup(i))require(plan.keys[i].empty(),"scene FX selected for lyrics");
     for(auto t:{.138,.447,1.2,2.85}){
         auto a=scene();a.time=t;
         a.arrangement.keys[Treatment]=L"softShadow";
@@ -425,7 +425,7 @@ void vietnameseFonts(Fixture& f){
 }
 void lyricVariety(){
     Request q{L"Đường về phố ấy",3.3,65873,false,true,true};
-    std::array<std::unordered_set<View>,groups> used;
+    std::array<std::unordered_set<View>,kinetic::groups> used;
     std::array<Arrangement,64> chorus;
     for(unsigned i=0;i<chorus.size();++i){
         auto& plan=chorus[i];
@@ -545,8 +545,8 @@ void smoke(Fixture& f){
     require(dark>240&&dark<640*360/6,"lost joined letter edges or dimmed the whole cover");
     printf("DirectWrite checks passed. %zu Latin shapes, %d font options and two Japanese readings.\n",shapes.size(),lyricFontCount);
 }
-constexpr double times[groups]{1.21,.146,1.47,3.02,1.28,1.15,1.2,1.92,.218,.177};
-constexpr double alternate[groups]{2.38,.339,1.07,2.97,.729,.88,1.73,.819,.465,.296};
+constexpr double times[kinetic::groups]{1.21,.146,1.47,3.02,1.28,1.15,1.2,1.92,.218,.177};
+constexpr double alternate[kinetic::groups]{2.38,.339,1.07,2.97,.729,.88,1.73,.819,.465,.296};
 struct Check {
     View key;
     Rect area;
@@ -554,7 +554,7 @@ struct Check {
     View lyric;
 };
 bool isDefault(int group,View key){
-    constexpr View neutral[groups]{L"center",L"cut",L"still",L"cut",L"",L"none",L"none",L"push",L"",L""};
+    constexpr View neutral[kinetic::groups]{L"center",L"cut",L"still",L"cut",L"",L"none",L"none",L"push",L"",L""};
     return key==neutral[group];
 }
 // Some effects intentionally do nothing for many frames. Compare a synchronized
@@ -595,7 +595,7 @@ void sweep(Fixture& f,int only,const fs::path& dump,int offset,bool trace,bool v
     unsigned total=0,failed=0;
     size_t highWater=0;
     if(!dump.empty())fs::create_directories(dump);
-    for(int group=0;group<groups;++group){
+    for(int group=0;group<kinetic::groups;++group){
         if(only>=0&&group!=only)continue;
         if(lyricsOnly&&!textGroup(group))continue;
         std::unordered_set<uint64_t> fingerprints;
@@ -739,7 +739,7 @@ void combinations(Fixture& f,bool trace,bool lyricsOnly){
             line.arrangement=lyricsOnly?arrangeLyrics(query,n):arrange(query);
             auto& chosen=line.arrangement.keys;
             if(lyricsOnly){
-                for(int i=0;i<groups;++i)if(!textGroup(i))require(chosen[i].empty(),"unexpected non-text layer");
+                for(int i=0;i<kinetic::groups;++i)if(!textGroup(i))require(chosen[i].empty(),"unexpected non-text layer");
             }else if(n%8==0&&line.duration>1){
                 chosen[Transition]=catalog[Transition][(n/8)%catalog[Transition].size()].key;
             }

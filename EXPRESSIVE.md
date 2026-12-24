@@ -2,13 +2,15 @@
 
 ## YadaMusic Remix
 
-Trong **Now playing**, chọn biểu tượng lấp lánh hoặc mở **Song options → Remix**. Có thể vào cùng trang từ **Equalizer**. Chọn một preset để thay toàn bộ hiệu ứng của lượt phát. Trong trang Remix, kéo ngang bìa để chỉnh tốc độ và kéo lên để tăng độ vang. Với bìa rộng 200 DIP, kéo sang trái 45 DIP từ 1× sẽ đưa tốc độ về 0,82×. Nhấn Esc trong lúc kéo để hủy. Giữ bìa ở ngoài trang vẫn mở Preview.
+Nhấn **Ctrl + R** hoặc **E** từ thư viện rồi chọn **Studio**. Bạn cũng có thể chọn **Remix** trong trình phát. Kéo ngang bìa trên Deck A để chỉnh tốc độ, kéo lên để tăng độ vang hoặc kéo chéo để chỉnh cả hai. Với bìa rộng 200 DIP, kéo sang trái 45 DIP từ 1× sẽ đưa thanh tốc độ về 0,82×. Nhấn Esc trong lúc kéo để hủy. Giữ bìa ở ngoài trang vẫn mở Preview.
 
-Dùng Tab, các phím mũi tên và Home/End để chỉnh thanh trượt. Giữ Space khi Compare có tiêu điểm để nghe bản gốc. **Original** trả về tốc độ chung. **Reset** đặt 1× và tắt các module. **Undo** khôi phục lựa chọn trước. **Advanced** cho phép phối nhiều module. Khi Reduce motion bật, bìa dùng trạng thái tĩnh.
+Chọn **This song** hoặc **All songs**. Dùng Tab, các phím mũi tên và Home/End để chỉnh từng thanh. **Intensity** thay đổi cùng lúc tốc độ, EQ và hiệu ứng. Giữ Space khi **Compare** có tiêu điểm để nghe bản gốc. **Reset** khôi phục mặc định chung cho bài đang nghe hoặc đặt lại toàn bộ âm thanh chung nếu đang chọn **All songs**. **Undo** khôi phục lần chỉnh gần nhất trong phạm vi đó. Khi bật Reduce motion, bìa dùng trạng thái tĩnh.
 
-**Save as** tạo bản mới. Chọn dòng trong **My Versions** để phát, đổi tên, nhân bản, cập nhật, đặt mặc định hoặc xóa. Chỉ phiên bản được đặt mặc định mới tự bật ở lượt nghe sau. Dùng **Restore draft** để lấy lại bản nháp trong phiên làm việc hiện tại. Bản nhạc và lời bài hát dùng chung định danh ban đầu.
+Chọn **Full mix** để áp dụng trọn preset, **EQ + bass** để đổi âm sắc hoặc **FX + speed** để đổi hiệu ứng và tốc độ. Trong **Versions**, chọn **Use EQ and bass** hoặc **Use effects and speed** để ghép một phần của bản đã lưu vào bản đang nghe. [Cách sử dụng Studio](REMIX.md#studio)
 
-**Beat mix** trong Settings dùng thời lượng Crossfade và giữ nguyên cao độ của bài vào. Khi nhịp không đủ tin cậy, ứng dụng giữ chuyển bài Classic. 8D dùng chuyển động stereo. Karaoke giảm phần âm thanh ở giữa trong dải 150 Hz–8 kHz, có thể làm nhỏ cả nhạc cụ. Nguồn mono hoặc hai kênh giống nhau sẽ được bỏ qua.
+**Save as** tạo bản mới. Chọn dòng trong **My Versions** để áp dụng, đổi tên, nhân bản, cập nhật, đặt mặc định hoặc xóa. Chỉ phiên bản được đặt mặc định mới tự bật ở lượt nghe sau. Dùng **Restore draft** để lấy lại bản nháp trong phiên làm việc hiện tại. Bản nhạc và lời bài hát dùng chung định danh ban đầu.
+
+**Beat mix** trong **Studio → All songs** hoặc **Settings → Playback** dùng thời lượng Crossfade và giữ nguyên cao độ của bài vào. Khi nhịp không đủ tin cậy, ứng dụng dùng chuyển bài Classic. 8D dùng chuyển động stereo. Karaoke giảm phần âm thanh ở giữa trong dải 150 Hz–8 kHz, có thể làm nhỏ cả nhạc cụ. Nguồn mono hoặc hai kênh giống nhau sẽ được bỏ qua.
 
 ## Nghe chung
 
@@ -22,13 +24,13 @@ Chọn đúng mạng và nhấn **Create room**. Bạn bè có thể chọn tên
 
 Trong **Up next**, chọn **Add a song** để tìm bài, xem nhạc đã thích hoặc mở kho nhạc bằng **Browse music**. Dòng thông tin bên dưới tên bài cho biết ai thêm và ai vừa chuyển bài. Xem các thay đổi gần đây trong **Room activity**. Chủ phòng có thể bật **Review songs**, duyệt từng bài ở **Requests** và chỉnh quyền từng người ở **Lobby**.
 
-Nhấn **Back to player** để trở lại trình phát mà vẫn ở trong phòng. Hàng đợi, lời bài hát, Remix và Equalizer vẫn dùng phiên nghe chung. Âm lượng và tắt tiếng chỉ áp dụng trên máy của bạn. Nhấn biểu tượng phòng để quay lại. Chọn **Leave room** để khôi phục hàng đợi cá nhân hoặc **End room** để kết thúc phòng nếu bạn là chủ phòng.
+Nhấn **Back to player** để trở lại trình phát mà vẫn ở trong phòng. Hàng đợi, lời bài hát và Remix Studio vẫn dùng phiên nghe chung. Âm lượng và tắt tiếng chỉ áp dụng trên máy của bạn. Nhấn biểu tượng phòng để quay lại. Chọn **Leave room** để khôi phục hàng đợi cá nhân hoặc **End room** để kết thúc phòng nếu bạn là chủ phòng.
 
 ## Tìm nhạc
 
 Nhấn **Ctrl K** để mở bảng gợi ý. Nhập tên bài, nghệ sĩ hoặc album, dùng **↑** và **↓** để chọn, **Enter** để mở và **Esc** để đóng. Khi chưa nhập từ khóa, bảng hiển thị tìm kiếm gần đây và các lối tắt khám phá.
 
-- **YouTube Music** đặt kết quả nổi bật cạnh các bài liên quan nếu cửa sổ đủ rộng. Ở cửa sổ hẹp, danh sách chuyển xuống dưới. Hình tròn giúp nhận ra nghệ sĩ, bìa đĩa dành cho album và khung ngang dành cho video.
+- **YouTube Music** đặt kết quả nổi bật cạnh các bài liên quan nếu cửa sổ đủ rộng. Ở cửa sổ hẹp, danh sách chuyển xuống dưới. Nghệ sĩ có ảnh tràn viền với tên ngay trên ảnh, album có bìa đĩa và video dùng khung ngang.
 - Chọn **Show all** trong một nhóm để mở thêm kết quả ngay tại chỗ. Bấm **Show less** để thu gọn. Bộ lọc **Playlists** có hai lựa chọn **Featured playlists** và **Community playlists**.
 - Chọn **Library** để tìm trong thư viện và sắp xếp bài bằng **Sort**. Khi đang ở nguồn này, nhập từ khóa mới vẫn tìm trong thư viện. Chọn **YouTube Music** để tìm từ khóa đó trên mạng.
 
@@ -36,13 +38,37 @@ Với bài có nhiều người hát, bấm tên nghệ sĩ trong trình phát h
 
 ## Xem nhanh
 
-Giữ chuột trái hoặc chạm giữ khoảng 0,55 giây trên bài hát, album, mục trong hàng đợi hoặc ảnh đang phát. Mục đó phóng lớn, đổi bố cục và hiện các thao tác ở dưới. Thả tại chỗ để đưa mục về vị trí cũ, hoặc kéo tới một thao tác rồi thả để chọn.
+Giữ chuột trái hoặc chạm giữ khoảng nửa giây trên một bài hát, ảnh bìa, danh sách phát hoặc thẻ trong **Library**. Thả tại chỗ để tiếp tục xem và tương tác. Bạn cũng có thể kéo đến một lệnh rồi thả để chọn nhanh. Mở bản xem trước không tự phát nhạc.
+
+Thử giữ **Playlists**, chọn một danh sách rồi cuộn qua các bài bên trong. Bấm tên bài để phát hoặc tạm dừng. Giữ một bài, hoặc bấm **Preview song**, để mở trình phát nhỏ. Kéo thanh thời gian rồi bấm **Play from here** để bắt đầu từ đoạn muốn nghe. Khi bài đang phát, kéo thanh này để tua trực tiếp.
+
+Trong trình phát nhỏ, bấm **Preview queue** để xem các bài sắp phát. Hàng đợi trượt vào từ bên phải. Bấm **Back** để quay lại bài vừa xem, bấm lần nữa để trở về đúng vị trí trong danh sách. Với **Add to playlist**, bảng chọn mở ra từ nút vừa bấm. Nhấn **Esc** để thu bảng về nút đó mà không lưu.
+
+- Bấm nghệ sĩ hoặc album trong trình phát nhỏ để xem các bài liên quan. Bấm mũi tên quay lại để trở về đúng chỗ đã cuộn.
+- Giữ **Artists** để duyệt theo chân dung, **Albums** để xem bìa, **Folders** để xem thư mục hoặc **Genres** để xem thể loại. Khi duyệt YouTube Music, dùng **Load more** để xem thêm. **Play loaded** phát các bài đã tải vào danh sách xem trước.
+- Trong **Up next**, giữ ảnh bìa để xem trước hoặc giữ rồi kéo tên bài để đổi thứ tự. **Play next** chuyển đúng lượt bài đã chọn đến sau bài đang phát. Với bài đã đứng ngay sau, **Move to end** chuyển lượt đó xuống cuối nếu còn bài phía dưới.
+- Trong ô tìm kiếm, giữ một gợi ý hoặc chọn bằng phím mũi tên rồi nhấn **Shift + F10**. Nhấn **Esc** để trở về truy vấn đang nhập. Bạn cũng có thể xem nhanh từ ngăn điều hướng và **Control center**.
+- Khi bài có lời đồng bộ hoặc dấu trang, mở **Preview lyrics** hoặc **Preview bookmarks** rồi chọn một dòng hoặc mốc thời gian để nghe từ đó. **Follow** đưa lời trở về dòng đang hát.
 
 Khi nhấn giữ ảnh trong **Now playing**, ảnh bìa mở rộng ra toàn cửa sổ như trong **Lyrics** và giữ nguyên tỉ lệ. Kéo đến **More options** hoặc **Add to playlist** rồi thả để mở menu ngay trên bản xem nhanh. Nhấn **Esc** hoặc bấm dấu **×** để quay lại từng lớp. Bấm mũi tên xuống để thu ảnh về vị trí cũ.
 
-Nếu dùng chuột, bạn cũng có thể dừng con trỏ trên mục khoảng 0,78 giây. Bấm vào nút muốn dùng hoặc nhấn **Tab** để chuyển giữa các nút và **Enter** để chọn. Nhấn **Esc**, đưa con trỏ ra ngoài hoặc cuộn để trở lại danh sách. Việc mở xem nhanh không tự phát nhạc.
+Với bàn phím, chọn một mục bằng **Tab** rồi nhấn **Shift + F10** để xem nhanh. Dùng phím mũi tên để di chuyển giữa các mục, **Home** và **End** để tới đầu hoặc cuối danh sách, **Enter** để chọn. **Shift + F10** trên một bài trong danh sách mở trình phát nhỏ. **Esc** hoặc **Backspace** quay lại từng lớp. Bấm **×** hoặc bấm bên ngoài để đóng bản xem trước.
 
-Các nút thay đổi theo mục bạn đang xem. Ảnh đang phát có **Lyrics**, album có **Play all** và **Shuffle**, còn bài trong mục yêu thích có **Unlike**. Trong **Queue** và **Up next**, **Play next** chuyển đúng lượt bài đã chọn đến sau bài đang phát. Nếu bài đó đã đứng ngay sau và còn bài khác phía dưới, bạn có thể chọn **Move to end**. Các hàng xung quanh trượt sang vị trí mới. Bật **Reduce motion** để chuyển ngay.
+Với chuột, dừng con trỏ trên một bài hoặc bìa khoảng 0,78 giây để xem lướt. Di chuột ra ngoài để thu lại. Khi đã nhấn giữ để mở, bạn có thể di chuột ra ngoài mà thẻ vẫn ở nguyên. Bật **Reduce motion** để chuyển ngay.
+
+Các bài hát được nhóm theo từng mục. Cuối mỗi hàng trong playlist có cụm nút **Preview song**, **Play next** và **More**. Hàng nhạc và các cụm nút có nền bán trong suốt, bo tròn ở hai đầu và không có viền thường trực. Tiêu đề nằm trực tiếp trên nền kính.
+
+**Play all next** chèn cả danh sách ngay sau bài đang nghe. **Add all to queue** thêm vào cuối hàng đợi. Cả hai giữ thứ tự và các lần lặp của từng bài.
+
+Giữ **Artists** rồi chọn một nghệ sĩ. Ảnh chân dung tràn viền phía trên và mờ dần xuống danh sách bài hát. Tên và thông tin nằm trực tiếp trên ảnh. Bấm **Shuffle** ở giữa để phát ngẫu nhiên. Nếu có mũi tên cạnh **Top songs** hoặc **Albums**, bấm vào đó để duyệt thêm ngay trong bản xem trước. **View artist** mở trang nghệ sĩ với các mục đã tải. Nền trang lấy màu từ ảnh và giữ tông màu đó khi bạn cuộn xuống.
+
+Khi một bài có nhiều nghệ sĩ, bấm tên họ trong trình phát hoặc chọn **View artist** từ menu bài hát. Các nghệ sĩ nằm chung trong một danh sách. Trong bản xem trước, bấm thẻ tên nghệ sĩ để mở lưới chân dung. Dùng phím mũi tên để di chuyển, **Enter** để mở một nghệ sĩ và **Esc** để quay lại nhóm.
+
+Với nhạc YouTube Music, ứng dụng dùng mã kênh của từng người để tải ảnh cho các thẻ đang hiện. Ứng dụng ưu tiên ảnh đại diện riêng nếu kênh cung cấp, sau đó dùng ảnh đầu trang của kênh.
+
+Với nhạc trên máy, ứng dụng chỉ tìm ảnh trong thư viện của bạn. Đặt `artist.jpg` trong thư mục bài nhạc hoặc thư mục mang tên nghệ sĩ ngay phía trên thư mục album. Ứng dụng cũng nhận `artist.png`, `artist.jpeg` và `artist.webp`. Khi thiếu ảnh riêng, ứng dụng tìm bìa của một bài chỉ có nghệ sĩ đó. Nếu chỉ có bài hát chung, thẻ hiện chữ cái đầu của tên. Nếu Windows hỗ trợ, ứng dụng tự căn chân dung trên máy và chỉ giữ vị trí cắt theo chiều dọc cùng ảnh trong bộ nhớ.
+
+Trong **Settings → General → Appearance**, kéo **Liquid Glass blur** về **0%** để nhìn xuyên qua bản xem trước và menu con. Tăng thanh trượt để làm mờ cảnh phía sau kính. Tiêu đề, ảnh bìa và nút bấm vẫn rõ, nền giữ độ sáng gốc và chỉ mép kính khúc xạ hình ảnh. Khi không dùng được hiệu ứng kính, ứng dụng chỉ vẽ đường viền quanh bản xem trước.
 
 Các bảng **Add music**, **Sort**, **Sleep timer** và tùy chọn bài hát mở gần nút vừa bấm. Các bảng này và **Control center** dùng kính trong. Viền kính khúc xạ hình ảnh phía sau, còn phần phẳng giữ nguyên màu và độ nét của nền. Khi bật chế độ tương phản cao của Windows, ứng dụng có thể thay kính bằng màu đặc để dễ đọc.
 

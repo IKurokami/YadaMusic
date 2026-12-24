@@ -14,6 +14,13 @@ endforeach()
 
 # Keep click tracks outside the folder scanned by library fixtures.
 file(MAKE_DIRECTORY "${OUT}-beats")
+# Distinct center and side tones survive an Opus round trip. This fixture
+# stays outside the library and never needs a capture device.
+set(center "0.18*sin(2*PI*1100*t)")
+set(side "0.08*sin(2*PI*550*t)")
+execute_process(COMMAND "${FFMPEG}" -loglevel error -nostdin -y -f lavfi
+    -i "aevalsrc=${center}+${side}|${center}-${side}:s=48000:d=16"
+    -c:a pcm_s16le "${OUT}-beats/karaoke.wav" COMMAND_ERROR_IS_FATAL ANY)
 foreach(bpm 120 122 140)
     execute_process(COMMAND "${FFMPEG}" -loglevel error -nostdin -y -f lavfi
         -i "aevalsrc=0.4*lt(mod(t+60/${bpm}-0.1\\,60/${bpm})\\,0.008)*sin(2*PI*1200*t):s=48000:d=16"

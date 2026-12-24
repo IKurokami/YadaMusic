@@ -9,7 +9,6 @@ void App::body(){
     switch(dest.page){
     case Page::Home:musicView();break;
     case Page::Remix:remixPanel();break;
-    case Page::Equalizer:equalizer();break;
     case Page::Settings:preferences();break;
     case Page::Lyrics:lyricView();break;
     case Page::Stats:stats();break;
@@ -127,9 +126,11 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     canvas.text(by,{x,r.cy()+1,right-x-9,21},13.5f,theme.sub,480);
 }
 void App::list(float y,const Ids& data,bool isQueue,bool history){
-    beginScroll(y);scope=4;
+    bool artistDetail=dest.page==Page::Collection&&dest.tab==Tab::Artists&&!dest.playlist;
+    beginScroll(y,0,artistDetail?0.f:10.f);scope=4;
+    if(artistDetail)y=artistPage(dest.title);
     constexpr float stride=68;
-    int top=std::max(0,int(scroll.get()/stride)-1);
+    int top=std::max(0,int((scroll.get()+scroller.y-y)/stride)-1);
     int end=std::min(int(data.size()),top+int(scroller.h/stride)+4);
     bool sorting=sortable()&&reorder.from>=0&&reorder.from<int(data.size());
     if(sorting)groupCell({mainRect.x+24,y+reorder.to*stride,mainRect.w-48,65},
@@ -152,7 +153,7 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
                 tick(shift,{490,.81},.05);r.y+=shift.get();
             }
         }
-        if(screen(r).b()>=y&&screen(r).y<=scroller.b())row(r,data[i],i,isQueue,history);
+        if(screen(r).b()>=scroller.y&&screen(r).y<=scroller.b())row(r,data[i],i,isQueue,history);
     };
     for(int i=top;i<end;++i){
         if((sorting&&i==reorder.from)||i==pageRows.raised)continue;
@@ -170,7 +171,8 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
 void App::collections(float y){
     beginScroll(y);scope=4;
     int col=std::max(2,int((mainRect.w-30)/170));
-    float gap=3,pad=8,d=(mainRect.w-48-(col-1)*gap)/col,artSide=std::max(16.f,d-2*pad),cardH=artSide+53+2*pad,stride=cardH+gap;
+    bool artists=dest.page==Page::Library&&dest.tab==Tab::Artists;
+    float gap=artists?groups::gap:3.f,pad=8,d=(mainRect.w-48-(col-1)*gap)/col,artSide=std::max(16.f,d-2*pad),cardH=artSide+53+2*pad,stride=cardH+gap;
     int total=int(groups.size());
     int top=std::max(0,int(scroll.get()/stride)-1)*col;
     int end=std::min(total,top+(int(scroller.h/stride)+4)*col);
@@ -189,12 +191,19 @@ void App::collections(float y){
         auto corners=groups::gridCell(rowIdx,colIdx,total,col,24.f,7.f+2*h-2*p);
         auto sr=screen(r);
         corners=groups::clipCorners(corners,sr.y,sr.b(),scroller.y,scroller.b(),24.f,colIdx==0,colIdx+1==inRow);
+        if(artists){
+            auto summary=std::format(L"{} {}",g.ids.size(),g.ids.size()==1?L"song":L"songs");
+            artistTile(n,r,g.title,summary,artistPhoto(g.ids),false,corners);
+            continue;
+        }
         groupTile(r,corners,mix(theme.low.alpha(.64f),theme.tint,n.color.unit()),n,theme.ink);
-        float rad=dest.tab==Tab::Artists?artSide/2:16+h*8;
+        float rad=16+h*8;
         Rect art{r.x+pad,r.y+pad,artSide,artSide};
         art=art.inset(2*p);
         n.artwork=screen(art).intersect(hitClip);
-        if(dest.page==Page::Playlists&&g.ids.size()>=4){
+        auto playlist=dest.page==Page::Playlists?lists.find(g.title):lists.end();
+        const auto& ids=playlist!=lists.end()?playlist->second:g.ids;
+        if(playlist!=lists.end()&&ids.size()>=4){
             followPointer(n,art);
             canvas.mask(art,rad);
             float half=(art.w-3)*.5f;
@@ -202,16 +211,16 @@ void App::collections(float y){
                 Rect cell{art.x+(j%2)*(half+3),art.y+(j/2)*(half+3),half,half};
                 canvas.clip(cell);
                 float k=j%2?-1.f:1.f;
-                cover(g.ids[j],cell.inset(-5).move(n.tiltX.get()*4*k,n.tiltY.get()*4*k),0);
+                cover(ids[j],cell.inset(-5).move(n.tiltX.get()*4*k,n.tiltY.get()*4*k),0);
                 canvas.unclip();
             }
             canvas.unmask();
-        }else if(!g.ids.empty())albumCard(n,g.ids.front(),{},art,rad,0);else{
+        }else if(!ids.empty())albumCard(n,ids.front(),{},art,rad,0);else{
             canvas.box(art,rad,theme.tint);canvas.icon(ic::queue_music,art,54,theme.onTint);
         }
         auto label=dest.tab==Tab::Folders?fs::path(g.title).filename().wstring():g.title;
         titleLine(n,label,{r.x+pad+2,r.y+pad+artSide+7,artSide-4,22},15.5f,theme.ink,670);
-        canvas.text(std::format(L"{} {}",g.ids.size(),g.ids.size()==1?L"song":L"songs"),{r.x+pad+2,r.y+pad+artSide+30,artSide-4,20},13,theme.sub);
+        canvas.text(std::format(L"{} {}",ids.size(),ids.size()==1?L"song":L"songs"),{r.x+pad+2,r.y+pad+artSide+30,artSide-4,20},13,theme.sub);
     }
     endScroll(y+((total+col-1)/col)*stride);
 }

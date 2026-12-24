@@ -39,18 +39,18 @@ void CatalogPage::index(){
     // search by the viewport on each frame (including during thumb drags).
     lines.clear();height=0;hasTracks=false;
     if(query.page==P::Search){
-        search.build(result,query.filter);
+        search.build(*result,query.filter);
         return;
     }
-    shelves.resize(result.shelves.size());
-    auto& groups=result.shelves;
+    shelves.resize(result->shelves.size());
+    auto& groups=result->shelves;
     std::stable_sort(groups.begin(),groups.end(),[](auto& a,auto& b){return a.first<b.first;});
     size_t section=0;
-    for(size_t i=0;i<result.rows.size();++i){
-        hasTracks|=result.rows[i].track();
+    for(size_t i=0;i<result->rows.size();++i){
+        hasTracks|=result->rows[i].track();
         while(section<groups.size()&&groups[section].first<=i){
             auto& s=groups[section];
-            if(!s.title.empty()&&s.title!=result.title&&
+            if(!s.title.empty()&&s.title!=result->title&&
                (section==0||s.title!=groups[section-1].title)){
                 lines.push_back({height,section,true});height+=46;
             }
@@ -63,12 +63,13 @@ void App::musicView(){
     if(!dest.music){heading(L"YouTube Music");return;}
     auto& page=*dest.music;
     auto p=page.query.page;
-    auto& result=page.result;
+    auto& result=*page.result;
     float x=mainRect.x+24,w=mainRect.w-48,y=mainRect.y+23;
     bool search=dest.page==Page::Search,home=dest.page==Page::Home;
     bool guestHome=home&&account.active<0&&!accountBusy;
     bool accountHome=home&&account.signedIn();
     bool detail=p==P::Details||p==P::Related||p==P::Radio;
+    bool artistDetail=p==P::Details&&page.query.source.kind==K::Channel;
     bool browse=p==P::Discover||p==P::Explore||p==P::Trending||p==P::Releases||p==P::Moods;
     loadingFrame();
     View caption=pageName(p);
@@ -87,11 +88,12 @@ void App::musicView(){
             endScroll(y+57);return;
         }
     }else if(search)y=searchHeading();
+    else if(artistDetail)y=mainRect.y;
     else{
         heading(caption,p==P::Discover||accountSection(dest.page)?0:ic::arrow_back);
         if(p!=P::Details||page.query.source.valid())musicTools({x+w-136,y,136,42},Tone::Soft,page.busy);
     }
-    if(!home&&!search)y=librarySources(x,y+57,w);
+    if(!home&&!search&&!artistDetail)y=librarySources(x,y+57,w);
     if(browse&&p!=P::Explore&&(!home||guestHome||accountHome)){
         constexpr P sections[]={P::Explore,P::Trending,P::Releases,P::Moods};
         constexpr View titles[]={L"Explore",L"Charts",L"Releases",L"Moods"};
@@ -109,8 +111,9 @@ void App::musicView(){
     if(accountHome&&page.local){
         endScroll(localHome(x,y,w)+5);return;
     }
-    if(!home)beginScroll(y);
+    if(!home)beginScroll(y,0,artistDetail?0.f:10.f);
     scope=7;
+    if(artistDetail)y=artistPage(caption);
     if(p==P::Explore)y=discoveryLinks(x,y,w);
     auto visibleLine=[&](float top,float height){
         return top-scroll.get()+height>=scroller.y&&top-scroll.get()<scroller.b();
@@ -129,7 +132,7 @@ void App::musicView(){
         }
         y+=83;
     }
-    if(detail){
+    if(detail&&!artistDetail){
         auto& source=page.query.source;
         auto description=source.title;
         if(p==P::Details)description=!result.subtitle.empty()?result.subtitle:source.artist;
@@ -149,7 +152,7 @@ void App::musicView(){
         auto label=std::format(L"{}{} {}",count,result.more.empty()&&!result.limited?L"":L"+",count==1?L"song":L"songs");
         canvas.text(label,{x+241,y,w-244,41},13.5f,theme.sub,550,Right);
         y+=54;
-    }else if(detail&&(page.hasTracks||(result.editable&&account.canEdit()))){
+    }else if(detail&&!artistDetail&&(page.hasTracks||(result.editable&&account.canEdit()))){
         auto actionMotion=motion({x,y,w,41});
         if(page.hasTracks)connected({x,y,219,41},{{A::MusicPlay,ic::play_arrow,L"Play",false,Tone::Filled,true},
                                 {A::MusicShuffle,ic::shuffle,L"Shuffle",false,Tone::Accent,true}});
@@ -240,10 +243,15 @@ void App::musicView(){
             bool last=std::next(i)==page.lines.end()||std::next(i)->header;
             auto sb=screen(box);
             auto outline=groups::clipEnds({first?22.f:6.f,last?22.f:6.f},sb.y,sb.b(),scroller.y,scroller.b(),22.f);
+            if(e.kind==K::Channel){
+                groups::Corners corners{{outline.leading,outline.leading},{outline.trailing,outline.trailing}};
+                artistTile(n,box,e.title,e.subtitle.empty()?catalogKind(e.kind):View(e.subtitle),{id,e.image},false,corners);
+                continue;
+            }
             groupCell(box,outline,mix(theme.low.alpha(.65f),theme.tint,n.color.unit()),&n,theme.ink);
             Rect thumb{box.x+9,offset+9,44,44};
             n.artwork=screen(thumb).intersect(hitClip);
-            if(!e.image.empty())albumCard(n,id,e.image,thumb,e.kind==K::Channel?22.f:11.f,0,true);
+            if(!e.image.empty())albumCard(n,id,e.image,thumb,11.f,0,true);
             else{canvas.box(thumb,12,theme.tint);canvas.icon(e.track()?ic::music_note:ic::explore,thumb,22,theme.onTint);}
             float right=box.r()-10;
             if(e.track()){

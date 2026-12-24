@@ -1,6 +1,7 @@
 // Exercise the real D3D11 shader against a high-contrast, nonuniform scene.
 // Capture only in tests; no pixel readback or reference images are used at runtime.
 #include "canvas.h"
+#include "ui/popover.h"
 #include "frame.h"
 #include <cstdio>
 using namespace pm;
@@ -19,6 +20,60 @@ int main()try{
     unsigned peak=0;
     for(float scale:{1.f,1.25f,1.5f}){
         c.resize(960,580,96*scale);
+        // The portrait must fade into the exact page colour, including
+        // after scroll translation. A preview fades out onto the live
+        // scene instead. Check both axes at physical pixel centres.
+        {
+            Rect pane{24,24,280,336};
+            auto dark=Color::rgb(0x160e20),light=Color::rgb(0xffffff);
+            c.begin(dark,false);
+            c.beginPage(pane,dark);
+            c.translate(0,-36);
+            c.fadeMask({pane.x,pane.y+96,pane.w,200});
+            c.box({pane.x,pane.y,pane.w,296},0,light);
+            c.unmask();
+            c.endPage();
+            c.drawPage(pane);
+            c.fadeMask({360,48,200,96},true);
+            c.box({320,48,260,96},0,light);
+            c.unmask();
+            c.capture(file);check(c.end());Frame fade(file);
+            for(bool vertical:{true,false}){
+                int last=255;
+                for(unsigned px=0;px<unsigned(245*scale);++px){
+                    int x=vertical?int(88*scale):int(336*scale)+px;
+                    int y=vertical?int(60*scale)+px:int(96*scale);
+                    auto pixel=fade.pixels[size_t(y)*fade.w+x]&0xffffff;
+                    int value=int((pixel>>8)&255);
+                    float t=std::clamp(((px+.5f)/scale-24)/200.f,0.f,1.f);
+                    float expected=std::lerp(255.f,14.f,t*t*(3-2*t));
+                    if(value>last+1||last-value>4||std::abs(value-expected)>5)
+                        throw std::runtime_error("Artist fade jumped, shifted during scroll or lost its easing");
+                    if(t>=1&&pixel!=0x160e20)
+                        throw std::runtime_error("Artist artwork left a seam above the song list");
+                    last=value;
+                }
+            }
+        }
+        // The player's shared edge moves from the left to the top when
+        // docked. The glass and the solid fallback must agree at all four corners.
+        for(bool solid:{true,false}){
+            c.solidMaterials=solid;
+            c.begin(Color::rgb(0xffffff),false);
+            Lens side{34},dock{34};
+            side.leftRadius=dock.topRadius=8;
+            auto ink=Color::rgb(0x182025);
+            c.glass({40,40,240,160},ink,side);
+            c.glass({320,40,240,160},ink,dock);
+            c.capture(file);check(c.end());Frame panes(file);
+            auto filled=[&](float x,float y){
+                return (panes.pixels[unsigned(y*scale)*panes.w+unsigned(x*scale)]&0xffffff)!=0xffffff;
+            };
+            for(float y:{45.f,195.f})
+                if(!filled(45,y)||filled(275,y))throw std::runtime_error("Incorrect glass side corners");
+            for(float x:{325.f,555.f})
+                if(!filled(x,45)||filled(x,195))throw std::runtime_error("Incorrect glass dock corners");
+        }
         for(bool dark:{false,true}){
             Color bg=Color::rgb(dark?0x141920:0xf3faff);
             auto theme=Theme::make(0x5268bd,dark);
@@ -185,14 +240,58 @@ int main()try{
                 if(y<whole.y+86||y>whole.b()-86)
                     c.box({0,y,960*px,px},0,Color::rgb(i%2?0x162b6e:0xffcd61));
             }
+            // A uniform patch catches any exposure or tint applied with the blur.
+            c.box({432,128,96,144},0,Color::rgb(dark?0x375284:0xffce92));
             // Compare the shared panel path with an untinted lens.
-            if(pass==3)c.glass(whole,{},{34,.08f,0,0,-500,-500});
+            if(pass==7){
+                popover::Placement placement{whole,popover::Side::Right,5,100,whole.x,100};
+                popover::surface(c,t,placement,whole,34,1,-500,-500,true);
+            }else if(pass==8)c.previewGlass(whole.move(9.5f,7.25f),34,t,-500,-500);
+            else if(pass==6)c.previewGlass(whole,34,t,-500,-500);
+            else if(pass==3)c.glass(whole,{},{34,.08f,0,0,-500,-500});
             else if(pass==5)c.panelGlass(whole,34,t,64,38,.65f,{380,5,52,26},36);
             else if(pass)c.panelGlass(whole,34,t,pass==1?-500.f:64.f,pass==1?-500.f:38.f,pass==4?0.f:1.f);
             c.capture(file);check(c.end());return Frame(file);
         };
         auto original=lift(0),image=lift(1),pointer=lift(2);
         auto control=lift(3),released=lift(4),joined=lift(5);
+        auto previewAt=[&](int strength){
+            c.glassBlur=strength;
+            auto frame=lift(6);
+            if(lift(7).pixels!=frame.pixels)
+                throw std::runtime_error("Preview and submenu glass do not match at the same blur level");
+            if(c.glassBlur!=strength)
+                throw std::runtime_error("Preview glass changed the global blur setting");
+            return frame;
+        };
+        auto preview=previewAt(0),half=previewAt(50),full=previewAt(100);
+        if(preview.pixels==original.pixels)
+            throw std::runtime_error("Clear preview lost its refracted edge");
+        // Average red-channel contrast over ten complete pairs of 16 DIP
+        // stripes. Their midpoint is (0xf4 + 0x08) / 2 = 126.
+        auto contrast=[&](const Frame& frame){
+            double sum=0;
+            unsigned count=0;
+            for(UINT y=UINT(152*dpi/96);y<248*dpi/96;++y)
+                for(UINT x=UINT(80*dpi/96);x<400*dpi/96;++x){
+                    sum+=std::abs(int((frame.pixels[size_t(y)*frame.w+x]>>16)&255)-126);
+                    ++count;
+                }
+            return sum/count;
+        };
+        auto sharp=contrast(preview),medium=contrast(half),soft=contrast(full);
+        printf("Preview and submenu (%g DPI, %s) contrast at 0/50/100: %.2f / %.2f / %.2f\n",
+               dpi,dark?"dark":"light",sharp,medium,soft);
+        if(sharp<110||medium>=sharp-5||soft>=medium-10)
+            throw std::runtime_error("Increasing blur did not progressively soften the preview interior");
+        // A page turn moves the rim. Its background stays in window space.
+        auto moved=lift(8);
+        c.solidMaterials=true;
+        auto fallback=lift(6);
+        c.solidMaterials=false;
+        c.glassBlur=0;
+        if(lift(6).pixels!=preview.pixels)
+            throw std::runtime_error("Returning to zero blur did not restore clear glass");
         if(released.pixels!=original.pixels)throw std::runtime_error("The fully released frame did not restore the page");
         for(UINT y=0;y<image.h;y++)for(UINT x=0;x<image.w;x++){
             float a=(x+.5f)*96/dpi,b=(y+.5f)*96/dpi;
@@ -202,7 +301,19 @@ int main()try{
                 if(control.pixels[n]!=image.pixels[n])++panelChanged;
             }
             bool changed=image.pixels[n]!=original.pixels[n];
+            if(whole.inset(21).has(a,b)&&preview.pixels[n]!=original.pixels[n])
+                throw std::runtime_error("Zero blur changed the preview interior");
+            if(whole.inset(48).has(a,b)&&moved.pixels[n]!=full.pixels[n])
+                throw std::runtime_error("Preview blur moved with the glass during a page turn");
+            if(a>456&&a<504&&b>152&&b<248&&
+               (half.pixels[n]!=original.pixels[n]||full.pixels[n]!=original.pixels[n]))
+                throw std::runtime_error("Preview blur tinted or dimmed a uniform colour");
+            if(whole.inset(12).has(a,b)&&fallback.pixels[n]!=original.pixels[n])
+                throw std::runtime_error("Preview fallback painted an opaque background");
             if(!whole.inset(-2).has(a,b)){
+                if(preview.pixels[n]!=original.pixels[n]||half.pixels[n]!=original.pixels[n]||
+                   full.pixels[n]!=original.pixels[n])
+                    throw std::runtime_error("Preview glass changed the surrounding page");
                 ++outside;leaked+=changed;
             }
             if(plate.inset(8).has(a,b))plateChanges+=changed;
@@ -253,6 +364,54 @@ int main()try{
             if(green(lines.pixels[n])-green(lines.pixels[n+lines.w])!=255)++softened;
         }
     }
+    // A smaller menu reuses the previous texture. Test fractional mip levels
+    // against its right/bottom edges and check sharp controls drawn afterwards.
+    c.resize(957,577,120);
+    for(int strength:{1,37,85,100}){
+        c.glassBlur=strength;
+        auto t=Theme::make(0x486fc5,true);
+        auto colour=Color::rgb(0x497aba);
+        c.begin(colour,true);
+        c.previewGlass({423,199,344,267},0,t,-500,-500);
+        c.box({521.6f,256,.8f,128},0,Color::rgb(0xffffff));
+        c.replay(false);
+        c.capture(file);check(c.end());Frame frame(file);
+        for(UINT y=320;y<frame.h;++y)for(UINT x=620;x<frame.w;++x){
+            auto expected=x==652&&y<480?0xffffffu:0x497abau;
+            if((frame.pixels[size_t(y)*frame.w+x]&0xffffff)!=expected)
+                throw std::runtime_error("Preview sampled stale pixels or blurred its foreground");
+        }
+    }
+    c.glassBlur=0;
+    // Verify rotated panelGlass follows the card angle without leaking outside
+    // its rotated rounded silhouette.
+    uint64_t rotInside=0,rotOutside=0,rotLeaked=0;
+    {
+        c.resize(960,580,96);
+        auto t=Theme::make(0x486fc5,true);
+        Rect card{280,140,400,260};
+        constexpr float angle=-18.f,rad=angle*.017453292519943295f;
+        const float cs=std::cos(rad),sn=std::sin(rad);
+        auto paint=[&](bool drawGlass){
+            c.begin(t.bg,false);
+            for(int i=0;i<60;++i)c.box({i*16.f,0,16,580},0,Color::rgb(i%2?0xf4763b:0x0829f4));
+            if(drawGlass)c.panelGlass(card,32,t,card.cx()-120,card.y+30,1,{},0,angle);
+            c.capture(file);check(c.end());return Frame(file);
+        };
+        auto baseRot=paint(false),tilted=paint(true);
+        for(UINT y=0;y<tilted.h;y++)for(UINT x=0;x<tilted.w;x++){
+            float px=(x+.5f)-card.cx(),py=(y+.5f)-card.cy();
+            float lx=px*cs+py*sn,ly=-px*sn+py*cs;
+            float qx=std::abs(lx)+32-card.w*.5f,qy=std::abs(ly)+32-card.h*.5f;
+            float d=std::hypot(std::max(qx,0.f),std::max(qy,0.f))+std::min(std::max(qx,qy),0.f)-32;
+            auto n=size_t(y)*tilted.w+x;
+            bool changed=tilted.pixels[n]!=baseRot.pixels[n];
+            if(d>2.f){++rotOutside;if(changed)++rotLeaked;}
+            else if(d<-2.f&&d>-18.f&&changed)++rotInside;
+        }
+    }
+    printf("Rotated glass (-18 deg): %llu exterior pixels, %llu leaks, %llu refracted rim pixels.\n",
+        rotOutside,rotLeaked,rotInside);
     printf("Lifted glass: %llu exterior pixels, %llu leaks, %llu plate and %llu tray pixels changed, %llu pointer responses.\n",
         outside,leaked,plateChanges,trayChanges,tracking);
     printf("Flat interior: %llu pixels, %llu colour changes.\n",flat,recoloured);
@@ -260,6 +419,7 @@ int main()try{
     printf("Control center vs UI panel: %llu pixel comparisons, %llu differences. Full frame restored on release.\n",panelChecked,panelChanged);
     printf("Clear glass, one-pixel line pairs: %llu, softened or inverted: %llu.\n",panelLines,softened);
     DestroyWindow(window);fs::remove(file);
+    if(rotOutside<200000||rotLeaked||rotInside<5000)return 1;
     if(panelChecked<1500000||panelChanged||panelLines<90000||softened)return 1;
     if(flat<450000||recoloured||leaked||outside<500000||plateChanges<250000||trayChanges<150000||tracking<1000||bandSamples<100000||seam>1)return 1;
     printf("Saturated colours, minimum contrast %.3f:1, below 4.5:1 at %llu of %llu\n",worst,colourFailures,colourSamples);

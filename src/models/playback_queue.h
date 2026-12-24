@@ -5,13 +5,46 @@
 #include <unordered_set>
 #include <optional>
 #include <random>
+#include <span>
 
 namespace pm {
+// Compact an unindexed or stale list once, tracking the selected occurrence
+// by position. Finding its ID afterwards could jump to an earlier duplicate.
+inline size_t filterPlayable(Ids& order,size_t selected,auto available){
+    size_t kept=0,cursor=SIZE_MAX;
+    for(size_t i=0;i<order.size();++i){
+        if(!available(order[i]))continue;
+        // If a batch's first recording disappeared, start with the next
+        // playable row. At the end of the list, fall back to the last one.
+        if(i>=selected&&cursor==SIZE_MAX)cursor=kept;
+        if(kept!=i)order[kept]=order[i];
+        ++kept;
+    }
+    order.resize(kept);
+    return kept?std::min(cursor,kept-1):0;
+}
 inline bool moveEntry(Ids& list,size_t from,size_t to){
     if(from>=list.size()||to>=list.size()||from==to)return false;
     if(from<to)std::rotate(list.begin()+from,list.begin()+from+1,list.begin()+to+1);
     else std::rotate(list.begin()+to,list.begin()+from,list.begin()+from+1);
     return true;
+}
+// Visible indices are storage indices for complete playlists. With missing
+// files, count only available occurrences up to the later endpoint.
+inline bool movePlaylistEntry(Ids& list,const Ids& visible,size_t from,size_t to,auto available){
+    if(from>=visible.size()||to>=visible.size()||from==to||list.size()<visible.size())return false;
+    size_t source=from,target=to;
+    if(list.size()!=visible.size()){
+        source=target=list.size();
+        for(size_t i=0,row=0;i<list.size();++i)if(available(list[i])){
+            if(row==from)source=i;
+            if(row==to)target=i;
+            if(row++==std::max(from,to))break;
+        }
+        if(source==list.size()||target==list.size())return false;
+    }
+    if(list[source]!=visible[from]||list[target]!=visible[to])return false;
+    return moveEntry(list,source,target);
 }
 inline size_t movedIndex(size_t i,size_t from,size_t to){
     if(i==from)return to;
@@ -97,14 +130,20 @@ struct PlaybackQueue {
         if(shuffled)shuffleSongs(queue,start,rng,lookup);
         return queue.size()-start;
     }
-    void insert(Id id,bool immediately){
-        if(!id)return;
+    // Insert the whole selection in its displayed order. The playing
+    // occurrence is the anchor in both the live and unshuffled queue.
+    size_t insertRange(std::span<const Id> entries,bool immediately){
+        auto offset=immediately&&!queue.empty()?cursor+1:queue.size();
+        if(entries.empty())return offset;
         if(shuffled){
             auto index=immediately?originalAt(cursor):original.size();
-            original.insert(original.begin()+std::min(index+1,original.size()),id);
+            original.insert(original.begin()+std::min(index+1,original.size()),entries.begin(),entries.end());
         }
-        if(immediately&&!queue.empty())queue.insert(queue.begin()+cursor+1,id);
-        else queue.push_back(id);
+        queue.insert(queue.begin()+offset,entries.begin(),entries.end());
+        return offset;
+    }
+    void insert(Id id,bool immediately){
+        if(id)insertRange({&id,1},immediately);
     }
     bool erase(size_t index){
         if(index>=queue.size())return false;

@@ -7,7 +7,7 @@ constexpr RailLink links[]={
     {Page::Home,ic::home,L"Home"},{Page::Music,ic::explore,L"Explore"},
     {Page::Library,ic::library_music,L"Library"},{Page::Liked,ic::favorite,L"Liked"},
     {Page::Playlists,ic::queue_music,L"Playlists"},{Page::History,ic::history,L"History"},
-    {Page::Equalizer,ic::equalizer,L"Equalizer"}
+    {Page::Remix,ic::graphic_eq,L"Remix"}
 };
 static_assert(std::size(links)==rail::count);
 int railIndex(Page page){
@@ -102,6 +102,7 @@ void App::prepareRailPage(int slot){
     composePage();
     canvas.swapPage(card.pane);
     card.slot=slot;
+    retireGroups(groups);
     live=std::move(saved);
     scope=savedScope;previewScope=0;
 }
@@ -120,7 +121,7 @@ void App::railLayer(){
     auto usePrior=[&](int i){return changed&&i==sidebar.origin&&canvas.hasPrevious();};
     if(opacity>0)for(int i=first;i<=last;i++)
         if(i!=live&&!usePrior(i))prepareRailPage(i);
-    canvas.mask(r,34);
+    canvas.mask(r,paneCorners(r));
     if(opacity<1)canvas.drawPage(r);
     if(opacity>0){
         if(opacity<1)canvas.mask(r,0,opacity);
@@ -129,7 +130,7 @@ void App::railLayer(){
             auto travel=rail::frame(reduce?float(i):progress,i,r.h);
             auto rect=r.center(r.w*travel.scale,r.h*travel.scale).move(0,travel.shift);
             if(rect.b()<=r.y||rect.y>=r.b())continue;
-            if(travel.shift!=0)canvas.mask(rect,32);
+            if(travel.shift!=0)canvas.mask(rect,paneCorners(rect,0,32));
             if(i==live){
                 canvas.drawPage(rect);
                 auto& card=sidebar.cards[i%2];

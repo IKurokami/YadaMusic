@@ -29,9 +29,61 @@ ID2D1Geometry* Canvas::rounded(float w,float h,float radius){
     check(d2->CreateRoundedRectangleGeometry(RoundedRect(RectF(0,0,w,h),radius,radius),&m));
     return paths.add(id,m).Get();
 }
+ID2D1Geometry* Canvas::rounded(float w,float h,groups::Corners corners){
+    const float limit=.5f*std::min(w,h);
+    auto bound=[limit](float r){return std::clamp(r,0.f,limit);};
+    const auto tl=bound(corners.top.leading),tr=bound(corners.top.trailing);
+    const auto bl=bound(corners.bottom.leading),br=bound(corners.bottom.trailing);
+    if(tl==tr&&tl==bl&&tl==br)return rounded(w,h,tl);
+    // Share a single outline between the pane mask and its border. Drawing
+    // two clipped halves would also run controls and animation updates twice.
+    auto key=keyOf({17,quant(w),quant(h),quant(tl),quant(tr),quant(bl),quant(br)});
+    if(auto p=paths.find(key))return p->Get();
+    ComPtr<ID2D1PathGeometry> g;check(d2->CreatePathGeometry(&g));
+    ComPtr<ID2D1GeometrySink> sink;check(g->Open(&sink));
+    sink->BeginFigure({tl,0},D2D1_FIGURE_BEGIN_FILLED);
+    auto corner=[&](D2D1_POINT_2F start,D2D1_POINT_2F end,float radius){
+        sink->AddLine(start);
+        if(radius>0)sink->AddArc(ArcSegment(end,SizeF(radius,radius),0,
+            D2D1_SWEEP_DIRECTION_CLOCKWISE,D2D1_ARC_SIZE_SMALL));
+    };
+    corner({w-tr,0},{w,tr},tr);
+    corner({w,h-br},{w-br,h},br);
+    corner({bl,h},{0,h-bl},bl);
+    corner({0,tl},{tl,0},tl);
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);check(sink->Close());
+    return paths.add(key,g).Get();
+}
 void Canvas::mask(Rect r,float radius,float alpha){
     dc->PushLayer(LayerParameters1(InfiniteRect(),radius>0?rounded(r.w,r.h,radius):nullptr,
         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,Matrix3x2F::Translation(r.x,r.y),alpha),nullptr);
+}
+void Canvas::mask(Rect r,groups::Corners corners,float alpha){
+    if(corners.uniform())return mask(r,corners.top.leading,alpha);
+    dc->PushLayer(LayerParameters1(InfiniteRect(),rounded(r.w,r.h,corners),
+        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,Matrix3x2F::Translation(r.x,r.y),alpha),nullptr);
+}
+// Fade the artwork itself. At the transparent end the destination (a
+// tinted page or the live scene behind a preview) survives unchanged.
+void Canvas::fadeMask(Rect fade,bool horizontal){
+    auto key=keyOf({0x66616465});
+    auto p=gradients.find(key);
+    if(!p){
+        D2D1_GRADIENT_STOP stops[9];
+        for(unsigned i=0;i<std::size(stops);++i){
+            float t=float(i)/(std::size(stops)-1);
+            stops[i]={t,ColorF(1.f,1.f,1.f,1-t*t*(3-2*t))};
+        }
+        ComPtr<ID2D1GradientStopCollection> s;
+        check(dc->CreateGradientStopCollection(stops,UINT32(std::size(stops)),&s));
+        ComPtr<ID2D1LinearGradientBrush> g;
+        check(dc->CreateLinearGradientBrush(LinearGradientBrushProperties({0,0},{1,1}),s.Get(),&g));
+        p=std::addressof(gradients.add(key,std::move(g)));
+    }
+    (*p)->SetStartPoint({fade.x,fade.y});
+    (*p)->SetEndPoint(horizontal?Point2F(fade.r(),fade.y):Point2F(fade.x,fade.b()));
+    dc->PushLayer(LayerParameters1(InfiniteRect(),nullptr,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        Matrix3x2F::Identity(),1,p->Get()),nullptr);
 }
 void Canvas::unmask(){dc->PopLayer();}
 void Canvas::box(Rect r,float rad,Color c,float stroke){
@@ -41,10 +93,23 @@ void Canvas::box(Rect r,float rad,Color c,float stroke){
     if(stroke>0)dc->DrawRoundedRectangle(rr,pen(c),stroke);
     else dc->FillRoundedRectangle(rr,pen(c));
 }
+void Canvas::box(Rect r,groups::Corners corners,Color c,float stroke){
+    if(corners.uniform())return box(r,corners.top.leading,c,stroke);
+    if(r.w<=0||r.h<=0||c.a<=0)return;
+    auto path=rounded(r.w,r.h,corners);
+    D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+    dc->SetTransform(Matrix3x2F::Translation(r.x,r.y)*old);
+    if(stroke>0)dc->DrawGeometry(path,pen(c),stroke);
+    else dc->FillGeometry(path,pen(c));
+    dc->SetTransform(old);
+}
 void Canvas::circle(float x,float y,float radius,Color c){
     if(radius>0&&c.a>0)dc->FillEllipse(Ellipse({x,y},radius,radius),pen(c));
 }
 void Canvas::gradient(Rect r,float radius,Color a,Color b,bool vertical){
+    gradient(r,radius,a,b,vertical?r.x:r.r(),r.b());
+}
+void Canvas::gradient(Rect r,float radius,Color a,Color b,float endX,float endY){
     auto key=keyOf({colorKey(a),colorKey(b)});
     auto p=gradients.find(key);
     if(!p){
@@ -55,7 +120,7 @@ void Canvas::gradient(Rect r,float radius,Color a,Color b,bool vertical){
         check(dc->CreateLinearGradientBrush(LinearGradientBrushProperties({0,0},{1,1}),s.Get(),&g));
         p=std::addressof(gradients.add(key,std::move(g)));
     }
-    (*p)->SetStartPoint({r.x,r.y});(*p)->SetEndPoint(vertical?Point2F(r.x,r.b()):Point2F(r.r(),r.b()));
+    (*p)->SetStartPoint({r.x,r.y});(*p)->SetEndPoint({endX,endY});
     dc->FillRoundedRectangle(RoundedRect(r.raw(),radius,radius),p->Get());
 }
 void Canvas::glow(Rect r,Color color){
@@ -277,6 +342,19 @@ float Canvas::edit(View str,Rect r,Color ink,Color selection,Color accent,size_t
     unclip();return cx-offset;
 }
 void Canvas::icon(wchar_t code,Rect r,float size,Color c,bool filled){
+    if(code>=ic::people&&code<=ic::mic_add){
+        // Compose at the requested size so the shapes inherit colour, DPI,
+        // filled state and the caller's rotation without a second font.
+        if(code==ic::people){
+            icon(ic::person,r.move(-size*.255f,0),size*.69f,c,filled);
+            icon(ic::person,r.move( size*.255f,0),size*.69f,c,filled);
+        }else{
+            auto mark=code==ic::person_next?ic::arrow_forward:code==ic::person_remove?ic::remove:ic::add;
+            icon(code==ic::mic_add?ic::mic:ic::person,r.move(-size*.19f,0),size*.84f,c,filled);
+            icon(mark,r.move(size*.285f,-size*.078f),size*.61f,c,true);
+        }
+        return;
+    }
     if(code)text(View(&code,1),r.center(size+8,size+8),size,c,400,Mid,filled?2:1);
 }
 void Canvas::rotatingIcon(wchar_t code,Rect r,float size,Color c,float angle,bool filled){
@@ -297,6 +375,39 @@ ID2D1Geometry* Canvas::outline(shape::Form form,float amount,shape::Start origin
 static auto formTransform(Rect r,float angle){
     return Matrix3x2F::Scale(r.w,r.h)*Matrix3x2F::Translation(r.x,r.y)*
         Matrix3x2F::Rotation(angle,{r.cx(),r.cy()});
+}
+void Canvas::sceneTiles(std::span<const SceneTile> tiles,const Theme& theme){
+    if(!scene||recording||tiles.empty())return;
+    // One bitmap brush for the whole frame, with no per-tile texture copies
+    // or intermediate opacity layers. Both rectangles are in logical DIPs.
+    ComPtr<ID2D1BitmapBrush> texture;
+    check(dc->CreateBitmapBrush(scene.Get(),nullptr,nullptr,texture.GetAddressOf()));
+    auto hex=outline(shape::Form::Hexagon,1,shape::Start::Pill);
+    D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+    for(auto& [source,face,angle,opacity,elevation]:tiles){
+        const float light=std::min(1.f,elevation*4);
+        if(light>0){
+            const float cast=face.h*elevation;
+            const auto shade=Color::rgb(0).alpha(light*opacity);
+            for(float spread:{.095f,.05f,.015f}){
+                auto shadow=face.move(.035f*cast,.115f*cast).inset(-spread*cast);
+                dc->SetTransform(formTransform(shadow,angle)*old);
+                dc->FillGeometry(hex,pen(shade.alpha(.085f)));
+            }
+            dc->SetTransform(formTransform(face.move(0,.055f*cast),angle)*old);
+            dc->FillGeometry(hex,pen(mix(theme.bg,theme.accent,.36f).alpha(opacity*light)));
+        }
+        dc->SetTransform(formTransform(face,angle)*old);
+        texture->SetTransform(Matrix3x2F::Translation(-source.x,-source.y)*
+            Matrix3x2F::Scale(1/source.w,1/source.h));
+        texture->SetOpacity(opacity);
+        dc->FillGeometry(hex,texture.Get());
+        if(light>0){
+            dc->FillGeometry(hex,pen(theme.accent.alpha(.09f*elevation*opacity)));
+            dc->DrawGeometry(hex,pen(theme.accent.alpha(.36f*light*opacity)),.008f);
+        }
+    }
+    dc->SetTransform(old);
 }
 void Canvas::form(Rect r,Color c,shape::Form form,float amount,float angle,shape::Start origin){
     if(c.a<=0||r.w<=0||r.h<=0)return;
@@ -486,13 +597,12 @@ void Canvas::upload(size_t key,const Pixels& img,int requested){
     auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
     ComPtr<ID2D1Bitmap1> b;
     check(dc->CreateBitmap({img.width,img.height},img.data.data(),img.width*4,&prop,&b));
-    // A few initial covers can move to the GPU without
-    // a second file read or network request. Bound transient CPU storage.
-    if(initial&&transferBytes+img.data.size()*sizeof(uint32_t)<=4*1024*1024){
-        transfer.push_back({key,img,requested});
-        transferBytes+=img.data.size()*sizeof(uint32_t);
-    }
-    images.add(key,{std::move(b),requested},img.data.size()*sizeof(uint32_t));
+    images.add(key,{std::move(b),requested,img.subjectY},img.data.size()*sizeof(uint32_t));
+    // Reserve recent player artwork for transitions, back skips and
+    // the second deck. A long queue must not displace the library's
+    // small thumbnails with every cover played so far.
+    auto player=[](size_t id){return (id>>63)!=0;};
+    if(player(key))images.keepRecent(4,player);
 }
 // The two interlocking strokes share the 1254-unit view box of the icon.
 // Cache both the paths and the brushes. Only the glint moves with the pointer.
@@ -579,11 +689,13 @@ void Canvas::logo(Rect r,float phase){
     }
     dc->SetTransform(old);
 }
-bool Canvas::image(size_t key,Rect r,float radius,float alpha){
+bool Canvas::image(size_t key,Rect r,float radius,float alpha,float focusY){
     auto p=images.find(key);
     if(!p||!p->bitmap||r.w<=0||r.h<=0)return false;
     auto s=p->bitmap->GetSize();float scale=std::min(s.width/r.w,s.height/r.h);
-    auto src=Rect{0,0,s.width,s.height}.center(r.w*scale,r.h*scale).raw();
+    // A wide crop can otherwise push the eyes under an artist caption.
+    float top=(s.height-r.h*scale)*focusY;
+    auto src=Rect{(s.width-r.w*scale)*.5f,top,r.w*scale,r.h*scale}.raw();
     if(radius>0)mask(r,radius);
     auto filter=scale*96.f/dpi>2.f?D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR:
         D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC;

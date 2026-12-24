@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
 #include "models/profile_photo.h"
-#include <shobjidl.h>
 #include <fstream>
 
 namespace pm {
@@ -106,35 +105,29 @@ void App::saveRoomProfile(bool writePhoto){
 }
 
 void App::pickRoomPhoto(){
-    if(together.choosingPhoto)return;
+    if(together.choosingPhoto||preparingExport||filePicker.active())return;
     lostFocus();
-    ComPtr<IFileOpenDialog> chooser;
-    if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&chooser)))){
-        together.error=L"File picker unavailable.";return;
-    }
-    const COMDLG_FILTERSPEC photos[]{ {L"Photos",L"*.jpg;*.jpeg;*.png;*.webp;*.bmp"} };
-    chooser->SetFileTypes(1,photos);
-    chooser->SetTitle(L"Choose a photo to share with the room");
-    chooser->SetOptions(FOS_FORCEFILESYSTEM|FOS_FILEMUSTEXIST|FOS_NOCHANGEDIR|FOS_DONTADDTORECENT);
-    if(FAILED(chooser->Show(hwnd)))return;
-    ComPtr<IShellItem> item;
-    PWSTR file{};
-    if(FAILED(chooser->GetResult(&item))||FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&file)))return;
-    fs::path path(file);CoTaskMemFree(file);
     together.choosingPhoto=true;
     auto epoch=++together.photoEpoch;
-    pictures.enqueue([this,path=std::move(path),epoch]{
-        auto image=artworkFile(path,512);
-        auto photo=portrait(image);
-        post([this,epoch,photo=std::move(photo)]{
-            if(epoch!=together.photoEpoch)return;
+    filePicker.open(hwnd,FilePicker::choose(FilePicker::Kind::Photo),[this,epoch](std::optional<Paths> paths){
+        if(epoch!=together.photoEpoch)return;
+        if(!paths||paths->empty()){
             together.choosingPhoto=false;
-            if(photo){
-                together.photo=photo;together.photoMode=1;
-                together.shapeMotion.jump(0);together.shapeMotion.to(1);
-                saveRoomProfile(true);
-            }
-            else together.error=L"Couldn’t load this photo.";
+            if(!paths)together.error=L"File picker unavailable.";
+            request();return;
+        }
+        pictures.enqueue([this,path=std::move(paths->front()),epoch]{
+            auto photo=portrait(artworkFile(path,512));
+            post([this,epoch,photo=std::move(photo)]{
+                if(epoch!=together.photoEpoch)return;
+                together.choosingPhoto=false;
+                if(photo){
+                    together.photo=photo;together.photoMode=1;
+                    together.shapeMotion.jump(0);together.shapeMotion.to(1);
+                    saveRoomProfile(true);
+                }
+                else together.error=L"Couldn’t load this photo.";
+            });
         });
     });
 }

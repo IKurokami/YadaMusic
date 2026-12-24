@@ -31,6 +31,17 @@ Str App::roomCredit(size_t index,View artistName,bool detail)const{
             auto& entry=(*list)[index];addedBy=entry.addedBy;edited=entry.editedBy;
         }
     }
+    if(auto& m=t.status.music;m.karaoke.interactive){
+        unsigned key=t.hosting&&index<t.ledger.rows.size()?t.ledger.rows[index].key:
+            m.order&&index<m.order->size()?m.order->at(index).key:0;
+        auto turn=m.singers(key);
+        if(turn.lead){
+            auto by=singerNames(turn)+(turn.open?L" · Open duet":turn.partner?L" · Duet":L" · Solo");
+            if(!artistName.empty())by+=L"  ·  "+Str(artistName);
+            if(detail&&!edited.empty())by+=L"  ·  Moved by "+edited;
+            return by;
+        }
+    }
     if(addedBy.empty())return Str(artistName);
     auto by=L"Added by "+addedBy;
     if(detail&&!edited.empty())by+=L"  ·  Moved by "+edited;
@@ -50,7 +61,6 @@ void App::noteQueueEdit(int from,int to){
     Id id=from>=0&&size_t(from)<t.ledger.rows.size()?t.ledger.rows[from].track:
         size_t(to)<playback.queue.size()?playback.queue[to]:0;
     if(!t.ledger.edit(playback.queue,from,to,actor))t.ledger.sync(playback.queue,actor);
-    t.published.reset();
     auto name=song(id)?describe(*song(id)).title:L"a song";
     if(to<0)roomActivity(actor+L" removed "+name);
     else if(from<0)roomActivity(actor+L" added "+name+std::format(L" · #{}",to+1));
@@ -58,36 +68,117 @@ void App::noteQueueEdit(int from,int to){
 }
 lan::Sound App::roomSound()const{
     auto& c=mixState.choice;
-    return {fx,preset,c.params,c.enabled,mixState.compare};
+    return {fx,c.params,c.enabled,mixState.compare,studioGlobal};
+}
+lan::Song App::roomRow(size_t index){
+    auto& t=together;
+    if(!t.hosting&&t.room){
+        auto& list=t.status.music.order;
+        return list&&index<list->size()?(*list)[index]:lan::Song{};
+    }
+    auto track=index<playback.queue.size()?song(playback.queue[index]):nullptr;
+    auto result=track?describe(*track):lan::Song{L"Unavailable"};
+    if(t.hosting&&index<t.ledger.rows.size()){
+        auto& row=t.ledger.rows[index];
+        result.key=row.key;result.addedBy=row.addedBy;result.editedBy=row.editedBy;
+    }
+    return result;
+}
+std::optional<size_t> App::roomIndex(unsigned key)const{
+    auto& t=together;
+    if(!key)return {};
+    if(t.hosting)return t.ledger.find(key);
+    if(auto& order=t.status.music.order){
+        auto it=std::ranges::find(*order,key,&lan::Song::key);
+        if(it!=order->end())return size_t(it-order->begin());
+    }
+    return {};
+}
+void App::resetRoomOrder(){
+    auto& t=together;
+    ++t.queueRevision;t.preparing=false;
+    t.window={};
+    if(auto rows=std::move(t.published);rows&&rows->size()>=backgroundOrder)
+        sortWorker.enqueue([rows=std::move(rows)]{});
+}
+void App::prepareRoomOrder(){
+    auto& t=together;
+    auto count=playback.queue.size();
+    if(!active()||playback.cursor>=count)return;
+    auto first=lan::QueueWindow::start(count,playback.cursor);
+    if(first!=t.window.first){
+        // Moving across a network boundary doesn't change occurrence IDs.
+        auto keys=std::move(t.window.keys);
+        resetRoomOrder();
+        t.window={std::move(keys),first};
+    }
+    if(t.preparing||t.published)return;
+    auto size=std::min(count,size_t(lan::maxQueue));
+    auto rows=std::make_shared<lan::Queue>();
+    rows->reserve(size);
+    if(size<backgroundOrder){
+        while(rows->size()<size)rows->push_back(roomRow(rows->size()));
+        t.published=std::move(rows);
+        return;
+    }
+    // The host only shares metadata for a single network window. The rest
+    // of the library needs just an occurrence key for karaoke registration.
+    std::shared_ptr<lan::QueueKeys> keys;
+    if(count>size&&!t.window.keys){
+        keys=std::make_shared<lan::QueueKeys>();
+        keys->reserve(count);
+    }
+    collectInSlices([this,revision=t.queueRevision,first,count,size,rows=std::move(rows),keys=std::move(keys)]()mutable{
+        auto& t=together;
+        if(!t.hosting||revision!=t.queueRevision){
+            sortWorker.enqueue([discard=std::move(rows)]{});
+            return false;
+        }
+        if(count!=playback.queue.size()||t.ledger.rows.size()!=count||
+           first!=lan::QueueWindow::start(count,playback.cursor)){
+            t.preparing=false;
+            sortWorker.enqueue([discard=std::move(rows)]{});
+            return false;
+        }
+        try{
+            if(keys&&keys->size()<count){
+                auto end=std::min(keys->size()+1024,count);
+                while(keys->size()<end)keys->push_back(t.ledger.rows[keys->size()].key);
+                if(keys->size()<count)return true;
+                t.window.keys=std::move(keys);
+            }
+            auto end=std::min(rows->size()+64,size);
+            while(rows->size()<end)rows->push_back(roomRow(first+rows->size()));
+            if(rows->size()<size)return true;
+        }catch(...){
+            t.preparing=false;
+            sortWorker.enqueue([discard=std::move(rows)]{});
+            roomNotice(L"Couldn’t prepare the shared queue");
+            return false;
+        }
+        t.published=std::move(rows);t.preparing=false;
+        roomTick();
+        return false;
+    });
+    t.preparing=true;
 }
 lan::Music App::roomMusic(){
     auto& t=together;
     lan::Music m;
     m.shared=t.shared;m.activity=t.activity;
+    m.karaoke=t.status.music.karaoke;
     m.shuffled=playback.shuffled;m.repeat=playback.repeat;m.sound=roomSound();
     if(t.hosting)for(auto& chip:radioChips){
         if(m.filters.size()==24)break;
         m.filters.push_back({chip.label,chip.selected});
     }
-    if(t.ledger.sync(playback.queue,roomActor()))t.published.reset();
     if(!active()||playback.cursor>=playback.queue.size())return m;
-    // Build immutable metadata once per edit. The playback clock and
-    // the mixer can then publish without copying a large playlist.
-    if(!t.published){
-        auto list=std::make_shared<lan::Queue>();
-        list->reserve(playback.queue.size());
-        for(auto& row:t.ledger.rows){
-            auto track=song(row.track);
-            auto s=track?describe(*track):lan::Song{L"Unavailable"};
-            s.key=row.key;s.addedBy=row.addedBy;s.editedBy=row.editedBy;
-            list->push_back(std::move(s));
-        }
-        t.published=std::move(list);
-    }
-    m.order=t.published;m.cursor=unsigned(playback.cursor);
+    // The host and lobby display the local player immediately. The full
+    // network order is independent of this one-song player view.
+    m.order=std::make_shared<const lan::Queue>(1,roomRow(playback.cursor));
     m.playing=playing;m.duration=length>0?length:active()->duration;
     m.position=playing&&audio->current==current?audio->position.load():position;
-    m.rate=playing?audio->playbackRate.load():resolveSpeed(fx.speed,mixState).ratio();
+    m.rate=playing?audio->playbackRate.load():resolveSpeed(fx,mixState).ratio();
     if(t.hosting&&pulse.active()){
         m.playing=pulse.phase==Phase::Running;
         m.position=std::max(0.,pulse.timeline.position());
@@ -98,14 +189,19 @@ lan::Music App::roomMusic(){
 
 void App::applyRoomSound(const lan::Sound& s,bool equalizer,bool remix){
     if(equalizer){
-        fx=s.fx;preset=s.preset;
+        fx=s.fx;
         if(!together.guest())applyFx();
     }
     if(remix){
         auto& c=mixState.choice;
-        if(c.params!=s.remix||c.enabled!=s.enabled){
-            mixUndo=c;c={s.remix,s.enabled,true};
-        }
+        // Switching scopes keeps the existing version and its Undo intact.
+        // A remote Reset must not manufacture a disabled dirty draft.
+        if(c.params!=s.remix||(!s.enabled&&!s.global&&c.enabled)){
+            mixUndo=c;
+            c={s.remix,s.enabled,s.enabled||s.remix!=RemixParams{}};
+        }else if(s.enabled&&!c.enabled&&!c.version)c.dirty=true;
+        c.enabled=s.enabled;
+        studioGlobal=s.global;
         mixState.compare=s.compare;
         if(!s.compare&&together.localCompare){
             together.localCompare=false;
@@ -116,56 +212,129 @@ void App::applyRoomSound(const lan::Sound& s,bool equalizer,bool remix){
     request();
 }
 
-void App::followRoom(const lan::Status& state){
+Id App::roomTrack(const lan::Song& entry){
     auto& t=together;
-    const auto& m=state.music;
+    Id id{};
+    if(!entry.video.empty()){
+        id=stableId(L"ytm:"+entry.video);
+        if(!song(id)){
+            yt::Entry item{yt::Kind::Song,entry.video,entry.title,entry.artist};
+            item.seconds=int(entry.duration);
+            item.image=L"https://i.ytimg.com/vi/"+entry.video+L"/hqdefault.jpg";
+            id=rememberMusic(item);
+        }
+    }
+    if(!id){
+        // Never make a local file path from metadata supplied by a host.
+        // This identity stays on the listener's device. Saved remixes
+        // and imported lyrics follow the recording on a later visit.
+        id=stableId(std::format(L"room-track:{}:{}:{}:{}",entry.title.size(),entry.title,entry.artist,
+                                 std::llround(entry.duration*1000)));
+        while(tracks.contains(id))id=stableId(std::format(L"room-track:{}",id));
+        if(!t.temporary.contains(id)){
+            Track track{id,{},entry.title,entry.artist};
+            track.format=L"Listen together";track.duration=entry.duration;
+            track.prepare();t.temporary.emplace(id,std::move(track));
+        }
+    }
+    return id;
+}
+
+void App::prepareGuestOrder(lan::Music& m){
+    auto& t=together;
+    if(t.receiving&&t.receiving->order!=m.order)
+        sortWorker.enqueue([retired=std::move(t.receiving)]{});
+    if(!m.current()||m.order==t.published||m.order->size()<backgroundOrder)return;
+    if(!t.receiving){
+        auto job=std::make_shared<Together::Incoming>();
+        job->order=m.order;
+        job->ids.reserve(m.order->size());
+        job->keys.reserve(m.order->size());
+        collectInSlices([this,revision=++t.queueRevision]{
+            auto& t=together;
+            if(!t.guest()||!t.receiving||revision!=t.queueRevision)return false;
+            // The UI owns this job up to roomTick(). Do not keep a final
+            // reference on this stack when the old map goes to the worker.
+            auto& job=t.receiving;
+            try{
+                auto end=std::min(job->ids.size()+32,job->order->size());
+                while(job->ids.size()<end){
+                    size_t i=job->ids.size();
+                    auto& row=job->order->at(i);
+                    // A move patch leaves most occurrences and metadata
+                    // unchanged. Reuse their prepared tracks in place.
+                    bool reuse=t.published&&i<t.published->size()&&i<playback.queue.size()&&
+                        t.published->at(i)==row&&song(playback.queue[i]);
+                    auto id=reuse?playback.queue[i]:roomTrack(row);
+                    job->ids.push_back(id);job->keys.try_emplace(id,row.key);
+                }
+            }catch(...){
+                sortWorker.enqueue([retired=std::move(t.receiving)]{});
+                roomNotice(L"Couldn’t prepare the shared queue");
+                return false;
+            }
+            if(job->ids.size()<job->order->size())return true;
+            // Fetch the latest host clock and check the order again. A
+            // newer move or Leave can supersede this work at any point.
+            roomTick();
+            return false;
+        });
+        t.receiving=std::move(job);
+    }
+    if(t.receiving->ids.size()==m.order->size())return;
+    // Keep the previous complete list usable during an edit. On first
+    // admission or a jump to a new song, show that recording immediately.
+    auto entry=m.current();
+    if(t.published&&playback.cursor<t.published->size()&&t.published->at(playback.cursor)==*entry){
+        m.order=t.published;m.cursor=unsigned(playback.cursor);
+    }else{
+        m.order=std::make_shared<const lan::Queue>(1,*entry);m.cursor=0;
+    }
+}
+
+void App::followRoom(lan::Status& state){
+    auto& t=together;
+    auto& m=state.music;
     bool first=!t.saved;
     if(first){
+        cancelMusicBatch(true);
+        resetShuffle();
+        clearDecks();
         releasePrime();cancelRecovery();
         if(playing&&audio->current==current)position=audio->position;
         cancelMixDrag();
         mixState.compare=false;t.localCompare=false;
-        t.saved.emplace(Together::Suspended{std::move(playback),current,position,length,playing,mixState,mixUndo,fx,preset,
+        t.saved.emplace(Together::Suspended{std::move(playback),current,position,length,playing,mixState,mixUndo,fx,studioGlobal,studioUndo,
                                           std::move(radio),std::move(radioChips),automaticQueue,fetchingChips?0:filterSeed});
         cancelRadio();
         playback={};playback.lookup=[this](Id id){return song(id);};
         audio->stop();recordPlay=readyToPlay=playPending=false;
-        playing=false;current=0;mixState={};mixUndo.reset();
+        playing=false;current=0;mixState={};mixUndo.reset();studioGlobal=false;studioUndo.reset();
         playbackProblem.clear();scrub=-1;
         t.published.reset();
     }
+    prepareGuestOrder(m);
     bool changedOrder=first||t.published!=m.order;
     if(changedOrder){
-        auto old=t.published;
-        t.published=m.order;
-        t.keys.clear();
-        playback.queue.clear();
-        if(m.order)for(auto& entry:*m.order){
-            Id id{};
-            if(!entry.video.empty()){
-                id=stableId(L"ytm:"+entry.video);
-                if(!song(id)){
-                    yt::Entry item{yt::Kind::Song,entry.video,entry.title,entry.artist};
-                    item.seconds=int(entry.duration);
-                    item.image=L"https://i.ytimg.com/vi/"+entry.video+L"/hqdefault.jpg";
-                    id=rememberMusic(item);
-                }
+        auto old=std::exchange(t.published,m.order);
+        std::shared_ptr<Together::Incoming> retired;
+        if(t.receiving&&t.receiving->order==m.order){
+            retired=std::move(t.receiving);
+            playback.queue.swap(retired->ids);
+            t.keys.swap(retired->keys);
+        }else{
+            if(old&&old->size()>=backgroundOrder){
+                retired=std::make_shared<Together::Incoming>();
+                retired->keys.swap(t.keys);
+                retired->ids.swap(playback.queue);
             }
-            if(!id){
-                // Never make a local file path from metadata supplied by a host.
-                // This identity stays on the listener's device. Saved remixes
-                // and imported lyrics follow the recording on a later visit.
-                id=stableId(std::format(L"room-track:{}:{}:{}:{}",entry.title.size(),entry.title,entry.artist,
-                                         std::llround(entry.duration*1000)));
-                while(song(id)&&!t.temporary.contains(id))id=stableId(std::format(L"room-track:{}",id));
-                if(!song(id)){
-                    Track track{id,{},entry.title,entry.artist};
-                    track.format=L"Listen together";track.duration=entry.duration;
-                    track.prepare();tracks.emplace(id,std::move(track));t.temporary.insert(id);
-                }
+            t.keys.clear();
+            playback.queue.clear();
+            if(m.order)for(auto& entry:*m.order){
+                auto id=roomTrack(entry);
+                playback.queue.push_back(id);
+                t.keys.try_emplace(id,entry.key);
             }
-            playback.queue.push_back(id);
-            t.keys.try_emplace(id,entry.key);
         }
         if(old&&m.order&&!reduce){
             auto animate=[&](RowMotion& rows,bool tray){
@@ -183,6 +352,12 @@ void App::followRoom(const lan::Status& state){
             if(dest.page==Page::Queue)animate(pageRows,false);
             if(upNext.open)animate(trayRows,true);
         }
+        // Reflow only needs the visible old rows. Move its last reference
+        // after use, even when a long order contained just one unique ID.
+        if(retired){
+            retired->order=std::move(old);
+            sortWorker.enqueue([retired=std::move(retired)]{});
+        }
         if(reorder.from>=0)cancelGesture();
         libraryDirty=true;
     }
@@ -199,6 +374,9 @@ void App::followRoom(const lan::Status& state){
     playback.repeat=m.repeat;playback.shuffled=m.shuffled;
     unsigned key=songNow?songNow->key:0;
     bool switchedTrack=first||key!=t.currentKey||(songNow&&current!=playback.queue[playback.cursor]);
+    // Identical titles may occur more than once. Ask the host for artwork
+    // using the playing occurrence, not an earlier copy in the same window.
+    if(songNow&&(changedOrder||switchedTrack))t.keys[playback.queue[playback.cursor]]=key;
     if(switchedTrack){
         if(pulse.active())leavePulse(false);
         t.currentKey=key;
@@ -266,12 +444,28 @@ void App::restoreLocalPlayer(){
     playback=std::move(saved.playback);
     radio=std::move(saved.radio);radioChips=std::move(saved.chips);filterSeed=saved.seed;automaticQueue=saved.automatic;
     current=saved.current;position=saved.position;length=saved.length;
-    mixState=saved.mix;mixUndo=saved.undo;fx=saved.fx;preset=saved.preset;
-    t.keys.clear();
-    for(auto id:t.temporary){
-        tracks.erase(id);seeds.erase(id);drafts.erase(id);marks.erase(id);
-        noArt.erase(id);noArt.erase(id|0x8000000000000000ull);
+    mixState=saved.mix;mixUndo=saved.undo;fx=saved.fx;studioGlobal=saved.studioGlobal;studioUndo=saved.studioUndo;
+    if(t.receiving)sortWorker.enqueue([retired=std::move(t.receiving)]{});
+    if(t.keys.size()>=backgroundOrder){
+        auto keys=std::make_shared<decltype(t.keys)>(std::move(t.keys));
+        sortWorker.enqueue([keys]{});
     }
+    t.keys.clear();
+    // Only visited songs have artwork, drafts or bookmarks. Inspect the
+    // smaller side instead of looking up every row in all four caches.
+    auto clearRemote=[&](auto& cache){
+        if(cache.size()<t.temporary.size())
+            std::erase_if(cache,[&](const auto& item){return t.temporary.contains(item.first);});
+        else for(auto& [id,track]:t.temporary)cache.erase(id);
+    };
+    clearRemote(seeds);clearRemote(drafts);marks.forgetTemporary(t.temporary);
+    constexpr Id full=0x8000000000000000ull;
+    if(noArt.size()<t.temporary.size())
+        std::erase_if(noArt,[&](Id id){return t.temporary.contains(id&~full);});
+    else for(auto& [id,track]:t.temporary){noArt.erase(id);noArt.erase(id|full);}
+    if(!t.temporary.empty())++trackRevision;
+    if(t.temporary.size()>=backgroundOrder)
+        sortWorker.enqueue([retired=std::move(t.temporary)]{});
     t.temporary.clear();pruneMusic();
     previousCover=0;playing=readyToPlay=recordPlay=false;
     libraryDirty=true;upNext.recenter=true;lyricClock={};scrub=-1;
@@ -304,7 +498,7 @@ bool App::changeRoomQueue(size_t from,size_t to){
     int cursor=int(playback.cursor);
     if(!playback.move(from,to))return false;
     queueEdit(int(from),int(to),cursor);
-    saveQueue(tuning<0);libraryDirty=true;request();return true;
+    saveQueue(tuning<0,OrderChange::Reorder);request();return true;
 }
 void App::removeQueued(size_t i){
     if(i>=playback.queue.size())return;
@@ -316,19 +510,20 @@ void App::removeQueued(size_t i){
         cancelRecovery();leaveMix();audio->stop();current=0;position=length=0;
         playing=readyToPlay=false;setLyrics({});mediaUpdate();
     }else if(removed)moveTo(playback.cursor,0,playing);
-    libraryDirty=true;saveQueue();request();
+    saveQueue();request();
 }
 void App::clearQueued(){
     if(!current)return;
     if(together.guest()){sendRoomEdit(lan::Change::Clear);return;}
+    cancelMusicBatch(true);
     auto& t=together;
     if(t.hosting&&playback.cursor<t.ledger.rows.size()){
         auto keep=t.ledger.rows[playback.cursor];
-        t.ledger.rows={keep};t.published.reset();
+        t.ledger.rows={keep};
         roomActivity(roomActor()+L" cleared the queue");
     }
     playback.queue={current};playback.cursor=0;playback.edited();
-    libraryDirty=true;saveQueue();request();
+    saveQueue();request();
 }
 void App::processRoomEdit(const lan::Edit& e){
     using C=lan::Change;

@@ -160,6 +160,13 @@ template<Start origin> static const Morph& morphForm(Form form){
     case Form::Sunny:{
         static const Morph m(pill,star(12,.79f,.102f));return m;
     }
+    case Form::Hexagon:{
+        static constexpr Vertex points[]={
+            {{.5f,0},.052f},{{1,.25f},.052f},{{1,.75f},.052f},
+            {{.5f,1},.052f},{{0,.75f},.052f},{{0,.25f},.052f}
+        };
+        static const Morph m(pill,polygon(points));return m;
+    }
     default:{
         static const Morph m(pill,star(8,.72f,.175f));return m;
     }

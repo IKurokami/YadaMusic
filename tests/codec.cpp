@@ -69,7 +69,10 @@ int wmain(int argc,wchar_t** argv)try{
         Reader continuous(src),renewed(temporary);
         std::vector<float> sample(rate*2);
         double minimum=1;
-        for(int i=0;i<15;++i){
+        // The origin refuses requests starting at 320 KiB. At the fixture's
+        // bitrate the first ranges alone can cover almost 20 seconds. Read
+        // beyond them so a fast decoder cannot finish before the replacement.
+        for(int i=0;i<30;++i){
             VERIFY(continuous.pull(scratch.data(),rate)==rate&&renewed.pull(sample.data(),rate)==rate);
             if(!i)server.expired=true;
             VERIFY(continuous.cursor==renewed.cursor);
@@ -80,7 +83,8 @@ int wmain(int argc,wchar_t** argv)try{
             }
             minimum=std::min(minimum,sum/std::sqrt(std::max(1.e-24,a*b)));
         }
-        printf("Renewal during sweep: worst 1 s correlation %.6f, %u renewals\n",minimum,changes.load());
+        printf("Renewal during sweep: worst 1 s correlation %.6f, %u requests, %u renewals\n",
+               minimum,requests.load(),changes.load());
         VERIFY(minimum>.99&&requests==2&&changes==1);
     }
     return 0;

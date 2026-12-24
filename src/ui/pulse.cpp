@@ -11,23 +11,35 @@ struct MediaFoundation {
 };
 }
 
-void App::openPulse(){
+void App::Pulse::cancel(){
+    if(!request.stop_possible())return;
+    // Detach the session first. A resolver can run blocking stop callbacks,
+    // and the analysis worker itself may be waiting for the reader to exit.
+    auto old=std::exchange(request,std::stop_source{std::nostopstate});
+    if(analyzing)interrupter.enqueueInteractive([old]() mutable {old.request_stop();});
+    else old.request_stop(); // The reader is already gone. Only CPU work remains.
+}
+
+void App::openPulse(Id recording){
     if(pulse.active())return;
     if(!active()){showToast(L"Choose a song to play Pulse");return;}
-    pulse.recording=current;
-    if(together.guest()&&active()->path.empty()){
+    if(!recording&&together.guest()&&active()->path.empty()){
         // A room only supplies playback, never a file path. Analysis can
         // use a matching recording already in the listener's own library.
-        auto local=std::ranges::find_if(all,[&](Id id){
-            auto entry=song(id);
-            return entry&&!entry->path.empty()&&!entry->online()&&entry->title==active()->title&&
-                entry->artist==active()->artist&&std::abs(entry->duration-active()->duration)<1.;
+        matchRecording([](const Track& t,const Track& source){
+            return !t.path.empty()&&!t.online()&&t.title==source.title&&
+                t.artist==source.artist&&std::abs(t.duration-source.duration)<1.;
+        },[this](Id id){
+            if(!together.guest()||modal||searchFocus)return;
+            if(id)openPulse(id);
+            else findRoomRecording(current,L"Choose a playable copy of this track for Pulse");
         });
-        if(local==all.end()){
-            findRoomRecording(current,L"Choose a playable copy of this track for Pulse");return;
-        }
-        pulse.recording=*local;
+        return;
     }
+    cancelMusicBatch(true);
+    resetShuffle();
+    clearDecks();
+    pulse.recording=recording?recording:current;
     cancelContact();
     lostFocus();
     focus=hot=0;
@@ -79,7 +91,7 @@ void App::openPulse(){
                     int percent=int(std::clamp(elapsed/reader.info.duration,0.,1.)*97);
                     if(percent>=progress+2){
                         progress=percent;
-                        post([this,token,percent]{if(!token.stop_requested())pulse.progress=percent;});
+                        post([this,token,percent]{if(token==pulse.request.get_token())pulse.progress=percent;});
                     }
                 }
             }
@@ -89,20 +101,44 @@ void App::openPulse(){
         }catch(...){error=L"Couldn’t read the complete audio. Try again or choose a local track.";}
         if(token.stop_requested())return;
         post([this,token,result=std::move(result),error=std::move(error)]()mutable{
-            if(token.stop_requested()||!pulse.active()||current!=pulse.track)return;
+            if(token!=pulse.request.get_token()||!pulse.active()||current!=pulse.track)return;
             pulse.analyzing=false;
             pulse.error=std::move(error);
-            pulse.analysis=std::move(result);
-            pulse.chart=pm::rhythm::generate(pulse.analysis,pulse.options,resolveSpeed(fx.speed,mixState).ratio());
+            pulse.analysis=std::make_shared<pm::rhythm::Analysis>(std::move(result));
+            if(pulse.error.empty())updatePulseChart();
         });
     });
     cachedFrame=false;
     request();
 }
+void App::updatePulseChart(){
+    if(pulse.phase!=Phase::Setup||!pulse.analysis||pulse.analysis->accents.empty())return;
+    pulse.updating=true;
+    // A drag can issue many updates during one calculation. Share the
+    // immutable analysis, keep one pending chart and publish only the latest.
+    pulse.worker.enqueueLatest([this,analysis=pulse.analysis,options=pulse.options,
+                                speed=resolveSpeed(fx,mixState).ratio(),revision=++pulse.chartRevision,
+                                token=pulse.request.get_token()]{
+        if(token.stop_requested())return;
+        pm::rhythm::Chart chart;
+        bool failed=false;
+        try{chart=pm::rhythm::generate(*analysis,options,speed);}
+        catch(...){failed=true;}
+        if(token.stop_requested())return;
+        post([this,chart=std::move(chart),revision,token,failed]()mutable{
+            if(token!=pulse.request.get_token()||revision!=pulse.chartRevision||pulse.phase!=Phase::Setup)return;
+            pulse.chart=std::move(chart);
+            pulse.updating=false;
+            if(failed)pulse.error=L"Couldn’t generate the map. Try again.";
+            if(std::exchange(pulse.startPending,false)&&!pulse.chart.notes.empty())pulseAction(A::PulseStart);
+        });
+    });
+}
 void App::leavePulse(bool restore){
     if(pulse.live()&&GetForegroundWindow()==hwnd)SetCursor(LoadCursorW(nullptr,IDC_ARROW));
-    pulse.request.request_stop();
+    pulse.cancel();
     pulse.phase=Phase::Off;
+    pulse.updating=pulse.startPending=false;
     pulse.analysis={};
     pulse.chart={};
     pulse.session={};
@@ -173,10 +209,11 @@ void App::pulseAction(Action a){
             break;
         }
         pulse.options={};pulse.offset=0;
-        pulse.chart=pm::rhythm::generate(pulse.analysis,pulse.options,resolveSpeed(fx.speed,mixState).ratio());
+        updatePulseChart();
         break;
     case A::PulseStart:
         if(pulse.analyzing||!active()||!song(pulse.recording))return;
+        if(pulse.updating){pulse.startPending=true;request();return;}
         if(pulse.chart.notes.empty()){
             if(!pulse.error.empty()){leavePulse();openPulse();}
             return;

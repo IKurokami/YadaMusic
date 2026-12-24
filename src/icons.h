@@ -185,5 +185,12 @@ inline constexpr wchar_t volume_up = 0xe050;
 inline constexpr wchar_t wb_sunny = 0xe430;
 inline constexpr wchar_t west = 0xf1e6;
 inline constexpr wchar_t wifi_off = 0xe648;
+
+// Local composites drawn by Canvas::icon from the bundled symbol faces.
+inline constexpr wchar_t people = 0xf8e0;
+inline constexpr wchar_t person_add = 0xf8e1;
+inline constexpr wchar_t person_remove = 0xf8e2;
+inline constexpr wchar_t person_next = 0xf8e3;
+inline constexpr wchar_t mic_add = 0xf8e4;
 }
 

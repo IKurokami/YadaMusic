@@ -8,18 +8,19 @@ namespace pm {
 enum class Act {
     None,Nav,Back,Minimize,Maximize,Close,Search,ClearSearch,Import,Files,Directory,Play,Previous,Next,Seek,Volume,Mute,
     Select,Like,More,Shuffle,Repeat,CycleTheme,Expand,Lyrics,Queue,PlayAll,Mix,Quick,Rotate,Daily,Collection,Tab,Sort,Order,Scroll,
-    ShuffleAll,Jump,SaveList,CreateList,NewList,Commit,Edit,Cancel,AddTo,AddNext,Append,AddList,Remove,ConfirmRemove,Reveal,
+    ShuffleAll,QueueArtist,Jump,SaveList,CreateList,NewList,Commit,Edit,Cancel,AddTo,AddNext,Append,AddList,Remove,ConfirmRemove,Reveal,
     RemoveFromList,DeleteList,Export,RemoveQueue,Up,Down,ClearQueue,SaveQueue,OpenAlbum,OpenArtist,ChooseArtist,
-    ToggleEQ,Band,Bass,Normalize,Fade,Preset,ResetEQ,Offset,FindLyrics,ImportLyrics,SeekLyric,Cache,ClearCache,GlassBlur,
-    Dynamic,Reduced,Timer,ResetTimer,Details,About,Project,Notices,Bookmarks,Bookmark,DeleteBookmark,ShowStats,Duplicate,
+    ToggleEQ,Band,Normalize,Fade,Preset,Offset,FindLyrics,ImportLyrics,SeekLyric,Cache,ClearCache,GlassBlur,
+    Dynamic,Reduced,Timer,ResetTimer,Details,SettingsSection,Bookmarks,Bookmark,DeleteBookmark,ShowStats,Duplicate,
     StreamPlay,Suggestion,SubmitSearch,DismissSearch,ForgetSearch,IslandLyrics,ShowUpcoming,IslandPrevious,IslandPlay,IslandNext,SearchSource,
     Field,EditTitle,EditArtist,EditAlbum,SaveEdit,Continue,ClearHistory,Rescan,Service,Copy,ClearFilter,
-    Controls,CloseControls,PanelSettings,Reorder,GraphEQ,ToggleBass,ToggleFade,SpeedMode,SpeedStep,
+    Controls,CloseControls,PanelSettings,Reorder,GraphEQ,StudioScope,StudioReset,StudioUndo,StudioPreset,
     Drawer,Overview,ChooseRecent,ForgetRecent,RecentStep,GoHome,Peek,
     TunerArtist,TunerMode,BuildStation,SpeedDial,QueueSheet,QueueFilter,QueueScroll,AllPicks,SyncSources,
     CoverTap,Fullscreen,MotionTools,MotionStyle,MotionFont,CaptionLanguage,MotionGroup,MotionPart,MotionPage,MotionReset,PlainLine,LyricCredit,
-    VersionAction,MixEdit,MixValue,MixCover,Compare,CompactHome,SaveSearches,Shortcuts,Text,Listen,FindRecording,
+    VersionAction,MixEdit,MixValue,Enhance,Deck,DeckValue,DeckKeys,MixSection,MixCover,Compare,CompactHome,SaveSearches,Shortcuts,Text,Listen,FindRecording,
     Pulse,PulseBack,PulseStart,PulsePause,PulseSetup,PulseReset,PulseSetting,PulseTab,PulseDim,PulseSounds,
+    Notices,Project,Devices,
     Catalog,MusicFilter,SearchExpand,MusicRow,MusicMore,MusicContinue,MusicRefresh,MusicRadio,MusicRelated,MusicOfficial,MusicShelf,MusicScroll,MusicWeb,MusicSiteOpen,MusicSiteClear,MusicWebSignIn,MusicBrowser,MusicClearConfirm,
     MusicPlay,MusicShuffle,MusicQuality,MusicAccount,AccountCancel,MusicRate,MusicPlaylist,MusicRename,MusicCommit,
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource
@@ -33,7 +34,7 @@ struct Action {
     bool operator==(const Action&)const=default;
     explicit operator bool()const{return type!=A::None;}
 };
-enum class Tone { Glass, Surface, Filled, Accent, Track, Danger, Transport, Play, Row, Soft, Negative };
+enum class Tone { Glass, Surface, Filled, Accent, Track, Danger, Transport, Play, Row, Soft, Negative, Role };
 struct Part {
     Action action;
     wchar_t icon;
@@ -44,6 +45,7 @@ struct Part {
     float weight=1;
     bool disabled=false;
     bool filled=false;
+    View compactName{}; // Optional narrow caption. Keep name for accessibility and tooltips.
 };
 struct Control {
     Action action;
@@ -51,7 +53,7 @@ struct Control {
     float zoom=1;
     Str label,status;
     int key{};
-    bool selected{},range{},vertical{},edit{},disabled{},connected{},dial{},hideTooltip{};
+    bool selected{},range{},vertical{},edit{},disabled{},connected{},dial{},hideTooltip{},compactCaption{};
     Rect artwork{},track{},caption{};
     float captionSize{};
     int captionWeight{};
@@ -73,11 +75,30 @@ protected:
     HWND hwnd{};
     Canvas canvas;
     Theme theme{};
+    struct ThemeScope {
+        Theme& target;
+        Theme saved;
+        explicit ThemeScope(Theme& palette):target(palette),saved(palette){}
+        ThemeScope(const ThemeScope&)=delete;
+        ~ThemeScope(){target=saved;}
+    };
     Rect recordArea{};
     float mx=-500,my=-500,scale=1;
     bool touching=false,dirty=true,moving=false,reduce=false,keyboard=false,modal=false;
     int focus=0,hot=0,pressed=0,scope=0,invoking=0;
     int previewScope=0;
+    // Only interactive items get backing cards. Titles and the gaps
+    // between controls remain on clear glass, even in a child menu.
+    bool previewControls=false;
+    struct PreviewControls {
+        UI& ui;
+        bool previous;
+        explicit PreviewControls(UI& owner,bool enabled=true):ui(owner),previous(owner.previewControls){
+            ui.previewControls=enabled;
+        }
+        PreviewControls(const PreviewControls&)=delete;
+        ~PreviewControls(){ui.previewControls=previous;}
+    };
     double dt=0,clock=0,lastFrame=0,hoverStart=0,inputStamp=0;
     Rect hitClip;
     float offsetX=0,offsetY=0;
@@ -165,6 +186,10 @@ protected:
         connected(r,std::span<const Part>{parts.begin(),parts.size()},vertical,size,opening);
     }
     void state(Control&,Rect,float radius,Color color,bool overlay=true);
+    Color previewFill(Color color)const{
+        color.a=std::min(color.a,.73f);
+        return color;
+    }
     Control& button(Action action,Rect rect,wchar_t glyph,View name,Color bg,Color ink,float size=23,float radius=99,bool filled=false,bool selected=false);
     void pill(Action,Rect,wchar_t,View,Color,Color,bool selected=false,float font=14);
     void slider(Action,Rect,View,float value,float low,float high,Color color,Color rest,bool vertical=false);

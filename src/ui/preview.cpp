@@ -1,27 +1,52 @@
 #include "ui/app.h"
 #include "ui/cover_frame.h"
 #include "ui/lift.h"
-#include "ui/popover.h"
 
 namespace pm {
 namespace {
 constexpr UINT_PTR previewTimerId=15;
-constexpr UINT hoverDelay=780,switchDelay=420,holdDelay=550,leaveDelay=165;
-bool eligible(const Control* n){
-    if(!n||n->disabled||n->bounds.h<24||n->bounds.w<36)return false;
-    switch(n->action.type){
+constexpr UINT hoverDelay=780,switchDelay=420,holdDelay=475,leaveDelay=165;
+bool eligible(const Control* n,bool deliberate){
+    if(!n||n->disabled||n->range||n->edit||n->bounds.h<18||n->bounds.w<28)return false;
+    auto a=n->action;
+    switch(a.type){
     case A::Expand:return n->artwork.w>0;
-    case A::MusicRow:case A::Select:case A::Quick:case A::SpeedDial:case A::Jump:case A::Collection:return true;
+    case A::MusicRow:case A::Select:case A::Quick:case A::SpeedDial:case A::Jump:case A::Collection:
+    case A::TunerArtist:case A::Bookmarks:case A::Mix:case A::Daily:return true;
+    // Frequently crossed commands and text stay quiet on passive hover.
+    case A::Nav:
+        switch(Page(a.arg)){
+        case Page::Library:case Page::Liked:case Page::Playlists:case Page::History:
+        case Page::Queue:case Page::Stats:case Page::Bookmarks:case Page::Home:
+        case Page::Music:case Page::Lyrics:case Page::Tuner:case Page::Duplicates:return deliberate;
+        default:return false;
+        }
+    case A::MusicOfficial:return deliberate&&a.slot==-1&&n->bounds.h>80;
+    case A::Tab:case A::Suggestion:case A::SearchSource:case A::LibrarySource:case A::MusicFilter:case A::SearchExpand:
+    case A::More:case A::Like:case A::MusicMore:case A::Bookmark:
+    case A::QueueSheet:case A::ShowUpcoming:case A::Previous:case A::Next:case A::Play:
+    case A::IslandPrevious:case A::IslandNext:case A::IslandPlay:case A::IslandLyrics:
+    case A::Lyrics:case A::SeekLyric:case A::CoverTap:case A::PlainLine:
+    case A::AllPicks:case A::PlayAll:case A::ShuffleAll:case A::QueueArtist:
+    case A::OpenArtist:case A::OpenAlbum:case A::MusicShelf:case A::MusicPlay:
+    case A::MusicShuffle:case A::Catalog:return deliberate;
     default:return false;
     }
 }
 }
 App::LiftOrigin::LiftOrigin(App& a,Control& item){
-    if(a.peek.removed)return;
+    if(a.peek.removed||item.action.type==A::CoverTap)return;
     // Queue controls are keyed by position. Follow the moved occurrence
     // on its own surface, even if the same track is also in the other list.
-    if(a.peek.retarget&&a.peek.action==item.action&&a.peek.tray==(a.scope==29)){
-        a.peek.key=item.key;a.peek.retarget=false;
+    if(a.peek.retarget&&a.peek.root().action==item.action&&a.peek.tray==(a.scope==29)){
+        // Child players and their menu commands share the live anchor.
+        // Rebind the full chain when a queue occurrence changes slot.
+        for(auto p=&a.peek;p;p=p->parent.get()){
+            p->key=item.key;
+            for(int i=0;i<p->count;++i)
+                p->choices[i].action=p->command(A(p->choices[i].action.slot));
+        }
+        a.peek.retarget=false;
     }
     if(a.peek.retarget||item.key!=a.peek.key)return;
     app=&a;count=a.visible.size();
@@ -46,60 +71,117 @@ App::LiftOrigin::~LiftOrigin(){
     }
     app->visible.resize(count);
 }
+void App::replacePreview(Preview next){
+    previewSlide={};
+    for(auto p=&peek;p;p=p->parent.get())for(auto& page:p->stack){
+        retireGroups(page.groups);
+        retireMusic(std::move(page.result));
+    }
+    peek=std::move(next);
+}
 void App::previewMotion(){
-    if(shade.active||pages.active()||searchFocus||(drag.active&&!modal)||
-       (coverLyrics&&!upNext.open)||(peek.action.type==A::Expand&&peek.id!=current)){
+    bool listDrag=drag.vertical==Drag::Type::PreviewList;
+    if(pages.recent||(searchFocus&&peek.root().action.type!=A::Suggestion)||(drag.active&&!modal&&!listDrag)||
+       (peek.root().action.type==A::Expand&&peek.root().id!=current)||
+       (peek.browsing()&&peek.stack.back().kind==PreviewKind::Lyrics&&peek.id!=current)){
         closePreview(true);return;
     }
-    // The foreground keeps its own clock. The page underneath can still be
-    // reused while this spring is the only motion.
+    if(peek.browsing()&&peek.shown()&&!modal){
+        auto& page=peek.stack.back();
+        if(page.kind==PreviewKind::Lyrics&&peek.lyricVersion!=lyricRevision){
+            Preview fresh;fresh.action=A::Lyrics;
+            if(!previewContent(fresh)){closePreview(true);return;}
+            page=std::move(fresh.stack.back());peek.lyricVersion=lyricRevision;
+        }
+        previewSync(page);
+        moving|=page.list.advanceTo(clock);
+    }
+    if(peek.parent&&peek.shown())previewSync(peek.parent->stack.back());
+    if(reduce)previewSlide={};
+    if(previewSlide.active()){
+        previewSlide.time=lift::turnStep(previewSlide.time,dt,previewSlide.back,reduce);
+        if(!previewSlide.active())previewSlide.previous={};
+        else moving=true;
+    }
     lift::advance(peek.open,dt,reduce);
     if(!peek.shown()){
-        // Marquees and tooltips resume only after the landing.
         if(hot==peek.key)hoverStart=clock;
-        if(peek.open.v<=0&&peek.open.unit()<=lift::docked)peek={};
+        if(peek.open.v<=0&&peek.open.unit()<=lift::docked)replacePreview({});
     }
 }
 bool App::previewHold(UINT message,float x,float y){
     if(!peek.held)return false;
     mx=x;my=y;
-    peek.moved|=std::hypot(x-peek.x,y-peek.y)>13;
-    auto n=peek.moved?at(x,y):nullptr;
-    bool choice=n&&n->key!=peek.key&&n->action.type==A::Peek&&peek.menu.has(x,y);
-    bool over=message==WM_LBUTTONUP?peek.source.has(x,y):peek.hero.has(x,y);
-    hot=choice?n->key:over?peek.key:0;
+    bool away=std::hypot(x-peek.x,y-peek.y)>14;
+    // Stationary holds on a cover may preview it. A vertical pull from
+    // that same contact still owns the original queue occurrence.
+    if(peek.tray&&drag.hold.cover&&away&&std::abs(y-drag.y)>std::abs(x-drag.x)){
+        peek.held=false;
+        closePreview(true);
+        beginQueueHold();
+        return false;
+    }
+    auto n=away?at(x,y):nullptr;
+    bool choice=n&&!n->disabled&&!n->range&&n->key!=peek.key&&peek.owns(n->action)&&
+        (peek.menu.has(x,y)||Preview::rowOf(n->action)>=0);
+    hot=choice?n->key:peek.hero.has(x,y)?peek.key:0;
     if(message==WM_LBUTTONUP){
+        if(drag.hold.cover)drag={};
+        Action selected=choice?n->action:Action{};
         peek.held=false;
         if(GetCapture()==hwnd)ReleaseCapture();
-        // Holding and releasing in place is a preview, never Play. Sliding
-        // deliberately to an action selects it in the same contact.
-        if(choice)previewAction(n->action);else closePreview();
+        // Releasing over a button that grew under a stationary finger must
+        // leave the card open. Only an intentional slide commits a command.
+        if(selected)previewAction(selected);
+        else if(away&&!peek.contains(x,y,10)&&!peek.source.inset(-8).has(x,y))closePreview();
     }
     request();return true;
 }
-void App::closePreview(bool immediate){
-    if(!peek.key&&!dwell.key)return;
+void App::cancelPreviewDwell(){
     KillTimer(hwnd,previewTimerId);
     dwell={};peek.leave=0;
+}
+void App::closePreview(bool immediate){
+    if(!peek.key&&!dwell.key)return;
+    if(peek.shown()&&!immediate&&!modal&&peek.root().action.type==A::Suggestion){
+        searchFocus=true;
+        if(onlineSuggestions&&query.size()>=2&&remoteSuggestions.matches.empty()&&remoteSuggestions.terms.empty())
+            SetTimer(hwnd,14,260,nullptr);
+    }
+    cancelPreviewDwell();
+    previewRequest.request_stop();
+    previewArtRequest.request_stop();
+    if(drag.vertical==Drag::Type::PreviewList)cancelGesture();
     // Escape and capture loss must also end the held contact. A later
     // button-up must never choose a closing preview action.
+    if(peek.held&&drag.hold.cover)drag={};
     if(std::exchange(peek.held,false)&&GetCapture()==hwnd)ReleaseCapture();
     peek.open.to(0);
-    if(immediate||reduce)peek={};
+    if(immediate||reduce)replacePreview({});
     request();
 }
 void App::previewPointer(float x,float y,bool contact){
-    if(!loaded||modal||pages.active()||shade.active||searchFocus||drag.active||textDragging||
-       (coverLyrics&&!upNext.open)||(!contact&&pressed))return;
+    if(drag.hold.from>=0&&!drag.hold.cover)return;
+    if(!loaded||modal||pages.recent||drag.active||textDragging||
+       (!contact&&pressed))return;
     auto n=at(x,y);
+    if(searchFocus&&(!n||n->action.type!=A::Suggestion))return;
     bool switching=false;
     if(peek.shown()){
-        if(peek.held)return;
+        if(contact&&peek.browsing()&&n&&!n->disabled&&peek.owns(n->action)&&
+           Preview::rowOf(n->action)>=0&&peek.depth()<8&&
+           (n->action.slot==int(A::None)||(n->action.slot==int(A::Play)&&peek.stack.back().tracks))){
+            peek.leave=0;
+            dwell={n->key,x,y,now()+holdDelay*.001,true,true};
+            SetTimer(hwnd,previewTimerId,holdDelay,nullptr);
+            return;
+        }
+        if(peek.held||peek.pinned)return;
         if(peek.contains(x,y,9)||peek.source.inset(-5).has(x,y)){
             if(peek.leave){KillTimer(hwnd,previewTimerId);peek.leave=0;}
             return;
         }
-        if(!contact&&eligible(n)&&n->key!=peek.key){
+        if(!contact&&eligible(n,false)&&n->key!=peek.key){
             // Start the next dwell during the previous card's return.
             closePreview();switching=true;
         }else{
@@ -110,11 +192,13 @@ void App::previewPointer(float x,float y,bool contact){
             return;
         }
     }
-    if(!eligible(n)){
+    // Drawers and player controls expose only their own hit targets.
+    // Require a deliberate hold there so a parked pointer stays quiet.
+    if(!eligible(n,contact)||(!contact&&(pages.menu||shade.active||(coverLyrics&&!upNext.open)))){
         if(dwell.key)closePreview();
         return;
     }
-    if(dwell.key==n->key&&std::hypot(dwell.x-x,dwell.y-y)<7.f)return;
+    if(dwell.key==n->key&&dwell.hold==contact&&std::hypot(dwell.x-x,dwell.y-y)<7.f)return;
     auto delay=contact?holdDelay:switching?switchDelay:hoverDelay;
     dwell={n->key,x,y,now()+delay*.001,contact};
     SetTimer(hwnd,previewTimerId,delay,nullptr);
@@ -132,55 +216,64 @@ void App::previewTimer(){
     auto candidate=std::exchange(dwell,{});
     auto key=candidate.key;
     auto n=at(mx,my);
-    if(!eligible(n)||n->key!=key||modal||pages.active()||shade.active||searchFocus||drag.active||
+    if(candidate.inside){
+        if(!peek.shown()||!peek.browsing()||drag.active||modal||!n||n->key!=key||pressed!=key||
+           !peek.owns(n->action)||n->disabled||peek.depth()>=8)return;
+        auto row=Preview::rowOf(n->action);
+        if(size_t(row)>=peek.stack.back().size())return;
+        if(n->action.slot==int(A::Play))previewSong(row,true);
+        else if(n->action.slot==int(A::None)){
+            // Transfer the original contact to the new page. Releasing at
+            // the same point must not play a song that just appeared there.
+            releaseCandidates(Drag::Type::None);drag={};pressed=focus=0;
+            peek.held=true;peek.x=mx;peek.y=my;
+            previewAction(n->action);
+        }
+        return;
+    }
+    if(!eligible(n,candidate.hold)||n->key!=key||modal||pages.recent||drag.active||
        textDragging||(candidate.hold?pressed!=key:pressed!=0)||IsIconic(hwnd))return;
     auto a=n->action;
-    if(a.type!=A::Jump&&a.type!=A::Expand&&std::abs(scroll.velocity())>35)return;
     bool tray=a.type==A::Jump&&upNext.open&&upNext.rows.has(mx,my);
-    if(a.type==A::Jump&&std::abs((tray?upNext.list:scroll).velocity())>35)return;
+    if(!candidate.hold&&a.type!=A::Expand&&std::abs((tray?upNext.list:scroll).velocity())>35)return;
+    openPreview(*n,candidate.hold,candidate.hold);
+}
+bool App::openPreview(Control& n,bool deliberate,bool held){
+    if(!loaded||modal||pages.recent||drag.active||textDragging||
+       (searchFocus&&n.action.type!=A::Suggestion)||editor.composing()||
+       !eligible(&n,deliberate)||(!deliberate&&(pages.menu||shade.active||(coverLyrics&&!upNext.open))))return false;
     Preview value;
-    value.key=key;value.action=a;value.x=candidate.x;value.y=candidate.y;
-    value.source=n->bounds;value.held=candidate.hold;
-    // A deliberate hold can occupy the window. Passive hover stays local.
-    // Keep the layout after release while a child menu is open.
-    value.coverStage=candidate.hold&&a.type==A::Expand;
-    value.tray=tray;
-    if(a.type==A::Collection){
-        if(a.arg>=groups.size())return;
-        const auto& group=groups[a.arg];
-        value.name=dest.tab==Tab::Folders?fs::path(group.title).filename().wstring():group.title;
-        value.mosaic=dest.page==Page::Playlists&&group.ids.size()>=4;
-        value.round=dest.tab==Tab::Artists;
-        value.by=std::format(L"{} {}",group.ids.size(),group.ids.size()==1?L"song":L"songs");
-        for(auto id:group.ids)if(available(id)){
-            value.covers.push_back(id);
-            if(value.covers.size()==4)break;
-        }
-    }else if(a.type==A::MusicRow){
-        if(!dest.music||a.slot<0||size_t(a.slot)>=dest.music->result.rows.size())return;
-        const auto& row=dest.music->result.rows[a.slot];
-        if(!row.valid())return;
-        value.entry=row;value.name=row.title;
-        value.round=row.kind==yt::Kind::Channel;
-        value.detail=catalogKind(row.kind);
-        if(row.seconds>0)value.detail+=L"  ·  "+timeText(row.seconds);
-        value.by=row.artist.empty()||row.artist==row.title?row.subtitle:row.artist;
-        if(value.by.empty())value.by=catalogKind(row.kind);
-        if(row.track())value.id=a.arg;
-    }else{
-        auto t=a.type==A::Expand?active():song(a.arg);
-        if(!t)return;
-        value.id=t->id;value.name=t->title;value.by=t->artist;
-        value.detail=t->album.empty()?t->format:t->album;
-        if(t->duration>0)value.detail+=(value.detail.empty()?L"":L"  ·  ")+timeText(t->duration);
+    auto a=n.action;
+    value.key=n.key;value.action=a;value.x=mx;value.y=my;
+    value.source=n.bounds;value.held=held;value.pinned=deliberate;
+    value.playlistRow=dest.playlist&&(a.type==A::Select||
+        ((a.type==A::Like||a.type==A::More)&&scroller.has(n.bounds.cx(),n.bounds.cy())))&&
+        size_t(a.slot)<items.size()&&items[a.slot]==a.arg;
+    value.coverStage=deliberate&&a.type==A::Expand;
+    value.tray=a.type==A::Jump&&upNext.open&&upNext.rows.has(n.bounds.cx(),n.bounds.cy());
+    if(!previewContent(value))return false;
+    if(a.type==A::Suggestion){
+        // Keep the suggestion list frozen but let the preview own input.
+        // Returning to search restores the query and the editing surface.
+        KillTimer(hwnd,14);suggestionRequest.request_stop();
+        lostFocus();
+        if(IsWindowVisible(hwnd))SetFocus(hwnd);
     }
-    if(value.name.empty())return;
-    previewChoices(value);
-    if(candidate.hold){
-        releaseCandidates(Drag::Type::None);drag={};pressed=focus=0;
+    if(!value.browsing()){
+        value.player=deliberate&&!value.coverStage;
+        previewChoices(value);
+    }
+    cancelPreviewDwell();previewRequest.request_stop();
+    previewArtRequest.request_stop();previewArtRequest=std::stop_source{};
+    if(held){
+        releaseCandidates(Drag::Type::None);
+        if(!value.tray||!drag.hold.cover)drag={};
+        pressed=focus=0;
     }
     value.open.to(1);
-    peek=std::move(value);request();
+    replacePreview(std::move(value));
+    if(peek.browsing()&&peek.stack.back().online&&peek.stack.back().result->rows.empty())previewLoad();
+    request();return true;
 }
 void App::previewChoices(Preview& p){
     // Freeze commands for the lifetime of a contact. A change of playback
@@ -189,110 +282,158 @@ void App::previewChoices(Preview& p){
         p.choices[p.count++]={p.command(command),icon,name,false,Tone::Glass,true};
     };
     auto type=p.action.type;
-    if(!p.id){
-        p.primary=L"Open";
-        if(type==A::Collection){
-            if(dest.page==Page::Playlists)p.primary=L"Open playlist";
-            else if(dest.tab==Tab::Artists)p.primary=L"View artist";
-            else if(dest.tab==Tab::Albums)p.primary=L"Open album";
-            else if(dest.tab==Tab::Folders)p.primary=L"Open folder";
-            else if(dest.tab==Tab::Genres)p.primary=L"Open genre";
-            add(A::None,ic::open_in_full,p.primary);
-            if(!p.covers.empty())add(A::PlayAll,ic::play_arrow,L"Play all");
-            if(groups[p.action.arg].ids.size()>1)add(A::ShuffleAll,ic::shuffle,L"Shuffle");
-        }else{
-            switch(p.entry.kind){
-            case yt::Kind::Channel:p.primary=L"View artist";break;
-            case yt::Kind::Album:p.primary=L"Open album";break;
-            case yt::Kind::Playlist:p.primary=L"Open playlist";break;
-            case yt::Kind::Radio:p.primary=L"Open radio";break;
-            case yt::Kind::Category:p.primary=L"Explore";break;
-            default:break;
-            }
-            add(A::None,ic::arrow_forward,p.primary);
-            if(!p.entry.link().empty())add(A::MusicOfficial,ic::open_in_new,L"Open in YouTube Music");
-        }
-        return;
-    }
     auto next=[&]{add(A::AddNext,ic::queue_play_next,L"Play next");};
     auto save=[&]{add(A::AddTo,ic::playlist_add,L"Add to playlist");};
     auto favorite=[&]{
         auto track=song(p.id);
         add(A::Like,ic::favorite,track&&track->liked?L"Unlike":L"Like");
     };
-    if(type==A::Select&&dest.page==Page::Library&&lists.contains(filter)&&!filter.empty()){
+    if(!p.parent&&type==A::Select&&dest.page==Page::Library&&lists.contains(filter)&&!filter.empty()){
         const auto& list=lists.at(filter);
         bool inList=std::ranges::find(list,p.id)!=list.end();
         p.primary=inList?L"Remove from playlist":L"Add to playlist";
         add(A::None,inList?ic::playlist_remove:ic::playlist_add,p.primary);
         next();
-    }else if(type==A::Expand||(type==A::Jump&&size_t(p.action.slot)==playback.cursor)){
+    }else if(type==A::Expand||type==A::Play||type==A::IslandPlay||(type==A::Jump&&size_t(p.action.slot)==playback.cursor)){
         add(A::Lyrics,ic::lyrics,L"Lyrics");save();
     }else if(type==A::Jump){
         auto slot=size_t(p.action.slot);
         if(slot!=playback.cursor+1)next();
         else if(slot+1<playback.queue.size())add(A::Append,ic::queue_music,L"Move to end");
         else save();
+        add(A::More,ic::more_vert,L"More options");
         add(A::RemoveQueue,ic::playlist_remove,L"Remove from queue");
+        p.choices[p.count-1].tone=Tone::Danger;
+        return;
+    }else if(p.parent){
+        next();save();
     }else if(type==A::Quick||type==A::SpeedDial){
         favorite();
         if(type==A::Quick)next();else save();
     }else{
         next();
-        if(type==A::MusicRow)add(A::MusicRadio,ic::radio,L"Song radio");
-        else if(dest.playlist)add(A::Append,ic::queue_music,L"Add to queue");
+        if(p.onlineSong())add(A::MusicRadio,ic::radio,L"Song radio");
+        else if(p.playlistRow)add(A::Append,ic::queue_music,L"Add to queue");
         else if(dest.page==Page::Liked||dest.page==Page::History||dest.page==Page::Daily)favorite();
         else save();
     }
     add(A::More,ic::more_vert,L"More options");
 }
+void App::previewMenu(Id id,Action trigger,Action subject){
+    if(!song(id))return;
+    bool save=A(trigger.slot)==A::AddTo;
+    if(save&&together.temporary.contains(id)){
+        closePreview();findRoomRecording(id);return;
+    }
+    auto item=std::ranges::find(accessible,trigger,&Control::action);
+    auto n=item!=accessible.end()?*item:byKey(peek.key);
+    if(!n)return;
+    cancelPreviewDwell();
+    if(peek.browsing())peek.stack.back().list.stop();
+    chosen=id;
+    show(save?Dialog::AddTo:Dialog::More,n);
+    if(save)return;
+    auto& layer=dialogs[dialogDepth-1];
+    layer.subject=subject;
+    auto page=peek.browsing()?&peek.stack.back():peek.parent?&peek.parent->stack.back():nullptr;
+    if(page?!page->localPlaylist:!peek.playlistRow)return;
+    auto& rows=page?page->ids:items;
+    auto& name=page?page->title:dest.title;
+    auto it=lists.find(name);
+    if(it==lists.end()||size_t(subject.slot)>=rows.size()||rows[subject.slot]!=id)return;
+    // The browser can omit missing files. Count only matching occurrences
+    // to map a visible row to its actual slot, including duplicate songs.
+    auto occurrence=std::count(rows.begin(),rows.begin()+subject.slot,id);
+    for(int i=0;i<int(it->second.size());++i)if(it->second[i]==id&&!occurrence--){
+        layer.sourcePlaylist=name;layer.sourceIndex=i;break;
+    }
+}
+bool App::previewCurrent(const Preview& p)const{
+    if(!current||p.id!=current)return false;
+    if(p.action.type==A::Jump)return size_t(p.action.slot)==playback.cursor;
+    if(p.parent)return p.parent->stack.back().currentRow==p.action.slot;
+    if(p.playlistRow&&items==playback.queue)
+        return size_t(p.action.slot)==playback.cursor;
+    return true;
+}
+void App::previewPlayTrack(){
+    auto target=peek.action;
+    auto id=peek.id;
+    if(previewCurrent(peek)&&(!peek.parent||playing)){play();return;}
+    auto cue=std::exchange(peek.cue,-1.);
+    if(peek.parent)previewPlay(peek.parent->stack.back(),target.slot);
+    else if(target.type==A::Jump)action(target);
+    else if(peek.playlistRow&&id==current&&items==playback.queue)
+        moveTo(target.slot);
+    else if(peek.catalogRow())playMusic(size_t(target.slot));
+    else if(target.type==A::Suggestion&&peek.onlineSong())startRadio(id);
+    // In the playlist editor a normal row click toggles membership. The
+    // explicit Play control, including on a row's heart or menu, never does.
+    else if(dest.page==Page::Library&&!filter.empty()&&
+            (target.type==A::Select||target.type==A::Like||target.type==A::More))start({id});
+    else if((target.type==A::Like||target.type==A::More)&&size_t(target.slot)<items.size()&&items[target.slot]==id)
+        action({dest.page==Page::Queue?A::Jump:A::Select,id,target.slot});
+    else if(target.type==A::Select||target.type==A::Quick||target.type==A::SpeedDial){
+        const auto& list=target.type==A::Quick?quick:target.type==A::SpeedDial?speedDial:items;
+        if(size_t(target.slot)>=list.size()||list[target.slot]!=id)start({id});
+        else action(target);
+    }else if(available(id))start({id});
+    if(cue>0&&current==id&&!together.guest())seek(cue);
+}
 void App::previewAction(Action a){
-    if(modal||!peek.shown()||a.arg!=Id(peek.key))return;
+    if(modal||!peek.shown()||!peek.owns(a))return;
     auto target=peek.action;
     auto n=byKey(peek.key);
-    if(!n||n->action!=Action{A::Peek,a.arg}){closePreview(true);return;}
+    if(!n||n->action!=peek.command(A::None)){closePreview(true);return;}
     auto command=A(a.slot);
-    if(command==A::Cancel&&peek.coverStage){closePreview();return;}
+    if(command==A::Cancel){closePreview();return;}
+    if(command==A::Back){if(!previewBack())closePreview();return;}
+    if(!peek.parent&&peek.catalogRow()&&(!dest.music||size_t(target.slot)>=dest.music->result->rows.size()||
+       !peek.entry.same(dest.music->result->rows[target.slot]))){closePreview(true);return;}
+    if(peek.browsing()){
+        peek.pinned=true;cancelPreviewDwell();
+        previewListAction(command,Preview::rowOf(a));return;
+    }
     auto id=peek.id;
     if(target.type==A::Jump&&(size_t(target.slot)>=playback.queue.size()||playback.queue[target.slot]!=id)){
         closePreview();return;
     }
-    if(target.type==A::MusicRow){
-        if(!dest.music||target.slot<0||size_t(target.slot)>=dest.music->result.rows.size()||
-           !peek.entry.same(dest.music->result.rows[target.slot])){closePreview(true);return;}
-        // Hovering alone never adds a track to the library or queue.
-        if(id&&a.slot){
-            id=rememberMusic(peek.entry);
-            if(!id){closePreview();return;}
-        }
+    if(peek.onlineSong()&&(command!=A::None||peek.player)){
+        id=rememberMusic(peek.entry);
+        if(!id){closePreview();return;}
     }
-    if(id&&(command==A::AddTo||command==A::More)){
-        if(!song(id)){closePreview();return;}
-        if(command==A::AddTo&&together.temporary.contains(id)){
-            closePreview();findRoomRecording(id);return;
-        }
-        auto trigger=std::ranges::find(accessible,a,&Control::action);
-        KillTimer(hwnd,previewTimerId);peek.leave=0;dwell={};
+    if(command==A::AddTo||command==A::More){
+        previewMenu(id,a,target);return;
+    }
+    if(peek.parent&&command==A::AddNext){
         chosen=id;
-        show(command==A::AddTo?Dialog::AddTo:Dialog::More,trigger!=accessible.end()?*trigger:n);
+        if(target.type==A::Jump){previewBack();action({A::AddNext,id,target.slot});}
+        else action(A::AddNext);
         return;
     }
-    auto entry=peek.entry;
+    if(command==A::Play||(command==A::None&&(peek.coverStage||(peek.player&&peek.primary.empty())))){
+        previewPlayTrack();return;
+    }
+    if(command==A::Like&&peek.player&&song(id)&&!together.temporary.contains(id)){
+        action({A::Like,id});
+        peek.count=0;previewChoices(peek);
+        return;
+    }
+    if(command==A::OpenAlbum||command==A::OpenArtist||command==A::QueueSheet||
+       command==A::Bookmarks||command==A::IslandLyrics){
+        if(peek.depth()>=8){showToast(L"Go back to browse another collection");return;}
+        Preview sub;sub.action={command,id};
+        if(previewContent(sub)&&sub.browsing()){
+            peek.lyricVersion=sub.lyricVersion;previewPush(std::move(sub.stack.back()));
+        }
+        return;
+    }
     bool onStage=peek.coverStage;
     n->action=target;closePreview();
-    if(target.type==A::Collection&&target.arg>=groups.size())return;
-    if(!a.slot){
+    if(command==A::None){
         focus=n->key;
         if(target.type==A::Expand)play();
         else action(target);
-        return;
-    }
-    if(!id){
-        if(target.type==A::Collection){
-            auto& group=groups[target.arg];
-            if(!group.ids.empty()&&(!together.guest()||!suggestCollection(group.ids,command==A::ShuffleAll)))
-                start(group.ids,0,command==A::ShuffleAll);
-        }else if(command==A::MusicOfficial&&entry.valid())openOfficial(entry);
         return;
     }
     if(!song(id))return;
@@ -303,35 +444,13 @@ void App::previewAction(Action a){
     }else if(command==A::RemoveQueue&&target.type==A::Jump)action({command,id,target.slot});
     else if(command==A::Lyrics&&id==current){
         action(command);
-        // Both modes already use the very same fitted photo.
         if(onStage&&coverLyrics){stage.reveal.jump(1);expand.jump(1);}
     }
     else if(command==A::Like||command==A::MusicRadio)action({command,id});
 }
-void App::previewArtwork(Control& card,Rect photo,float round){
+void App::previewArtwork(Rect photo,float round){
     auto& p=peek;
-    bool collection=p.action.type==A::Collection;
-    bool remote=p.action.type==A::MusicRow;
-    canvas.box(photo,round,theme.tint);
-    if(collection){
-        canvas.mask(photo,round);
-        if(p.covers.empty())canvas.icon(ic::queue_music,photo,46,theme.onTint);
-        else if(!p.mosaic)cover(p.covers.front(),photo,0);
-        else{
-            float side=(photo.w-3)*.5f;
-            if(side>0)for(int k=0;k<4;++k){
-                Rect tile{photo.x+(k%2)*(side+3),photo.y+(k/2)*(side+3),side,side};
-                cover(p.covers[k%p.covers.size()],tile,6);
-            }
-        }
-        canvas.unmask();
-    }else if(remote&&p.entry.kind==yt::Kind::Playlist&&p.entry.id==L"LM"){
-        likedArtwork(photo,round,1);
-    }else if(remote&&p.entry.kind==yt::Kind::Category){
-        canvas.mask(photo,round);moodArt(card,photo,{},p.action.slot,false);canvas.unmask();
-    }else if(remote&&p.entry.image.empty()&&!p.id){
-        canvas.icon(p.round?ic::artist:ic::album,photo,54,theme.onTint);
-    }else if(remote)musicCover(p.action.arg,p.entry.image,photo,round,false,true);
+    if(p.onlineSong())musicCover(p.id,p.entry.image,photo,round,false,true);
     else cover(p.id,photo,round,p.action.type==A::Expand);
 }
 void App::previewActions(Rect menu,bool vertical,float progress){
@@ -343,34 +462,36 @@ void App::previewDock(Rect window,float progress){
     auto key=Id(peek.key);
     peek.menu=dock;
     if(progress<=.01f)return;
+    canvas.previewGlass(dock,31,theme,mx,my,progress);
     if(progress<1)canvas.mask(dock.inset(-1),0,progress);
-    stageDock(dock);
     auto ink=theme.onTint;
     auto strip=dock.inset(14);
     Rect menu=compact?Rect{strip.x,dock.b()-60,strip.w,48}:Rect{strip.r()-486,strip.cy()-27,486,54};
     float y=compact?dock.y+34:strip.cy();
     Rect collapse{strip.x,y-21,42,42};
     Rect playButton{(compact?strip.r():menu.x-12)-48,y-24,48,48};
-    button(peek.command(A::Cancel),collapse,ic::keyboard_arrow_down,L"Close preview",theme.surface.alpha(.66f),ink,23);
+    button(peek.command(A::Cancel),collapse,ic::keyboard_arrow_down,L"Close preview",{},ink,23);
     float start=collapse.r()+14,width=playButton.x-start-10;
     canvas.text(peek.name,{start,y-26,width,29},20,ink,720);
     canvas.text(peek.by,{start,y+2,width,23},15,ink.alpha(.78f),540);
     button({A::Peek,key},playButton,playing?ic::pause:ic::play_arrow,playing?L"Pause":L"Play",
-           theme.accent,theme.onAccent,28,24,true);
+           {},theme.accent,28,24,true);
     previewActions(menu,false,progress);
     if(progress<1)canvas.unmask();
 }
 void App::drawPreview(){
+    PreviewControls foreground(*this);
     auto& p=peek;
+    auto& root=p.root();
     auto found=std::ranges::find(visible,p.key,&Control::key);
-    bool collection=p.action.type==A::Collection;
-    bool remote=p.action.type==A::MusicRow;
+    bool collection=root.action.type==A::Collection;
+    bool remote=root.catalogRow();
     bool video=remote&&p.entry.kind==yt::Kind::Video;
-    bool detached=p.removed||found==visible.end()||(*found)->action!=p.action||
-       (collection&&(p.action.arg>=groups.size()||groups[p.action.arg].title!=(*found)->label))||
-       (remote&&(!dest.music||p.action.slot<0||size_t(p.action.slot)>=dest.music->result.rows.size()||
-        !p.entry.same(dest.music->result.rows[p.action.slot])));
-    if(detached&&(p.shown()||!p.origin.key)){peek={};return;}
+    bool detached=p.removed||found==visible.end()||(*found)->action!=root.action||
+       (collection&&(root.action.arg>=groups.size()||groups[root.action.arg].title!=(*found)->label))||
+       (remote&&(!dest.music||size_t(root.action.slot)>=dest.music->result->rows.size()||
+        !root.entry.same(dest.music->result->rows[root.action.slot])));
+    if(detached&&(p.shown()||!p.origin.key)){closePreview(true);return;}
     // A removed row still finishes its exit, even though its original
     // control and the slot under the pointer have already changed.
     auto& card=detached?p.origin:**found;
@@ -378,15 +499,48 @@ void App::drawPreview(){
     p.source=card.bounds;
     auto original=card.artwork.w>1&&card.artwork.h>1?card.artwork:p.source;
     Rect window{0,0,canvas.w(),canvas.h()};
+    if(p.browsing()||p.player){
+        if(p.shown()){
+            if(p.pinned)visible.clear();
+            else visible.erase(found);
+        }
+        auto old=visible.size();
+        auto clip=hitClip;
+        auto prior=scope;
+        scope=Preview::viewScope;hitClip=window;
+        if(p.shown()){
+            card.zoom=1;card.hideTooltip=true;
+            card.action=p.command(A::None);
+            card.disabled=!previewSlide.interactive();
+            card.label=L"Preview, "+(p.browsing()?p.stack.back().title:p.name);
+            visible.push_back(&card);
+        }
+        if(p.browsing())previewPageView(card,window,original);
+        else previewPlayerView(card,window,original);
+        // Finish the incoming fade, then the single outer glass clip.
+        if(previewSlide.active())canvas.unmask();
+        canvas.unmask();
+        if(previewSlide.recording){
+            canvas.endPage();
+            canvas.drawPreviewPane(previewSlide.face,previewSlide.face.source);
+            previewSlide.recording=false;
+        }
+        // The outgoing bitmap is never a second interactive page. Retain
+        // Escape and the anchor while the incoming controls are transparent.
+        if(!p.shown()||p.open.unit()<.83f||!previewSlide.interactive())
+            visible.resize(old+size_t(p.shown()));
+        scope=prior;hitClip=clip;
+        return;
+    }
     lift::Layout target;
     if(p.coverStage)target.hero=target.art=stagePlacement(window);
     else target=lift::layout(window,p.source,original,p.count,video);
     lift::Motion motion(p.source,p.open.unit());
     float u=motion.reflow,alpha=motion.alpha,show=lift::menuReveal(u);
     float visibility=detached?flow::smooth(u):1.f;
-    auto front=motion.move(p.source,target.hero);
+    auto front=p.coverStage&&u>.998f?target.hero:motion.move(p.source,target.hero);
     auto shell=p.coverStage?window:lift::envelope(target,front,u);
-    auto photo=motion.move(original,target.art);
+    auto photo=p.coverStage&&u>.998f?target.art:motion.move(original,target.art);
     float radius=std::min({std::lerp(17.f,34.f,u),shell.h*.5f,shell.w*.5f});
     auto menu=target.menu.move(front.cx()-target.hero.cx(),front.b()-target.hero.b()+11*(1-show));
     p.hero=shell;p.menu=show>.73f?menu.intersect(shell):Rect{};
@@ -395,13 +549,13 @@ void App::drawPreview(){
     // The return animation is visual only. A new tap or scroll can already
     // target the compact control at its home position during that motion.
     if(p.shown()){
-        if(p.coverStage)visible.clear();
+        if(p.pinned)visible.clear();
         else visible.erase(found);
     }
     auto old=visible.size();
     auto previousClip=hitClip;
     auto previousScope=scope;
-    scope=37;
+    scope=Preview::viewScope;
     auto key=Id(p.key);
     card.hideTooltip=true;
     if(p.shown()){
@@ -412,20 +566,16 @@ void App::drawPreview(){
         visible.push_back(&card);
     }
     if(p.coverStage){
-        canvas.box(window,0,Color::rgb(0x000000).alpha(flow::smooth(u)));
+        canvas.previewGlass(window,0,theme,mx,my,alpha);
     }else{
-        popover::shadow(canvas,shell,radius,u*visibility);
-        canvas.panelGlass(shell,radius,theme,mx,my,alpha*visibility);
+        canvas.previewGlass(shell,radius,theme,mx,my,alpha*visibility);
         canvas.mask(shell,radius,visibility);
-        // The lens keeps edges sharp, including text from the shelf behind
-        // this card. Give the new title and controls a quiet interior.
-        canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.91f*alpha));
     }
     // The crop can contain a zoomed, pointer-offset image. Interpolate
     // both rectangles so the same pixels meet at the edge of the mask.
     auto image=motion.move(p.image.w>0?p.image:original,target.art);
     float endRadius=p.coverStage?CoverFrame::radius(target.art):22.f;
-    float round=p.round?std::min(photo.w,photo.h)*.5f:std::lerp(p.imageRadius>0?p.imageRadius:12.f,endRadius,u);
+    float round=std::lerp(p.imageRadius>0?p.imageRadius:12.f,endRadius,u);
     float down=2*card.press.unit()*u;
     photo=photo.inset(down);image=image.inset(down);
     if(photo.w>0&&photo.h>0&&(p.shown()||!flying||flying!=p.id)){
@@ -434,7 +584,7 @@ void App::drawPreview(){
         float factor=std::max(image.w,image.h)/std::max(target.art.w,target.art.h);
         canvas.mask(photo,round,motion.artwork);
         ItemScope art(*this,{image.x,image.y,factor});
-        previewArtwork(card,{0,0,image.w/factor,image.h/factor},0);
+        previewArtwork({0,0,image.w/factor,image.h/factor},0);
         canvas.unmask();
     }
     if(p.coverStage){
@@ -563,12 +713,12 @@ void App::drawPreview(){
             float width=std::min(text.w,canvas.text(caption,{0,0,174,46},15,{},695)+64);
             Rect button{label.x,front.b()-64+8*(1-fade),width,46};
             auto appear=fade*flow::smooth((button.y-sub.b()+2)/9);
-            canvas.box(button,23-5*card.press.unit(),theme.accent.alpha(appear));
+            canvas.box(button,23,previewFill(theme.accent).alpha(appear));
             canvas.icon(glyph,{button.x+12,button.y,26,46},24,theme.onAccent.alpha(appear),true);
             canvas.text(caption,{button.x+43,button.y,button.w-49,46},15,theme.onAccent.alpha(appear),695);
         }else if(p.id){
             Rect button{photo.r()-61,photo.b()-61+9*(1-fade),50,50};
-            canvas.box(button,25,theme.accent.alpha(fade));
+            canvas.box(button,25,previewFill(theme.accent).alpha(fade));
             canvas.icon(glyph,button,28,theme.onAccent.alpha(fade),true);
         }
     }

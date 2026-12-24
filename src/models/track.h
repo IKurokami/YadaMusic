@@ -26,6 +26,13 @@ struct Track {
     Str folded,description;
     Str image,artistId,albumId;
     ArtistCredits credits;
+    // Session-local. The store clears its columns in a single transaction,
+    // while the UI resets each cached record only on its next access.
+    unsigned historyRevision{};
+    void syncHistory(unsigned revision){
+        if(historyRevision==revision)return;
+        plays=0;last=0;historyRevision=revision;
+    }
     bool hasArtist(View name)const;
     void prepare(bool describe=true);
     View label();

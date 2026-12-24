@@ -2,6 +2,7 @@
 #include "vault.h"
 #include "innertube/youtube.h"
 #include <winsqlite/winsqlite3.h>
+#include <array>
 #include <sstream>
 #include <numeric>
 #include <icu.h>
@@ -136,24 +137,40 @@ Str versionKey(View name){
     if(count<=0)return {};
     normalized.resize(count);return lower(normalized);
 }
-Str encode(const RemixParams& p){
+}
+Str encodeMix(const RemixParams& p){
     std::wostringstream out;out.imbue(std::locale::classic());
-    out<<1<<L' '<<p.preset<<L' '<<p.speed<<L' '<<p.keep<<L' '<<p.custom<<L' '<<p.wet<<L' '<<p.decay
+    out<<(p.ownTone?2:1)<<L' '<<p.preset<<L' '<<p.speed<<L' '<<p.keep<<L' '<<p.custom<<L' '<<p.wet<<L' '<<p.decay
        <<L' '<<p.reverbOff<<L' '<<p.orbit<<L' '<<p.depth<<L' '<<p.hz
        <<L' '<<p.water<<L' '<<p.vintage<<L' '<<p.karaoke<<L' '<<p.overrideBass
        <<L' '<<p.cutoff<<L' '<<p.drive<<L' '<<p.noise<<L' '<<p.strength<<L' '<<p.bass;
+    if(p.ownTone){
+        out<<L' '<<p.intensity<<L' '<<p.eq.enabled<<L' '<<p.eq.preset;
+        out.precision(std::numeric_limits<float>::max_digits10);
+        for(auto v:p.eq.bands)out<<L' '<<v;
+        for(auto v:p.eq.enhance)out<<L' '<<v;
+    }
     return out.str();
 }
-bool decode(const Str& payload,RemixParams& p){
+bool decodeMix(const Str& payload,RemixParams& result){
+    if(payload.size()>512)return false;
+    RemixParams p;
     std::wistringstream in(payload);in.imbue(std::locale::classic());
     int schema;
     if(!(in>>schema>>p.preset>>p.speed>>p.keep>>p.custom>>p.wet>>p.decay>>p.reverbOff>>p.orbit>>p.depth>>p.hz
         >>p.water>>p.vintage>>p.karaoke>>p.overrideBass>>p.cutoff>>p.drive>>p.noise>>p.strength>>p.bass))return false;
-    return schema==1&&p.preset>=0&&p.preset<=7&&p.speed>=70&&p.speed<=150&&p.wet>=0&&p.wet<=60&&
+    if(schema==2){
+        p.ownTone=true;
+        if(!p.overrideBass||!(in>>p.intensity>>p.eq.enabled>>p.eq.preset)
+           ||p.intensity<0||p.intensity>100||p.eq.preset< -1||p.eq.preset>=int(std::size(StudioEq::curves)))return false;
+        for(auto& v:p.eq.bands)if(!(in>>v)||!std::isfinite(v)||v< -12||v>12)return false;
+        for(auto& v:p.eq.enhance)if(!(in>>v)||v<0||v>100)return false;
+    }else if(schema!=1)return false;
+    if(!(p.preset>=0&&p.preset<=(p.ownTone?studioPresetCount:7)&&p.speed>=70&&p.speed<=150&&p.wet>=0&&p.wet<=60&&
         p.decay>=3&&p.decay<=60&&p.depth>=0&&p.depth<=100&&p.hz>=3&&p.hz<=30&&
         p.cutoff>=300&&p.cutoff<=5000&&p.drive>=0&&p.drive<=100&&p.noise>=-61&&p.noise<=-36&&
-        p.strength>=0&&p.strength<=100&&p.bass>=0&&p.bass<=12&&encode(p)==payload;
-}
+        p.strength>=0&&p.strength<=100&&p.bass>=0&&p.bass<=12&&encodeMix(p)==payload))return false;
+    result=p;return true;
 }
 Str versionError(View name,Id track,Id except,const Versions& rows){
     for(auto ch:name)if(u_iscntrl(ch))return L"Remove control characters";
@@ -181,8 +198,8 @@ Versions Store::versions(bool& invalid,Id pinnedFor){
     while(q.step()){
         Version v{Id(q.num(0)),Id(q.num(1)),q.text(2),{},q.num(4),q.num(5),q.num(6)!=0};
         auto data=q.text(3);
-        if(q.num(7)!=1||sqlite3_column_type(q.st,7)!=SQLITE_INTEGER||sqlite3_column_type(q.st,3)!=SQLITE_TEXT||
-           sqlite3_column_bytes16(q.st,3)!=int(data.size()*2)||!decode(data,v.params)){
+        if(sqlite3_column_type(q.st,7)!=SQLITE_INTEGER||sqlite3_column_type(q.st,3)!=SQLITE_TEXT||
+           sqlite3_column_bytes16(q.st,3)!=int(data.size()*2)||!decodeMix(data,v.params)||q.num(7)!=(v.params.ownTone?2:1)){
             invalid=true;continue;
         }
         rows.push_back(std::move(v));
@@ -194,19 +211,20 @@ Version Store::change(VersionOp op,Version v){
     auto require=[](bool ok){if(!ok)throw std::runtime_error("Invalid remix version");};
     require(v.track&&versionError(v.name,v.track,v.id,{}).empty());
     v.name=cleanName(v.name);
-    auto data=encode(v.params);RemixParams checkParams;
-    require(decode(data,checkParams));
+    auto data=encodeMix(v.params);RemixParams checkParams;
+    require(decodeMix(data,checkParams)&&checkParams==v.params);
+    int schema=v.params.ownTone?2:1;
     auto stamp=std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
     if(op==VersionOp::Save||op==VersionOp::Duplicate||op==VersionOp::Restore){
         Query q(sql,"INSERT INTO remix_versions(track_id,name,name_key,schema_version,params,created_at,updated_at) "
-            "VALUES(?,?,?,1,?,?,?)");
+            "VALUES(?1,?2,?3,?7,?4,?5,?6)");
         if(op!=VersionOp::Restore)v.created=v.updated=stamp;
         q.bind(1,v.track);q.bind(2,v.name);q.bind(3,versionKey(v.name));q.bind(4,data);
-        q.bind(5,v.created);q.bind(6,v.updated);q.run();
+        q.bind(5,v.created);q.bind(6,v.updated);q.bind(7,schema);q.run();
         v.id=sqlite3_last_insert_rowid(sql);
     }else{
-        Query owner(sql,"SELECT 1 FROM remix_versions WHERE track_id=? AND version_id=? AND schema_version=1");
+        Query owner(sql,"SELECT 1 FROM remix_versions WHERE track_id=? AND version_id=? AND schema_version IN (1,2)");
         owner.bind(1,v.track);owner.bind(2,v.id);require(owner.step());
         if(op==VersionOp::Delete){
             Query q(sql,"DELETE FROM remix_versions WHERE track_id=? AND version_id=?");
@@ -214,9 +232,9 @@ Version Store::change(VersionOp op,Version v){
         }else if(op==VersionOp::Rename||op==VersionOp::Update){
             Query q(sql,op==VersionOp::Rename?
                 "UPDATE remix_versions SET name=?3,name_key=?4,updated_at=?5 WHERE version_id=?1 AND track_id=?2":
-                "UPDATE remix_versions SET params=?3,updated_at=?5 WHERE version_id=?1 AND track_id=?2");
+                "UPDATE remix_versions SET params=?3,schema_version=?4,updated_at=?5 WHERE version_id=?1 AND track_id=?2");
             q.bind(1,v.id);q.bind(2,v.track);q.bind(3,op==VersionOp::Rename?v.name:data);
-            if(op==VersionOp::Rename)q.bind(4,versionKey(v.name));
+            if(op==VersionOp::Rename)q.bind(4,versionKey(v.name));else q.bind(4,schema);
             q.bind(5,v.updated=stamp);q.run();
         }
     }
@@ -324,7 +342,7 @@ Library Store::read(LibraryIndex* index,std::stop_token stop){
         }
         if(index){
             t.prepare(false);
-            if(t.music())index->music.insert(t.id);
+            if(t.music())index->music.push_back(t.id);
             index->tracks.emplace(t.id,std::move(t));
         }else result.tracks.push_back(std::move(t));
     }
@@ -334,8 +352,7 @@ Library Store::read(LibraryIndex* index,std::stop_token stop){
         Query order(sql,"SELECT id FROM songs ORDER BY title COLLATE NOCASE");
         while(order.step()){
             auto it=index->tracks.find(order.num(0));if(it==index->tracks.end())continue;
-            auto& t=it->second;
-            if(!t.music()||t.liked||t.plays)index->all.push_back(t.id);
+            index->all.append(it->second);
         }
     }
     Query names(sql,"SELECT name FROM lists WHERE name<>''");while(names.step())result.lists[names.text(0)]={};
@@ -399,21 +416,86 @@ void Store::remove(Id id){
         Query q(sql,statement);q.bind(1,id);q.run();
     }tx.commit();
 }
+void Store::clearHistory(){
+    exec("UPDATE songs SET last=0,plays=0 WHERE plays<>0 OR last<>0");
+}
 void Store::save(const Settings& values){
     BatchWrite tx(sql);Query q(sql,"INSERT OR REPLACE INTO prefs VALUES(?,?)");
     for(auto& [k,v]:values){q.bind(1,k);q.bind(2,v);q.run();}tx.commit();
 }
-void Store::playlist(const Str& name,const Ids& ids,bool erase,const std::vector<Track>& metadata){
+namespace {
+// Most edits in a long queue change two adjacent entries. Compare inside
+// the write transaction so another writer, a skipped save or an old hole
+// cannot leave a partial order. Fall back to replacement for bulk changes.
+bool updateSlots(sqlite3* sql,View name,const Ids& ids){
+    if(ids.size()<1024)return false;
+    std::array<int,128> changed;
+    size_t count=0,slot=0;
+    Query current(sql,"SELECT slot,id FROM entries WHERE name=? ORDER BY slot");
+    current.bind(1,name);
+    while(current.step()){
+        if(slot>=ids.size()||current.num(0)!=int64_t(slot))return false;
+        if(Id(current.num(1))!=ids[slot]){
+            if(count==changed.size())return false;
+            changed[count++]=int(slot);
+        }
+        ++slot;
+    }
+    if(slot!=ids.size())return false;
+    if(!count)return true;
+    Query update(sql,"UPDATE entries SET id=? WHERE name=? AND slot=?");
+    update.bind(2,name);
+    for(size_t i=0;i<count;++i){
+        int index=changed[i];
+        update.bind(1,ids[index]);update.bind(3,index);update.run();
+    }
+    return true;
+}
+}
+void Store::playlist(const Str& name,const Ids& ids,bool erase,const std::vector<Track>& metadata,Cleanup cleanup){
     BatchWrite tx(sql);
     // Publishing the queue and its stable track IDs is a single operation.
     writeTracks(metadata);
-    Query clear(sql,"DELETE FROM entries WHERE name=?");clear.bind(1,name);clear.run();
+    bool replace=erase||!updateSlots(sql,name,ids);
+    if(replace){
+        Query clear(sql,"DELETE FROM entries WHERE name=?");clear.bind(1,name);clear.run();
+    }
     Query row(sql,erase?"DELETE FROM lists WHERE name=?":"INSERT OR IGNORE INTO lists VALUES(?)");
     row.bind(1,name);row.run();
-    if(!erase){
+    if(replace&&!erase){
         Query q(sql,"INSERT INTO entries VALUES(?,?,?)");int i=0;
         for(auto id:ids){q.bind(1,name);q.bind(2,i++);q.bind(3,id);q.run();}
     }
+    if(cleanup==Cleanup::Immediate)removeUnusedMusic();
+    tx.commit();
+}
+void Store::pruneMusic(){
+    BatchWrite tx(sql);
+    removeUnusedMusic();
+    tx.commit();
+}
+void Store::pruneMusic(const Ids& retired){
+    if(retired.empty())return;
+    // A sweep spans several frames. Other recordings can lose a like,
+    // bookmark or history entry meanwhile and still be in use on screen.
+    // Only release the IDs the UI actually retired. Check disk references
+    // again inside the transaction, including a newly saved duplicate.
+    BatchWrite tx(sql);
+    Query dropSong(sql,R"(DELETE FROM songs WHERE id=? AND liked=0 AND plays=0
+        AND EXISTS (SELECT 1 FROM music_meta WHERE id=songs.id)
+        AND NOT EXISTS (SELECT 1 FROM entries WHERE entries.id=songs.id)
+        AND NOT EXISTS (SELECT 1 FROM prefs WHERE k='marks'||songs.id AND v<>''))");
+    Query meta(sql,"DELETE FROM music_meta WHERE id=?");
+    Query credits(sql,"DELETE FROM music_artists WHERE id=?");
+    for(auto id:retired){
+        dropSong.bind(1,id);dropSong.run();
+        if(!sqlite3_changes(sql))continue;
+        meta.bind(1,id);meta.run();
+        credits.bind(1,id);credits.run();
+    }
+    tx.commit();
+}
+void Store::removeUnusedMusic(){
     // Queue-only metadata is temporary. Explicit likes, marks, plays and playlists
     // survive queue replacement. Browsing alone never writes into the library.
     exec(R"(DELETE FROM songs WHERE id IN (SELECT id FROM music_meta)
@@ -421,7 +503,6 @@ void Store::playlist(const Str& name,const Ids& ids,bool erase,const std::vector
         AND NOT EXISTS (SELECT 1 FROM prefs WHERE k='marks'||songs.id AND v<>''))");
     exec("DELETE FROM music_meta WHERE NOT EXISTS (SELECT 1 FROM songs WHERE songs.id=music_meta.id)");
     exec("DELETE FROM music_artists WHERE NOT EXISTS (SELECT 1 FROM songs WHERE songs.id=music_artists.id)");
-    tx.commit();
 }
 void Store::scan(const Paths& inputs,const std::function<void(Batch)>& send,const std::function<bool()>& cancel){
     Batch batch;
@@ -480,7 +561,8 @@ void Store::scan(const Paths& inputs,const std::function<void(Batch)>& send,cons
                     if(!checkName.step())break;
                     name=p.stem().wstring()+L" ("+std::to_wstring(n++)+L")";
                 }
-                put(batch.tracks);playlist(name,order);batch.lists[name]=std::move(order);
+                // A new local playlist cannot orphan an existing song.
+                put(batch.tracks);playlist(name,order,false,{},Cleanup::Deferred);batch.lists[name]=std::move(order);
             }
         }else add(p);
     }

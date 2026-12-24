@@ -1,0 +1,367 @@
+#include "ui/app.h"
+#include <numbers>
+
+namespace pm {
+namespace {
+using D=Decks;
+constexpr float pi=std::numbers::pi_v<float>;
+constexpr View fxNames[]{L"Off",L"Echo",L"Delay",L"Flanger",L"Phaser",L"Trans",L"Roll",L"Reverb",L"Spiral"};
+constexpr View divisions[]{L"⅛",L"¼",L"½",L"1",L"2",L"4"};
+}
+
+void App::deckSurface(float x,float& y,float w){
+    if(together.guest()){
+        canvas.text(L"Live mix · The host operates the decks",{x,y,w,42},17,theme.ink,650);
+        y+=48;return;
+    }
+    // The physical deck, mixer and deck take 34 %, 32 %, 34 % of the face.
+    // Below the minimum pad width, move whole modules, never individual keys.
+    float h=std::clamp(scroller.h-6,436.f,645.f);
+    float middle=std::clamp(w*.32f,318.f,478.f);
+    if(w>=940){
+        float side=(w-middle-12)/2;
+        drawDeck({x,y,side,h},0);
+        drawMixer({x+side+6,y,middle,h});
+        drawDeck({x+w-side,y,side,h},1);
+        y+=h+9;
+    }else{
+        if(w>=638){
+            float side=(w-6)/2;
+            drawDeck({x,y,side,h},0);drawDeck({x+side+6,y,side,h},1);
+            y+=h+6;
+        }else{
+            drawDeck({x,y,w,h},0);y+=h+6;
+            drawDeck({x,y,w,h},1);y+=h+6;
+        }
+        drawMixer({x,y,w,h});y+=h+9;
+    }
+    bool narrow=w<640;
+    connected({x,y,w,42},{
+        {{A::Deck,D::Neutral},ic::refresh,L"Reset decks",false,Tone::Surface,true},
+        {{A::Deck,D::Split},ic::headphones,devicePrefs.dedicated()?L"DJ headphones":L"Split cue",
+         devicePrefs.dedicated()?!routes.aux.empty()&&!audio->auxFailed:decks.mix.split,Tone::Soft,true},
+        {{A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue",false,Tone::Soft,true}
+    },false,narrow?12.5f:14.f);
+    y+=48;
+    const unsigned micFx=audio->mic.effects.load();
+    float indent=narrow?0.f:128.f;
+    if(!narrow)canvas.text(L"Local mic",{x+12,y,112,42},14,theme.sub,650);
+    connected({x+indent,y,w-indent,42},{
+        {{A::Deck,D::MicEq},0,L"Voice EQ",bool(micFx&Microphone::VoiceEq),Tone::Soft,true},
+        {{A::Deck,D::MicEcho},0,L"Mic echo",bool(micFx&Microphone::Echo),Tone::Soft,true},
+        {{A::Deck,D::Talkover},0,L"Talkover",bool(micFx&Microphone::Talkover),Tone::Soft,true}
+    },false,narrow?12.5f:14.f);
+    y+=53;
+}
+
+void App::drawDeck(Rect r,int i){
+    if(screen(r).intersect(hitClip).h<=0)return;
+    auto& m=decks.mix;auto& d=decks.deck[i];auto& p=m.side[i];
+    auto track=i?song(d.id):active();
+    Str prefix=i?L"Deck B ":L"Deck A ";
+    bool live=playing&&(i?m.runB:!m.holdA);
+    auto c=i?theme.alt:theme.accent,on=i?theme.onAlt:theme.onAccent;
+    auto plate=mix(theme.low,c,i?.067f:.04f);
+    auto text=theme.ink;
+    canvas.box(r,31,plate);
+    auto b=r.inset(12);
+    auto key=[&](Id id,Rect area,View label,View help,bool checked=false,float corner=12,float size=12){
+        auto& n=node({A::Deck,id,i},area,prefix+Str(help),checked);
+        float t=n.color.unit();
+        auto fg=mix(text,on,t);
+        float rad=std::min(area.h*.5f,corner+5*n.shape.unit()-3*n.press.unit());
+        groupCell(area,{rad,rad},mix(theme.surface,c,t),&n,fg,false);
+        canvas.text(label,area.move(0,n.press.unit()-n.hover.unit()),size,fg,650,Mid);
+    };
+    auto badge=Rect{b.x,b.y,38,38};
+    canvas.form(badge,c,i?shape::Form::SoftSquare:shape::Form::Cookie,.91f,live&&!reduce?float(std::fmod(clock*9,360)):0);
+    canvas.text(i?L"B":L"A",badge,18,on,780,Mid);
+    if(!track){
+        canvas.text(L"Load a local track",{b.x+49,b.y,b.w-50,38},17,text,680);
+        canvas.form(b.center(146,146),theme.tint,shape::Form::Cookie,.88f,-12);
+        canvas.icon(ic::library_music,b.center(84,84),58,theme.onTint);
+        pill(A::Import,{b.x+12,b.b()-60,b.w-24,44},ic::add,L"Add music",theme.surface,text);
+        return;
+    }
+    double baseRate=i?m.speed.ratio():resolveSpeed(fx,mixState).ratio();
+    double rate=baseRate*m.multiplier(i);
+    double time=std::max(0.,deckPosition(i));
+    double duration=i?track->duration:length;
+    float progress=duration>0?float(std::clamp(time/duration,0.,1.)):0;
+    float spanRatio=1.f/(1<<d.zoom);
+    float origin=std::clamp(progress-spanRatio*.5f,0.f,1-spanRatio);
+    progress=(progress-origin)/spanRatio;
+    float titleW=b.w-139;
+    canvas.text(track->title,{b.x+46,b.y-2,titleW,23},b.w<345?15.f:17.f,text,725);
+    Str status=track->artist.empty()?timeText(time)+L" / "+timeText(duration):track->artist;
+    if(d.adjustEnd)status=d.adjustEnd==1?L"Jog · adjust IN":L"Jog · adjust OUT";
+    else if(p.loop)status=std::format(L"Loop · {:.2f} s",p.seconds);
+    else if(d.automatic)status=L"Active loop · "+timeText(d.automatic->time);
+    else if(d.selectKey)status=L"Choose a Hot Cue";
+    else if(d.marking)status=L"IN  "+timeText(d.in)+L"  ·  Set OUT";
+    else if(p.key)status=std::format(L"Key {:+} st",p.key);
+    canvas.text(status,{b.x+46,b.y+19,titleW,20},12,theme.sub,540);
+    auto bpm=d.bpm()?std::format(L"{:.1f} BPM",d.bpm()*rate):d.scanning?Str(L"Analyzing"):Str(L"Tap BPM");
+    key(D::Tap,{b.r()-90,b.y+1,90,36},bpm,L"tap BPM",d.tapped>0,18);
+    Rect wave{b.x+2,b.y+43,b.w-4,35};
+    auto& seek=node({A::DeckValue,D::Seek,i},wave,prefix+L"seek");
+    seek.range=true;seek.lo=origin*duration;seek.hi=(origin+spanRatio)*duration;seek.value=time;seek.track=screen(wave);seek.disabled=duration<=0;
+    seek.status=timeText(time)+L" / "+timeText(duration);
+    float px=wave.x+4+progress*(wave.w-8);
+    bool peaks=std::ranges::any_of(d.peaks,[](float v){return v>0;});
+    if(peaks){
+        int bars=std::min(int((wave.w-8)/3),int(d.peaks.size()));
+        for(int n=0;n<bars;++n){
+            float f=float(n)/bars,l=wave.x+4+(wave.w-8)*f;
+            size_t index=std::min(d.peaks.size()-1,size_t((origin+f*spanRatio)*d.peaks.size()));
+            float h=2+26*std::sqrt(std::min(1.f,d.peaks[index]));
+            canvas.box({l,wave.cy()-h*.5f,2.1f,h},1,l<=px?c:theme.sub.alpha(.46f));
+        }
+    }else{
+        canvas.box({wave.x+4,wave.cy()-3,wave.w-8,6},3,theme.muted);
+        canvas.box({wave.x+4,wave.cy()-3,progress*(wave.w-8),6},3,c);
+    }
+    auto waveMarker=[&](double t,float y,Color color){
+        if(duration>0&&t>=seek.lo&&t<=seek.hi)
+            canvas.circle(wave.x+4+(wave.w-8)*float((t-seek.lo)/(seek.hi-seek.lo)),y,3,color);
+    };
+    for(auto at:d.hot)if(at)waveMarker(*at,wave.y+2,c);
+    for(auto mark:d.memory)waveMarker(mark.time,wave.b()-2,text);
+    progress=origin+progress*spanRatio;
+    canvas.box({px-1.6f,wave.y,3.2f,wave.h},2,c);
+    state(seek,wave,10,c);
+    float stride=(b.w+3)/6;
+    constexpr Id commands[]{D::In,D::Out,D::Loop,D::Half,D::Twice,D::Sync};
+    View names[]{L"IN",d.shift?L"Vinyl":L"OUT",d.shift?L"Active":p.loop?L"Exit":L"4 beat",
+        d.shift?L"Delete":p.loop?L"½":L"‹ Cue",d.shift?L"Save":p.loop?L"2×":L"Cue ›",
+        d.shift?L"Range":m.sync>=0&&decks.master==i?L"Master":L"Sync"};
+    constexpr View hints[]{L"loop in",L"loop out",L"four beat loop",L"previous cue or halve loop",L"next cue or double loop",L"beat sync"};
+    for(int j=0;j<6;++j)
+        key(commands[j],{b.x+stride*j,b.y+84,stride-3,32},names[j],d.shift&&j>0?names[j]:hints[j],
+            j==0?d.marking||d.adjustEnd==1:j==1?d.shift?d.vinyl:d.adjustEnd==2:j==2?bool(p.loop):j==5&&(m.sync>=0||m.smart),9,stride<52?11.f:12.f);
+
+    // Platter above the mode keys. A's centre retains the original XY gesture.
+    // Platter scratches, rim bends tempo, Shift searches. The waveform is absolute.
+    float padHeight=std::clamp(r.h*.077f,37.f,48.f),base=b.b()-2*padHeight-40;
+    float free=base-b.y-124;
+    float diameter=std::min({free-5,b.w-46,335.f});
+    float cx=b.cx(),cy=b.y+119+free*.5f,radius=diameter*.5f;
+    Rect platter{cx-radius,cy-radius,diameter,diameter};
+    auto& jog=node({A::DeckValue,D::Jog,i},platter,prefix+(d.shift?L"jog search":L"jog wheel"));
+    jog.range=jog.dial=true;jog.lo=0;jog.hi=duration;jog.value=time;jog.disabled=duration<=0;jog.track=screen(platter);
+    auto vinyl=mix(Color::rgb(0x1a1a2b),c,dark?.17f:.22f);
+    canvas.circle(cx,cy,radius,mix(theme.high,c,.18f));
+    canvas.circle(cx,cy,radius-7,vinyl);
+    float phi=reduce?0.f:float(std::fmod(time*.55,1.))*2*pi;
+    for(int k=0;k<60;k++){
+        float a=k*2*pi/60+phi;
+        float r0=radius-(k%5?13:17);
+        canvas.line(cx+r0*std::cos(a),cy+r0*std::sin(a),cx+(radius-10)*std::cos(a),cy+(radius-10)*std::sin(a),
+                    k%5?1.f:2.f,Color::rgb(0xffffff).alpha(k%5?.36f:.87f));
+    }
+    for(int k=0;k<4;k++)canvas.arc(cx,cy,radius*(.67f+.045f*k),0,2*pi,1,Color::rgb(0xffffff).alpha(.14f));
+    canvas.arc(cx,cy,radius-3,-pi*.5f,2*pi*progress,5,c);
+    canvas.circle(cx+(radius-3)*std::sin(progress*2*pi),cy-(radius-3)*std::cos(progress*2*pi),4.5f,c);
+    if(keyboard&&focus==jog.key)canvas.box(platter.inset(-2),radius+2,c,2);
+    Rect art=platter.center(diameter*.58f,diameter*.58f);
+    canvas.circle(cx,cy,art.w*.5f+4,theme.surface);
+    if(i)cover(d.id,art,art.w*.5f,true);
+    else jogArt(art);
+    float stampW=std::min(100.f,diameter*.65f);
+    Rect stamp{cx-stampW*.5f,cy+diameter*.16f,stampW,24};
+    canvas.box(stamp,12,theme.surface.alpha(.93f));
+    canvas.text(timeText(time),stamp,12.5f,text,740,Mid);
+    key(D::Quantize,{b.x,b.y+124,36,32},L"Q",L"quantize cues",d.quantize,16);
+    key(D::Pitch,{b.r()-45,b.y+124,45,32},L"Key",L"key lock",i?d.keep:mixState.songSettings(fx.studio).keep,16);
+    key(D::Shift,{b.x,base-34,50,30},L"Shift",L"shift",d.shift,11);
+    canvas.text(std::format(L"{:.2f}×",rate),{b.r()-54,base-34,54,30},13,text,710,Right);
+    // Transport left, two rows of four pads, tempo on the right on BOTH decks.
+    float transport=std::clamp(b.w*.143f,43.f,54.f);
+    float start=b.x+transport+7,step=(b.r()-start-43)/4;
+    key(D::Cue,{b.x,base+5,transport,transport},L"CUE",L"cue",!live&&d.cue>0,28);
+    auto play=Rect{b.x,b.b()-transport,transport,transport};
+    auto& n=node({A::Deck,D::Start,i},play,prefix+(live?L"pause":L"play"),live);
+    float corner=play.h*(.5f-n.shape.unit()*.18f);
+    canvas.box(play,corner,c);state(n,play,corner,on);
+    canvas.play(play.center(26,26),n.select.unit(),on);
+    constexpr View modes[]{L"Hot cue",L"Pad FX",L"Jump",L"Sample",L"Keys",L"FX 2",L"Loop",L"Key ±"};
+    for(int j=0;j<4;++j){
+        int mode=j+(d.shift?4:0);
+        auto caption=d.mode>=4&&j==d.mode-4?modes[d.mode]:modes[mode];
+        key(D::Mode+j,{start+j*step,base,step-3,31},caption,modes[mode],d.mode%4==j,9,step<54?10.5f:12.f);
+    }
+    constexpr View padFx[]{L"Verb",L"LPF",L"Drive",L"Orbit",L"Vocal",L"Bass",L"Echo",L"HPF"};
+    constexpr View loopBeats[]{L"¼",L"½",L"1",L"2",L"4",L"8",L"16",L"32"};
+    constexpr View drums[]{L"Kick",L"Snare",L"Hat",L"Clap",L"Tom",L"Rim",L"Bell",L"Chord"};
+    for(int j=0;j<8;++j){
+        Rect pad{start+(j%4)*step,base+36+(j/4)*(padHeight+4),step-3,padHeight};
+        Str label=std::to_wstring(j+1);
+        bool onPad=false;
+        switch(d.mode){
+        case 0:onPad=d.hot[j].has_value();if(onPad)label=d.shift?L"Clear":timeText(*d.hot[j]);break;
+        case 1:label=Str(padFx[j])+(d.shift?L"+":L"");onPad=p.pads&(257u<<j);break;
+        case 2:label=d.shift&&j>=6?Str(j==6?L"÷2":L"×2"):std::format(L"{:+}",d.jump(j));break;
+        case 3:
+            if(d.shift)label=decks.sampleSlots&(1u<<(8*i+j))?L"Stop":L"Load";
+            else if(m.samples[8*i+j])label=std::format(L"S{}",8*i+j+1);
+            else label=drums[j];
+            break;
+        case 4:case 7:
+            if(d.shift&&j>=6)label=j==6?L"Up":L"Down";
+            else if(d.shift&&d.mode==4){label=L"Clear";onPad=d.hot[j].has_value();}
+            else if(d.selectKey){label=std::format(L"Cue {}",j+1);onPad=d.hot[j].has_value();}
+            else{label=std::format(L"{:+}",d.note(j));onPad=p.key==d.note(j);}
+            break;
+        case 5:label=Str(fxNames[j+1])+(d.shift?L"+":L"");onPad=m.fxOn&&(m.route==i||m.route==2)&&m.beat(i).effect==j+1;break;
+        case 6:label=loopBeats[j];onPad=p.loop&&d.loopPad==j;break;
+        }
+        auto& hit=node({A::Deck,D::Pad+j,i},pad,prefix+Str(modes[d.mode])+L" "+std::to_wstring(j+1)+L" · "+label,onPad);
+        auto u=hit.color.unit(),press=hit.press.unit();
+        auto fill=mix(mix(theme.surface,c,(j<4?.14f:.08f)+.12f*hit.hover.unit()),c,u);
+        auto fg=mix(text,on,u);
+        groupTile(pad,groups::grid(j/4,j%4,2,4,15,6+4*press),fill,hit,fg);
+        auto shortcut=deckKeyHint(D::Pad+j,i);
+        bool hint=!shortcut.empty()&&pad.h>=37&&shortcut!=label;
+        canvas.text(label,pad.move(0,press-(hint?6.f:0.f)),d.mode==0&&!onPad?15.f:step<56?10.5f:12.f,fg,710,Mid);
+        if(hint)canvas.text(shortcut,{pad.x,pad.b()-17+press,pad.w,14},10.f,fg.alpha(.78f),620,Mid);
+    }
+    int span=d.span();
+    int lo=std::max(70,100-span),hi=100+span;
+    auto tempo=Rect{b.r()-39,base+3,39,b.b()-base-7};
+    for(int j=0;j<=10;++j){
+        float y=std::lerp(tempo.y+4,tempo.b()-4,j*.1f);
+        canvas.line(tempo.x+3,y,tempo.r()-3,y,1,theme.sub.alpha(j%5?.24f:.55f));
+    }
+    // Tempo edits the same target as Studio. The readout and BPM above
+    // include Intensity and any temporary DJ tempo changes.
+    float target=i?float(baseRate*100):float(mixState.songSettings(fx.studio).speed);
+    slider({A::DeckValue,D::Tempo,i},tempo,prefix+L"tempo",std::clamp(target,float(lo),float(hi)),float(lo),float(hi),c,theme.muted,true);
+}
+
+
+void App::drawMixer(Rect r){
+    if(screen(r).intersect(hitClip).h<=0)return;
+    auto& m=decks.mix;
+    auto ink=theme.ink;
+    canvas.box(r,28,theme.high);
+    auto b=r.inset(10);
+    float col=std::min(100.f,b.w*.218f);
+    float left=b.x+col*.5f,right=b.r()-col*.5f,channel=(b.w-2*col)/2;
+    auto key=[&](Id id,int slot,Rect area,View label,View name,bool selected=false){
+        auto& n=node({A::Deck,id,slot},area,name,selected);
+        auto fill=mix(theme.surface,theme.accent,n.color.unit()),fg=mix(ink,theme.onAccent,n.color.unit());
+        float rad=std::min(14.f+3*n.hover.unit(),area.h*.5f);
+        groupCell(area,{rad,rad},fill,&n,fg,false);
+        canvas.text(label,area.move(0,n.press.unit()),area.w<68?11.f:12.5f,fg,680,Mid);
+    };
+    auto dial=[&](Id id,int slot,float cx,float cy,float size,int value,int lo,int hi,View name,Color color){
+        Rect face{cx-size*.5f,cy-size*.5f,size,size};
+        auto& n=node({A::DeckValue,id,slot},face,name);
+        n.dial=n.range=true;n.track=screen(face);n.lo=lo;n.hi=hi;n.value=value;
+        n.status=id==D::Trim&&value==lo?Str(L"Muted"):std::to_wstring(value)+(hi<100?L" dB":L"%");
+        float radius=size*.5f-4,angle=pi*.75f,arc=pi*1.5f;
+        float turn=angle+arc*(value-lo)/(hi-lo);
+        canvas.circle(cx,cy,radius,theme.surface);
+        canvas.arc(cx,cy,radius,angle,arc,3.5f,theme.sub.alpha(.22f));
+        float zero=lo<0?angle+arc*(-lo)/(hi-lo):angle;
+        canvas.arc(cx,cy,radius,std::min(turn,zero),std::abs(turn-zero),3.5f+n.hover.unit(),color);
+        canvas.circle(cx+radius*std::cos(turn),cy+radius*std::sin(turn),3.4f+n.press.unit(),color);
+        canvas.text(id==D::Trim&&value==lo?Str(L"−∞"):std::to_wstring(value),face,size<43?11.f:12.5f,ink,710,Mid);
+        if(keyboard&&focus==n.key)canvas.box(face,size/2,color,2);
+    };
+    auto label=[&](float cx,float y,View caption){
+        canvas.text(caption,{cx-col*.5f,y,col,19},11.5f,theme.sub,650,Mid);
+    };
+    auto part=[&](float cx,float y,float h){return Rect{cx-col*.5f+1,y,col-2,h};};
+    key(D::LoadA,0,part(left,b.y,34),L"Load A",L"Load A");
+    key(D::LoadB,1,part(right,b.y,34),L"Load B",L"Load B");
+    float first=b.x+col+3,last=b.r()-col-3;
+    button({A::Deck,D::Prev},{first,b.y,32,34},ic::chevron_left,L"Browse previous song",theme.surface,ink,19);
+    button({A::Deck,D::Next},{last-32,b.y,32,34},ic::chevron_right,L"Browse next song",theme.surface,ink,19);
+    auto track=song(decks.browse);
+    Rect browse{first+34,b.y,last-first-68,34};
+    auto& librarySwitch=node({A::Deck,D::Browse},browse,decks.queueOnly?L"Browse library":L"Browse play queue",decks.queueOnly);
+    if(track)librarySwitch.status=track->title;
+    canvas.text(track?track->title:L"Library",browse,12,ink,710,Mid);
+    state(librarySwitch,browse,12,ink);
+    float start=b.y+41,end=b.b()-45,space=end-start;
+    float row=std::min(62.f,(space-101)/5),face=std::min(row-1,52.f);
+    float cueY=start+row*5+3;
+    for(int j=0;j<2;++j){
+        auto& side=m.side[j];auto& s=side.strip;
+        float cx=b.cx()+(j?1:-1)*std::min(channel*.62f,65.f);
+        auto color=j?theme.alt:theme.accent;
+        Str prefix=j?L"Deck B ":L"Deck A ";
+        int v[]{s.trim,s.high,s.mid,s.low,s.filter};
+        constexpr View names[]{L"Trim",L"High",L"Mid",L"Low",L"Filter"};
+        for(int k=0;k<5;++k){
+            auto y=start+(k+.5f)*row;
+            if(!j)canvas.text(names[k],{b.cx()-22,y-10,44,20},11.5f,theme.sub,670,Mid);
+            dial(D::Trim+k,j,cx,y,face,v[k],k==4?-100:k?-26:-60,k==4?100:k?6:9,prefix+Str(names[k]),color);
+        }
+        key(D::Listen,j,{cx-25,cueY,50,30},L"CUE",prefix+L"headphone cue",side.cue);
+        Rect lane{cx-20,cueY+39,40,end-cueY-41};
+        for(int k=0;k<9;++k){
+            float y=std::lerp(lane.y+4,lane.b()-4,k/8.f);
+            canvas.line(cx-17,y,cx+17,y,1,theme.sub.alpha(k%4?.28f:.55f));
+        }
+        slider({A::DeckValue,D::Level,j},lane,prefix+L"channel level",float(s.level),0,100,color,theme.muted,true);
+        auto& peak=decks.peaks[j];
+        float measured=playing?(decks.engaged?(j?audio->meterB.load():audio->meterA.load()):j?0:audio->rms.load()*2):0;
+        peak=reduce||!playing?measured:std::max(measured,peak-float(dt*2.4));
+        for(int k=0;k<12;k++){
+            auto cell=lane.h/12;
+            float db=20*std::log10(std::max(.001f,peak));
+            bool lit=db>=-33.f+3*k;
+            canvas.box({b.cx()+(j?2:-8),lane.b()-(k+1)*cell,6,cell-1.7f},2,lit?(k==11?theme.red:color):theme.sub.alpha(.18f));
+        }
+    }
+    float size=std::min(49.f,space*.115f);
+    auto knob=[&](Id id,float cx,float y,View title,View name,int value){
+        label(cx,y,title);
+        dial(id,0,cx,y+19+size*.5f,size,value,0,100,name,theme.accent);
+    };
+    auto mic=audio->mic.status();
+    bool sharedMic=together.room&&together.sharingMic;
+    bool starting=together.startingMic||mic.state==Microphone::State::Starting;
+    bool hearSelf=sharedMic?together.room->monitoring():mic.enabled();
+    key(D::Mic,0,part(left,start+3,32),starting?L"Mic…":sharedMic?hearSelf?L"Hear on":L"Hear off":
+        hearSelf?L"Mic on":L"Mic off",together.startingMic?L"Room microphone is starting":
+        sharedMic?hearSelf?L"Stop hearing myself":L"Hear myself":
+        starting?L"Cancel microphone start":hearSelf?L"Disable local microphone":L"Enable local microphone",hearSelf);
+    dial(D::MicLevel,0,left,start+41+size*.5f,size,decks.mic,0,100,L"Microphone level",theme.accent);
+    key(D::Color,0,part(left,start+space*.27f,36),L"Smart CFX",L"Smart color FX",m.colorFx);
+    knob(D::Blend,left,start+space*.40f,L"Cue mix",L"Headphone cue to master mix",m.blend);
+    knob(D::Phones,left,start+space*.61f,L"Phones",L"Headphone level",m.phones);
+    key(D::Smart,0,part(left,end-44,40),col>81?L"Smart fader":L"Smart",L"Smart fader",m.smart);
+    knob(D::Master,right,start,L"Master",L"Master level",int(std::round(volume*100)));
+    key(D::MasterCue,0,part(right,start+size+25,31),L"CUE",L"Master cue",(devicePrefs.dedicated()||m.split)&&m.blend==100);
+    float fy=start+std::max(size+60.f,space*.29f);
+    const auto& unit=m.beat(m.route);
+    bool shifted=decks.deck[0].shift||decks.deck[1].shift;
+    label(right,fy,m.linked?L"Beat FX":L"Single FX");
+    View route=m.route==0?L"A":m.route==1?L"B":m.linked?L"A + B":L"A* + B";
+    key(D::Route,0,part(right,fy+22,30),shifted?(m.linked?L"Single":L"Multi"):route,
+        shifted?L"Switch Beat FX mode":L"Beat FX channel",!m.linked);
+    key(D::SelectFx,0,part(right,fy+56,32),fxNames[unit.effect],L"Select beat effect");
+    label(right,fy+90,Str(divisions[unit.division])+L" beat");
+    float half=(col-4)*.5f;
+    key(D::Division,0,{right-half-1,fy+110,half,28},L"−",L"Shorter beat");
+    key(D::Division,1,{right+1,fy+110,half,28},L"+",L"Longer beat");
+    if(space>=380)knob(D::Depth,right,fy+142,L"Depth",L"Beat FX depth",unit.depth);
+    else dial(D::Depth,0,right,fy+162,38,unit.depth,0,100,L"Beat FX depth",theme.accent);
+    bool release=m.fxOn&&shifted;
+    key(D::FxPower,0,part(right,end-41,37),release?L"Release":m.fxOn?L"FX on":L"FX off",
+        release?L"Release FX":L"Beat FX power",m.fxOn);
+    Rect rail{b.x+39,b.b()-37,b.w-78,37};
+    canvas.text(L"A",{b.x,b.b()-37,34,37},14,ink,710,Mid);
+    canvas.text(L"B",{b.r()-34,b.b()-37,34,37},14,ink,710,Mid);
+    auto& f=node({A::DeckValue,D::Cross},rail,L"Crossfader");
+    f.range=true;f.lo=0;f.hi=100;f.value=m.cross;f.track=screen(rail);
+    float xpos=rail.x+4+(rail.w-8)*m.cross*.01f;
+    canvas.box({rail.x,rail.cy()-5,rail.w,10},5,theme.surface);
+    canvas.box({rail.x,rail.cy()-5,xpos-rail.x,10},5,theme.accent);
+    canvas.box({rail.cx()-1.5f,rail.cy()-8,3,16},1,theme.sub);
+    canvas.box({xpos-6,rail.cy()-15,12,30},5,ink);state(f,rail,18,ink);
+}
+}

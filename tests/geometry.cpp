@@ -34,71 +34,90 @@ int wmain(int argc,wchar_t** argv) try {
     for(float width:{620.f,1000.f,1440.f})for(float height:{565.f,900.f}){
         Rect window{0,0,width,height},board=window.inset(32);
         for(Rect trigger:{Rect{20,height-66,46,46},Rect{width-210,84,180,38},Rect{24,28,38,36}}){
-            // Inner card flies at launcher size, expands to a rounded square,
-            // rotates 1 turn (360 deg), and starts bursting open before the
-            // spin completes so inner content rotates briefly into upright;
-            // the outer wallpaper keeps its expanding clip reveal with subtle drift.
-            float lastAngle=0.f;
+            auto same=[](Rect a,Rect b){
+                return std::abs(a.x-b.x)<.001f&&std::abs(a.y-b.y)<.001f&&
+                       std::abs(a.w-b.w)<.001f&&std::abs(a.h-b.h)<.001f;
+            };
+            roomMotion::Background bg;
+            auto initial=bg.at(trigger,window);
+            VERIFY(same(initial.clip,trigger)&&initial.radius==std::min(trigger.w,trigger.h)*.5f);
+            VERIFY(initial.dest.w>=trigger.w&&initial.dest.h>=trigger.h&&initial.dest.w<window.w);
+            bg.to(true);
+            auto previous=initial;
+            for(int i=1;i<=36;++i){
+                bg.advance(.01,false);
+                const auto [clip,wall,radius]=bg.at(trigger,window);
+                VERIFY(clip.w>previous.clip.w&&clip.h>previous.clip.h&&radius<previous.radius);
+                VERIFY(wall.w>previous.dest.w&&wall.h>previous.dest.h);
+                VERIFY(std::abs(wall.w/window.w-wall.h/window.h)<.00001f);
+                VERIFY(wall.x<=clip.x+.01f&&wall.y<=clip.y+.01f);
+                VERIFY(wall.r()>=clip.r()-.01f&&wall.b()>=clip.b()-.01f);
+                if(i<28){
+                    // The clip is already expanding as it flies from the launcher.
+                    VERIFY(std::abs(clip.cx()-window.cx())<std::abs(previous.clip.cx()-window.cx()));
+                    VERIFY(std::abs(clip.cy()-window.cy())<std::abs(previous.clip.cy()-window.cy()));
+                    VERIFY(bg.pose.zoom>0&&bg.pose.zoom<bg.pose.travel&&bg.pose.travel<1);
+                }else VERIFY(std::abs(clip.cx()-window.cx())<.001f&&std::abs(clip.cy()-window.cy())<.001f);
+                VERIFY(bg.covered()==(i==36));
+                previous={clip,wall,radius};
+            }
+            VERIFY(same(previous.clip,window)&&same(previous.dest,window)&&previous.radius==0);
+            bg.to(false);
+            for(int i=1;i<=40;++i){
+                bg.advance(.01,false);
+                // All four edges return to the launcher together.
+                const auto [clip,wall,radius]=bg.at(trigger,window);
+                VERIFY(same(clip,mix(trigger,window,bg.pose.zoom)));
+                VERIFY(wall.w<previous.dest.w&&wall.h<previous.dest.h);
+                VERIFY(wall.x<=clip.x+.01f&&wall.y<=clip.y+.01f);
+                VERIFY(wall.r()>=clip.r()-.01f&&wall.b()>=clip.b()-.01f);
+                VERIFY(bg.visible()==(i<40));
+                previous={clip,wall,radius};
+            }
+            VERIFY(same(bg.at(trigger,window).clip,trigger));
+
+            auto last=roomMotion::at(trigger,board,40,0);
             for(int i=0;i<=200;++i){
                 float u=i/200.f;
-                auto frame=roomMotion::at(trigger,board,window,u);
+                auto frame=roomMotion::at(trigger,board,40,u);
+                const auto& card=frame.sheet;
+                const auto& art=frame.contentRect;
                 if(!i){
-                    VERIFY(frame.sheet.x==trigger.x&&frame.sheet.y==trigger.y&&frame.icon==1&&frame.content==0&&frame.angle==0);
-                    // Background starts subtly zoomed and drifts with launcher parallax while covering the window.
-                    VERIFY(frame.wallpaperDest.w>window.w&&frame.wallpaperDest.h>window.h);
+                    VERIFY(card.x==trigger.x&&card.y==trigger.y&&card.w==trigger.w&&card.h==trigger.h);
+                    VERIFY(frame.radius==std::min(trigger.w,trigger.h)*.5f);
+                    VERIFY(frame.icon==1&&frame.glass==0);
+                    VERIFY(frame.iconAngle==0&&frame.sheetAngle==-18);
+                }else{
+                    VERIFY(card.w>last.sheet.w&&card.h>last.sheet.h);
+                    VERIFY(frame.icon<=last.icon&&frame.content>=last.content);
+                    VERIFY(frame.glass>=last.glass&&frame.glass>=frame.content-.0001f&&frame.glass<=1);
+                    VERIFY(frame.iconAngle>=last.iconAngle&&frame.iconAngle<=360);
+                    VERIFY(frame.sheetAngle>=last.sheetAngle&&frame.sheetAngle<=0&&std::abs(frame.sheetAngle)<=18);
                 }
-                VERIFY(frame.wallpaperDest.x<=window.x+.01f&&frame.wallpaperDest.y<=window.y+.01f&&
-                       frame.wallpaperDest.r()>=window.r()-.01f&&frame.wallpaperDest.b()>=window.b()-.01f);
+                // The centre, size, crop and corner radius share a single zoom.
+                VERIFY(std::abs(card.cx()-std::lerp(trigger.cx(),board.cx(),u))<.001f);
+                VERIFY(std::abs(card.cy()-std::lerp(trigger.cy(),board.cy(),u))<.001f);
+                VERIFY(std::abs(card.w-std::lerp(trigger.w,board.w,u))<.001f);
+                VERIFY(std::abs(card.h-std::lerp(trigger.h,board.h,u))<.001f);
+                VERIFY(frame.radius<=std::min(card.w,card.h)*.5f&&frame.radius>=last.radius);
+                VERIFY(std::abs(art.cx()-card.cx())<.001f&&std::abs(art.cy()-card.cy())<.001f);
+                VERIFY(art.w>=card.w-.001f&&art.h>=card.h-.001f);
+                VERIFY(std::abs(art.w/board.w-art.h/board.h)<.00001f);
+                VERIFY(std::abs(frame.icon+frame.content-1)<.00001f);
+                VERIFY(frame.placeholder>=last.placeholder&&frame.placeholder<=1);
+                VERIFY(frame.icon==0||frame.placeholder==0);
+                if(i==100)VERIFY(frame.icon>0&&frame.content>0&&frame.glass==1&&frame.iconAngle>120&&frame.iconAngle<360&&frame.sheetAngle<0);
                 if(i==200){
-                    VERIFY(std::abs(frame.sheet.w-board.w)<.01f&&std::abs(frame.sheet.h-board.h)<.01f);
-                    VERIFY(std::abs(frame.contentRect.w-board.w)<.01f&&std::abs(frame.contentRect.h-board.h)<.01f);
-                    VERIFY(std::abs(frame.wallpaperDest.w-window.w)<.01f&&std::abs(frame.wallpaperDest.h-window.h)<.01f);
-                    VERIFY(frame.angle==360.f&&frame.caption==1&&frame.background==1&&frame.content==1&&frame.icon==0);
+                    VERIFY(frame.radius==40&&frame.content==1&&frame.icon==0);
+                    VERIFY(frame.iconAngle==360&&frame.sheetAngle==0&&frame.placeholder==1);
+                    VERIFY(art.w==board.w&&art.h==board.h);
                 }
-                if(frame.content>0)VERIFY(frame.icon==0);
-                if(i<=38){
-                    // Phase 1: keep exact launcher dimensions while flying.
-                    VERIFY(std::abs(frame.sheet.w-trigger.w)<.01f&&std::abs(frame.sheet.h-trigger.h)<.01f);
-                    VERIFY(frame.angle==0.f);
-                }
-                if(i==60){
-                    // Phase 2 ends as a rounded square at least as big as the trigger.
-                    VERIFY(std::abs(frame.sheet.w-frame.sheet.h)<.01f&&frame.sheet.w>=trigger.h);
-                    VERIFY(frame.angle==0.f);
-                }
-                if(i>=60&&i<=184){
-                    // 1-turn spin progresses monotonically 0 -> 360 deg.
-                    VERIFY(frame.angle>=lastAngle);
-                    lastAngle=frame.angle;
-                }
-                if(i==144){
-                    // Reaches dead center as burst begins while still rotating toward 360 deg.
-                    VERIFY(frame.angle>180.f&&frame.angle<360.f);
-                    VERIFY(std::abs(frame.sheet.cx()-board.cx())<.01f&&std::abs(frame.sheet.cy()-board.cy())<.01f);
-                }
-                if(i==130)VERIFY(frame.wallpaper.y==0&&frame.wallpaper.h==window.h&&frame.background<1);
-                if(frame.background==1){
-                    VERIFY(frame.wallpaper.w==window.w&&frame.wallpaper.h==window.h);
-                }
-                if(i==165){
-                    // Overlapping burst + content rotation settling toward 360 deg.
-                    VERIFY(frame.content>0&&frame.icon==0&&frame.burstBlend>0.f);
-                    VERIFY(frame.angle>270.f&&frame.angle<360.f);
-                    VERIFY(std::abs(frame.sheet.w-frame.sheet.h)>1.f);
-                    VERIFY(frame.sheet.w<board.w*1.03f&&frame.sheet.h<board.h*1.03f);
-                }
-                if(i==184){
-                    VERIFY(std::abs(frame.angle-360.f)<.01f);
-                }
+                last=frame;
                 for(float scale:{.9f,1.f,1.45f}){
                     Rect first{width-205*scale,20*scale,45.5f*scale,40*scale};
                     float edge=first.r();
-                    if(i==165){
-                        VERIFY(frame.wallpaper.x<=first.x&&frame.wallpaper.r()>=first.r());
-                        VERIFY(frame.caption>0&&frame.caption<1);
-                    }
                     for(int j=0;j<3;j++){
-                        auto r=roomMotion::windowButton(j,width,first,frame.caption);
+                        auto r=roomMotion::windowButton(j,width,first,u);
                         VERIFY(r.x>edge&&r.r()<=width&&r.h>=36.f);
                         if(!i)VERIFY(r.x==width-139+44*j&&r.y==13);
                         if(i==200)VERIFY(std::abs(r.x-first.x-(j+1)*47.5f*scale)<.002f);
@@ -108,21 +127,98 @@ int wmain(int argc,wchar_t** argv) try {
             }
         }
     }
-    for(auto hz:{60.,90.,120.,144.,200.}){
+    for(auto hz:{30.,60.,90.,120.,144.,200.}){
         Spring spring;
+        for(double target:{1.,0.}){
+            spring.to(target);
+            double previousStep=1;
+            int frames=0;
+            while(spring.active()){
+                auto last=spring.x;
+                roomMotion::advance(spring,1/hz,false);
+                double step=std::abs(spring.x-last);
+                // Both directions start immediately and only decelerate.
+                VERIFY(step>0&&step<=previousStep&&step*hz<=2/roomMotion::duration+1e-6);
+                VERIFY((spring.x-last)*(target-last)>0&&spring.x>=0&&spring.x<=1);
+                previousStep=step;
+                VERIFY(++frames<hz);
+            }
+            VERIFY(std::abs(frames/hz-.4)<1/hz);
+            VERIFY(spring.x==target&&spring.v==0);
+        }
+        // A late frame and repeated interruptions must never skip to an endpoint.
         for(double target:{1.,0.,1.,0.}){
             spring.to(target);
-            for(int i=0;spring.active();i++){
-                auto last=spring.unit();
-                roomMotion::advance(spring,i==7?.167:1/hz,false);
-                VERIFY(std::abs(spring.unit()-last)<.102f);
-                VERIFY((spring.unit()-last)*(target-last)>=0);
-                VERIFY(i<hz);
-            }
-            VERIFY(spring.unit()==target);
+            double start=spring.x;
+            roomMotion::advance(spring,0,false);
+            VERIFY(spring.x==start);
+            roomMotion::advance(spring,.167,false);
+            VERIFY(std::abs(spring.x-start)<.17&&spring.active());
+            VERIFY((spring.x-start)*(target-start)>0);
         }
         spring.to(1);roomMotion::advance(spring,1/hz,true);
         VERIFY(spring.unit()==1&&!spring.active());
+        spring.to(0);roomMotion::advance(spring,1/hz,true);
+        VERIFY(spring.unit()==0&&!spring.active());
+    }
+    static_assert(roomMotion::Background::bounce<0);
+    for(auto hz:{30.,60.,90.,120.,144.,200.}){
+        roomMotion::Background bg;
+        Spring card;
+        for(bool open:{true,false}){
+            bg.to(open);
+            card.to(open);
+            int frames=0;
+            while(bg.active()){
+                auto last=bg.pose;
+                bg.advance(1/hz,false);
+                roomMotion::advance(card,1/hz,false);
+                if(open){
+                    VERIFY(bg.pose.travel>=last.travel&&bg.pose.travel<=1);
+                    VERIFY(bg.pose.zoom>last.zoom&&bg.pose.zoom<=1);
+                }else{
+                    VERIFY(bg.pose.zoom==bg.pose.travel&&bg.pose.zoom<last.zoom);
+                    // The wallpaper collapses more gradually than the card.
+                    if(frames==0)VERIFY(bg.pose.zoom>card.unit());
+                }
+                VERIFY(++frames<hz);
+            }
+            VERIFY(std::abs(frames/hz-(open?.36:.40))<1/hz);
+            if(open)VERIFY(bg.covered()&&card.active());
+            else VERIFY(!bg.visible()&&!card.active());
+            while(card.active())roomMotion::advance(card,1/hz,false);
+        }
+    }
+    {
+        roomMotion::Background bg;
+        bg.to(true);
+        bg.advance(.167,false);
+        VERIFY(bg.pose.zoom>0&&bg.pose.zoom<bg.pose.travel&&bg.pose.travel<.25f);
+        auto start=bg.pose;
+        bg.to(false);
+        bg.advance(0,false);
+        VERIFY(bg.pose.travel==start.travel&&bg.pose.zoom==start.zoom);
+        bg.advance(.12,false);
+        const auto back=bg.pose;
+        VERIFY(back.travel>0&&back.travel<start.travel);
+        VERIFY(std::abs(back.travel*start.zoom-back.zoom*start.travel)<.00001f);
+        bg.to(true);
+        bg.advance(0,false);
+        VERIFY(bg.pose.travel==back.travel&&bg.pose.zoom==back.zoom);
+        bg.advance(1./60.,false);
+        VERIFY(bg.pose.travel>back.travel&&bg.pose.zoom>back.zoom);
+        bg.advance(0,true);
+        VERIFY(bg.covered()&&!bg.active());
+        bg.to(false);
+        bg.advance(.20,false);
+        VERIFY(bg.pose.zoom>.35f&&bg.pose.zoom<.5f);
+        bg.advance(.199,false);
+        VERIFY(bg.active()&&bg.visible());
+        bg.advance(.001,false);
+        VERIFY(!bg.active()&&!bg.visible());
+        bg.to(true);bg.advance(0,true);
+        bg.to(false);bg.advance(0,true);
+        VERIFY(!bg.visible()&&!bg.active());
     }
     {
         ScrollMotion motion;
@@ -292,6 +388,16 @@ int wmain(int argc,wchar_t** argv) try {
         VERIFY(!weighted.find(3)&&*weighted.find(1)==10);
         weighted.clear();weighted.add(4,11,12);
         VERIFY(!weighted.find(1)&&*weighted.find(4)==11);
+
+        Cache<int> covers{10,22};
+        covers.add(1,1,2);
+        for(size_t i=10;i<15;++i)covers.add(i,int(i),4);
+        VERIFY(covers.find(10));
+        covers.keepRecent(4,[](size_t key){return key>=10;});
+        VERIFY(!covers.find(11)&&covers.find(10)&&covers.find(14));
+        // Eviction must refund the four units before admitting another thumbnail.
+        covers.add(2,2,4);
+        VERIFY(covers.find(1)&&covers.find(2)&&covers.find(12)&&covers.find(13));
     }
     for(auto token:{fast,spatial,slow,fastEffect,effect,slowEffect,Token{160,1.4}}) {
         Spring exact;exact.to(1);exact.step(.1,token,false,0);

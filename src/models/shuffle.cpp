@@ -8,10 +8,9 @@ namespace pm {
 namespace {
 using Groups=std::vector<Ids>;
 constexpr auto none=SIZE_MAX;
-Str key(const Track* t,bool byAlbum){
-    if(!t)return {};
-    View name=byAlbum?t->album:t->artist;
-    if(!byAlbum&&t->music())name=name.substr(0,name.find(L", "));
+Str key(ShuffleNames t,bool byAlbum){
+    View name=byAlbum?t.album:t.artist;
+    if(!byAlbum&&t.music)name=name.substr(0,name.find(L", "));
     return lower(trim(name));
 }
 struct Partition {
@@ -76,6 +75,13 @@ Ids merge(const Groups& groups,std::mt19937& rng,size_t last=none,size_t run=0){
 void shuffleSongs(Ids& ids,size_t first,std::mt19937& rng,const TrackLookup& track,Id before){
     if(first>=ids.size()||ids.size()-first<2)return;
     if(!track){std::shuffle(ids.begin()+first,ids.end(),rng);return;}
+    shuffleByName(ids,first,rng,[&](Id id){
+        auto t=track(id);
+        return t?ShuffleNames{t->artist,t->album,t->music()}:ShuffleNames{};
+    },before);
+}
+void shuffleByName(Ids& ids,size_t first,std::mt19937& rng,const ShuffleLookup& track,Id before){
+    if(first>=ids.size()||ids.size()-first<2)return;
     Partition artists;
     for(size_t i=first;i<ids.size();++i)artists.add(ids[i],key(track(ids[i]),false));
     for(auto& songs:artists.rows){
@@ -83,7 +89,9 @@ void shuffleSongs(Ids& ids,size_t first,std::mt19937& rng,const TrackLookup& tra
         Partition albums;
         for(auto id:songs)albums.add(id,key(track(id),true));
         for(auto& group:albums.rows)std::shuffle(group.begin(),group.end(),rng);
-        songs=merge(albums.rows,rng);
+        // A single album is already shuffled. There is no interleaving
+        // to do, so avoid building and draining two heaps for this artist.
+        songs=albums.rows.size()==1?std::move(albums.rows.front()):merge(albums.rows,rng);
     }
     auto previous=first?ids[first-1]:before;
     size_t last=none,run=0;

@@ -1,5 +1,6 @@
 #pragma once
 #include "audio/audio.h"
+#include "audio/enhance.h"
 #include <numbers>
 #include <cmath>
 namespace pm {
@@ -58,6 +59,7 @@ class Equalizer {
     };
     using Bank=std::array<Band,11>;
     Bank stages{},previous{};
+    MasterEnhancements enhancements;
     std::array<float,11> settings{};
     static constexpr unsigned ramp=Audio::rate/100;
     unsigned remaining{};
@@ -69,8 +71,8 @@ class Equalizer {
         static const auto coupling=[]{
             std::array<std::array<double,10>,10> ratios{};
             for(int i=0;i<10;++i)for(int j=0;j<10;++j){
-                double w=2*std::numbers::pi*Effects::hz[i]/Audio::rate;
-                double center=2*std::numbers::pi*Effects::hz[j]/Audio::rate;
+                double w=2*std::numbers::pi*StudioEq::hz[i]/Audio::rate;
+                double center=2*std::numbers::pi*StudioEq::hz[j]/Audio::rate;
                 double x=2*bandQ*(std::cos(w)-std::cos(center))/(std::sin(w)*std::sin(center));
                 ratios[i][j]=x*x;
             }
@@ -91,16 +93,17 @@ class Equalizer {
         }
     }
 public:
-    bool active()const{return remaining||settings!=std::array<float,11>{};}
-    void configure(const Effects& fx) {
+    bool active()const{return remaining||settings!=std::array<float,11>{}||enhancements.active();}
+    void configure(const StudioEq& fx,float bass=0) {
+        enhancements.configure(fx.enhance,playing);
         std::array<float,11> gains{};
         if(fx.enabled)for(int i=0;i<10;++i)gains[i]=std::clamp(fx.bands[i],-12.f,12.f);
-        gains[10]=std::clamp(fx.bass,0.f,12.f);
+        gains[10]=std::clamp(bass,0.f,12.f);
         if(gains==settings)return;
         settings=gains;
         matchBands(gains);
         if(playing){previous=stages;remaining=ramp;}
-        for(int i=0;i<10;++i)stages[i].configure(Effects::hz[i],gains[i],bandQ);
+        for(int i=0;i<10;++i)stages[i].configure(StudioEq::hz[i],gains[i],bandQ);
         // The independent bass control focuses on the kick, leaving low mids clear.
         stages[10].configure(85,gains[10],1.8f);
     }
@@ -121,6 +124,7 @@ public:
                 s[at]=std::lerp(old[at],s[at],t);
             }
         }
+        enhancements.process(s,frames);
     }
 };
 
@@ -146,7 +150,7 @@ class RemixProcessor {
             return float(y);
         }
     } midHigh,midLow,water,high,low;
-    Equalizer boost;
+    Equalizer tone;
     unsigned seed=173;
     bool stereo{};
     float center{},submerged{},aged{},gate{},drive{},noise{},cutoff=900;
@@ -154,11 +158,11 @@ class RemixProcessor {
         seed=1664525u*seed+1013904223u;
         return (float(seed>>8)/8388608.f-1)*1.73205f;
     }
-    bool color(float* s,unsigned n,RemixParams p,bool mono){
+    bool color(float* s,unsigned n,const RemixParams& p,bool mono){
         if(!stereo&&!mono)for(unsigned i=0;i<n;i++)
             if(std::abs(s[2*i]-s[2*i+1])>1e-5f){stereo=true;break;}
         float vocal=p.karaoke&&stereo&&!mono?p.strength*.01f:0;
-        float damp=p.water?1.f:0,age=p.vintage?1.f:0;
+        float damp=p.water?p.intensity*.01f:0,age=p.vintage?p.intensity*.01f:0;
         if(!vocal&&!age&&!damp&&!center&&!aged&&!submerged)return false;
         float gain=p.drive*.04f,hiss=p.noise<-60?0.f:std::pow(10.f,p.noise/20.f);
         if(!started){center=vocal;aged=age;submerged=damp;drive=gain;noise=hiss;cutoff=float(p.cutoff);}
@@ -189,7 +193,7 @@ class RemixProcessor {
     }
     float wet{},depth{},feedback[8]{};
     double phase{};
-    bool orbit(float* s,unsigned count,RemixParams p){
+    bool orbit(float* s,unsigned count,const RemixParams& p){
         float target=p.orbit?p.depth*.01f:0;
         if(!started)depth=target;
         if(!depth&&!target)return false;
@@ -209,16 +213,18 @@ class RemixProcessor {
 public:
     float pan()const{return float(std::sin(phase))*depth;}
     bool needsStereo()const{return !stereo;}
-    bool process(float* samples,unsigned frames,RemixParams p,float bass=0,bool mono=false){
+    bool process(float* samples,unsigned frames,const RemixParams& p,bool mono=false){
         auto processed=color(samples,frames,p,mono);
-        Effects fx;fx.bass=p.overrideBass?float(p.bass):bass;
-        boost.configure(fx);
-        if(boost.active()){boost.process(samples,frames);processed=true;}
         processed|=reverb(samples,frames,p);
-        processed|=orbit(samples,frames,p);started=true;return processed;
+        processed|=orbit(samples,frames,p);
+        // Each reader owns its filter and delay history, even during overlap.
+        tone.configure(p.eq,p.overrideBass?float(p.bass):0.f);
+        processed|=tone.active();
+        tone.process(samples,frames);
+        started=true;return processed;
     }
 private:
-    bool reverb(float* samples,unsigned frames,RemixParams p){
+    bool reverb(float* samples,unsigned frames,const RemixParams& p){
         float target=p.wet*.01f;
         if(!started){wet=target;}
         if(!target&&!wet)return false;

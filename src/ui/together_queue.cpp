@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
+#include "ui/room_icons.h"
 
 namespace pm {
+namespace {
+Part placementButton(Action action,lan::Placement position,Tone tone,bool selected=false){
+    auto item=roomIcons::placement(position);
+    return {action,item.icon,item.label,selected,tone,true,1,false,false,item.compact};
+}
+}
+
 void App::roomRequestDetail(const lan::Suggestion& req,Rect r,float s){
     using T=Together;
     auto& t=together;auto& room=t.status;
@@ -38,9 +46,15 @@ void App::roomRequestDetail(const lan::Suggestion& req,Rect r,float s){
         artistLine+=timeText(req.song.duration);
     }
     canvas.text(artistLine,line(21),13*s,sub,535,Mid);
-    auto choice=req.placement==lan::Placement::Now?L"Play now":req.placement==lan::Placement::Next?L"Play next":L"Add to end";
-    auto credit=std::format(L"{}  ·  {}",sender?sender->name:L"Listener",choice);
-    canvas.text(credit,line(26),13*s,accent,645,Mid);
+    const auto choice=roomIcons::placement(req.placement);
+    auto credit=std::format(L"{}  ·  {}",sender?sender->name:L"Listener",choice.label);
+    if(req.singing!=lan::Singing::None)credit+=req.singing==lan::Singing::Duet?L"  ·  Open duet":L"  ·  Solo";
+    auto by=line(26);
+    auto creditWidth=std::min(by.w,canvas.text(credit,{0,0,900*s,by.h},13*s,{},645)+24*s);
+    by=by.center(creditWidth,by.h);
+    auto glyph=req.singing==lan::Singing::Duet?ic::person_add:req.singing==lan::Singing::Solo?ic::mic:choice.icon;
+    canvas.icon(glyph,{by.x,by.y,18*s,by.h},17*s,accent,true);
+    canvas.text(credit,{by.x+22*s,by.y,by.w-22*s,by.h},13*s,accent,645);
     y+=6*s;
     auto voters=line(41);
     canvas.box(voters,20*s,ink.alpha(.07f));
@@ -53,9 +67,9 @@ void App::roomRequestDetail(const lan::Suggestion& req,Rect r,float s){
     titleLine(names,count,details,13*s,ink,610);
     if(t.hosting){
         connected(controls,{
-            {{A::Listen,T::AcceptEnd,id},0,L"Add to end",false,Tone::Soft,true},
-            {{A::Listen,T::AcceptNext,id},0,L"Play next",false,Tone::Soft,true},
-            {{A::Listen,T::AcceptNow,id},0,L"Play now",false,Tone::Filled,true}
+            placementButton({A::Listen,T::AcceptEnd,id},lan::Placement::End,Tone::Soft),
+            placementButton({A::Listen,T::AcceptNext,id},lan::Placement::Next,Tone::Soft),
+            placementButton({A::Listen,T::AcceptNow,id},lan::Placement::Now,Tone::Filled)
         },false,13*s);
     }else if(room.me==req.member){
         pill({A::Listen,T::Withdraw,id},controls,ic::close,L"Withdraw request",theme.tint,theme.onTint);
@@ -72,6 +86,10 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
     auto& room=t.status;auto& music=room.music;
     bool picker=t.panel==Panel::Picker,requests=t.panel==Panel::Requests,history=t.panel==Panel::Activity;
     bool queue=t.panel==Panel::Queue;
+    QueueSlice local{playback.queue.size(),playback.cursor,true,playback.repeat};
+    const bool loadingQueue=t.receiving&&music.order&&music.order->size()==1;
+    auto upcoming=loadingQueue?0:t.room&&!t.hosting?music.remaining():local.displayed();
+    bool karaoke=room.live&&music.karaoke.interactive;
     auto group=motion(r,open,2,flow::Axis::None);
     auto ink=theme.ink,sub=theme.sub,blue=theme.accent,soft=ink.alpha(.078f);
     auto surface=theme.surface.alpha(.62f);
@@ -80,8 +98,9 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
     std::vector<const lan::Suggestion*> inboxRows;
     if(!narrow&&room.live){
         float h=49*s;
-        auto count=std::min(size_t(9999),music.remaining());
-        auto up=std::format(L"Up next  {}",count),inbox=std::format(L"Requests  {}",room.requests.size());
+        auto count=std::min(size_t(9999),upcoming);
+        auto up=loadingQueue?Str(L"Up next"):std::format(L"Up next  {}",count);
+        auto inbox=std::format(L"Requests  {}",room.requests.size());
         connected({r.x,r.y,r.w,h},{
             {{A::Listen,T::Upcoming},ic::queue_music,up,queue,Tone::Glass,true},
             {{A::Listen,T::Inbox},ic::playlist_add,inbox,requests,Tone::Glass,true},
@@ -96,8 +115,12 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
         canvas.text(L"Up next",{header.x+53*s,header.y,header.w-120*s,header.h},17*s,ink,680);
         Rect tag{header.r()-57*s,header.cy()-14*s,44*s,28*s};
         canvas.box(tag,14*s,soft);
-        canvas.text(music.remaining()>999?L"999+":std::to_wstring(music.remaining()),tag,13*s,blue,680,Mid);
+        canvas.text(upcoming>999?L"999+":std::to_wstring(upcoming),tag,13*s,blue,680,Mid);
         list.y+=53*s;list.h-=53*s;
+    }
+    if(t.panel==Panel::Singers){
+        if(activePanel)menuList={};
+        roomSingers(layer,list,s,activePanel);return;
     }
     if(requests){
         if(t.requestDetail){
@@ -124,7 +147,8 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
                 auto approve=sortBox;approve.w=sortBox.w*.62f;
                 auto& n=node({A::Listen,T::Approval},approve,L"Review songs",room.approval);
                 groupCell(approve,{19*s,5*s},surface,&n,ink,false);
-                canvas.text(L"Review songs",{approve.x+13*s,approve.y,approve.w-67*s,approve.h},13*s,ink,610);
+                canvas.icon(ic::playlist_add_check,{approve.x+9*s,approve.y,21*s,approve.h},19*s,blue,room.approval);
+                canvas.text(L"Review songs",{approve.x+35*s,approve.y,approve.w-89*s,approve.h},13*s,ink,610);
                 toggle({approve.r()-50*s,approve.cy()-11*s,41*s,22*s},n);
                 sortBox.x=approve.r()+2*s;sortBox.w=list.r()-sortBox.x;
             }
@@ -149,18 +173,27 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
         },false,13*s);
         using P=lan::Placement;
         connected(tools.move(0,45*s),{
-            {{A::Listen,T::Place,int(P::End)},0,L"Add to end",t.placement==P::End,Tone::Glass,true},
-            {{A::Listen,T::Place,int(P::Next)},0,L"Play next",t.placement==P::Next,Tone::Glass,true},
-            {{A::Listen,T::Place,int(P::Now)},0,L"Play now",t.placement==P::Now,Tone::Glass,true}
+            placementButton({A::Listen,T::Place,int(P::End)},P::End,Tone::Glass,t.placement==P::End),
+            placementButton({A::Listen,T::Place,int(P::Next)},P::Next,Tone::Glass,t.placement==P::Next),
+            placementButton({A::Listen,T::Place,int(P::Now)},P::Now,Tone::Glass,t.placement==P::Now)
         },false,12.5f*s);
         list.y+=138*s;list.h-=138*s;
+        if(karaoke){
+            using S=lan::Singing;
+            connected(tools.move(0,90*s),{
+                {{A::Listen,T::SongMode,int(S::Solo)},ic::mic,L"Solo",t.singing==S::Solo,Tone::Glass,true,.84f},
+                {{A::Listen,T::SongMode,int(S::Duet)},ic::person_add,L"Open duet",t.singing==S::Duet,Tone::Glass,true,1,false,false,L"Duet"},
+                {{A::Listen,T::SongMode,int(S::None)},ic::music_note,L"Music only",t.singing==S::None,Tone::Glass,true,1,false,false,L"Music"}
+            },false,12.5f*s);
+            list.y+=45*s;list.h-=45*s;
+        }
     }else if(!history){
         auto foot=Rect{list.x,list.b()-45*s,list.w,45*s};
         if(room.live){
             bool allowed=room.can(lan::RequestSongs);
-            auto label=room.can(lan::AddSongs)?L"Add a song":L"Request song";
+            auto label=karaoke?L"Register a song":room.can(lan::AddSongs)?L"Add a song":L"Request song";
             connected(foot,{
-                {{A::Listen,T::Compose},ic::add,allowed?label:L"Requests off",false,Tone::Filled,true,2.4f,!allowed},
+                {{A::Listen,T::Compose},!allowed?ic::lock:karaoke?ic::mic_add:ic::playlist_add,allowed?label:L"Requests off",false,Tone::Filled,true,2.4f,!allowed},
                 {{A::Listen,T::Queue},ic::open_in_full,L"Open queue",false,Tone::Glass,false,.68f}
             },false,14*s);
         }else{
@@ -173,10 +206,11 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
     }
     if(activePanel)menuList=screen(list);
     auto& listScroll=layer.scroll;
-    int total=int(picker?t.choices.size():requests?room.requests.size():history?music.activity.size():music.remaining());
+    int total=int(picker?t.choices.size():requests?room.requests.size():history?music.activity.size():upcoming);
     float preferred=(requests?88:history?66:room.live&&queue?72:62)*s;
     int slots=std::max(1,int(std::round(list.h/preferred)));
     float step=list.h/slots;
+    if(activePanel)t.queueStep=queue?step:0;
     float content=total*step;
     listScroll.bounds(std::max(0.f,content-list.h),list.h,reduce);
     if(total==0){
@@ -188,9 +222,10 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
         canvas.form(mark,theme.tint,requests?shape::Form::Clover:shape::Form::Cookie,t.tab.unit(),turn-12);
         canvas.icon(picker?ic::search:requests?ic::playlist_add:history?ic::history:ic::queue_music,mark,30*s,theme.onTint,true);
         View hint=picker?(t.busy?L"Searching…":L"Find a song"):requests?L"No requests yet":
-                  history?L"No changes yet":L"No upcoming songs";
+                  history?L"No changes yet":loadingQueue?L"Loading queue…":L"No upcoming songs";
         View detail=picker?L"Search by title, artist or song link":requests?L"Songs awaiting approval appear here":
-                    history?L"Queue edits will appear here":room.live?L"Add music to listen together":L"Choose music before or after joining";
+                    history?L"Queue edits will appear here":loadingQueue?L"Getting songs from the host":
+                    room.live?L"Add music to listen together":L"Choose music before or after joining";
         canvas.text(hint,list.center(list.w-23*s,28*s).move(0,31*s),16*s,ink,670,Mid);
         canvas.text(detail,list.center(list.w-30*s,38*s).move(0,60*s),12.5f*s,sub,480,Mid,0,true);
         return;
@@ -200,23 +235,27 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
     int first=std::max(0,int(listScroll.get()/step)-1);
     int end=std::min(total,first+slots+4);
     if(queue){t.rows.first=first;t.rows.end=end;}
+    int held=queue&&activePanel?heldQueueRow(true):-1;
     auto draw=[&](int i){
-        float displacement=queue||requests?t.rows.offset(i):0;
-        Rect row{list.x,list.y+step*(i+displacement)-listScroll.get(),list.w-(listScroll.maximum()>0?5*s:0),step-2.5f*s};
+        float height=step-2.5f*s;
+        float top=queue&&activePanel?queueRowTop(true,i,list,step,height):
+            list.y+step*(i+(queue||requests?t.rows.offset(i):0))-listScroll.get();
+        Rect row{list.x,top,list.w-(listScroll.maximum()>0?5*s:0),height};
         if(row.b()<=list.y||row.y>=list.b())return;
-        auto rowMotion=motion(row,t.tab.unit(),float(i-first),flow::Axis::Y);
+        auto rowMotion=motion(row,t.tab.unit(),float(i-first),flow::Axis::Y,held>=0);
         bool lead=i==0&&queue;
-        if(lead&&!reduce){
+        if(held==i)canvas.box(row.move(0,5*s),22*s,Color::rgb(0x0b0916).alpha(.24f));
+        else if(lead&&!reduce){
             float raise=t.rows.emphasis.unit();
             row=row.inset(1.6f*s*raise).move(0,-2*s*raise);
             if(raise>0)canvas.box(row.move(0,6*s),22*s,Color::rgb(0x0b0916).alpha(.20f*raise));
         }
-        float lifted=lead?t.rows.emphasis.unit():0;
+        float lifted=held==i?1.f:lead?t.rows.emphasis.unit():0;
         auto ends=groups::ends(i,total,22*s,5*s,lifted);
         if(!room.live&&!narrow&&i==0)ends.leading=std::lerp(5*s,22*s,lifted);
         ends=groups::clipEnds(ends,row.y,row.b(),list.y,list.b(),22*s);
         auto text=lead?theme.onTint:ink,secondary=lead?theme.onTint.alpha(.83f):sub;
-        auto fill=lead?theme.tint.alpha(.96f):surface;
+        auto fill=held==i?mix(theme.surface,theme.tint,.78f):lead?theme.tint.alpha(.96f):surface;
         if(history||requests)groupCell(row,ends,fill);
         if(history){
             auto dot=Rect{row.x+10*s,row.cy()-16*s,32*s,32*s};
@@ -244,9 +283,15 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
             state(requestRow,art,11*s,ink);
             titleLine(requestRow,suggestion.song.title,{label.x,row.cy()-30*s,label.w,21*s},14*s,ink,680);
             canvas.text(votes,{label.x,row.cy()-9*s,label.w,19*s},12*s,sub,510);
-            View place=suggestion.placement==lan::Placement::Now?L"Play now":suggestion.placement==lan::Placement::Next?L"Play next":L"Add to end";
-            canvas.text(place,{label.x,row.cy()+10*s,label.w,19*s},12*s,blue,620);
-            requestRow.status=suggestion.song.artist+L" · "+votes+L" · "+Str(place);
+            auto placement=roomIcons::placement(suggestion.placement);
+            Str mode=suggestion.singing==lan::Singing::Duet?L" · Open duet":suggestion.singing==lan::Singing::Solo?L" · Solo":L"";
+            auto place=Str(placement.label)+mode;
+            requestRow.status=suggestion.song.artist+L" · "+votes+L" · "+place;
+            Rect detail{label.x+20*s,row.cy()+10*s,label.w-20*s,19*s};
+            if(!mode.empty()&&canvas.text(place,{0,0,400*s,detail.h},12*s,{},620)>detail.w)
+                place=Str(placement.compact)+mode;
+            canvas.icon(placement.icon,{label.x,detail.y,16*s,detail.h},16*s,blue,true);
+            canvas.text(place,detail,12*s,blue,620);
             auto actions=Rect{row.r()-controls-7*s,row.cy()-18*s,controls,36*s};
             if(t.hosting){
                 connected(actions,{
@@ -278,11 +323,12 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
                 image=result.image;id=stableId(L"ytm:"+result.id);
             }
         }else{
-            index=music.next(i);
-            songInfo=(*music.order)[index];
+            index=t.room&&!t.hosting?music.next(i):local.index(i);
+            songInfo=roomRow(index);
             if(index<playback.queue.size())id=playback.queue[index];
         }
-        auto action=picker?Action{A::Listen,T::Pick,i}:Action{A::Listen,T::Jump,int(songInfo.key)};
+        auto action=picker?Action{A::Listen,T::Pick,i}:!t.room?Action{A::Jump,id,int(index)}:
+            Action{A::Listen,T::Jump,int(songInfo.key)};
         auto& n=node(action,row,songInfo.title);
         n.disabled=!picker&&t.guest()&&!room.can(lan::SkipSongs);
         auto credit=queue&&room.live?roomCredit(index,L""):Str{};
@@ -301,7 +347,18 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
             auto match=t.guest()&&t.choices[i].local&&song(id)&&!song(id)->music();
             canvas.icon(match?ic::search:ic::add_circle,{right,row.y,30*s,row.h},23*s,blue,true);
             if(match)n.status=L"Find recording in YouTube Music";
-        }else if(room.live&&room.can(lan::EditQueue)&&index!=music.cursor){
+        }else if(karaoke){
+            auto turn=music.singers(songInfo.key);
+            bool edit=room.can(lan::EditQueue)&&index!=playback.cursor;
+            right-=(edit?75:37)*s;
+            auto label=turn.open&&!turn.includes(room.me)?L"Join duet":turn.lead?L"Singers":L"Register to sing";
+            auto& who=button({A::Listen,T::Singers,int(songInfo.key)},{right,row.cy()-18*s,36*s,36*s},
+                roomIcons::singers(turn),label,turn.open?theme.accent:theme.tint,
+                turn.open?theme.onAccent:theme.onTint,20*s,18*s,turn.lead!=0,turn.includes(room.me));
+            who.status=songInfo.title+L" · "+singerNames(turn);
+            if(edit)button({A::Listen,T::Remove,int(songInfo.key)},{right+39*s,row.cy()-18*s,36*s,36*s},
+                ic::close,L"Remove from queue",soft,text,18*s);
+        }else if(room.live&&room.can(lan::EditQueue)&&index!=playback.cursor){
             bool canMove=!lead||index+1<playback.queue.size();
             float w=(canMove?73:36)*s;
             right-=w;
@@ -327,7 +384,7 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
             Rect by{x,y+40*s,width,18*s};
             // Keep both names on narrow windows. The longer sentence stays
             // available in the accessibility status and the activity panel.
-            if(!songInfo.editedBy.empty()&&width<211*s){
+            if(!karaoke&&!songInfo.editedBy.empty()&&width<211*s){
                 float half=by.w*.5f;
                 auto person=[&](float offset,wchar_t glyph,View name){
                     canvas.icon(glyph,{by.x+offset,by.y,15*s,by.h},13*s,tint,true);
@@ -338,9 +395,9 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
             }else titleLine(n,credit,by,11.5f*s,tint,660);
         }
     };
-    int raised=queue?t.rows.raised:-1;
+    int raised=held>=0?held:queue?t.rows.raised:-1;
     for(int i=first;i<end;++i)if(i!=raised)draw(i);
-    if(raised>=first&&raised<end)draw(raised);
+    if(raised>=0&&raised<total&&(held>=0||(raised>=first&&raised<end)))draw(raised);
     canvas.unclip();hitClip=saved;
     if(auto guide=scrollThumb(listScroll,list.h,list.h,27*s,16*s,s);guide.max>0)
         canvas.box({list.r()-2.5f*s,list.y+guide.offset,2.5f*s,guide.size},2*s,blue.alpha(.57f));

@@ -23,7 +23,15 @@ struct Motion {
     }
 };
 
+inline float recordPhase(double position){
+    return float(std::fmod(position*2,2*std::numbers::pi));
+}
 void record(Canvas&,Rect card,Rect disc,const Motion&,float entrance,float phase);
-void badge(Canvas&,Rect box,float dx,float dy,float hover,float drawer,float pressure);
+// Keep just the title bar artwork live when the player scene is cached.
+struct Badge {
+    Rect box{};
+    float dx{},dy{},hover{},drawer{};
+    void draw(Canvas&,float phase)const;
+};
 void coverLight(Canvas&,Rect bounds,float dx,float dy,float amount,float level,float phase);
 }

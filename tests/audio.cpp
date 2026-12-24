@@ -1,15 +1,151 @@
 #include "audio/decoder.h"
+#include "audio/console.h"
 #include "audio/dsp.h"
 #include "audio/speed.h"
 #include "models/playback_queue.h"
 #include <cstdio>
+#include <cstring>
 #include <psapi.h>
 #include <All.h>
 #include <MACLib.h>
 using namespace pm;
 #define VERIFY(cond) do{ if(!(cond)){std::printf("Failed line %d: %s\n",__LINE__,#cond);return 1;} }while(false)
+static int testMasterEnhancements(){
+    constexpr unsigned frames=Audio::rate/4;
+    auto tone=[](int hz){
+        std::vector<float> pcm(frames*2);
+        for(unsigned i=0;i<frames;++i){
+            pcm[2*i]=.1f*float(std::sin(2*std::numbers::pi*hz*i/Audio::rate));
+            pcm[2*i+1]=-.5f*pcm[2*i];
+        }
+        return pcm;
+    };
+    auto render=[](std::array<int,4> amount,std::vector<float> pcm){
+        // Each enhancement also works with the ten EQ bands switched off.
+        Equalizer eq;StudioEq fx;fx.enhance=amount;
+        eq.configure(fx);eq.process(pcm.data(),unsigned(pcm.size()/2));
+        return pcm;
+    };
+    auto dry=tone(3000);
+    auto bypass=render({},dry);
+    VERIFY(!std::memcmp(dry.data(),bypass.data(),dry.size()*sizeof(float)));
+    auto gain=[&](int hz){
+        auto source=tone(hz),out=render({100,0,0,0},source);
+        double inPower=0,outPower=0;
+        for(unsigned i=frames;i<2*frames;i+=2){
+            inPower+=source[i]*source[i];outPower+=out[i]*out[i];
+        }
+        return std::sqrt(outPower/inPower);
+    };
+    VERIFY(gain(3000)>1.4&&std::abs(gain(80)-1)<.02);
+
+    std::vector<float> pulse(frames*2);pulse[0]=pulse[1]=1;
+    auto room=render({0,100,0,0},pulse);
+    VERIFY(room[0]==1&&room[1]==1);
+    float reflections=0,tail=0;
+    for(unsigned i=frames/25;i<frames;++i){
+        reflections+=std::abs(room[2*i]-room[2*i+1]);
+        if(i>frames*9/10)tail+=std::abs(room[2*i])+std::abs(room[2*i+1]);
+    }
+    VERIFY(reflections>.1f&&tail<.001f);
+    VERIFY(render({0,0,100,0},pulse)==pulse);
+    auto wide=render({0,0,100,0},dry);
+    for(unsigned i=0;i<2*frames;i+=2)
+        VERIFY(std::abs((wide[i]+wide[i+1])-(dry[i]+dry[i+1]))<1.e-6f);
+    VERIFY(std::abs(wide[4]-wide[5])>1.5f*std::abs(dry[4]-dry[5]));
+
+    auto boosted=render({0,0,0,100},dry);
+    VERIFY(boosted[4]>1.5f*dry[4]&&boosted[5]==-.5f*boosted[4]);
+    VERIFY(render({0,0,0,100},pulse)==pulse);
+    VERIFY(render({-10,0,0,110},dry)==boosted);
+
+    // Repeated per-block configuration must preserve the delay lines and
+    // the progress of a live fade. A completed bypass must discard the tail.
+    Equalizer eq;StudioEq fx;fx.enhance.fill(100);
+    auto split=dry;
+    for(unsigned i=0;i<frames;i+=137){
+        eq.configure(fx);VERIFY(eq.active());
+        eq.process(split.data()+2*i,std::min(137u,frames-i));
+    }
+    VERIFY(split==render(fx.enhance,dry));
+    for(auto sample:split)VERIFY(std::isfinite(sample));
+    split=dry;
+    for(unsigned i=0;i<frames;i+=113){
+        eq.configure({});
+        eq.process(split.data()+2*i,std::min(113u,frames-i));
+    }
+    constexpr unsigned end=2*(Audio::rate/100);
+    VERIFY(!eq.active()&&split[4]!=dry[4]);
+    VERIFY(!std::memcmp(dry.data()+end,split.data()+end,(dry.size()-end)*sizeof(float)));
+    std::vector<float> silence(2*frames);
+    eq.configure(fx);eq.process(silence.data(),frames);
+    for(auto sample:silence)VERIFY(sample==0);
+    return 0;
+}
+// Read the player's own pre-volume PCM. No active room or system capture
+// is needed to distinguish Deck B, the shared sampler tone and Compare.
+static int testStudioCompare(){
+    Audio output(nullptr);output.volume=0;output.broadcast.active=true;
+    auto path=(exeDir()/L"test-signals-beats"/L"karaoke.wav").wstring();
+    Source first{81,path},second{82,path};
+    first.remix={first.id,801};
+    auto local=studioPreset(0);
+    local.eq.enabled=true;local.eq.bands[4]=local.eq.bands[5]=-12;
+    second.remix={second.id,802,{local,true}};
+    Effects defaults;defaults.studio.eq.enabled=true;defaults.studio.eq.bands[5]=9;
+    output.update(defaults);
+    DjMix desk;desk.token=801;desk.revision=21;desk.second=second;
+    desk.runB=desk.holdA=true;desk.cross=100;
+    output.perform(std::make_shared<DjMix>(desk));output.load(first);
+    auto level=[&]{
+        // Drain the producer's prebuffer and all live DSP ramps first.
+        constexpr unsigned skip=Audio::rate/5,window=Audio::rate/10;
+        auto& pipe=output.broadcast;
+        pipe.clear();unsigned read=0;double power=0;
+        std::array<float,2048> pcm{};
+        for(auto end=now()+3;read<skip+window&&now()<end;){
+            unsigned n=pipe.read(pcm.data(),std::min(1024u,skip+window-read));
+            if(!n){Sleep(5);continue;}
+            for(unsigned i=0;i<n;i++)if(read+i>=skip)
+                power+=pcm[2*i]*pcm[2*i]+pcm[2*i+1]*pcm[2*i+1];
+            read+=n;
+        }
+        return read==skip+window?std::sqrt(power/(2*window)):-1.;
+    };
+    for(int i=0;i<300&&output.deckTime<.1&&SUCCEEDED(output.error);++i)Sleep(10);
+    printf("Studio ready: A %.6f B %.6f stamp %u frames %lld status %08X deck error %u\n",
+        output.position.load(),output.deckTime.load(),output.deckStamp.load(),output.frames.load(),
+        unsigned(output.error.load()),output.deckError.load());
+    VERIFY(output.deckTime>=.1&&output.position==0);
+    auto compare=[&](bool on){first.remix.compare=on;output.remix(first.remix);return level();};
+    auto filtered=level(),dry=compare(true),restored=compare(false);
+    printf("Deck B RMS %.4f, Compare %.4f, restored %.4f\n",filtered,dry,restored);
+    VERIFY(dry>.135&&dry<.145&&filtered>.01&&filtered<dry*.65&&std::abs(filtered-restored)<.002);
+    VERIFY(output.position==0&&output.deckTime>.9&&output.deckStamp==21);
+
+    // Play a pure 1 kHz pad with B stopped and A held. Its gain comes
+    // from the shared mix even if A has a different song EQ.
+    desk.runB=false;
+    auto clip=std::make_shared<std::vector<float>>(Audio::rate*2*4);
+    for(size_t i=0;i<clip->size()/2;i++)
+        (*clip)[2*i]=(*clip)[2*i+1]=.1f*float(std::sin(2*std::numbers::pi*1000*i/Audio::rate));
+    desk.samples[0]=clip;
+    first.remix.choice={local,true};output.remix(first.remix);
+    output.perform(std::make_shared<DjMix>(desk));
+    for(int i=0;i<250&&output.meterB>0;++i)Sleep(10);
+    VERIFY(output.meterB==0);
+    output.drums=1;
+    auto pad=level(),plain=compare(true),back=compare(false);
+    printf("Sampler RMS %.4f, Compare %.4f, restored %.4f\n",pad,plain,back);
+    VERIFY(plain>.04&&plain<.045&&pad>0&&std::abs(20*std::log10(pad/plain)-9)<.15&&std::abs(back-pad)<.002);
+    output.stop();return 0;
+}
 int wmain(int argc,wchar_t** argv) try {
+    VERIFY(!testMasterEnhancements());
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));check(MFStartup(MF_VERSION));
+    if(argc==2&&View(argv[1])==L"--studio"){
+        auto status=testStudioCompare();MFShutdown();CoUninitialize();return status;
+    }
     auto dir=exeDir()/L"test-signals";
     Source a{10,(dir/L"Sweep.m4a").wstring()},b{11,(dir/L"Pulse.m4a").wstring()};
     // Manual endurance run. Output is muted at the player, never globally.
@@ -26,7 +162,7 @@ int wmain(int argc,wchar_t** argv) try {
         };
         int index=1,step=0;
         int presets=argc>4?_wtoi(argv[4]):0;
-        VERIFY(presets>=0&&presets<=7);
+        VERIFY(presets>=0&&presets<=studioPresetCount);
         std::array<double,151> sent{};
         int heard=100;
         engine.load(source(1),source(2),std::max(0.,length-30));
@@ -54,7 +190,7 @@ int wmain(int argc,wchar_t** argv) try {
             }
             if(presets&&now()>=next){
                 auto state=source(index).remix;
-                auto p=presetParams(1+step/50%presets);
+                auto p=studioPreset(1+step/50%presets);
                 p.speed=76+step%52;p.wet=step%55;
                 state.choice={p,true};
                 sent[p.speed]=now();engine.remix(state);
@@ -84,7 +220,7 @@ int wmain(int argc,wchar_t** argv) try {
         printf("peak %.3f\n",peak);VERIFY(peak>.001f&&peak<=1.15f);
         auto original=samples;
         Equalizer eq;eq.configure({});eq.process(samples.data(),Audio::rate);VERIFY(samples==original);
-        Effects fx;fx.enabled=true;fx.bands[3]=5;eq.configure(fx);eq.process(samples.data(),Audio::rate);
+        StudioEq fx;fx.enabled=true;fx.bands[3]=5;eq.configure(fx);eq.process(samples.data(),Audio::rate);
         VERIFY(samples!=original);for(float f:samples)VERIFY(std::isfinite(f));
     }
     if(argc==1){
@@ -177,6 +313,35 @@ int wmain(int argc,wchar_t** argv) try {
             VERIFY(standby.firstSignal>=before&&standby.firstPresentation>standby.firstSignal&&standby.firstAudioMs>0);
             standby.stop();VERIFY(!standby.playing&&!standby.current);
         }
+        {
+            Audio decks(nullptr);decks.volume=0;
+            Source first=a;first.remix={a.id,101};
+            DjMix desk;desk.token=101;desk.revision=12;desk.start=4;
+            decks.perform(std::make_shared<DjMix>(desk));
+            decks.load(first,{},12.);
+            for(int j=0;j<250&&decks.frames<7000;++j)Sleep(10);
+            VERIFY(decks.frames>=7000&&!decks.mic.active());
+            // A paused seek on B publishes its revision before the decoder is requested.
+            desk.second=b;desk.runB=desk.holdA=true;desk.cross=100;
+            decks.perform(std::make_shared<DjMix>(desk));
+            for(int j=0;j<250&&decks.deckTime<4.2;++j)Sleep(10);
+            VERIFY(decks.deckStamp==12&&decks.deckTime>=4.2&&decks.meterB>.001f);
+            auto parked=decks.position.load();
+            Sleep(145);VERIFY(decks.position==parked&&decks.meterA==0);
+            desk.holdA=false;desk.cross=50;
+            decks.perform(std::make_shared<DjMix>(desk));
+            for(int j=0;j<120&&decks.position<parked+.15;++j)Sleep(10);
+            VERIFY(decks.position>=parked+.15&&decks.meterB>.001f&&decks.meterA>.001f);
+            auto beforeLoad=decks.deckTime.load();
+            // A fresh A token keeps B's revision. The B decoder must resume
+            // at its audible position, even when the new A starts paused.
+            first.remix.token=desk.token=102;desk.holdA=true;
+            decks.perform(std::make_shared<DjMix>(desk));decks.load(first,{},3.);
+            for(int j=0;j<250&&decks.deckTime<beforeLoad+.25;++j)Sleep(10);
+            VERIFY(decks.deckTime>=beforeLoad+.25&&decks.position==3.&&decks.meterB>.001f);
+            decks.stop();
+        }
+        VERIFY(!testStudioCompare());
         Audio engine(nullptr);engine.volume=0;
         auto dur=probe(a.path).duration;Effects fx;fx.fade=1;engine.update(fx);
         engine.load(a,b,dur-1.8);
@@ -219,7 +384,7 @@ int wmain(int argc,wchar_t** argv) try {
         engine.load(a,{},dur-.4);
         for(int i=0;i<80&&engine.playing;i++)Sleep(20);
         VERIFY(!engine.playing&&SUCCEEDED(engine.error));
-        fx.speed={SpeedMode::SpeedUp,150};fx.fade=1;engine.update(fx);
+        fx.studio.speed=150;fx.studio.keep=true;fx.fade=1;engine.update(fx);
         engine.load(a,b,dur-2.4);
         for(int i=0;i<150&&engine.current==a.id&&SUCCEEDED(engine.error);++i)Sleep(20);
         VERIFY(engine.current==b.id&&engine.playbackRate==1.5);
@@ -233,18 +398,27 @@ int wmain(int argc,wchar_t** argv) try {
         engine.load(a,b,dur-5.5);
         for(int i=0;i<150&&engine.position<dur-4.25&&SUCCEEDED(engine.error);++i)Sleep(20);
         VERIFY(engine.current==a.id&&engine.position>=dur-4.25);
-        fx.speed={};engine.update(fx);
+        fx.studio=studioPreset(0);engine.update(fx);
         for(int i=0;i<300&&engine.current==a.id&&SUCCEEDED(engine.error);++i)Sleep(20);
         printf("Mid-fade speed change: next at %.3f s\n",engine.position.load());
         VERIFY(engine.current==b.id&&engine.playbackRate==1.);
         VERIFY(engine.position>4.35&&engine.position<4.8);
-        a.remix={a.id,31,{presetParams(1),true}};a.remix.choice.params.speed=80;
-        b.remix={b.id,32,{presetParams(2),true}};
+        a.remix={a.id,31,{studioPreset(1),true}};a.remix.choice.params.speed=80;
+        b.remix={b.id,32,{studioPreset(2),true}};
         fx.fade=1;engine.update(fx);
         engine.load(a,b,dur-1.35);
         for(int i=0;i<180&&engine.current==a.id;i++)Sleep(20);
         VERIFY(engine.current==b.id&&engine.playbackRate==1.25&&engine.position>1.15);
-        VERIFY(engine.promoted().token==32);
+        VERIFY(engine.promoted().token==32&&engine.promoted().choice.params==studioPreset(2));
+        // Compare also bypasses the incoming reader during the fade. Its
+        // saved tempo takes effect on promotion, after one second at 1x.
+        a.remix.compare=true;
+        engine.load(a,b,dur-1.55);
+        for(int i=0;i<350&&engine.current==a.id;i++)Sleep(10);
+        printf("Compare fade: incoming song at %.3f s\n",engine.position.load());
+        VERIFY(engine.current==b.id&&engine.position>.95&&engine.position<1.18);
+        VERIFY(engine.promoted().choice.params==studioPreset(2)&&!engine.promoted().compare);
+        VERIFY(engine.playbackRate==1.25);
         auto clicks=exeDir()/L"test-signals-beats";
         Source tick{101,(clicks/L"120.wav").wstring()},tock{102,(clicks/L"122.wav").wstring()};
         {

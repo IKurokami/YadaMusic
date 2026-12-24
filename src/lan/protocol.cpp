@@ -34,29 +34,40 @@ int bounded(const Json& value,int lo,int hi){
 Str text(const Json& value,size_t limit){
     return label(wide(value.get_ref<const std::string&>()),limit);
 }
-Json soundInfo(const Sound& s){
-    auto& fx=s.fx;
-    auto& p=s.remix;
-    return Json::array({
-        Json::array({fx.enabled,fx.normalize,fx.fade,fx.beatMix,fx.bass,fx.bands,int(fx.speed.mode),fx.speed.percent,s.preset}),
-        Json::array({p.preset,p.speed,p.wet,p.decay,p.keep,p.custom,p.reverbOff,p.orbit,p.depth,p.hz,p.water,
-            p.vintage,p.karaoke,p.overrideBass,p.cutoff,p.drive,p.noise,p.strength,p.bass,s.enabled,s.compare})
-    });
+Json mixInfo(const RemixParams& p){
+    return Json::array({p.preset,p.speed,p.wet,p.decay,p.keep,p.custom,p.reverbOff,p.orbit,p.depth,p.hz,p.water,
+        p.vintage,p.karaoke,p.overrideBass,p.cutoff,p.drive,p.noise,p.strength,p.bass});
 }
-Sound readSound(const Json& j){
-    auto& f=j.at(0);auto& r=j.at(1);
-    Sound s;
-    auto& fx=s.fx;
-    fx.enabled=f.at(0).get<bool>();fx.normalize=f.at(1).get<bool>();
-    fx.fade=bounded(f.at(2),0,15);fx.beatMix=f.at(3).get<bool>();
-    fx.bass=f.at(4).get<float>();
-    fx.bands=f.at(5).get<std::array<float,10>>();
-    require(fx.bass>=0&&fx.bass<=12&&std::ranges::all_of(fx.bands,[](float v){return v>=-12&&v<=12;}));
-    fx.speed.mode=SpeedMode(bounded(f.at(6),0,2));
-    fx.speed.percent=bounded(f.at(7),PlaybackSpeed::minimum,PlaybackSpeed::maximum);
-    s.preset=bounded(f.at(8),-1,7);
-    auto& p=s.remix;
-    p.preset=bounded(r.at(0),0,7);p.speed=bounded(r.at(1),70,150);
+Json soundInfo(const Sound& s){
+    const auto& fx=s.fx;
+    const auto& g=fx.studio;
+    const auto& p=s.remix;
+    // Leave the original two arrays readable by peers with the old controls.
+    // Their speed modes only represent 1.05x and above.
+    auto speed=playbackSpeed(g.rendered());
+    bool fast=speed.ratio()>=1.05;
+    auto f=Json::array({g.eq.enabled,fx.normalize,fx.fade,fx.beatMix,g.bass,g.eq.bands,
+        fast?int(speed.mode):0,fast?speed.percent:125,g.eq.preset,g.eq.enhance,mixInfo(g),g.intensity,s.global});
+    auto r=mixInfo(p);
+    if(p.preset>7)r[0]=0;
+    r.push_back(s.enabled);r.push_back(s.compare);
+    if(p.ownTone)r.push_back(Json::array({p.preset,p.intensity,p.eq.enabled,p.eq.preset,p.eq.bands,p.eq.enhance}));
+    return Json::array({std::move(f),std::move(r)});
+}
+void readBands(const Json& levels,StudioEq& eq){
+    require(levels.is_array()&&levels.size()==eq.bands.size());
+    for(size_t i=0;i<levels.size();++i){
+        float v=levels.at(i).get<float>();
+        require(v>=-12&&v<=12);
+        eq.bands[i]=v;
+    }
+}
+void readEnhance(const Json& levels,StudioEq& eq){
+    require(levels.is_array()&&levels.size()==eq.enhance.size());
+    for(size_t i=0;i<levels.size();++i)eq.enhance[i]=bounded(levels.at(i),0,100);
+}
+void readMix(const Json& r,RemixParams& p,int lastPreset){
+    p.preset=bounded(r.at(0),0,lastPreset);p.speed=bounded(r.at(1),70,150);
     p.wet=bounded(r.at(2),0,60);p.decay=bounded(r.at(3),3,60);
     p.keep=r.at(4).get<bool>();p.custom=r.at(5).get<bool>();p.reverbOff=r.at(6).get<bool>();
     p.orbit=r.at(7).get<bool>();p.depth=bounded(r.at(8),0,100);p.hz=bounded(r.at(9),3,30);
@@ -64,7 +75,42 @@ Sound readSound(const Json& j){
     p.karaoke=r.at(12).get<bool>();p.overrideBass=r.at(13).get<bool>();
     p.cutoff=bounded(r.at(14),300,5000);p.drive=bounded(r.at(15),0,100);
     p.noise=bounded(r.at(16),-61,-36);p.strength=bounded(r.at(17),0,100);p.bass=bounded(r.at(18),0,12);
+}
+Sound readSound(const Json& j){
+    auto& f=j.at(0);auto& r=j.at(1);
+    Sound s;
+    auto& fx=s.fx;auto& g=fx.studio;
+    g.eq.enabled=f.at(0).get<bool>();fx.normalize=f.at(1).get<bool>();
+    fx.fade=bounded(f.at(2),0,15);fx.beatMix=f.at(3).get<bool>();
+    auto bass=f.at(4).get<float>();require(bass>=0&&bass<=12);
+    g.bass=int(std::round(bass));
+    readBands(f.at(5),g.eq);
+    auto mode=SpeedMode(bounded(f.at(6),0,2));
+    int percent=bounded(f.at(7),105,150);
+    g.eq.preset=bounded(f.at(8),-1,7);
+    if(f.size()>9)readEnhance(f.at(9),g.eq);
+    if(f.size()>10){
+        readMix(f.at(10),g,studioPresetCount);
+        g.intensity=bounded(f.at(11),0,100);
+        require(g.overrideBass);
+    }else{
+        if(mode!=SpeedMode::Normal)g.speed=percent;
+        g.keep=mode==SpeedMode::SpeedUp;
+        g.custom=g!=studioPreset(0);
+    }
+    auto& p=s.remix;
+    readMix(r,p,7);
     s.enabled=r.at(19).get<bool>();s.compare=r.at(20).get<bool>();
+    if(f.size()>12)s.global=f.at(12).get<bool>();
+    require(!s.global||!s.enabled);
+    if(r.size()>21){
+        const auto& tone=r.at(21);
+        require(p.overrideBass);
+        p.ownTone=true;
+        p.preset=bounded(tone.at(0),0,studioPresetCount);p.intensity=bounded(tone.at(1),0,100);
+        p.eq.enabled=tone.at(2).get<bool>();p.eq.preset=bounded(tone.at(3),-1,7);
+        readBands(tone.at(4),p.eq);readEnhance(tone.at(5),p.eq);
+    }
     return s;
 }
 Json songInfo(const Song& s){
@@ -115,8 +161,10 @@ bool validSuggestion(const Song& s,View video){
     auto safe=[](View v){return !v.contains(L"://")&&!v.contains(L'\\')&&!v.starts_with(L'/');};
     return !s.title.empty()&&safe(s.title)&&safe(s.artist)&&std::isfinite(s.duration)&&videoId(video);
 }
-std::string suggest(const Song& s,View video,Placement placement){
-    return Json::array({songInfo(s),utf8(video),unsigned(placement)}).dump();
+std::string suggest(const Song& s,View video,Placement placement,Singing singing){
+    auto suggestion=Json::array({songInfo(s),utf8(video),unsigned(placement)});
+    if(singing!=Singing::None)suggestion.push_back(unsigned(singing));
+    return suggestion.dump();
 }
 Suggestion readSuggestion(std::string_view bytes){
     auto data=Json::parse(bytes);
@@ -124,6 +172,7 @@ Suggestion readSuggestion(std::string_view bytes){
     r.song=readSong(data.at(0));
     r.video=wide(data.at(1).get_ref<const std::string&>());
     r.placement=Placement(bounded(data.at(2),0,int(Placement::Now)));
+    if(data.size()>3)r.singing=Singing(bounded(data.at(3),0,int(Singing::Duet)));
     require(validSuggestion(r.song,r.video));
     return r;
 }
@@ -139,12 +188,24 @@ std::string snapshot(const Music& m,const std::vector<Member>& people,const std:
     Json members=Json::array(),inbox=Json::array(),log=Json::array();
     Json filters=Json::array();
     for(auto& f:m.filters)if(filters.size()<24)filters.push_back({utf8(label(f.label,48)),f.selected});
-    for(auto& member:people)members.push_back({member.id,utf8(member.name),member.access,member.shape,bool(member.photo)});
-    for(auto& r:requests)inbox.push_back({r.id,r.member,songInfo(r.song),utf8(r.video),r.direct,unsigned(r.placement),r.votes});
+    for(auto& member:people){
+        members.push_back({member.id,utf8(member.name),member.access,member.shape,bool(member.photo)});
+        if(m.karaoke.interactive)members.back().push_back(member.mic);
+    }
+    for(auto& r:requests){
+        inbox.push_back({r.id,r.member,songInfo(r.song),utf8(r.video),r.direct,unsigned(r.placement),r.votes});
+        if(m.karaoke.interactive)inbox.back().push_back(unsigned(r.singing));
+    }
     for(auto& action:m.activity)log.push_back(utf8(label(action,180)));
-    return Json{{"members",members},{"requests",inbox},{"activity",log},{"order",revision},{"cursor",m.cursor},
+    Json state{{"members",members},{"requests",inbox},{"activity",log},{"order",revision},{"cursor",m.cursor},
                 {"shuffle",m.shuffled},{"repeat",m.repeat},{"playing",m.playing},{"control",m.shared},
-                {"pos",m.position},{"rate",m.rate},{"duration",m.duration},{"sound",soundInfo(m.sound)},{"filters",filters}}.dump();
+                {"pos",m.position},{"rate",m.rate},{"duration",m.duration},{"sound",soundInfo(m.sound)},{"filters",filters}};
+    if(m.karaoke.singer)state["karaoke"]={{"singer",m.karaoke.singer},{"reduceVocals",m.karaoke.reduceVocals}};
+    if(m.karaoke.interactive){
+        auto& turns=state["karaoke"]["turns"]=Json::array();
+        for(auto& [key,t]:m.karaoke.turns)turns.push_back({key,t.lead,t.partner,t.open});
+    }
+    return state.dump();
 }
 unsigned readSnapshot(Status& s,std::string_view bytes){
     auto j=Json::parse(bytes);
@@ -162,6 +223,7 @@ unsigned readSnapshot(Status& s,std::string_view bytes){
         if(person.at(4).get<bool>()&&found!=old.end())photo=found->photo;
         s.people.push_back({id,text(person.at(1),24),photo,person.at(2).get<unsigned>()&allAccess,
             unsigned(bounded(person.at(3),0,shapeCount-1))});
+        if(person.size()>5)s.people.back().mic=person.at(5).get<bool>();
     }
     s.requests.clear();
     for(auto& item:inbox){
@@ -169,9 +231,31 @@ unsigned readSnapshot(Status& s,std::string_view bytes){
                      wide(item.at(3).get_ref<const std::string&>()),item.at(4).get<bool>(),
                      Placement(bounded(item.at(5),0,int(Placement::Now))),item.at(6).get<std::vector<unsigned>>()};
         require(s.member(r.member)&&validSuggestion(r.song,r.video)&&r.votes.size()<=maxPeople);
+        if(item.size()>7)r.singing=Singing(bounded(item.at(7),0,int(Singing::Duet)));
         s.requests.push_back(std::move(r));
     }
     auto& m=s.music;
+    m.karaoke={};
+    if(auto k=j.find("karaoke");k!=j.end()){
+        auto singer=unsigned(bounded(k->at("singer"),1,INT_MAX));
+        require(s.member(singer));
+        m.karaoke={singer,k->at("reduceVocals").get<bool>()};
+        if(auto turns=k->find("turns");turns!=k->end()){
+            require(turns->is_array()&&turns->size()<=maxTurns);
+            m.karaoke.interactive=true;
+            for(auto& row:*turns){
+                auto key=unsigned(bounded(row.at(0),1,INT_MAX));
+                Singers t{unsigned(bounded(row.at(1),1,INT_MAX)),unsigned(bounded(row.at(2),0,INT_MAX)),
+                          row.at(3).get<bool>()};
+                require(s.member(t.lead)&&(!t.partner||(!t.open&&t.partner!=t.lead&&s.member(t.partner))));
+                require(m.karaoke.turns.emplace(key,t).second);
+            }
+        }
+    }
+    if(!m.karaoke.interactive){
+        for(auto& p:s.people)p.mic=false;
+        for(auto& r:s.requests)r.singing=Singing::None;
+    }
     const auto& filters=j.at("filters");
     require(filters.is_array()&&filters.size()<=24);
     m.filters.clear();

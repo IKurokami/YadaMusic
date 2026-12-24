@@ -1,4 +1,5 @@
 #include "ui/ui.h"
+#include "ui/decks.h"
 #include "groups.h"
 namespace pm {
 void UI::paintStart(){
@@ -18,15 +19,20 @@ Control& UI::node(Action act,Rect r,View name,bool selected){
     while(nodes.contains(key)&&nodes.at(key).frame==frame)key=key*1099511628211ull+0x9e3779b9u;
     auto& n=nodes[key];
     if(!n.key){n.key=++serial;n.select.jump(selected);n.color.jump(selected);n.shape.jump(selected);}
+    // Read-only rows never become hot. Their renderer can animate hover
+    // without registering an action, and a filtered-out row loses its hover.
+    if(act.type!=A::Text){n.hover.to(n.key==hot);tick(n.hover,fastEffect);}
+    else if(n.frame+1!=frame)n.hover.jump(0);
     n.action=act;n.unclipped=screen(r);n.zoom=pose.scale;n.bounds=n.unclipped.intersect(hitClip);n.frame=frame;
     if(n.label!=name)n.label.assign(name);
     n.status.clear();n.captionWeight=0;
-    n.selected=selected;n.disabled=n.connected=false;n.range=n.edit=n.dial=n.hideTooltip=false;n.artwork=n.track=n.caption={};
+    n.selected=selected;n.disabled=n.connected=false;n.range=n.edit=n.dial=n.compactCaption=false;n.artwork=n.track=n.caption={};
+    n.hideTooltip=previewControls;
     if(reduce){n.pulseEnd=0;n.rippleAge=1;}
     bool held=n.key==pressed;
-    n.hover.to(n.key==hot);n.press.to(held||n.pulseEnd>clock);n.select.to(selected);n.color.to(selected);
+    n.press.to(held||n.pulseEnd>clock);n.select.to(selected);n.color.to(selected);
     n.shape.to(held?!selected:selected);
-    tick(n.hover,fastEffect);tick(n.press,fast);tick(n.select,spatial);tick(n.color,effect);
+    tick(n.press,fast);tick(n.select,spatial);tick(n.color,effect);
     tick(n.shape,{440,.74});
     if(n.pulseEnd>clock&&!reduce)moving=true;
     if(n.rippleAge<.46f&&!reduce){n.rippleAge+=float(dt);moving=true;}
@@ -78,13 +84,23 @@ void UI::state(Control& n,Rect r,float radius,Color c,bool overlay){
         canvas.mask(r,std::min(radius,std::min(r.w,r.h)*.5f));
         canvas.circle(n.rippleX+r.x,n.rippleY+r.y,std::hypot(r.w,r.h)*(1-std::pow(1-t,3.f)),c.alpha(.17f*(1-t)));canvas.unmask();
     }
-    if(n.key==focus&&keyboard)canvas.box(r.inset(-2),radius+2,theme.accent,2);
+    if(n.key==focus&&keyboard){
+        if(previewControls)canvas.box(r.inset(2),std::max(1.f,radius-2),c,2);
+        else canvas.box(r.inset(-2),radius+2,theme.accent,2);
+    }
 }
 Control& UI::button(Action a,Rect r,wchar_t glyph,View name,Color bg,Color ink,float size,float radius,bool filled,bool selected){
     auto& n=node(a,r,name,selected);
     float p=n.press.unit(),h=n.hover.unit();
     auto b=r.inset(1.9f*p-.55f*h);float rad=std::min(radius,b.h*.5f)*(1-.38f*p-.12f*h);
-    canvas.box(b,rad,bg);state(n,b,rad,ink);
+    if(previewControls){
+        // Preserve the entire touch target, including the clear gutter.
+        if(bg.a==0){bg=theme.high;b=b.inset(2);}
+        bg=previewFill(bg);
+        rad=std::min({rad,b.h*.5f,b.w*.5f});
+    }
+    canvas.box(b,rad,bg);
+    state(n,b,rad,ink);
     float turn=0,dx=0,dy=0;
     if(glyph==ic::settings||glyph==ic::refresh)turn=h*43+67*p;
     if(glyph==ic::close||glyph==ic::add)turn=p*34;
@@ -98,7 +114,8 @@ Control& UI::button(Action a,Rect r,wchar_t glyph,View name,Color bg,Color ink,f
 void UI::pill(Action a,Rect r,wchar_t icon,View name,Color bg,Color ink,bool selected,float font){
     auto& n=node(a,r,name,selected);float press=n.press.unit();
     Rect b=r.inset(press*1.5f-.6f*n.hover.unit());auto rad=b.h*(.5f-.23f*press-.06f*n.hover.unit());
-    canvas.box(b,rad,bg);state(n,b,rad,ink);
+    canvas.box(b,rad,previewControls?previewFill(bg):bg);
+    state(n,b,rad,ink);
     if(icon)canvas.rotatingIcon(icon,{b.x+11,b.y,22,b.h},20,ink,
         (icon==ic::add||icon==ic::refresh)?n.hover.unit()*15+press*32:0,selected);
     float indent=icon?37.f:6.f;
@@ -108,6 +125,7 @@ void UI::slider(Action a,Rect r,View name,float value,float low,float high,Color
     auto& n=node(a,r,name);n.range=true;n.vertical=vertical;n.value=value;n.lo=low;n.hi=high;
     n.track=screen(r);
     float f=std::clamp((value-low)/(high-low),0.f,1.f);
+    if(a.type==A::DeckValue&&a.arg==Decks::Tempo)f=1-f;
     if(vertical){
         auto y=std::lerp(r.b()-4,r.y+4,f);
         canvas.box({r.cx()-6,r.y,12,r.h},6,rest);
@@ -152,7 +170,7 @@ void UI::paintEnd(){
     if(focus&&!byKey(focus))focus=0;
     if(pressed&&!byKey(pressed))pressed=0;
     if((frame%30)==0||nodes.size()>1024)std::erase_if(nodes,[&](const auto& kv){return frame-kv.second.frame>2;});
-    if(h&&!h->hideTooltip&&!h->range&&!h->edit&&pressed==0&&clock-hoverStart>.65&&h->bounds.w<=98&&h->bounds.h<100&&h->label.size()){
+    if(h&&!h->hideTooltip&&!h->range&&!h->edit&&pressed==0&&clock-hoverStart>.65&&(h->bounds.w<=98||h->compactCaption)&&h->bounds.h<100&&h->label.size()){
         float w=std::min(300.f,canvas.text(h->label,{0,0,350,30},13,{},550)+24);
         auto r=h->bounds;
         Rect tip{std::clamp(r.cx()-w*.5f,6.f,canvas.w()-w-6),r.b()+7,w,32};
@@ -215,9 +233,10 @@ void UI::pointer(int msg,float x,float y){
         if(drag->dial){
             // 270 degrees, with the gap at the bottom. Ignore the centre
             // when clicking the readout so the value cannot jump by accident.
-            if(std::hypot(x-b.cx(),y-b.cy())<b.w*.17f)t=drag->value/drag->hi;
+            if(std::hypot(x-b.cx(),y-b.cy())<b.w*.17f)t=(drag->value-drag->lo)/(drag->hi-drag->lo);
             else t=.5+std::atan2(double(x-b.cx()),double(b.cy()-y))/(1.5*std::acos(-1.));
         }
+        if(drag->action.type==A::DeckValue&&drag->action.arg==Decks::Tempo)t=1-t;
         auto value=std::lerp(drag->lo,drag->hi,std::clamp(t,0.,1.));
         adjust(drag->action,value,msg==WM_LBUTTONUP);
         if(drag->action.type!=A::Volume)request();

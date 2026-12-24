@@ -1,6 +1,7 @@
 #include "ui/app.h"
 #include "ui/music_site.h"
 
+
 namespace pm {
 void App::openMusic(yt::Query q,Id addSong){
     hide();
@@ -28,7 +29,7 @@ void App::loadMusic(bool append,bool refresh){
     auto page=dest.music;
     if(page->local)return;
     if(accountBusy&&!page->received){page->busy=true;return;}
-    if(append&&(page->busy||page->result.more.empty()))return;
+    if(append&&(page->busy||page->result->more.empty()))return;
     if(!append)loading={};
     if(refresh)noArt.clear();
     auto q=page->query;
@@ -36,10 +37,14 @@ void App::loadMusic(bool append,bool refresh){
     // A source toggle or Back can still reuse the page already on screen.
     q.refresh=refresh||(!append&&(q.page==yt::Page::Likes||q.page==yt::Page::MyPlaylists));
     if(q.page==yt::Page::Search&&q.text.empty())return;
-    if(append){q.token=page->result.more;q.filter=page->result.appliedFilter.value_or(q.filter);}
+    if(append){q.token=page->result->more;q.filter=page->result->appliedFilter.value_or(q.filter);}
     pageRequest.request_stop();pageRequest=std::stop_source{};
     page->busy=true;page->error.clear();
-    if(!append){page->completed.clear();page->shelves.clear();page->received=false;page->result={};page->index();scroll.reset();}
+    if(!append){
+        page->completed.clear();page->shelves.clear();page->received=false;
+        retireMusic(std::exchange(page->result,std::make_shared<yt::Result>()));
+        page->index();scroll.reset();
+    }
     auto token=pageRequest.get_token();
     auto sent=now();
     catalogWorker.enqueue([this,page,q=std::move(q),token,sent,append]{
@@ -60,17 +65,17 @@ void App::loadMusic(bool append,bool refresh){
             if(page->query.page==yt::Page::Search&&!append)searchMs=1000*(now()-sent);
             if(!page->error.empty())return;
             if(!append){
-                page->result=std::move(result);page->index();
+                page->result=std::make_shared<yt::Result>(std::move(result));page->index();
                 if(dest.page==Page::Home)libraryDirty=true;
                 if(cfg.autoplay&&cfg.page==Page::Search&&dest.page==Page::Search){
                     cfg.autoplay=false;
-                    auto& rows=page->result.rows;
+                    auto& rows=page->result->rows;
                     auto first=std::ranges::find_if(rows,[](const auto& item){return item.track();});
                     if(first!=rows.end())playMusic(size_t(first-rows.begin()),StartMode::Single,false);
                 }
                 return;
             }
-            auto& old=page->result;
+            auto& old=*page->result;
             constexpr size_t maxEntries=2500;
             auto count=old.rows.size();
             if(page->query.page==yt::Page::Likes||page->query.page==yt::Page::MyPlaylists){
@@ -165,14 +170,18 @@ void App::musicCover(Id id,View url,Rect r,float radius,bool full,bool browse){
     if(pending.contains(key))loadingArt(r,radius,key);
     else substituteArt(id,r,radius);
 }
-void App::queueMusicCover(Id id,View url,int size,bool full,bool browse){
+void App::queueMusicCover(Id id,View url,int size,bool full,bool browse,bool portrait){
     auto key=full?(id|0x8000000000000000ull):id;
     if(!previewScope&&!url.empty()&&!pending.contains(key)&&!noArt.contains(key)&&pending.size()<32){
+        // A local page can have an already-cancelled catalog request.
+        // Keep covers alive across child pages and list continuations.
+        auto token=scope==Preview::viewScope?previewArtRequest.get_token():browse?pageRequest.get_token():operations.get_token();
+        if(token.stop_requested())return;
         pending.insert(key);
-        auto token=browse?pageRequest.get_token():operations.get_token();
         auto& worker=artworkWorkers[id%artworkWorkers.size()];
-        auto loadCover=[this,key,id,url=Str(url),token,size]{
+        auto loadCover=[this,key,id,url=Str(url),token,size,portrait]{
             auto pix=fetchArtwork(url,size,token,[&](View source){return provider->artwork(source,token);});
+            if(portrait&&!token.stop_requested())framePortrait(pix);
             post([this,key,id,token,size,pix=std::move(pix)]{
                 pending.erase(key);
                 if(token.stop_requested())return;
@@ -183,7 +192,9 @@ void App::queueMusicCover(Id id,View url,int size,bool full,bool browse){
                 if(current==id&&dynamic&&seed!=pix.seed)updateTheme();
             });
         };
-        if(id==current)worker.enqueueInteractive(std::move(loadCover),true);
+        bool focused=scope==Preview::viewScope&&peek.pinned&&
+                     (!peek.browsing()||peek.stack.back().creditTrack);
+        if(id==current||portrait||focused)worker.enqueueInteractive(std::move(loadCover),true);
         else worker.enqueue(std::move(loadCover),full);
     }
 }
@@ -193,7 +204,8 @@ Id App::rememberMusic(const yt::Entry& entry){
     auto id=stableId(path);
     auto [it,fresh]=tracks.try_emplace(id);
     auto& t=it->second;
-    if(fresh){t.id=id;t.path=path;t.format=L"YouTube Music";musicRecords.insert(id);}
+    if(fresh){t.id=id;t.path=path;t.format=L"YouTube Music";musicRecords.push_back(id);marks.available(id,true);}
+    else if(pruningMusic)reusedMusic.insert(id);
     if(t.path!=path)return 0;
     bool updated=fresh;
     auto assign=[&](Str& field,const Str& value){
@@ -214,42 +226,200 @@ Id App::rememberMusic(const yt::Entry& entry){
     }
     assign(t.albumId,entry.albumId);assign(t.image,entry.image);
     if(!t.duration&&entry.seconds){t.duration=entry.seconds;updated=true;}
-    if(updated){t.prepare();dirtyMusic.insert(id);}
+    if(updated){t.prepare();dirtyMusic.remember(t);if(!fresh)invalidateOrder();}
     return id;
 }
-std::vector<Track> App::musicUpdates(const Ids& ids){
-    std::vector<Track> metadata;
-    if(!dirtyMusic.empty())for(auto id:ids)if(dirtyMusic.erase(id))if(auto t=song(id))metadata.push_back(*t);
-    return metadata;
+void App::updateDuration(Track& track,double duration){
+    if(track.duration==duration)return;
+    track.duration=duration;
+    if(track.music())dirtyMusic.remember(track);
+    invalidateOrder(3);
 }
-void App::pruneMusic(){
-    if(musicRecords.empty())return;
-    std::unordered_set<Id> retained(playback.queue.begin(),playback.queue.end());
-    if(together.saved)retained.insert(together.saved->playback.queue.begin(),together.saved->playback.queue.end());
-    retained.insert(quick.begin(),quick.end());
-    retained.insert(dest.members.begin(),dest.members.end());
-    for(auto& d:backstack)retained.insert(d.members.begin(),d.members.end());
-    for(auto& [name,list]:lists)retained.insert(list.begin(),list.end());
-    auto referenced=[&](Id id){
-        if(id==current||id==chosen||(dest.music&&dest.music->addSong==id))return true;
-        return std::ranges::any_of(backstack,[&](auto& prior){return prior.music&&prior.music->addSong==id;});
-    };
-    std::erase_if(musicRecords,[&](Id id){
-        if(retained.contains(id))return false;
-        auto t=song(id);
-        if(t&&(t->plays||t->liked||(marks.contains(id)&&!marks.at(id).empty())))return false;
-        // A menu may still reference an item removed from its last playlist.
-        if(referenced(id)){dirtyMusic.insert(id);return false;}
-        tracks.erase(id);seeds.erase(id);dirtyMusic.erase(id);locations.erase(id);
-        return true;
+void App::flushRetiredMusic(){
+    if(retiredMusic.empty())return;
+    files.enqueue([this,ids=std::exchange(retiredMusic,{}),cleanup=pendingMusicCleanup]{
+        for(auto id:ids)stagedMusic.erase(id);
+        if(cleanup)store.pruneMusic(ids);
     });
+}
+void App::finishMusicCleanup(){
+    pruningMusic=false;
+    if(!reusedMusic.empty())sortWorker.enqueue([retired=std::move(reusedMusic)]{});
+    // Replacing a snapshot must not lose IDs already retired by its first
+    // slices. At shutdown the UI no longer consumes borrowed recordings.
+    if(closing){
+        if(std::exchange(pendingMusicCleanup,false))files.enqueue([this]{store.pruneMusic();});
+    }else flushRetiredMusic();
+}
+void App::pruneMusic(bool afterWrite){
+    pendingMusicCleanup|=afterWrite&&!musicRecords.empty();
+    auto revision=++pruneRevision;
+    if(finishingQueue)return; // Shutdown will do one final database cleanup.
+    if(closing||musicRecords.empty()){finishMusicCleanup();return;}
+    pruningMusic=true;
+    // Only immutable IDs leave this thread. Edits supersede old snapshots,
+    // whereas a reorder leaves all references intact.
+    auto plan=std::make_shared<MusicReferences>();
+    plan->records=musicRecords;
+    std::vector<Ids> saved,borrowed;
+    saved.reserve(lists.size()+1);
+    saved.push_back(together.saved?together.saved->playback.queue:playback.queue);
+    for(auto& [name,list]:lists)saved.push_back(list);
+    if(together.saved)borrowed.push_back(playback.queue);
+    if(together.receiving)borrowed.push_back(together.receiving->ids);
+    if(together.adding)borrowed.push_back(together.adding->ids);
+    if(auto selection=together.selection.lock())borrowed.push_back(*selection);
+    for(auto& batch:musicBatches)if(!batch.ids.empty())borrowed.push_back(batch.ids);
+    if(shuffling)borrowed.push_back(shuffleInput());
+    if(!quick.empty())borrowed.push_back(quick);
+    if(!dest.members.empty())borrowed.push_back(dest.members);
+    for(auto& d:backstack)if(!d.members.empty())borrowed.push_back(d.members);
+    for(auto* p=&peek;p;p=p->parent.get())
+        for(auto& page:p->stack)if(!page.online&&!page.ids.empty())borrowed.push_back(page.ids);
+    sortWorker.enqueue([this,revision,plan,saved=std::move(saved),borrowed=std::move(borrowed)]{
+        if(closing||revision!=pruneRevision)return;
+        plan->index(saved,borrowed);
+        if(closing||revision!=pruneRevision)return;
+        post([this,revision,plan]{
+            if(revision!=pruneRevision)return;
+            // Traverse backwards. Retiring a record swaps in the last ID,
+            // which has already been checked or was added after this snapshot.
+            collectInSlices([this,revision,plan,end=plan->records.size()]()mutable{
+                if(revision!=pruneRevision)return false;
+                auto first=end>32?end-32:0;
+                while(end>first){
+                    auto i=--end;
+                    if(plan->uses[i]==MusicReferences::Stored)continue;
+                    auto id=plan->records[i];
+                    if(i>=musicRecords.size()||id!=musicRecords[i])continue;
+                    auto track=song(id);
+                    if(!track||track->plays||track->liked||!marks.times(id).empty())continue;
+                    if(plan->uses[i]==MusicReferences::Borrowed||reusedMusic.contains(id)||
+                       id==current||id==chosen||id==decks.browse||id==decks.deck[1].id||
+                       together.keys.contains(id)||
+                       (together.receiving&&together.receiving->keys.contains(id))||
+                       (dest.music&&dest.music->addSong==id)||
+                       std::ranges::any_of(backstack,[&](auto& d){return d.music&&d.music->addSong==id;}))continue;
+                    retiredMusic.push_back(id);
+                    tracks.erase(id);seeds.erase(id);dirtyMusic.erase(id);locations.erase(id);
+                    musicRecords[i]=musicRecords.back();musicRecords.pop_back();
+                    ++trackRevision;
+                }
+                if(end)return true;
+                finishMusicCleanup();
+                return false;
+            });
+        });
+    });
+}
+// Keep the loaded prefix alive even if its preview closes or a refresh
+// replaces the page. Continuations may append rows between slices. Never
+// retain an iterator, Track pointer or preview reference across messages.
+void App::prepareMusic(std::shared_ptr<const yt::Result> source,size_t first,size_t end,size_t target,
+                       MusicIntent intent,MusicReady onComplete,std::stop_token stop){
+    if(intent==MusicIntent::Play){
+        cancelMusicBatch(true);
+        ++together.selectionRevision;
+        resetShuffle();
+    }
+    musicBatches.push_back({std::move(source),first,end,target,target==SIZE_MAX?0:SIZE_MAX,
+                            intent,together.session,together.guest(),std::move(onComplete),stop});
+    if(!cfg.report.empty()&&end-first>64)musicBatches.back().submitted=now();
+    // Add next and Append are ordered edits. A later Play supersedes
+    // unfinished preparations. Only the head needs a partial ID array.
+    if(musicBatches.size()>1)return;
+    if(end-first<=64&&!shuffling){
+        collectMusicBatch(64);
+        return;
+    }
+    if(intent!=MusicIntent::Radio)showToast(L"Preparing songs…",1.);
+    scheduleMusicBatch();
+}
+void App::scheduleMusicBatch(){
+    if(shuffling||musicBatches.empty())return;
+    auto revision=++musicBatchRevision;
+    collectInSlices([this,revision]{
+        return revision==musicBatchRevision&&!shuffling&&collectMusicBatch()&&
+               revision==musicBatchRevision&&!shuffling;
+    },DuringClose::Finish);
+}
+void App::resetShuffle(){
+    if(!shuffling)return;
+    shuffling.reset();
+    // A queued Add next must follow the published order. Wake it on
+    // completion or cancellation, without polling an outstanding worker.
+    scheduleMusicBatch();
+}
+void App::cancelMusicBatch(bool every){
+    if(musicBatches.empty()||(!every&&musicBatches.front().intent!=MusicIntent::Play))return;
+    ++musicBatchRevision;
+    bool partial=false;
+    for(auto& job:musicBatches)partial|=!job.ids.empty();
+    for(auto& job:musicBatches)if(job.intent==MusicIntent::Radio&&!job.stop.stop_requested()){
+        extendingRadio=false;tuning=-1;
+    }
+    sortWorker.enqueue([retired=std::exchange(musicBatches,{})]{});
+    if(partial)pruneMusic();
+}
+bool App::collectMusicBatch(size_t limit)try{
+    if(musicBatches.empty())return false;
+    auto& job=musicBatches.front();
+    if(job.session!=together.session||job.guest!=together.guest()||pulse.active()){
+        cancelMusicBatch(true);return false;
+    }
+    if(job.stop.stop_requested()){
+        bool partial=!job.ids.empty();
+        retireMusic(std::move(job.source));
+        musicBatches.pop_front();
+        if(partial)pruneMusic();
+        return !musicBatches.empty();
+    }
+    if(job.source){
+        const auto& rows=job.source->rows;
+        if(job.end>rows.size()||job.at>job.end){cancelMusicBatch(true);return false;}
+        if(!job.ids.capacity())job.ids.reserve(job.end-job.at);
+        auto until=std::min(job.end,job.at+limit);
+        while(job.at<until){
+            auto row=job.at++;
+            if(auto id=rememberMusic(rows[row])){
+                if(row==job.target)job.selected=job.ids.size();
+                job.ids.push_back(id);
+            }
+        }
+        if(job.at<job.end)return true;
+    }
+    auto complete=std::move(job);
+    musicBatches.pop_front();
+    if(complete.submitted)metrics.catalogReady.push_back((now()-complete.submitted)*1000);
+    retireMusic(std::move(complete.source));
+    if(complete.intent==MusicIntent::Radio||complete.selected<complete.ids.size()){
+        // An in-order Play must keep later edits. A new selection from
+        // outside this callback replaces the unfinished queue instead.
+        struct Restore {bool& flag;bool old;~Restore(){flag=old;}} restore{publishingMusic,publishingMusic};
+        publishingMusic=true;
+        complete.ready(std::move(complete.ids),complete.selected);
+    }else if(!complete.ids.empty())pruneMusic();
+    return !musicBatches.empty();
+}catch(...){
+    cancelMusicBatch(true);
+    throw;
+}
+void App::retireMusic(std::shared_ptr<const yt::Result> source){
+    // A full page can own thousands of credit lists and strings. Only the
+    // last reader needs to hand those allocations to the background worker.
+    if(source&&source.use_count()==1&&source->rows.size()>=backgroundOrder)
+        sortWorker.enqueue([retired=std::move(source)]{});
+}
+void App::appendMusic(const std::shared_ptr<yt::Result>& source,bool next){
+    prepareMusic(source,0,source->rows.size(),SIZE_MAX,MusicIntent::Add,
+                 [this,next](Ids ids,size_t){queueCollection(std::move(ids),next);});
 }
 void App::playMusic(size_t index,StartMode mode,bool toggle){
     const bool random=mode==StartMode::Shuffle;
     auto page=dest.music;if(!page)return;
-    auto& rows=page->result.rows;
+    auto& rows=page->result->rows;
     if(index>=rows.size())return;
-    auto selected=rows[index];
+    const auto& selected=rows[index];
     if(!selected.track()||!selected.valid())return;
     if(auto t=active();toggle&&!random&&t&&t->music()&&t->path.substr(4)==selected.id&&(readyToPlay||playing||together.guest())){play();return;}
     size_t first=0,end=rows.size();
@@ -260,26 +430,25 @@ void App::playMusic(size_t index,StartMode mode,bool toggle){
     if(singleStation){
         first=index;end=index+1;
     }else if(mode==StartMode::Single&&page->query.page!=yt::Page::Search&&!station&&!collection){
-        for(auto& shelf:page->result.shelves)if(index>=shelf.first&&index<shelf.first+shelf.count){
+        for(auto& shelf:page->result->shelves)if(index>=shelf.first&&index<shelf.first+shelf.count){
             first=shelf.first;end=std::min(end,first+shelf.count);break;
         }
     }
-    Ids ids;size_t at=0;
-    for(size_t i=first;i<end;++i){
-        if(i==index)at=ids.size();
-        if(auto id=rememberMusic(rows[i]))ids.push_back(id);
-    }
-    if(at>=ids.size())return;
+    Rect origin{};
     if(auto node=byKey(focus);node&&node->action.type==A::MusicRow){
-        auto b=node->bounds;setFlight(ids[at],node->artwork.w>0?node->artwork:Rect{b.x+9,b.cy()-22,44,44});
+        auto b=node->bounds;origin=node->artwork.w>0?node->artwork:Rect{b.x+9,b.cy()-22,44,44};
     }
-    if(singleStation){startRadio(ids[at]);return;}
-    if(together.guest()&&mode!=StartMode::Single&&suggestCollection(std::move(ids),random))return;
-    start(std::move(ids),at,random);
-    if(station&&!together.guest()){
-        radio=page->query;radio->token=page->result.more;
-        radioChips=page->result.chips;
-    }
+    Call started;
+    if(station)started=[this,query=page->query,token=page->result->more,chips=page->result->chips]{
+        radio=query;radio->token=token;radioChips=chips;
+    };
+    prepareMusic(page->result,first,end,index,MusicIntent::Play,
+        [this,origin,singleStation,mode,random,started=std::move(started)](Ids ids,size_t at)mutable{
+            if(origin.w>0)setFlight(ids[at],origin);
+            if(singleStation){startRadio(ids[at]);return;}
+            if(together.guest()&&mode!=StartMode::Single&&suggestCollection(std::move(ids),random))return;
+            start(std::move(ids),at,random,std::move(started),trackRevision);
+        });
 }
 void App::cancelRadio(){
     radioRequest.request_stop();radio.reset();extendingRadio=automaticQueue=false;
@@ -313,6 +482,7 @@ void App::offerRadio(){
     },true);
 }
 void App::extendRadio(int chip,bool fresh){
+    if(finishingQueue)return;
     if(together.guest()){
         if(chip>=0&&size_t(chip)<radioChips.size()&&!radioChips[chip].selected)
             sendRoomEdit(lan::Change::Radio,playback.cursor,SIZE_MAX,chip+1.);
@@ -374,38 +544,43 @@ void App::extendRadio(int chip,bool fresh){
         if(token.stop_requested())return;
         post([this,token,chip,page=std::move(next),error=std::move(error),actor,session]()mutable{
             if(token.stop_requested()||!radio)return;
-            extendingRadio=false;tuning=-1;
-            if(!error.empty()){showToast(error);return;}
-            Ids ids;
-            for(auto& item:page.rows)if(auto id=rememberMusic(item))ids.push_back(id);
-            auto seedId=radio->source.track()?stableId(L"ytm:"+radio->source.id):0;
-            auto count=chip>=0?playback.tuneRadio(ids,rng,seedId):playback.appendRadio(ids,rng,2500,seedId);
-            if(!count){
-                pruneMusic();
-                if(chip>=0)showToast(L"No new songs for this filter");
-                else if(radioChips.empty())radio.reset();
-                return;
-            }
-            if(chip>=0){
-                if(radioChips[chip].command.valid())radio->tuning=radioChips[chip].command;
-                else radio->tuning.reset();
-                for(size_t i=0;i<radioChips.size();++i)radioChips[i].selected=int(i)==chip;
-                upNext.recenter=true;
-                if(dest.page==Page::Queue)scroll.to(std::max(0.,double(playback.cursor)*68-70));
-            }else if(radioChips.empty()&&!page.chips.empty())radioChips=std::move(page.chips);
-            radio->token=std::move(page.more);
-            if(together.hosting&&session==together.session&&!actor.empty()){
-                if(together.ledger.sync(playback.queue,actor))together.published.reset();
-                roomActivity(chip>=0?actor+L" switched radio to "+radioChips[chip].label:
-                    std::format(L"Radio added {} songs",count));
-            }
-            if(radio->token.empty()&&radioChips.empty())radio.reset();
-            saveQueue(true);libraryDirty=true;request();
+            if(!error.empty()){extendingRadio=false;tuning=-1;showToast(error);return;}
+            auto more=std::move(page.more);
+            auto chips=std::move(page.chips);
+            auto source=std::make_shared<yt::Result>(std::move(page));
+            prepareMusic(source,0,source->rows.size(),SIZE_MAX,MusicIntent::Radio,
+                [this,token,chip,actor,session,more=std::move(more),chips=std::move(chips)](Ids ids,size_t)mutable{
+                    if(token.stop_requested()||!radio)return;
+                    extendingRadio=false;tuning=-1;
+                    auto seedId=radio->source.track()?stableId(L"ytm:"+radio->source.id):0;
+                    auto count=chip>=0?playback.tuneRadio(ids,rng,seedId):playback.appendRadio(ids,rng,2500,seedId);
+                    if(!count){
+                        pruneMusic();
+                        if(chip>=0)showToast(L"No new songs for this filter");
+                        else if(radioChips.empty())radio.reset();
+                        return;
+                    }
+                    if(chip>=0){
+                        if(radioChips[chip].command.valid())radio->tuning=radioChips[chip].command;
+                        else radio->tuning.reset();
+                        for(size_t i=0;i<radioChips.size();++i)radioChips[i].selected=int(i)==chip;
+                        upNext.recenter=true;
+                        if(dest.page==Page::Queue)scroll.to(std::max(0.,double(playback.cursor)*68-70));
+                    }else if(radioChips.empty()&&!chips.empty())radioChips=std::move(chips);
+                    radio->token=std::move(more);
+                    if(together.hosting&&session==together.session&&!actor.empty()){
+                        together.ledger.sync(playback.queue,actor);
+                        roomActivity(chip>=0?actor+L" switched radio to "+radioChips[chip].label:
+                            std::format(L"Radio added {} songs",count));
+                    }
+                    if(radio->token.empty()&&radioChips.empty())radio.reset();
+                    saveQueue(true);request();
+                },token);
         });
     },true);
 }
 void App::openOfficial(const yt::Entry& entry){
-    openMusicSite(entry.link());
+    openMusicInBrowser(entry.link());
 }
 MusicSite& App::musicSite(){
     if(!site)site=std::make_unique<MusicSite>(hwnd,cfg.root,[this](MusicSite::Event event,View detail){
@@ -414,9 +589,7 @@ MusicSite& App::musicSite(){
         case Event::Opening:webState=WebState::Opening;websiteError.clear();break;
         case Event::Ready:webState=WebState::Ready;websiteError.clear();break;
         case Event::Closed:webState=WebState::Closed;break;
-        case Event::Cleared:
-            if(site->profile().empty())showToast(L"YouTube Music website data cleared");
-            break;
+        case Event::Cleared:break;
         case Event::SignedIn:
             webState=WebState::Closed;websiteError.clear();
             accountAction({yt::Action::WebSignIn,{},Str(detail),site->profile()});
@@ -426,14 +599,14 @@ MusicSite& App::musicSite(){
             messageError(websiteError);break;
         }
         request();
+    },[this](Str url,std::function<void(bool)> done){
+        openExternal(std::move(url),std::move(done));
     });
     site->setDark(dark);
     return *site;
 }
-void App::openMusicSite(Str url){
-    if(!MusicSite::allowed(url,true)){messageError(L"This item has no YouTube Music link");return;}
-    if(accountBusy){showToast(L"Please wait for the account update");return;}
-    if(playing)play();
-    musicSite().show(std::move(url),!cfg.hidden,account.webSignedIn()?account.channels[account.active].id:Str{});
+void App::openMusicInBrowser(Str url){
+    if(!url.starts_with(L"https://music.youtube.com/")){messageError(L"This item has no YouTube Music link");return;}
+    openExternal(std::move(url),L"Set a default browser to open YouTube Music");
 }
 }

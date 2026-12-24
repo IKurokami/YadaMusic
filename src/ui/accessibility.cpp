@@ -160,7 +160,8 @@ void Accessibility::sync(const UI& ui,float scale){
             e.status=n->status;e.text=n->action.type==A::Text;
             if(n->action.type==A::MusicFilter)e.label=L"Search filter, "+e.label;
             if(n->action.type==A::SearchSource)e.label=L"Search in "+e.label;
-            e.discrete=n->action.type==A::MixValue;e.range=n->range;e.selected=n->selected;e.edit=n->edit;e.disabled=n->disabled;e.value=n->value;e.lo=n->lo;e.hi=n->hi;
+            e.discrete=n->action.type==A::MixValue||n->action.type==A::Enhance||n->action.type==A::Band||n->action.type==A::Fade;
+            e.range=n->range;e.selected=n->selected;e.edit=n->edit;e.disabled=n->disabled;e.value=n->value;e.lo=n->lo;e.hi=n->hi;
         }
     }
     if(changed&&focus&&UiaClientsAreListening()){

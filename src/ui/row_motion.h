@@ -68,11 +68,14 @@ struct RowMotion {
     bool advance(double dt,bool reduce){
         dt=std::min(dt,1./30.);
         if(!emphasis.step(dt,{88,1},reduce,.001))raised=-1;
+        bool changed=false;
         for(auto it=offsets.begin();it!=offsets.end();){
-            if(it->second.step(dt,{315,.94},reduce,.0006))++it;
+            bool moving=it->second.step(dt,{315,.94},reduce,.0006);
+            changed|=moving;
+            if(moving||it->second.goal!=0)++it;
             else it=offsets.erase(it);
         }
-        return !offsets.empty()||raised>=0;
+        return changed||raised>=0;
     }
 };
 }

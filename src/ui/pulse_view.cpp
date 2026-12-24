@@ -216,8 +216,8 @@ void App::pulseSetup(Rect r){
     if(pulse.coverKey)canvas.glow({x-titleWidth*.75f,titleY-115,titleWidth*2,450},night.alpha(.48f));
     canvas.text(active()->title,{x-2,titleY,titleWidth,songSize*1.22f},songSize,white,820,Left,0,false,-1);
     canvas.text(active()->artist,{x,rowY-subtitleH-6,titleWidth,subtitleH},compact?16:22,soft,590);
-    Str tempo=pulse.analyzing?L"Analyzing…":pulse.analysis.bpm>0?
-        std::format(L"{:.0f} BPM",pulse.analysis.bpm):L"Free rhythm";
+    Str tempo=pulse.analyzing?L"Analyzing…":pulse.analysis->bpm>0?
+        std::format(L"{:.0f} BPM",pulse.analysis->bpm):L"Free rhythm";
     auto metadata=[&](wchar_t icon,View value,float left){
         float font=compact?13.f:15.f;
         canvas.icon(icon,{left,rowY,20,28},compact?17.f:20.f,soft);
@@ -225,11 +225,11 @@ void App::pulseSetup(Rect r){
     };
     float nextX=metadata(ic::graphic_eq,tempo,x);
     if(!pulse.analyzing){
-        nextX=metadata(ic::schedule,timeText(pulse.analysis.duration),nextX);
+        nextX=metadata(ic::schedule,timeText(pulse.analysis->duration),nextX);
         if(nextX+124<x+titleWidth)
             nextX=metadata(ic::adjust,std::format(L"{} targets",map.notes.size()),nextX);
-        if(resolveSpeed(fx.speed,mixState).ratio()!=1&&nextX+88<x+titleWidth)
-            metadata(ic::speed,std::format(L"{:.2f}×",resolveSpeed(fx.speed,mixState).ratio()),nextX);
+        if(resolveSpeed(fx,mixState).ratio()!=1&&nextX+88<x+titleWidth)
+            metadata(ic::speed,std::format(L"{:.2f}×",resolveSpeed(fx,mixState).ratio()),nextX);
     }
 
     Rect strip{x,bottom-stripH,std::min(titleWidth,compact?368.f:462.f),stripH};
@@ -305,7 +305,7 @@ void App::pulseSetup(Rect r){
         }
         pulseSlider({A::PulseSetting,Id(index)},{left,top+21,span,h},label,value,color);
     };
-    bool playable=!map.notes.empty(),retry=!pulse.error.empty();
+    bool playable=!map.notes.empty()||pulse.updating,retry=!pulse.error.empty();
     float foot=retry||(!playable&&!pulse.analyzing)?38.f:shorter?23.f:29.f;
     float space=settingsArea.h-foot;
     float join=shorter?3.f:5.f;
@@ -360,7 +360,7 @@ void App::pulseSetup(Rect r){
         canvas.text(hint,{x+1,settingsArea.b()-foot+2,w-2,foot},tiny?12:13,retry?t.red:t.sub,500,Mid,0,true);
     }
     if(playable||retry){
-        auto label=retry?L"Try again":L"Start round";
+        auto label=pulse.startPending?L"Starting…":retry?L"Try again":L"Start round";
         auto& n=node(A::PulseStart,play,label);
         float down=n.press.unit(),hover=n.hover.unit();
         auto buttonBox=play.inset(2*down-hover);
@@ -795,7 +795,7 @@ void App::drawPulse(){
         else button(A::PulseSounds,{right-diam,y,diam,diam},glyph,L"Hit sounds",bg,ink,21,99,true,pulse.sounds);
     }
     if(pulse.live()){
-        auto duration=std::max(.01,pulse.analysis.duration);
+        auto duration=std::max(.01,pulse.analysis->duration);
         double played=pulse.timeline.position();
         float fraction=float(std::clamp(played/duration,0.,1.));
         auto& pause=button(A::PulsePause,{w-margin-diam,y,diam,diam},ic::pause,L"Pause",iris,night,22,16,true);

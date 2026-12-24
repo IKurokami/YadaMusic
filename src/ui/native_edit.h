@@ -1,12 +1,13 @@
 #pragma once
 #include "platform.h"
+#include <atomic>
 
 namespace pm {
 // One native text store for the lifetime of an app window. Only the ink, caret
 // and selection are painted by DirectWrite. RichEdit owns the composition.
 class NativeEdit {
     HWND owner{}, child{};
-    HMODULE module{};
+    std::atomic<HMODULE> module{};
     HFONT font{};
     int token{},fontSize{};
     RECT box{};
@@ -26,6 +27,10 @@ public:
     size_t lo=0,hi=0,active=0;
     NativeEdit();
     ~NativeEdit();
+    // The loader may run off-thread. The HWND and text services must be
+    // created by their owner, without focusing or binding a field.
+    bool preload();
+    bool prepare(HWND window);
     void bind(HWND window,int identity,View value,bool selectAll);
     void place(RECT bounds,float scale,float caretX);
     void select(size_t a,size_t b);

@@ -55,45 +55,28 @@ bool Canvas::hasLyricFont(int selection){
 #endif
     return !lyricFamilies[selection].empty();
 }
-void Canvas::init(HWND hwnd,bool quick) {
+void Canvas::init(HWND hwnd) {
     window=hwnd;
     check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2.GetAddressOf()));
     auto spec=StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND);
     check(d2->CreateStrokeStyle(spec,nullptr,0,&round));
     initFonts();
-    try{initDevice({},quick);}
-    catch(const std::runtime_error&){
-        if(!initial)throw;
-        // A temporary flip chain may be unavailable on this display.
-        // Retry the normal device path before failing window creation.
-        releaseDevice();
-        initDevice();
-    }
+    // Use one device from the first frame. A second software swap chain
+    // would duplicate the window surfaces, glyph cache and cover uploads.
+    recover();
 }
-ComPtr<ID3D11Device> Canvas::createHardware(){
-    ComPtr<ID3D11Device> result;
-    // Only device creation happens off the UI thread. All DXGI window
-    // operations and all immediate-context work stay on the window thread.
-    D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        nullptr,0,D3D11_SDK_VERSION,&result,nullptr,nullptr);
-    return result;
-}
-void Canvas::initDevice(ComPtr<ID3D11Device> ready,bool quick,bool fallback){
+void Canvas::initDevice(bool fallback){
     auto create=[&](D3D_DRIVER_TYPE type){return D3D11CreateDevice(nullptr,type,nullptr,
         D3D11_CREATE_DEVICE_BGRA_SUPPORT|D3D11_CREATE_DEVICE_SINGLETHREADED,nullptr,0,
         D3D11_SDK_VERSION,&d3,nullptr,nullptr);};
-    d3=std::move(ready);
     bool forceWarp=GetEnvironmentVariableW(L"YADAMUSIC_WARP",nullptr,0)!=0;
-    // Give the first real frame a short-lived WARP device. Drawing and
-    // accessibility use the normal layout while the GPU driver starts.
-    initial=quick&&!forceWarp&&SUCCEEDED(create(D3D_DRIVER_TYPE_WARP));
-    software=initial||(!d3&&(fallback||forceWarp||FAILED(create(D3D_DRIVER_TYPE_HARDWARE))));
-    if(software&&!initial)check(create(D3D_DRIVER_TYPE_WARP));
-    if(!initial&&d3->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0)optics.init(d3.Get());
+    software=fallback||forceWarp||FAILED(create(D3D_DRIVER_TYPE_HARDWARE));
+    if(software)check(create(D3D_DRIVER_TYPE_WARP));
+    if(d3->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0)optics.init(d3.Get());
     ComPtr<IDXGIDevice> gi;check(d3.As(&gi));
     check(d2->CreateDevice(gi.Get(),&device));
     check(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&dc));
-    device->SetMaximumTextureMemory((initial?2:16)*1024*1024);
+    device->SetMaximumTextureMemory(8*1024*1024);
     dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     dc->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     check(dc->CreateSolidColorBrush(ColorF(0u),&brush));
@@ -122,31 +105,23 @@ void Canvas::releaseDevice(){
     images.clear();scene.Reset();gradients.clear();glows.clear();optics={};brush.Reset();target.Reset();
     dc.Reset();device.Reset();latency.reset();swap.Reset();factory.Reset();
     if(d3){
-        // Retire deferred references to the flip chain before creating its
-        // successor on this HWND, then release the temporary render buffers.
+        // Retire deferred references before creating a successor on this HWND.
         ComPtr<ID3D11DeviceContext> ctx;d3->GetImmediateContext(&ctx);
         ctx->ClearState();ctx->Flush();
-        if(initial){
-            ComPtr<IDXGIDevice3> dx;
-            if(SUCCEEDED(d3.As(&dx)))dx->Trim();
-        }
     }
     d3.Reset();
     width=height=0;
 }
-void Canvas::recover(ComPtr<ID3D11Device> ready){
-    bool fallback=initial&&!ready;
-    releaseDevice();
-    try{initDevice(std::move(ready),false,fallback);}
+void Canvas::recover(){
+    if(d3)releaseDevice();
+    try{initDevice();}
     catch(const std::runtime_error&){
         // Creating a hardware device can succeed even though that adapter
         // cannot present to this window. Leave a working software player.
         if(software)throw;
         releaseDevice();
-        initDevice({},false,true);
+        initDevice(true);
     }
-    for(const auto& item:transfer)upload(item.key,item.pixels,item.requested);
-    transfer.clear();transferBytes=0;
 }
 void Canvas::resize(UINT x,UINT y,float scale){
     if(!swap||!x||!y||(x==width&&y==height&&scale==dpi&&target))return;
@@ -213,6 +188,10 @@ void Canvas::drawLayer(const Layer& layer,Rect source,Rect dest,float alpha){
     dc->DrawBitmap(layer.bitmap.Get(),dest.raw(),alpha,
         native?D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR:D2D1_INTERPOLATION_MODE_LINEAR,source.raw());
 }
+void Canvas::finishScene(Color background){
+    dc->SetTarget(target.Get());recording=false;
+    dc->Clear(ColorF(background.r,background.g,background.b,1));
+}
 void Canvas::replay(bool start){
     if(recording){dc->SetTarget(target.Get());recording=false;}
     if(start)dc->BeginDraw();
@@ -234,6 +213,36 @@ void Canvas::beginPage(Rect r,Color background){
     dc->SetTarget(page.bitmap.Get());translate(0,0);
     dc->Clear(ColorF(background.r,background.g,background.b,1));
 }
+bool Canvas::beginPreviewPane(Pane& pane,Rect frame,Rect destination){
+    // Snap the backing store, not the card. Native text and two-DIP seams
+    // must land on exactly the same pixels as the normal window draw.
+    float px=dpi/96.f;
+    float x=std::floor(frame.x*px),y=std::floor(frame.y*px);
+    float w=std::ceil(frame.r()*px)-x,h=std::ceil(frame.b()*px)-y;
+    if(w<=0||h<=0)return false;
+    // Allocate for the largest endpoint once, never for the whole window.
+    auto widthPx=UINT(std::ceil(std::max(frame.w,destination.w)*px))+2;
+    auto heightPx=UINT(std::ceil(std::max(frame.h,destination.h)*px))+2;
+    auto size=pane.bitmap?pane.bitmap->GetPixelSize():SizeU();
+    if(size.width<widthPx||size.height<heightPx){
+        auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+            PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),dpi,dpi);
+        if(FAILED(dc->CreateBitmap(SizeU(widthPx,heightPx),nullptr,0,&prop,pane.bitmap.ReleaseAndGetAddressOf())))
+            return false;
+    }
+    pane.source={x/px,y/px,w/px,h/px};
+    pageX=pane.source.x;pageY=pane.source.y;
+    dc->SetTarget(pane.bitmap.Get());translate(0,0);
+    dc->Clear(ColorF(0,0.f));
+    return true;
+}
+void Canvas::drawPreviewPane(const Pane& pane,Rect destination,float opacity){
+    if(!pane.bitmap||opacity<=0)return;
+    auto r=pane.source;
+    bool native=r.x==destination.x&&r.y==destination.y&&r.w==destination.w&&r.h==destination.h;
+    dc->DrawBitmap(pane.bitmap.Get(),destination.raw(),opacity,native?
+        D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR:D2D1_INTERPOLATION_MODE_LINEAR,RectF(0,0,r.w,r.h));
+}
 void Canvas::endPage(){
     pageX=pageY=0;translate(0,0);
     dc->SetTarget(recording?scene.Get():target.Get());
@@ -247,10 +256,10 @@ void Canvas::drawPage(Rect r,bool previous,float alpha){
         native?D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR:D2D1_INTERPOLATION_MODE_CUBIC,p.source.raw());
 }
 ComPtr<ID2D1Bitmap1> Canvas::previewPage(){
-    // The focused card in Recents can fill most of a laptop screen. Match
-    // the monitor scale, capped at just over 4 MiB per history entry.
+    // Keep the live swipe surface at native resolution. The twenty older
+    // history cards together should need at most 20 MiB, even at high DPI.
     if(!prior.bitmap||prior.source.w<1||prior.source.h<1)return {};
-    float scale=std::min({dpi/96.f,1280.f/prior.source.w,850.f/prior.source.h});
+    float scale=std::min({dpi/96.f,640.f/prior.source.w,408.f/prior.source.h});
     auto size=SizeU(UINT(std::ceil(prior.source.w*scale)),UINT(std::ceil(prior.source.h*scale)));
     auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
         PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),dpi,dpi);
@@ -273,8 +282,9 @@ void Canvas::drawPreview(Rect r,ID2D1Bitmap1* bitmap){
     Rect source{std::clamp((s.width-r.w*ratio)*.5f,0.f,1.f),0,r.w*ratio,r.h*ratio};
     dc->DrawBitmap(bitmap,r.raw(),1,D2D1_INTERPOLATION_MODE_CUBIC,source.raw());
 }
-HRESULT Canvas::end(){
+HRESULT Canvas::end(double* presentStart){
     HRESULT hr=dc->EndDraw();
+    if(presentStart)*presentStart=now();
     if(SUCCEEDED(hr))hr=swap->Present(1,0);
     occluded=hr==DXGI_STATUS_OCCLUDED;
     return hr;

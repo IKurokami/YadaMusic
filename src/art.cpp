@@ -17,7 +17,14 @@ Pixels profileArtwork(View url,int size,std::stop_token token){
     });
 }
 int artworkSize(float edge,bool player){
-    if(player)return edge<=960?1280:2048;
+    // The mini player, dock and expanded player share one upgradable
+    // cover. Budget in physical pixels, including some room for motion.
+    if(player){
+        if(edge<=160)return 256;
+        if(edge<=448)return 640;
+        if(edge<=704)return 1024;
+        return edge<=960?1280:2048;
+    }
     if(edge<=100)return 128;
     if(edge<=288)return 384;
     if(edge<=436)return 512;

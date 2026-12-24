@@ -65,8 +65,14 @@ void App::queueSheet(Rect area,size_t firstControl){
     float dx=9*(1-u);
     tray.travel=std::max(1.f,area.h-61);
     Rect body{area.x+dx,area.y+tray.travel*(1-u),area.w-2*dx,area.h};
+    // The drawer runs to the player's edges, so the existing player mask
+    // owns both lower corners. The narrower landscape tray floats on its own.
+    constexpr float radius=26;
+    auto freeEdge=flow::smooth(std::min(area.x-playerRect.x,playerRect.r()-area.r())/radius);
+    Rect sheet=mix(Rect{area.x,body.y,area.w,area.b()-body.y},
+                   Rect{body.x,body.y,body.w,56+u*(body.h-56)},freeEdge);
     auto saved=hitClip;
-    hitClip=body.intersect(area).intersect(saved);
+    hitClip=sheet.intersect(area).intersect(saved);
     scope=29;
     if(u>.01f){
         // Nothing covered by the tray should take focus or pointer events.
@@ -76,13 +82,17 @@ void App::queueSheet(Rect area,size_t firstControl){
         }
     }
     constexpr float helpSlot=48;
-    auto handle=tray.handle=Rect{body.x,body.y,body.w-helpSlot,56}.intersect(hitClip);
+    auto handle=tray.handle=Rect{sheet.x,sheet.y,body.r()-helpSlot-sheet.x,61}.intersect(hitClip);
     auto& grip=node(A::QueueSheet,handle,tray.open?L"Collapse Up next":L"Expand Up next",tray.open);
     // One continuous, opaque surface. A rectangular hover/ripple would
     // separate the lip from the panel, including at fractional DPI.
     grip.hideTooltip=true;
-    auto bg=mix(theme.surface,theme.high,.33f*(1-u));
-    canvas.box({body.x,body.y,body.w,56+u*(body.h-56)},26,bg);
+    auto bg=mix(theme.surface,theme.high,.33f*(1-u)*freeEdge);
+    auto top=std::clamp(sheet.y-playerRect.y,0.f,radius),bottom=radius*freeEdge;
+    // Bleed under the parent clip so fractional DPI never antialiases a
+    // shared edge twice. The free-standing tray retains its own outline.
+    auto bleed=1-freeEdge;
+    canvas.box({sheet.x-bleed,sheet.y,sheet.w+2*bleed,sheet.h+bleed},{{top,top},{bottom,bottom}},bg);
     Rect lip{body.cx()-40,body.y-6,80,8};
     canvas.maskEdge(lip,true);canvas.box(lip,0,bg);canvas.unmask();
     canvas.box({body.cx()-16,body.y+1,32,3},2,keyboard&&focus==grip.key?theme.accent:theme.sub.alpha(.64f));
@@ -141,24 +151,25 @@ void App::queueSheet(Rect area,size_t firstControl){
                 canvas.text(extendingRadio?L"Finding songs…":L"End of queue",emptyRow,14,theme.sub,570,Mid);
             }
             trayRows.first=first;trayRows.end=end;
+            int held=heldQueueRow(false);
             auto draw=[&](int rowIndex){
                 auto i=rowIndex+(rowIndex>=cursor);
                 auto id=playback.queue[i];
                 auto track=song(id);if(!track)return;
-                Rect row{x,y+(rowIndex+trayRows.offset(rowIndex))*step-list.get(),w,step-3};
+                Rect row{x,queueRowTop(false,rowIndex,view,step,step-3),w,step-3};
                 if(row.b()<view.y||row.y>view.b())return;
-                auto rowMotion=motion(row,u,float(rowIndex-first+1));
+                auto rowMotion=motion(row,u,float(rowIndex-first+1),flow::Axis::Y,held>=0);
                 bool earlier=i<cursor;
                 auto& n=node({A::Jump,id,i},row,L"Queue, "+track->title+L" · "+track->artist);
                 LiftOrigin origin(*this,n);
                 auto ink=earlier?theme.sub:theme.ink;
                 auto fill=earlier?mix(theme.surface,theme.low,.55f):theme.low;
-                if(rowIndex==trayRows.raised){
-                    float lift=trayRows.emphasis.unit();
+                auto lift=rowIndex==held?1.f:rowIndex==trayRows.raised?trayRows.emphasis.unit():0.f;
+                if(lift>0){
                     canvas.box(row.move(0,4*lift).inset(-2*lift),17,Color::rgb(0x080816).alpha(.18f*lift));
                     fill=mix(fill,theme.tint,lift);
                 }
-                auto ends=groups::clipEnds(groups::ends(rowIndex,count,18,5,rowIndex==trayRows.raised?trayRows.emphasis.unit():0),
+                auto ends=groups::clipEnds(groups::ends(rowIndex,count,18,5,lift),
                     row.y,row.b(),view.y,view.b(),18);
                 groupCell(row,ends,fill,&n,ink);
                 Rect art{x+7,row.y+7,45,45};
@@ -173,8 +184,9 @@ void App::queueSheet(Rect area,size_t firstControl){
                 canvas.text(by,{x+63,row.y+30,w-124,21},13,theme.sub,510);
                 if(track->duration>0)canvas.text(timeText(track->duration),{row.r()-59,row.y,47,row.h},12.5f,theme.sub,530,Right);
             };
-            for(int i=first;i<end;++i)if(i!=trayRows.raised)draw(i);
-            if(trayRows.raised>=0&&trayRows.raised<count)draw(trayRows.raised);
+            int raised=held>=0?held:trayRows.raised;
+            for(int i=first;i<end;++i)if(i!=raised)draw(i);
+            if(raised>=0&&raised<count)draw(raised);
             if(auto guide=scrollThumb(list,view.h,view.h,23.f,14.f);guide.max>0)
                 canvas.box({view.r()-3,view.y+guide.offset,3,guide.size},2,theme.sub.alpha(.43f));
             canvas.unclip();

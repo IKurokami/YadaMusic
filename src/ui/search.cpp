@@ -39,7 +39,7 @@ float App::searchHeading(bool local){
     if(local)return y;
     auto& page=*dest.music;
     auto category=page.query.filter;
-    auto resolved=page.result.appliedFilter.value_or(category);
+    auto resolved=page.result->appliedFilter.value_or(category);
     bool playlists=category==F::Playlists||category==F::Featured||category==F::Community;
     constexpr View labels[]={L"All",L"Songs",L"Videos",L"Albums",L"Artists",L"Playlists"};
     constexpr wchar_t icons[]={ic::auto_awesome,ic::music_note,ic::slideshow,ic::album,ic::artist,ic::playlist_play};
@@ -90,7 +90,7 @@ float App::searchHeading(bool local){
 void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
     auto track=local?song(items[index]):nullptr;
     if(local&&!track)return;
-    auto entry=local?nullptr:&dest.music->result.rows[index];
+    auto entry=local?nullptr:&dest.music->result->rows[index];
     auto id=local?items[index]:resultId(*entry);
     bool playable=local||entry->track();
     bool artistResult=entry&&entry->kind==K::Channel;
@@ -102,6 +102,10 @@ void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
     auto& n=node({local?A::Select:A::MusicRow,id,slot},r,
         local?track->label():label+L" · "+Str(catalogKind(entry->kind)),selected);
     LiftOrigin origin(*this,n);
+    if(artistResult){
+        artistTile(n,r,label,meta,{id,entry->image},true);
+        return;
+    }
     float hotness=n.hover.unit(),down=n.press.unit();
     float boost=5*hotness-6*down;
     auto adj=[&](float c){return std::max(4.f,std::min(std::min(r.w,r.h)*.5f,c+boost));};
@@ -118,10 +122,9 @@ void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
         auto offset=reduce?0.f:photo.w*(.08f*pose.artY+.04f*hotness);
         auto halo=photo.inset(-.21f*d).move(.09f*d,offset);
         canvas.form(halo,ink.alpha(.082f),Form::Sunny,.8f,17+hotness*26+offset*.6f);
-        canvas.form(photo.inset(-.065f*d).move(0,offset*.5f),theme.alt,artistResult?Form::Cookie:Form::SoftSquare,
+        canvas.form(photo.inset(-.065f*d).move(0,offset*.5f),theme.alt,Form::SoftSquare,
             1,-9+9*hotness);
-        if(artistResult)canvas.circle(photo.cx(),photo.cy(),photo.w*.505f,theme.alt);
-        albumCard(n,id,local?View{}:View(entry->image),photo,artistResult?d*.5f:d*.157f,0,!local);
+        albumCard(n,id,local?View{}:View(entry->image),photo,d*.157f,0,!local);
     },&n);
     auto stamp=Rect{r.x+pad-1,r.y+(dense?13:21),22,24};
     canvas.rotatingIcon(local?ic::library_music:ic::auto_awesome,stamp,20,ink,-15*hotness,true);
@@ -134,9 +137,8 @@ void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
     Rect headingBox{r.x+pad,titleTop+(room-headingText.height)*.5f,tw,headingText.height};
     n.caption=screen(headingBox);n.captionSize=headingText.size*pose.scale;
     headingText.draw(canvas,label,headingBox,ink);
-    if(artistResult&&tw<185)meta=L"Artist";
     canvas.text(meta,{r.x+pad+1,headingBox.b()+1,tw,22},dense?13.f:14.5f,ink.alpha(.86f),535);
-    auto caption=playable?(selected&&playing?L"Pause":L"Play"):artistResult?L"View artist":
+    auto caption=playable?(selected&&playing?L"Pause":L"Play"):
         entry->kind==K::Album?L"View album":entry->kind==K::Playlist?L"View playlist":L"Open";
     float capw=canvas.text(caption,{0,0,184,h},14,{},680);
     Rect go{r.x+pad,actionTop,std::min(tw,capw+54),h};
@@ -158,7 +160,7 @@ void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
 }
 
 void App::searchTrack(Rect r,size_t index,int rank,groups::Ends outline){
-    auto& entry=dest.music->result.rows[index];
+    auto& entry=dest.music->result->rows[index];
     auto id=resultId(entry);
     bool selected=current==id;
     auto slot=int(index);
@@ -197,14 +199,17 @@ void App::searchTrack(Rect r,size_t index,int rank,groups::Ends outline){
     canvas.text(sub,{x,r.cy()+1,right-x-9,21},13.5f,selected?ink:theme.sub,500);
 }
 void App::searchTile(Rect r,size_t index,groups::Corners corners){
-    auto& e=dest.music->result.rows[index];
+    auto& e=dest.music->result->rows[index];
     auto id=resultId(e);
     auto slot=int(index);
     bool selected=e.track()&&current==id;
     auto& n=node({A::MusicRow,id,slot},r,e.title+L" · "+Str(catalogKind(e.kind)),selected);
     LiftOrigin origin(*this,n);
     auto hover=n.hover.unit(),down=n.press.unit();
-    bool artistResult=e.kind==K::Channel;
+    if(e.kind==K::Channel){
+        artistTile(n,r,e.title,byline(e),{id,e.image},false,corners);
+        return;
+    }
     bool video=e.kind==K::Video;
     auto ink=selected?theme.onTint:theme.ink;
     groupTile(r,corners,mix(theme.low.alpha(.66f),theme.tint,n.color.unit()),n,ink);
@@ -212,10 +217,7 @@ void App::searchTile(Rect r,size_t index,groups::Corners corners){
     auto d=std::max(24.f,inner.h-57.f);
     auto source=Rect{inner.x,inner.y,inner.w,d};
     float radius=std::min(d*.19f,20.f)+5*hover-4*down;
-    if(artistResult){
-        source=source.center(d,d);radius=d*.5f;
-        canvas.form(source.inset(-3),theme.tint,Form::Cookie,.84f,hover*24);
-    }else if(e.kind==K::Album){
+    if(e.kind==K::Album){
         // Give an album a visible vinyl edge without cutting the square art.
         source.w=d;
         auto disc=source.move(std::max(0.f,inner.w-d-6+6*hover),0).inset(3.f);
@@ -241,12 +243,10 @@ void App::searchTile(Rect r,size_t index,groups::Corners corners){
         canvas.text(timeText(e.seconds),time,12.5f,Color::rgb(0xffffff),595,Mid);
     }
     auto width=inner.w-(video?40:2);
-    auto align=artistResult?Mid:Left;
     Rect caption{inner.x+1,source.b()+7,width,22};
-    float measured=canvas.text(e.title,caption,15.5f,ink,680,align);
-    if(align==Mid&&measured<width)caption=caption.center(measured,caption.h);
+    canvas.text(e.title,caption,15.5f,ink,680);
     n.caption=screen(caption);n.captionSize=15.5f*pose.scale;
-    canvas.text(byline(e),{inner.x+1,source.b()+30,width,20},13.5f,selected?ink:theme.sub,500,align);
+    canvas.text(byline(e),{inner.x+1,source.b()+30,width,20},13.5f,selected?ink:theme.sub,500);
     if(video){
         button({A::MusicMore,id,slot},{inner.r()-35,source.b()+10,36,36},ic::more_vert,L"Song options",
             theme.surface.alpha(.76f),ink,19);
@@ -388,6 +388,7 @@ float App::searchGroup(size_t g,float x,float y,float w){
 void App::searchLibrary(){
     float x=mainRect.x+24,w=mainRect.w-48;
     auto y=searchHeading(true);
+    if(grouping){empty(ic::manage_search,L"Searching library…",{});return;}
     if(items.empty()){
         empty(ic::manage_search,L"No library matches",L"Try another artist or song title.");
         return;

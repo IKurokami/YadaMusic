@@ -1,4 +1,5 @@
 #include "ui/windows.h.inl"
+#include "ui/shortcut_key.h"
 #include "cadence.h"
 #include "ui/music_site.h"
 #include <dwmapi.h>
@@ -18,10 +19,16 @@ App::App(Config c,double start):cfg(std::move(c)){
 App::~App(){shutdown();}
 void App::shutdown(){
     if(closing.exchange(true))return;operations.request_stop();
+    filePicker.shutdown();
+    stopRoomScan();
+    KillTimer(hwnd,devicesTimer);
+    if(scanningDevices||restored)deviceWorker.enqueue([this]{deviceMonitor.reset();});
     if(watchUnlock){WTSUnRegisterSessionNotification(hwnd);watchUnlock=false;}
     pageRequest.request_stop();suggestionRequest.request_stop();lyricRequest.request_stop();accountRequest.request_stop();
-    radioRequest.request_stop();primeRequest.request_stop();
-    pulse.request.request_stop();
+    radioRequest.request_stop();primeRequest.request_stop();previewRequest.request_stop();previewArtRequest.request_stop();
+    pulse.cancel();
+    for(auto& deck:decks.deck)deck.stop.request_stop();
+    decks.contact.stop.request_stop();
     together.lookup.request_stop();together.artRequest.request_stop();
     if(dialog()==Dialog::Together&&!together.room)saveRoomProfile();
     restoreLocalPlayer();
@@ -30,15 +37,28 @@ void App::shutdown(){
         if(playing)position=audio->position;
         persist();audio->close();
     }
-    site.reset();editor.release();media.reset();automation.reset();
-    pictures.finish(true);files.finish();network.finish(true);
+    deviceWorker.finish();
+    site.reset();editor.release();automation.reset();
+    if(mediaRequested)mediaWorker.enqueue([this]{media.reset();});
+    mediaWorker.finish();
+    shellWorker.finish(true);
+    pendingSort.reset();shuffling.reset();
+    ++pruneRevision;
+    finishMusicCleanup();
+    sortWorker.finish(true);shuffleWorker.finish(true);
+    // Retired rooms own the last readers of audio->broadcast. Drain their
+    // cleanup on the scanner thread before the player can be destroyed.
+    roomScanner.finish();pictures.finish(true);files.finish();network.finish(true);
+    decks.worker.finish(true);
+    decks.clips.finish(true);
+    pulse.interrupter.finish();
     pulse.worker.finish(true);
     catalogWorker.finish(true);suggestionWorker.finish(true);lyricWorker.finish(true);accountWorker.finish(true);radioWorker.finish(true);
+    previewWorker.finish(true);
     for(auto& worker:artworkWorkers)worker.finish(true);
-    if(graphics.joinable())graphics.join();
     if(audio&&!cfg.report.empty())metrics.write(cfg.report,*audio,canvas.software,searchMs,provider->stats());
 }
-void App::resetGraphics(ComPtr<ID3D11Device> readyDevice){
+void App::resetGraphics(){
     for(auto& d:backstack)d.preview.Reset();
     for(auto& card:pages.order)card.preview.Reset();
     for(auto& card:sidebar.cards)card={};
@@ -46,12 +66,12 @@ void App::resetGraphics(ComPtr<ID3D11Device> readyDevice){
 #if YADA_LYRIC_EFFECTS
     stage.renderer.clear();
 #endif
-    bool startup=canvas.starting();
     cachedFrame=recordFrame=peek.cached=false;
+    previewSlide={};
     together.discardSurfaces();
-    canvas.recover(std::move(readyDevice));
+    canvas.recover();
     if(cfg.dpi)canvas.resize(UINT(cfg.width*scale),UINT(cfg.height*scale),float(cfg.dpi));
-    if(!startup)noArt.clear();
+    noArt.clear();
     metrics.accelerated=now()-metrics.start;
     request();
 }
@@ -73,6 +93,9 @@ int App::run(HINSTANCE instance,int show){
         cls,L"YadaMusic",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
         x,y,w,h,nullptr,nullptr,instance,this);
     if(!window)throw std::runtime_error("Cannot create YadaMusic window");
+    // Only the native text editor accepts composition. The player is a
+    // command surface, including while Telex or Number Key-based is active.
+    ImmAssociateContext(hwnd,nullptr);
     MARGINS edges{0,0,0,1};DwmExtendFrameIntoClientArea(hwnd,&edges);
     DWM_WINDOW_CORNER_PREFERENCE corner=DWMWCP_ROUND;
     DwmSetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&corner,sizeof(corner));
@@ -81,9 +104,8 @@ int App::run(HINSTANCE instance,int show){
     audio=std::make_unique<Audio>(hwnd);provider=yt::connect(cfg.root);
     automation=std::make_unique<Accessibility>(hwnd);
     DragAcceptFiles(hwnd,TRUE);
-    load();scrollSettings();canvas.init(hwnd,!cfg.preview);
-    metrics.graphics=now()-metrics.start;
-    if(!canvas.starting())metrics.accelerated=metrics.graphics;
+    load();scrollSettings();canvas.init(hwnd);
+    metrics.accelerated=metrics.graphics=now()-metrics.start;
     if(cfg.dpi)canvas.resize(w,h,float(cfg.dpi));
     else scale=canvas.dpi/96;
     themeMode=cfg.dark?2:cfg.light?1:0;panel.jump(0);
@@ -98,34 +120,52 @@ int App::run(HINSTANCE instance,int show){
         if(!IsWindowVisible(hwnd)&&!cfg.report.empty())ShowWindow(hwnd,SW_SHOWNOACTIVATE);
     }
     render();
-    if(canvas.starting()){
-        graphics=std::jthread([this]{
-            // Until the device is ready each animated frame runs on the CPU.
-            // Don't let background priority prolong software rendering or exit.
-            if(closing)return;
-            auto device=Canvas::createHardware();
-            post([this,device=std::move(device)]()mutable{
-                if(canvas.starting())resetGraphics(std::move(device));
-            });
-        });
-    }
+    // Resolve RichEdit once after first paint. While the player is idle,
+    // prepare its hidden child on the owning thread. No field gains focus.
+    if(!cfg.preview)shellWorker.enqueue([this]{
+        if(editor.preload())post([this]{prepareText=!editor.handle();});
+    });
     if(!cfg.snapshot.empty())SetTimer(hwnd,5,120,nullptr);
     Cadence cadence;cadence.refresh(hwnd);metrics.hz=cadence.frequency();
     MSG msg{};
     while(!closing){
-        bool drawable=!IsIconic(hwnd)&&!canvas.occluded&&
+        bool drawable=!finishingQueue&&!IsIconic(hwnd)&&!canvas.occluded&&
             ((IsWindowVisible(hwnd)||cfg.hidden)&&(moving||dirty));
+        // A key ignored by a dialog, or an input while minimized, has no
+        // frame to measure. Never charge the next interaction for idle time.
+        if(!drawable&&inputStamp){inputStamp=0;metrics.waiting={};}
         HANDLE event=cadence.wait(canvas.waitable(),drawable,moving&&!dirty);
-        DWORD n=event?1:0;
-        auto result=MsgWaitForMultipleObjectsEx(n,&event,drawable&&!event?0:INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        // A shell dialog has its own STA and modal loop. Wait for its
+        // thread alongside the frame clock, including when minimized.
+        HANDLE events[2];
+        DWORD n=0;
+        auto picked=filePicker.completion();
+        if(picked)events[n++]=picked;
+        if(event)events[n++]=event;
+        DWORD timeout=drawable&&!event?0:INFINITE;
+        if(nextOrderSlice&&timeout)
+            timeout=DWORD(std::clamp(std::ceil((nextOrderSlice-now())*1000),0.,2.));
+        double waiting=event&&inputStamp&&!cfg.report.empty()?now():0.;
+        auto result=MsgWaitForMultipleObjectsEx(n,events,timeout,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+        if(waiting&&inputStamp){
+            auto& elapsed=event==canvas.waitable()?metrics.waiting.buffer:metrics.waiting.pacing;
+            elapsed+=(now()-std::max(waiting,inputStamp))*1000;
+        }
         if(result==WAIT_FAILED)throw std::runtime_error("Frame wait failed");
-        if(n&&result==WAIT_OBJECT_0)cadence.received(event);
+        if(picked&&result==WAIT_OBJECT_0){
+            try{
+                if(filePicker.collect()){SendMessageW(hwnd,WM_CLOSE,0,0);continue;}
+            }catch(const std::exception& e){messageError(wide(e.what()));}
+        }else if(event&&result==WAIT_OBJECT_0+n-1)cadence.received(event);
         int processed=0;
         const auto inputStart=now();
         while(processed++<100&&editor.poll(msg)){
             if(msg.message==WM_QUIT){shutdown();return int(msg.wParam);}
             if(editor.keystroke(msg))continue;
-            TranslateMessage(&msg);DispatchMessageW(&msg);
+            if((msg.message!=WM_KEYDOWN&&msg.message!=WM_KEYUP&&msg.message!=WM_SYSKEYUP)||
+               shortcut::translate(msg,hwnd,editor.bound()||typing||searchFocus,shortcut::language()))
+                TranslateMessage(&msg);
+            DispatchMessageW(&msg);
             if(msg.message==WM_DISPLAYCHANGE||msg.message==WM_WINDOWPOSCHANGED){
                 cadence.refresh(hwnd,msg.message==WM_DISPLAYCHANGE);metrics.hz=cadence.frequency();
             }
@@ -134,25 +174,45 @@ int App::run(HINSTANCE instance,int show){
             if(!pulse.live()&&processed%8==0&&(moving||dirty)&&now()-inputStart>.0015)break;
         }
         if(pulse.live()&&processed<=100)pulse.queueEmpty=now();
-        if(!closing&&!IsIconic(hwnd)&&!canvas.occluded&&((IsWindowVisible(hwnd)||cfg.hidden)&&(dirty||moving))&&
+        if(!closing&&!finishingQueue&&!IsIconic(hwnd)&&!canvas.occluded&&((IsWindowVisible(hwnd)||cfg.hidden)&&(dirty||moving))&&
             !cadence.wait(canvas.waitable(),true,moving&&!dirty)){
             auto stamp=now();render();
             bool idle=stamp-lastInteraction>.5&&!pressed&&!drag.active&&!scroll.active()&&
-                !expanded&&!coverLyrics&&!pulse.active()&&!modal&&!pages.visible()&&!shade.visible()&&
+                !pulse.active()&&!modal&&!pages.visible()&&!shade.visible()&&
                 !peek.key&&!sidebar.active&&!searchFocus&&scrub<0;
-            bool ambient=canvas.starting()||(idle&&(!loaded||loading.waiting||importing||!pending.empty()||
-                (playing&&dest.page!=Page::Lyrics&&dest.page!=Page::Remix)));
-            bool listeningIdle=dialog()==Dialog::Together&&!dialogs.front().reveal.active()&&stamp-lastInteraction>.65&&!pressed&&
+            bool ambient=idle&&!expanded&&(!loaded||loading.waiting||importing||!pending.empty()||
+                (playing&&dest.page!=Page::Lyrics&&dest.page!=Page::Remix));
+            bool listeningIdle=dialog()==Dialog::Together&&!dialogs.front().animating()&&stamp-lastInteraction>.65&&!pressed&&
                 !drag.active&&!menuScroll().active()&&!together.arrival.active()&&
                 !together.sleeve.active()&&!together.badge.active()&&!together.tab.active()&&
                 !together.avatar.active()&&!together.shapeMotion.active()&&!together.connection.active()&&
                 together.rows.offsets.empty()&&!together.rows.emphasis.active()&&
                 std::ranges::none_of(together.presence,[](const auto& p){return p.slot.active()||p.appear.active();});
-            // A temporary CPU renderer only needs occasional animation
-            // frames. Player actions and completed work bypass the wait.
-            double minimum=roomInFlight()&&dialogs.front().reveal.active()?0.:canvas.starting()&&idle?1./12.:
-                ambient||listeningIdle||(playing&&cachedFrame&&idle)?1./30.:0.;
+            // Cover effects follow the audio clock at up to 60 Hz. The list
+            // needs 30 Hz between scrolls and a cached wave only 24 Hz.
+            // Active controls and transitions bypass playback pacing.
+            double minimum=roomInFlight()&&dialogs.front().animating()?0.:
+                idle&&coverLyrics&&playbackOnly?1./60.:
+                idle&&playbackOnly&&cachedFrame?1./24.:
+                ambient||listeningIdle||(idle&&playbackOnly&&dest.page!=Page::Remix)?1./30.:0.;
             cadence.submitted(stamp,moving,minimum);
+        }
+        // Do one bounded pass only after dispatching input and submitting
+        // any ready frame. This also works when playback is paused or hidden.
+        if(nextOrderSlice&&now()>=nextOrderSlice&&!closing)continueOrdering();
+        if(finishingQueue){
+            if(!closing&&!shuffling&&musicBatches.empty()){shutdown();DestroyWindow(hwnd);}
+            continue;
+        }
+        // Ambient animation can run indefinitely in the lobby. Use a
+        // gap between interactions, even if the scene keeps animating.
+        if(prepareText&&!closing&&!dirty&&!pressed&&!drag.active&&!scroll.active()&&!pulse.active()&&
+           (!moving||playbackOnly||now()-lastInteraction>.2)&&
+           !HIWORD(GetQueueStatus(QS_INPUT|QS_SENDMESSAGE))){
+            prepareText=false;
+            auto start=now();
+            if(!editor.handle()&&editor.prepare(hwnd)&&editor.handle())
+                metrics.prepareEditorMs=(now()-start)*1000;
         }
     }
     return 0;
@@ -164,8 +224,23 @@ LRESULT CALLBACK App::proc(HWND hwnd,UINT m,WPARAM w,LPARAM l){
         self->hwnd=hwnd;SetWindowLongPtrW(hwnd,GWLP_USERDATA,LONG_PTR(self));
     }
     if(!self)return DefWindowProcW(hwnd,m,w,l);
-    try{return self->handle(m,w,l);}
-    catch(const std::exception& e){self->messageError(wide(e.what()));return 0;}
+    // Profile the longest window callback independently of frame pacing.
+    // Nested sent messages can overlap, so never sum their durations.
+    auto start=!self->cfg.report.empty()&&self->metrics.presents?now():0.;
+    LRESULT result=0;
+    try{result=self->handle(m,w,l);}
+    catch(const std::exception& e){self->messageError(wide(e.what()));}
+    if(start&&!self->closing&&m!=WM_CLOSE){
+        auto end=now();
+        Metrics::Message sample{m,m==WM_TIMER&&w<256?unsigned(w):0,(end-start)*1000};
+        auto& metrics=self->metrics;
+        if(sample.ms>metrics.longest.ms)metrics.longest=sample;
+        if(self->inputStamp){
+            sample.ms=(end-std::max(start,self->inputStamp))*1000;
+            if(sample.ms>metrics.waiting.handler.ms)metrics.waiting.handler=sample;
+        }
+    }
+    return result;
 }
 void App::fullscreen(bool enable){
     if(enable==immersive)return;
@@ -209,6 +284,14 @@ void App::fullscreen(bool enable){
     request();
 }
 LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
+    if(finishingQueue&&msg!=dispatchMessage&&msg!=WM_CLOSE&&msg!=WM_ENDSESSION&&msg!=WM_DESTROY){
+        // Even a hidden window can receive previously posted keys, media
+        // commands, drops and device events. Keep the saved cursor stable.
+        if(msg==WM_DROPFILES){DragFinish(reinterpret_cast<HDROP>(w));return 0;}
+        if(msg==WM_APPCOMMAND)return TRUE;
+        if(msg==WM_SYSCOMMAND||msg==WM_TIMER||msg>=WM_APP)return 0;
+        return DefWindowProcW(hwnd,msg,w,l);
+    }
     if((msg>=WM_MOUSEFIRST&&msg<=WM_MOUSELAST)||(msg>=WM_KEYFIRST&&msg<=WM_KEYLAST)||
        (msg>=WM_POINTERUPDATE&&msg<=WM_POINTERUP)||msg==Accessibility::command)
         lastInteraction=now();
@@ -229,8 +312,8 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         return 0;
     case WM_SHOWWINDOW:if(!w)closePreview(true);request();break;
-    case WM_ACTIVATEAPP:if(!w&&initialized){pausePulse();cancelContact();}break;
-    case WM_KILLFOCUS:pausePulse();compareMix(false);break;
+    case WM_ACTIVATEAPP:if(!w&&initialized){releaseDeckKeys();pausePulse();cancelContact();}break;
+    case WM_KILLFOCUS:releaseDeckKeys();pausePulse();compareMix(false);break;
     case WM_GETMINMAXINFO:{
         if(immersive)return 0;
         auto mm=reinterpret_cast<MINMAXINFO*>(l);mm->ptMinTrackSize={LONG(620*scale),LONG(565*scale)};return 0;
@@ -286,10 +369,11 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     case WM_SIZE:
         if(sidebar.active){cancelGesture();sidebar={};}
-        if(initialized&&w==SIZE_MINIMIZED){pausePulse();resumePending=true;}
+        if(initialized&&w==SIZE_MINIMIZED){releaseDeckKeys();endDeckContact(false);pausePulse();resumePending=true;}
         if(initialized&&w!=SIZE_MINIMIZED){
             if(resumePending){resumePending=false;arriveHome();}
             canvas.occluded=false;
+            previewSlide={};
             together.discardSurfaces();
             try{canvas.resize(LOWORD(l),HIWORD(l),96*scale);}
             catch(...){
@@ -317,26 +401,31 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(automation){
             // Invoking a button through Narrator does not send a mouse or
             // keyboard message. Give those actions the same idle grace period.
+            if((w&3)==1&&!inputStamp)inputStamp=lastInteraction;
             showStageControls();
             automation->apply(*this,w,l);
         }
         return 0;
     case WM_DROPFILES:{
-        auto drop=reinterpret_cast<HDROP>(w);Paths paths;
-        UINT count=DragQueryFileW(drop,0xffffffff,nullptr,0);
-        for(UINT i=0;i<count;i++){
-            Str path(DragQueryFileW(drop,i,nullptr,0)+1,0);
-            path.resize(DragQueryFileW(drop,i,path.data(),UINT(path.size())));paths.emplace_back(path);
-        }
-        DragFinish(drop);scan(std::move(paths),false);return 0;
+        // The receiver owns the drop, including if shutdown discards the
+        // queued job. Never enumerate a multi-file drop in the window proc.
+        std::shared_ptr<std::remove_pointer_t<HDROP>> drop(reinterpret_cast<HDROP>(w),DragFinish);
+        shellWorker.enqueueInteractive([this,drop=std::move(drop)]{
+            auto paths=droppedFiles(drop.get(),closing);
+            if(!paths.empty())post([this,paths=std::move(paths)]()mutable{scan(std::move(paths),false);});
+        });
+        return 0;
     }
-    case WM_CANCELMODE:cancelContact();return 0;
+    case WM_CANCELMODE:releaseDeckKeys();cancelContact();return 0;
     case WM_CAPTURECHANGED:
+        endDeckContact(false);
+        for(auto& deck:decks.deck)deck.scrub=-1;
         cancelMixDrag();compareMix(false);
-        if(!touching&&(peek.held||dwell.hold))closePreview();
+        if(!touching&&dwell.inside)cancelPreviewDwell();
+        else if(!touching&&(peek.held||dwell.hold))closePreview();
         if(!touching){cancelGesture();scrub=-1;}
         textDragging=false;
-        if(scroll.phase()==ScrollMotion::Mode::Thumb)scroll.release();
+        if(thumbScroll().phase()==ScrollMotion::Mode::Thumb)thumbScroll().release();
         pressed=0;request();return 0;
     case WM_POINTERDOWN:case WM_POINTERUPDATE:case WM_POINTERUP:case WM_POINTERCAPTURECHANGED:{
         if(pulse.active())break;
@@ -362,13 +451,23 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             }
         }
         if(msg==WM_MOUSELEAVE&&mixDrag.held&&!mixDrag.changed)cancelMixDrag();
-        if(msg==WM_LBUTTONDOWN)inputStamp=now();
+        // Keep the earliest input when several events share a frame.
+        // Releasing a button can trigger work after its press was painted.
+        if(!inputStamp&&(msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP||msg==WM_LBUTTONDBLCLK))inputStamp=now();
         if(msg!=WM_MOUSELEAVE)showStageControls();
         if(msg!=WM_MOUSELEAVE&&directGesture(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,
             GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale))return 0;
         if(msg==WM_LBUTTONDOWN&&modal&&!popup.has(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale)){hide(true);return 0;}
         if(msg==WM_MOUSEMOVE||msg==WM_MOUSELEAVE){
             if(!immersive&&!coverLyrics)islandPointer(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale,msg==WM_MOUSELEAVE);
+            if(msg==WM_MOUSEMOVE&&dialog()==Dialog::Shortcuts){
+                // Text is transparent to at(). Wake an idle page only on
+                // crossing a row's original bounds, even as its face grows.
+                float x=GET_X_LPARAM(l)/scale,y=GET_Y_LPARAM(l)/scale;
+                for(auto n:accessible)if(n->action.type==A::Text&&n->unclipped.has(mx,my)!=n->unclipped.has(x,y)){
+                    request();break;
+                }
+            }
             if(!reduce&&msg==WM_MOUSEMOVE){
                 auto n=at(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale);
                 if(n&&(n->artwork.w>0||n->action.type==A::Mix||n->action.type==A::Daily))request();
@@ -400,7 +499,8 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return TRUE;
     case NativeEdit::command:
         if(editor.bound()&&!editor.composing()){
-            inputStamp=now();key(UINT(w),LOWORD(l)!=0,HIWORD(l)!=0);
+            if(!inputStamp)inputStamp=now();
+            key(UINT(w),LOWORD(l)!=0,HIWORD(l)!=0);
         }
         return 0;
     case WM_COMMAND:
@@ -410,22 +510,46 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(editor.bound()&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==editor.handle())editor.update(false);
         return 0;
 
+    case WM_SYSKEYUP: // Alt was pressed after starting a cue, pad or Pulse note.
     case WM_KEYUP:
+        if(!editor.bound())w=shortcut::key(UINT(w),l,shortcut::language());
+        if(deckKeyEvent(UINT(w),false))return 0;
         if(w==VK_SPACE)compareMix(false);
-        if(pulse.active()){pulseKey(UINT(w),false,false);return 0;}
+        if(pulse.active()&&(w=='Z'||w=='X')){pulseKey(UINT(w),false,false);return 0;}
         break;
+    case WM_SYSKEYDOWN:
+        if(w!=VK_F10||GetKeyState(VK_SHIFT)>=0)break;
+        [[fallthrough]];
     case WM_KEYDOWN:
+        if(!editor.bound()&&!typing&&!searchFocus){
+            w=shortcut::key(UINT(w),l,shortcut::language());
+            // AltGr presents as Ctrl+Alt, never as an app shortcut.
+            if(GetKeyState(VK_MENU)<0&&GetKeyState(VK_CONTROL)<0)break;
+        }
+        if(w=='M'&&GetKeyState(VK_CONTROL)<0&&GetKeyState(VK_SHIFT)<0&&together.status.music.karaoke.interactive&&
+           deckKeys.capture<0&&!editor.bound()&&!typing&&!searchFocus){
+            if(!(l&(1u<<30)))roomAction({A::Listen,Together::ShareMic});
+            return 0;
+        }
         if(pulse.active()){pulseKey(UINT(w),true,(l&(1u<<30))!=0);return 0;}
+        if(deckKeyEvent(UINT(w),true,(l&(1u<<30))!=0)){if(!inputStamp)inputStamp=lastInteraction;return 0;}
         if(w==VK_SPACE&&!editor.bound())if(auto n=byKey(focus);n&&n->action.type==A::Compare){compareMix(true);return 0;}
         if((w==VK_F11||w=='L'||(w=='T'&&GetKeyState(VK_CONTROL)<0))&&(l&(1u<<30)))return 0;
         showStageControls();
-        inputStamp=now();key(UINT(w),GetKeyState(VK_CONTROL)<0,GetKeyState(VK_SHIFT)<0);return 0;
+        if(!inputStamp)inputStamp=lastInteraction;
+        key(UINT(w),GetKeyState(VK_CONTROL)<0,GetKeyState(VK_SHIFT)<0);return 0;
     case WM_CHAR:
-        if(editor.bound())SendMessageW(editor.handle(),msg,w,l);
-        else if(w==L'?'&&!pulse.active()&&!(l&(1u<<30)))key(VK_F1,false,false);
+        if(editor.bound()){
+            if(!inputStamp&&w>=32)inputStamp=lastInteraction;
+            SendMessageW(editor.handle(),msg,w,l);
+        }
+        else if(w==L'?'&&deckKeys.capture<0&&!pulse.active()&&!(l&(1u<<30)))key(VK_F1,false,false);
         return 0;
     case WM_APPCOMMAND:{
         int command=GET_APPCOMMAND_LPARAM(l);
+        // Some mouse and touchpad drivers send the application command
+        // directly, without a VK_BROWSER_BACK or XBUTTON1 event.
+        if(command==APPCOMMAND_BROWSER_BACKWARD&&peek.shown()){back();return TRUE;}
         if(together.guest()&&!pulse.active()&&command>=APPCOMMAND_MEDIA_NEXTTRACK&&command<=APPCOMMAND_MEDIA_PLAY_PAUSE){
             if(command==APPCOMMAND_MEDIA_PLAY_PAUSE)play();
             else if(command==APPCOMMAND_MEDIA_PREVIOUSTRACK)roomCommand(lan::Command::Previous);
@@ -444,8 +568,12 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         else break;
         return TRUE;
     }
+    case devicesMessage:
+        if(restored&&!closing)SetTimer(hwnd,devicesTimer,180,nullptr);
+        return 0;
     case WM_TIMER:
         switch(w){
+        case devicesTimer:KillTimer(hwnd,w);scanDevices();break;
         case 2:case 6:case 7:case 11:case 12:case 13:KillTimer(hwnd,w);request();break;
         case 3:if(playing&&reduce&&!IsIconic(hwnd))request();else if(!playing||!reduce)KillTimer(hwnd,3);break;
         case 4:
@@ -457,15 +585,34 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         case 9:validateScenario();break;
         case 14:KillTimer(hwnd,14);suggestMusic();break;
         case 15:KillTimer(hwnd,15);previewTimer();break;
+        case queueHoldTimer:KillTimer(hwnd,w);beginQueueHold();break;
         case recoveryTimer:recoverPlayback();break;
         case primeTimer:releasePrime();break;
         case roomTimer:roomTick();break;
+        case deckTimer:
+            if(decks.timed&&playing&&!together.guest()&&audio->current==current&&
+               (reduce||IsIconic(hwnd)||canvas.occluded||!IsWindowVisible(hwnd))){
+                position=audio->position.load();
+                deckTick();
+            }
+            break;
         case 10:if(!editor.bound())KillTimer(hwnd,10);
             else if(!IsIconic(hwnd)&&GetFocus()==editor.handle()&&editor.lo==editor.hi){blink=!blink;request();}
             break;
         }
         return 0;
     case dispatchMessage:drain();return 0;
+    case Audio::micChanged:
+        if(audio&&!closing&&audio->mic.status()==Microphone::Status{unsigned(w),Microphone::State(l)}){
+            const bool failed=Microphone::State(l)==Microphone::State::Failed;
+            const bool room=together.monitorStarted;
+            if(failed)together.monitorStarted=false;
+            if(failed)roomNotice(L"Microphone unavailable. Check Windows microphone access.");
+            else if(room)roomNotice(L"Local microphone on during playback · Use headphones");
+            else showToast(L"Local microphone on · Use headphones");
+            request();
+        }
+        return 0;
     case Audio::started:
         if(audio&&w==audio->generation&&Id(l)==current&&recordPlay){recordPlay=false;markPlayed();}
         return 0;
@@ -473,7 +620,10 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(audio&&w==audio->generation){
             if(primedGeneration==w)return 0;
             if(pulse.active()){pulse.prepared=true;request();return 0;}
-            if(audio->duration>0){length=audio->duration;if(active())active()->duration=length;}
+            if(audio->duration>0){
+                length=audio->duration;
+                if(auto t=active())updateDuration(*t,length);
+            }
             if(lyricsNeedLength&&active()&&active()->music()&&active()->duration>0)lookupMusicLyrics(*active());
             mediaUpdate();request();
         }return 0;
@@ -518,7 +668,25 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(w==6)seek(l/1000.);
         return 0;
     case WM_ENDSESSION:if(w)shutdown();return 0;
-    case WM_CLOSE:shutdown();DestroyWindow(hwnd);return 0;
+    case WM_CLOSE:
+        if(closing||finishingQueue||filePicker.cancel())return 0;
+        // The click already accepted an edit. Keep the message pump alive
+        // for its in-memory slices and shuffle completion, then persist the
+        // resulting cursor and order together. Never wait on a radio fetch.
+        finishingQueue=!together.guest()&&(shuffling||std::ranges::any_of(musicBatches,[](const MusicBatch& job){
+            return job.intent!=MusicIntent::Radio;
+        }));
+        if(IsWindowVisible(hwnd))ShowWindow(hwnd,SW_HIDE);
+        if(finishingQueue){
+            if(playing&&audio->current==current)position=audio->position;
+            playing=false;cancelRecovery();radioRequest.request_stop();
+            audio->mic.enable(false);audio->stop();
+            if(together.room)together.room->requestStop();
+            PostMessageW(hwnd,WM_NULL,0,0);
+            return 0;
+        }
+        shutdown();DestroyWindow(hwnd);
+        return 0;
     case WM_DESTROY:PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(hwnd,msg,w,l);

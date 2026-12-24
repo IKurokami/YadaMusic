@@ -187,6 +187,19 @@ void App::stageTransport(Rect dock){
         roomBadge({start,controlStrip.cy()-18,38,36},RoomEntry::Lyrics);
         start+=48;
     }
+    if(together.room&&together.status.music.karaoke.interactive&&playbackBar.x-start>=42){
+        bool live=together.sharingMic;
+        button({A::Listen,Together::ShareMic},{start,controlStrip.cy()-18,36,36},live?ic::mic:ic::mic_off,
+               together.startingMic?L"Cancel mic":live?L"Mute my mic":L"Share mic",
+               live?theme.red:theme.surface,live?theme.surface:ink,19,18,live);
+        start+=42;
+        if(live&&playbackBar.x-start>=42){
+            bool hear=together.room->monitoring();
+            button({A::Listen,Together::Monitor},{start,controlStrip.cy()-18,36,36},ic::headphones,
+                   hear?L"Stop hearing myself":L"Hear myself",hear?theme.accent:theme.surface,ink,19,18,hear);
+            start+=42;
+        }
+    }
     float titleWidth=playbackBar.x-start-10;
     if(titleWidth>55){
         canvas.text(track->title,{start,controlStrip.cy()-23,titleWidth,25},16,ink,700);

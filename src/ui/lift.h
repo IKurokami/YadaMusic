@@ -4,10 +4,12 @@
 
 namespace pm::lift {
 inline bool advance(Spring& open,double dt,bool reduce){
-    // Critical damping keeps both ends inside the visible range. A delayed
-    // frame must not consume the whole lift, even on a cold first preview.
+    // Limit the first frame even after a stall. Once the lift is moving,
+    // let the spring settle in real time on slower displays as well.
     auto motion=open.goal>0?Token{252,1}:Token{342,1};
-    return open.step(std::min(dt,1./30.),motion,reduce,.0004);
+    float progress=open.goal>0?open.unit():1-open.unit();
+    auto limit=std::lerp(1./30.,1./10.,flow::smooth(progress));
+    return open.step(std::min(dt,limit),motion,reduce,.0004);
 }
 // Scale a fixed DirectWrite layout about the moving line's vertical centre.
 inline flow::Pose linePose(Rect line,float height,float zoom){
@@ -17,6 +19,141 @@ struct Layout {
     Rect hero,art,text,menu;
     bool landscape{};
 };
+// A stable viewport keeps the controls under the same finger while an
+// online response arrives, a row starts playing, or the title changes.
+struct Sheet {
+    Rect frame,header,art,rows,menu;
+    bool split{};
+};
+inline Rect anchor(Rect window,Rect source,float w,float h){
+    auto room=window.inset(18);
+    w=std::min(w,room.w);h=std::min(h,room.h);
+    float x=std::lerp(source.cx(),room.cx(),.72f)-w*.5f;
+    float y=std::lerp(source.cy(),room.cy(),.76f)-h*.5f;
+    return {std::clamp(x,room.x,std::max(room.x,room.r()-w)),
+            std::clamp(y,room.y,std::max(room.y,room.b()-h)),w,h};
+}
+inline Sheet sheet(Rect window,Rect source,bool sleeve,int count,float stride){
+    bool split=sleeve&&window.w>=865&&window.h>=598;
+    float header=window.h<625?104.f:122.f;
+    // Size the list to complete rows whenever they fit. A three-column
+    // directory with a single row shouldn't reserve room for three rows.
+    float h=std::min(704.f,header+88+std::max(174.f,std::clamp(count,0,8)*stride));
+    if(split)h=std::clamp(count*stride+97.f,482.f,578.f);
+    auto frame=anchor(window,source,split?844.f:std::clamp(window.w*.52f,532.f,636.f),
+                      h);
+    auto region=frame.inset(16);
+    Rect menu{region.x,region.b()-50,region.w,50};
+    Rect head{region.x,region.y,region.w,header-20};
+    // Derive height from the available space, independent of the source
+    // position. Subtracting fractional screen coordinates loses a pixel
+    // at the exact minimum and can clip the last visible row.
+    Rect rows{region.x,head.b()+12,region.w,region.h-head.h-26-menu.h};
+    if(split){
+        head.w=std::min(282.f,region.w*.36f);
+        head.h=menu.y-14-head.y;
+        rows={head.r()+16,head.y+1,region.r()-head.r()-16,head.h-1};
+    }
+    float side=split?std::min(head.w-14,head.h-128):head.h;
+    float space=split?std::max(0.f,(head.h-side-128)*.5f):0.f;
+    Rect art{split?head.cx()-side*.5f:head.x,head.y+(split?6.f+space:0.f),side,side};
+    return {frame,head,art,rows,menu,split};
+}
+// Keep portrait captions above the footer. Reserve full rows even if a
+// narrow sheet has to scroll through a long list of credits.
+inline float portraitStride(float available,int rows){
+    if(rows<=1)return 180.f;
+    int visible=std::clamp(int(available/150.f),1,rows);
+    return available/visible;
+}
+inline float artistHeight(Rect viewport){
+    // Leave the section title and two songs in view on a wide desktop.
+    // A height based only on the window can crop the portrait to a strip.
+    float normal=std::clamp(viewport.h*.54f,248.f,428.f);
+    float wide=std::min({viewport.w*.31f,viewport.h*.66f,viewport.h-188.f,576.f});
+    return std::max(normal,wide);
+}
+inline Sheet artistSheet(Rect window,Rect source,int count,float stride){
+    // Keep the photograph at the top edge. The actions belong to the
+    // photograph, leaving the entire remaining height for scrollable songs.
+    float available=window.h-36;
+    float height=std::clamp(available*.44f,268.f,326.f);
+    float width=std::clamp(height*1.88f,492.f,628.f);
+    float list=count==1?stride:std::clamp(count,2,7)*stride;
+    Rect frame=anchor(window,source,width,height+list+26);
+    Rect head{frame.x,frame.y,frame.w,height};
+    Rect menu{head.x+14,head.b()-74,head.w-28,62};
+    Rect rows{frame.x+14,head.b()+10,frame.w-28,frame.h-height-26};
+    return {frame,head,head,rows,menu,false};
+}
+// Position the subject in the clear part of the photo, above the name.
+// A partial profile or abstract cover uses a neutral upper-third crop.
+inline float portraitCrop(float subject,float aspect,Rect photo,bool hero){
+    if(subject<0)return hero?.35f:.45f;
+    auto visible=aspect*photo.h/std::max(1.f,photo.w);
+    if(visible>=1)return .5f;
+    float target=hero?std::clamp(.5f-65.f/photo.h,.24f,.33f):.36f;
+    return std::clamp((subject-target*visible)/(1-visible),0.f,1.f);
+}
+inline Sheet playerSheet(Rect window,Rect source,bool video){
+    float w=std::min(window.w-36,std::max(source.w+38,std::clamp(window.w*.64f,650.f,820.f)));
+    // Two separate metadata buttons need a full touch target above the scrubber.
+    float h=std::clamp(w*.47f,372.f,420.f);
+    auto frame=anchor(window,source,w,h);
+    auto region=frame.inset(16);
+    Rect menu{region.x,region.b()-50,region.w,50};
+    Rect head{region.x,region.y,region.w,menu.y-region.y-15};
+    float width=std::min(head.w*(video?.47f:.41f),head.h*(video?16.f/9:1.f));
+    float height=video?width*9/16:width;
+    Rect art{head.x,head.cy()-height*.5f,width,height};
+    return {frame,head,art,{},menu,true};
+}
+// One live glass outline contains both directions of a navigation turn.
+// Move foreground text at native size. The departing page recedes a little
+// and travels less than the incoming one on a forward push, reversed on pop.
+struct PageTurn {
+    Rect frame;
+    flow::Pose leaving,entering;
+    float outgoing{},incoming=1;
+};
+inline PageTurn pageTurn(Rect from,Rect to,float time,bool back){
+    if(time>=1||from.w<=0||from.h<=0)return {to};
+    float t=std::clamp(time,0.f,1.f),r=1-t;
+    float travel=1-r*r*r*(1+3*t);
+    // Unfold room for the incoming title and footer before they fade in.
+    // Keep that room on the return until the outgoing controls have faded.
+    // The origin and extent on each axis use the same interpolation so
+    // even a sheet clamped to the window edge stays in bounds.
+    auto extent=[travel](float delta){
+        return travel+std::clamp(delta/144.f,-1.f,1.f)*travel*(1-travel);
+    };
+    float x=extent(to.w-from.w),y=extent(to.h-from.h);
+    Rect frame{std::lerp(from.x,to.x,x),std::lerp(from.y,to.y,y),
+               std::lerp(from.w,to.w,x),std::lerp(from.h,to.h,y)};
+    float distance=std::clamp(std::min(from.w,to.w)*.24f,96.f,178.f);
+    float outX=distance*(back?1.f:-.43f)*travel;
+    float inX=distance*(back?-.43f:1.f)*(1-travel);
+    float scale=1-(back?.016f:.048f)*travel;
+    flow::Pose leaving{frame.cx()-from.cx()*scale+outX,frame.cy()-from.cy()*scale,scale};
+    flow::Pose entering{frame.cx()-to.cx()+inX,frame.cy()-to.cy()};
+    return {frame,leaving,entering,1-flow::smooth((travel-.04f)/.60f),flow::smooth((travel-.24f)/.60f)};
+}
+// Fit the whole playlist chooser inside the spring's current outline. Its
+// header, scrolled rows and hit targets all share this transform.
+inline flow::Pose pickerPose(Rect shell,Rect target){
+    auto zoom=std::clamp(std::min(shell.w/target.w,shell.h/target.h),.001f,1.f);
+    return {shell.cx()-target.cx()*zoom,shell.cy()-target.cy()*zoom,zoom};
+}
+inline float turnStep(float time,double dt,bool back,bool reduce){
+    if(reduce||time>=1)return 1;
+    auto elapsed=std::clamp(dt,0.,time<.1f?1./30.:.085);
+    return std::min(1.f,time+float(elapsed/(back?.31:.355)));
+}
+struct PlayerControls {float pitch,playWidth;};
+inline PlayerControls playerControls(float width,int extras){
+    float pitch=std::clamp((width-100)/std::max(1,extras),46.f,52.f);
+    return {pitch,std::min(163.f,width-extras*pitch)};
+}
 // Keep the slot at its old position. Expanded rows retain the cover's
 // handedness, while a sleeve gets its own vertical layout. The controls
 // below stay within reach of the original contact even on a wide display.

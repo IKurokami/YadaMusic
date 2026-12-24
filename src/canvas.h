@@ -3,6 +3,7 @@
 #include "lyric_fonts.h"
 #include "karaoke.h"
 #include "color.h"
+#include "groups.h"
 #include "shapes.h"
 #include "motion.h"
 #include "icons.h"
@@ -30,7 +31,7 @@ inline Rect mix(Rect a,Rect b,float t){
 }
 enum Align {Left,Mid,Right};
 inline constexpr int SerifFace=4,MonoFace=5;
-struct Pixels { UINT width{},height{};std::vector<uint32_t> data;uint32_t seed{}; };
+struct Pixels { UINT width{},height{};std::vector<uint32_t> data;uint32_t seed{};float subjectY=-1; };
 template<class T> class Cache {
     struct Item{size_t key;T value;size_t cost;};
     using Queue=std::list<Item>;
@@ -55,6 +56,15 @@ public:
         }
         return order.front().value;
     }
+    template<class Match> void keepRecent(size_t count,Match match){
+        for(auto it=order.begin();it!=order.end();){
+            if(!match(it->key)){++it;continue;}
+            if(count){--count;++it;continue;}
+            used-=it->cost;
+            index.erase(it->key);
+            it=order.erase(it);
+        }
+    }
     void clear(){order.clear();index.clear();used=0;}
 };
 struct Lens {
@@ -62,9 +72,12 @@ struct Lens {
     float pointerX=-500, pointerY=-500;
     Rect joined{};
     float softness=0;
-    enum class Material { Clear, Cover } material=Material::Clear;
+    enum class Material { Clear, Cover, Preview } material=Material::Clear;
     float rimExtension=0;
     float opacity=1;
+    float angle=0;
+    // A player grouped beside or below a page softens the shared edge.
+    float leftRadius=radius,topRadius=radius;
 };
 struct GlassPipeline {
     ComPtr<ID3D11DeviceContext> gpu;
@@ -76,9 +89,10 @@ struct GlassPipeline {
     ComPtr<ID3D11ShaderResourceView> input;
     ComPtr<ID3D11RenderTargetView> windowView,cacheView;
     UINT capacityX=0,capacityY=0;
+    bool canFilter=false,mipmapped=false;
     void init(ID3D11Device*);
     void releaseTargets();
-    void reserve(ID3D11Device*,UINT,UINT);
+    void reserve(ID3D11Device*,UINT,UINT,bool filter);
 };
 class Canvas {
     GlassPipeline optics;
@@ -91,7 +105,6 @@ class Canvas {
     ComPtr<ID2D1Device> device;
     ComPtr<ID2D1DeviceContext> dc;
     ComPtr<ID2D1Bitmap1> target,scene;
-    bool initial{};
 public:
     struct Pane {
         ComPtr<ID2D1Bitmap1> bitmap;
@@ -123,21 +136,20 @@ private:
     Cache<ComPtr<IDWriteTextLayout>> layouts{540};
     Cache<ComPtr<IDWriteTextFormat>> formats{90};
     Cache<ComPtr<ID2D1Geometry>> paths{190};
-    struct Cover {ComPtr<ID2D1Bitmap1> bitmap;int requested=0;};
-    struct Transfer {size_t key; Pixels pixels; int requested;};
-    std::vector<Transfer> transfer;
-    size_t transferBytes{};
-    Cache<Cover> images{168,96*1024*1024};
+    struct Cover {ComPtr<ID2D1Bitmap1> bitmap;int requested=0;float subjectY=-1;};
+    // Allow two full 2048px sleeves during a track change plus thumbnails.
+    Cache<Cover> images{168,40*1024*1024};
     Cache<ComPtr<ID2D1LinearGradientBrush>> gradients{24};
     Cache<ComPtr<ID2D1RadialGradientBrush>> glows{8};
     Handle latency;
     UINT width=0,height=0;
     DWORD occlusionCookie{};
     void initFonts();
-    void initDevice(ComPtr<ID3D11Device> ready={},bool quick=false,bool fallback=false);
+    void initDevice(bool fallback=false);
     void releaseDevice();
     ID2D1SolidColorBrush* pen(Color c);
     ID2D1Geometry* rounded(float w,float h,float radius);
+    ID2D1Geometry* rounded(float w,float h,groups::Corners corners);
     ID2D1Geometry* outline(shape::Form,float,shape::Start);
     ID2D1Geometry* path(size_t key,const shape::Path&,const shape::Path* extra=nullptr);
 public:
@@ -150,9 +162,7 @@ public:
     float w()const{return width*96.f/dpi;}
     float h()const{return height*96.f/dpi;}
     HANDLE waitable()const{return latency.h;}
-    void init(HWND,bool quick=false);
-    bool starting()const{return initial;}
-    static ComPtr<ID3D11Device> createHardware();
+    void init(HWND);
     ~Canvas();
     void resize(UINT w,UINT h,float dpi);
     void begin(Color bg,bool record=false);
@@ -160,19 +170,32 @@ public:
     void endLayer(Layer&);
     void drawLayer(const Layer&,Rect source,Rect dest,float alpha=1);
     void beginOverlay(Layer&,bool clear);
+    // A piece always samples its original rectangle in the recorded scene.
+    // Transform only its destination so image details travel with the face.
+    struct SceneTile {
+        Rect source,face;
+        float angle,opacity,elevation;
+    };
+    void finishScene(Color background);
+    void sceneTiles(std::span<const SceneTile> tiles,const Theme& theme);
     void replay(bool start);
     bool stored()const{return scene!=nullptr;}
     void clearScene(){if(!recording){scene.Reset();optics.cacheView.Reset();optics.cache.Reset();}}
     bool solidMaterials=false;
     int glassBlur=0;
     void glass(Rect,Color tint,const Lens&);
-    void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0);
-    HRESULT end();
-    void recover(ComPtr<ID3D11Device> ready={});
+    void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0,float angle=0);
+    void previewGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1);
+    HRESULT end(double* presentStart=nullptr);
+    void recover();
     void translate(float x,float y,float zoom=1){
         dc->SetTransform(D2D1::Matrix3x2F(zoom,0,0,zoom,x-pageX,y-pageY));
     }
     void beginPage(Rect r,Color background);
+    // A preview keeps only its transparent foreground between page turns.
+    // endPage returns to the window just like a normal page render.
+    bool beginPreviewPane(Pane&,Rect frame,Rect destination);
+    void drawPreviewPane(const Pane&,Rect destination,float opacity=1);
     void endPage();
     void turnPage(){std::swap(page,prior);}
     void swapPage(Pane& other){std::swap(page,other);}
@@ -184,10 +207,14 @@ public:
     void clip(Rect r);
     void unclip();
     void mask(Rect r,float radius,float alpha=1);
+    void mask(Rect r,groups::Corners corners,float alpha=1);
+    void fadeMask(Rect fade,bool horizontal=false);
     void unmask();
     void box(Rect r,float radius,Color color,float stroke=0);
+    void box(Rect r,groups::Corners corners,Color color,float stroke=0);
     void circle(float x,float y,float radius,Color color);
     void gradient(Rect r,float radius,Color a,Color b,bool vertical=false);
+    void gradient(Rect r,float radius,Color a,Color b,float endX,float endY);
     void glow(Rect r,Color color);
     void line(float x1,float y1,float x2,float y2,float thickness,Color color);
     float text(View text,Rect r,float size,Color color,int weight=500,Align align=Left,int symbol=0,bool wrap=false,float spacing=0);
@@ -211,11 +238,12 @@ public:
     void wave(Rect r,float fraction,float amplitude,float phase,Color c,Color rest);
     void upload(size_t key,const Pixels& pixels,int requested=0);
     int imageSize(size_t key){auto p=images.find(key);return p?p->requested:0;}
+    float subjectY(size_t key){auto p=images.find(key);return p?p->subjectY:-1.f;}
     float imageAspect(size_t key){
         auto p=images.find(key);if(!p||!p->bitmap)return 0;
         auto size=p->bitmap->GetPixelSize();return float(size.width)/std::max(1u,size.height);
     }
-    bool image(size_t key,Rect r,float radius=0,float opacity=1);
+    bool image(size_t key,Rect r,float radius=0,float opacity=1,float focusY=.5f);
     void logo(Rect r,float phase);
     void clearImages(){images.clear();}
     void capture(const fs::path& file);

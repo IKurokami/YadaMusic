@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "lan/network.h"
 #include "audio/audio.h"
+#include "slow_room_link.h"
 #include <mfapi.h>
 #include <cmath>
 #include <iostream>
 #include <thread>
+
+// The JSON dependency in protocol.h is private to the listening library.
+// Exercise the byte-oriented snapshot API without exposing it to this target.
+namespace pm::lan::wire {
+std::string change(const Edit&);
+Edit readChange(std::string_view);
+std::string snapshot(const Music&,const std::vector<Member>&,const std::vector<Suggestion>&,unsigned);
+unsigned readSnapshot(Status&,std::string_view);
+}
 
 using namespace pm;
 using namespace pm::lan;
@@ -63,6 +73,7 @@ void session(){
     REQUIRE(eventually([&]{return host->status().live;}));
     auto state=host->status();
     REQUIRE(state.people.size()==1&&!source.active);
+    REQUIRE(state.music.karaoke==Karaoke{}&&!host->nextSinger()&&!host->setVocalReduction(true));
     auto wrong=state.invite;
     wrong.back()=wrong.back()==L'1'?L'2':L'1';
     auto stranger=Room::join(wrong,L"Unknown",0,true,&a);
@@ -77,7 +88,7 @@ void session(){
         {L"Next up",L"YadaMusic",55,2,L"abc012345_9",L"Ngọc",L"Sam"},
         {L"Next up",L"YadaMusic",55,3,L"abc012345_9",L"Sam"}});
     music.playing=true;music.position=7.5;music.duration=81.5;
-    music.sound.remix=presetParams(2);music.sound.enabled=true;music.sound.fx.bands[2]=5;
+    music.sound.remix=presetParams(2);music.sound.enabled=true;music.sound.fx.studio.eq.bands[2]=5;
     music.activity={L"Sam moved Next up to #2"};
     music.filters={{L"All",true},{L"Similar",false},{L"Nhạc Việt",false}};
     host->publish(music);
@@ -92,6 +103,7 @@ void session(){
                *people[0].photo==*photo&&*people[1].photo==*chosen&&!people[2].photo;
     }));
     auto initial=first->status().music;
+    REQUIRE(initial.karaoke==Karaoke{}); // Ordinary snapshots omit the karaoke field.
     REQUIRE(initial.order&&*initial.order==*music.order&&initial.sound==music.sound&&initial.activity==music.activity);
     REQUIRE(initial.current()->title==L"Đêm nay"&&initial.remaining()==2);
     REQUIRE(initial.filters==music.filters);
@@ -100,14 +112,30 @@ void session(){
         album.push_back({std::format(L"Album track {}",i),L"Test",91,0,L"abc012345_9",L"Incorrect"});
     REQUIRE(!first->enqueue(album,Placement::Now)&&!first->enqueue({{L"Only text"}},Placement::End));
     REQUIRE(first->enqueue(album,Placement::Next));
-    std::vector<Collection> collections;
-    REQUIRE(eventually([&]{collections=host->takeCollections();return !collections.empty();}));
-    REQUIRE(collections.size()==1&&collections.front().member==first->status().me&&
-            collections.front().placement==Placement::Next&&collections.front().songs->size()==album.size());
+    Collection collection;
+    REQUIRE(eventually([&]{collection=host->pendingCollection();return bool(collection.songs);}));
+    REQUIRE(collection.member==first->status().me&&collection.placement==Placement::Next&&
+            collection.songs->size()==album.size()&&host->pendingCollection().songs==collection.songs);
     for(size_t i=0;i<album.size();++i){
-        auto& song=collections[0].songs->at(i);
-        REQUIRE(song.title==album[i].title&&song.video==album[i].video&&song.addedBy.empty());
+        auto& song=collection.songs->at(i);
+        REQUIRE(song.title==album[i].title&&song.video==album[i].video&&song.addedBy.empty()&&song.key==i+1);
     }
+    REQUIRE(host->finishCollection(collection,true)==L"Ngọc");
+    REQUIRE(!host->pendingCollection().songs&&!host->finishCollection(collection,true));
+    CollectionBuilder invalid;
+    REQUIRE(invalid.append(L"OK",L"Artist",75,L"abc012345_9"));
+    REQUIRE(!invalid.append(L"Bad",L"Artist",75,L"invalid"));
+    REQUIRE(!first->enqueuePrepared(std::move(invalid),Placement::Next));
+    CollectionBuilder next;
+    for(unsigned i=0;i<maxCollection;++i)REQUIRE(next.append(L" Album ",L"Artist",75,L"abc012345_9"));
+    REQUIRE(second->enqueuePrepared(std::move(next),Placement::Next));
+    REQUIRE(eventually([&]{collection=host->pendingCollection();return bool(collection.songs);}));
+    REQUIRE(collection.songs->size()==maxCollection&&collection.songs->back().key==maxCollection&&
+            collection.songs->front().title==L"Album");
+    REQUIRE(host->setAccess(collection.member,RequestSongs));
+    REQUIRE(host->setAccess(collection.member,defaultAccess));
+    REQUIRE(!host->finishCollection(collection,true)&&!host->pendingCollection().songs);
+    REQUIRE(eventually([&]{return second->status().response==Response::Denied;}));
     REQUIRE(first->edit({Change::Radio,1,0,2}));
     std::vector<Edit> filter;
     REQUIRE(eventually([&]{filter=host->takeEdits();return !filter.empty();}));
@@ -139,7 +167,8 @@ void session(){
     REQUIRE(first->status().can(EditQueue)&&first->status().can(EditSound)&&first->status().can(AddSongs));
     REQUIRE(!first->edit({Change::Seek,1,0,40}));
     REQUIRE(first->edit({Change::Move,3,2}));
-    Edit fx{Change::Equalizer,1};fx.sound.fx.bands[3]=-6;fx.sound.preset=-1;
+    Edit fx{Change::Equalizer,1};fx.sound.global=true;fx.sound.fx.studio=studioPreset(8);
+    fx.sound.fx.studio.eq.bands[3]=-6;fx.sound.fx.studio.intensity=64;
     REQUIRE(first->edit(fx));
     std::vector<Edit> edits;
     REQUIRE(eventually([&]{
@@ -227,6 +256,121 @@ void session(){
     host.reset();
     REQUIRE(!source.active&&eventually([&]{return !second->status().error.empty();}));
     REQUIRE(!second->status().live&&second->status().people.empty());
+}
+
+void studioSound(){
+    // A message from before the two sound panels were combined.
+    auto legacy=wire::readChange(R"([0,1,0,0,[
+        [true,true,4,false,5,[5,4,3,1,-1,-1,1,3,4,5],2,120,1,[10,12,0,4]],
+        [1,85,25,24,false,false,false,false,65,10,false,false,false,false,900,20,-48,75,6,true,false]
+    ]])").sound;
+    REQUIRE(legacy.enabled&&!legacy.global&&!legacy.remix.ownTone);
+    REQUIRE(legacy.fx.studio.speed==120&&legacy.fx.studio.keep&&legacy.fx.studio.eq.enhance[1]==12);
+    RemixSnapshot mix{1,2,{legacy.remix,true}};
+    auto live=mix.resolve(legacy.fx.studio);
+    REQUIRE(live.speed==85&&live.bass==5&&live.eq.bands[0]==5&&live.eq.enabled);
+    Edit edit{Change::Remix,1};
+    edit.sound.fx.studio=studioPreset(8);
+    edit.sound.remix=studioPreset(9);
+    edit.sound.remix.intensity=62;
+    edit.sound.global=true;
+    REQUIRE(wire::readChange(wire::change(edit)).sound==edit.sound);
+    edit.sound.global=false;edit.sound.enabled=true;
+    REQUIRE(wire::readChange(wire::change(edit)).sound==edit.sound);
+    for(int i=0;i<3;++i){
+        auto invalid=edit;
+        if(i==0)invalid.sound.remix.intensity=101;
+        if(i==1)invalid.sound.fx.studio.eq.bands[4]=-13;
+        if(i==2)invalid.sound.global=true;
+        bool rejected=false;
+        try{wire::readChange(wire::change(invalid));}catch(const std::invalid_argument&){rejected=true;}
+        REQUIRE(rejected);
+    }
+}
+
+void karaokeSnapshots(){
+    const std::vector<Member> people{{1,L"Host"},{2,L"Guest"}};
+    Music m;
+    auto ordinary=wire::snapshot(m,people,{},0);
+    REQUIRE(!ordinary.contains("\"karaoke\""));
+    m.karaoke={2,true};
+    Status guest;
+    wire::readSnapshot(guest,wire::snapshot(m,people,{},0));
+    REQUIRE(guest.music.karaoke==m.karaoke);
+    // Reading an older host's state must clear any previous singer.
+    wire::readSnapshot(guest,ordinary);
+    REQUIRE(guest.music.karaoke==Karaoke{});
+    m.karaoke.singer=3;
+    bool rejected=false;
+    try{wire::readSnapshot(guest,wire::snapshot(m,people,{},0));}
+    catch(const std::invalid_argument&){rejected=true;}
+    REQUIRE(rejected);
+}
+
+void karaoke(){
+    AudioPipe source,a,b;
+    auto host=Room::host(networks(true).front(),L"Host",source,{},0,false,RoomMode::Karaoke);
+    REQUIRE(eventually([&]{return host->status().live;}));
+    auto start=host->status();
+    REQUIRE(start.music.karaoke.singer==start.me&&start.music.karaoke.reduceVocals);
+    REQUIRE(!host->nextSinger());
+
+    auto first=Room::join(start.invite,L"Mai",0,true,&a);
+    REQUIRE(eventually([&]{return first->status().live;}));
+    auto second=Room::join(start.invite,L"Minh",0,true,&b);
+    REQUIRE(eventually([&]{return second->status().live&&first->status().people.size()==3&&source.active;}));
+    auto mai=first->status().me,minh=second->status().me;
+    auto turn=[&](unsigned singer,bool reduction){
+        return eventually([&]{
+            for(auto room:{host.get(),first.get(),second.get()})if(room){
+                auto s=room->status();
+                if(!s.live||!s.member(singer)||s.music.karaoke.singer!=singer||
+                   s.music.karaoke.reduceVocals!=reduction)return false;
+            }
+            return true;
+        });
+    };
+    REQUIRE(turn(start.me,true));
+    // Even full sound and playback access cannot configure karaoke. A turn
+    // can still pass to someone with no control permissions.
+    REQUIRE(host->setAccess(mai,0)&&host->setAccess(minh,allAccess));
+    REQUIRE(eventually([&]{return !first->status().can(EditSound)&&second->status().can(SkipSongs);}));
+    REQUIRE(!second->nextSinger()&&!second->setVocalReduction(false));
+    REQUIRE(host->nextSinger()&&turn(mai,true));
+    REQUIRE(!first->status().can(PlayPause)&&!first->nextSinger());
+
+    Music music;
+    music.order=std::make_shared<Queue>(Queue{{L"First",L"Artist",120,1},{L"Second",L"Artist",90,2}});
+    music.sound.enabled=true;music.sound.remix=studioPreset(9);music.sound.remix.intensity=72;
+    music.sound.fx.studio.eq.enhance[0]=31;
+    music.playing=true;
+    host->publish(music);
+    REQUIRE(eventually([&]{auto m=second->status().music;return m.current()&&m.current()->key==1&&m.sound==music.sound;}));
+    REQUIRE(turn(mai,true));
+    float frame[1920]{};
+    for(int i=0;i<960;++i)frame[i*2]=frame[i*2+1]=.25f*std::sin(i*.06544985f);
+    REQUIRE(source.push(frame,960));
+    REQUIRE(eventually([&]{return a.available()==960&&b.available()==960;}));
+    auto stale=host->status().music;
+    REQUIRE(host->setVocalReduction(false)&&turn(mai,false));
+    REQUIRE(host->nextSinger()&&turn(minh,false));
+    stale.cursor=1;
+    host->publish(stale); // A track change must not overwrite a newer turn or the room setting.
+    REQUIRE(eventually([&]{auto m=first->status().music;return m.current()&&m.current()->key==2&&m.sound==music.sound;}));
+    REQUIRE(turn(minh,false));
+    REQUIRE(host->nextSinger()&&turn(start.me,false));
+    REQUIRE(host->setVocalReduction(true)&&host->nextSinger()&&turn(mai,true));
+    first.reset();
+    REQUIRE(turn(minh,true));
+    REQUIRE(second->status().people.size()==2);
+    REQUIRE(source.push(frame,960));
+    REQUIRE(eventually([&]{return b.available()==1920;}));
+    REQUIRE(host->nextSinger()&&turn(start.me,true));
+    REQUIRE(host->nextSinger()&&turn(minh,true));
+    host.reset();
+    REQUIRE(eventually([&]{auto s=second->status();return !s.live&&s.people.empty()&&s.music.karaoke==Karaoke{};}));
+    REQUIRE(!source.active);
+    std::cout<<"Karaoke turns, host-only controls, song changes and singer disconnect OK\n";
 }
 
 void capacity(){
@@ -328,9 +472,15 @@ void nearby(){
     REQUIRE(guest->enqueue(std::move(large),Placement::Next));
     Sleep(35);guest.reset();
     REQUIRE(eventually([&]{return host->status().people.size()==1;}));
-    REQUIRE(host->takeCollections().empty());
+    REQUIRE(!host->pendingCollection().songs);
     host.reset();
-    REQUIRE(eventually([&]{return scan.poll().empty();}));
+    // Other players can advertise on the same loopback adapter. Check the
+    // exact entry the guest joined, using Discovery's identity fields.
+    REQUIRE(eventually([&]{
+        return std::ranges::none_of(scan.poll(),[&](const Nearby& room){
+            return room.address==found->address&&room.port==found->port&&room.publicKey==found->publicKey;
+        });
+    }));
     std::cout<<"Nearby discovery, explicit approval, rejection, retirement OK\n";
 }
 
@@ -341,14 +491,221 @@ void longPlaylist(){
     auto order=std::make_shared<Queue>();
     for(unsigned i=1;i<=maxQueue*3;++i)order->push_back({L"Song",L"Artist",10,i,{},L"Mai"});
     Music music;music.order=order;
+    auto keys=std::make_shared<QueueKeys>();
+    for(auto& song:*order)keys->push_back(song.key);
     for(unsigned cursor:{0u,maxQueue-1,maxQueue,maxQueue*2+500,maxQueue*3-1,42u}){
-        music.cursor=cursor;host->publish(music);
+        // Both full and pre-sliced host data must identify the same song.
+        music.cursor=cursor;
+        REQUIRE(host->publish(music));
         auto state=host->status().music;
         REQUIRE(state.order&&state.order->size()==maxQueue&&state.current()&&state.current()->key==cursor+1);
-        host->publish(music);
-        REQUIRE(host->status().music.order==state.order);
+        REQUIRE(host->publish(music)&&host->status().music.order==state.order);
+        auto start=QueueWindow::start(order->size(),cursor);
+        QueueWindow window{keys,start};
+        Music bounded;
+        bounded.order=std::make_shared<const Queue>(order->begin()+start,order->begin()+start+maxQueue);
+        bounded.cursor=cursor-unsigned(start);
+        REQUIRE(window.matches(*bounded.order,bounded.cursor));
+        REQUIRE(host->publish(bounded,{}, {},window));
+        REQUIRE(host->status().music.order==bounded.order&&host->status().music.current()->key==cursor+1);
+        // Reject an old window, a cursor from a different range or a
+        // replaced occurrence, preserving the last committed snapshot.
+        REQUIRE(!host->publish(bounded,{}, {},{keys,start+1}));
+        auto stale=std::make_shared<QueueKeys>(*keys);
+        ++stale->at(cursor);
+        REQUIRE(!host->publish(bounded,{}, {},{stale,start}));
+        auto interior=std::make_shared<QueueKeys>(*keys);
+        auto middle=start+(bounded.cursor==123||bounded.cursor==124?126:123);
+        std::swap(interior->at(middle),interior->at(middle+1));
+        REQUIRE(!host->publish(bounded,{}, {},{interior,start}));
+        if(start==0){
+            auto crossed=bounded;
+            crossed.cursor=maxQueue/2;
+            REQUIRE(!host->publish(crossed,{}, {},window));
+        }
+        bounded.cursor=maxQueue;
+        REQUIRE(!host->publish(bounded,{}, {},window));
+        REQUIRE(host->status().music.order==bounded.order&&host->status().music.current()->key==cursor+1);
     }
+    Music transport;
+    transport.order=std::make_shared<const Queue>(1,order->at(25));
+    transport.playing=true;transport.position=8;
+    auto committed=host->status().music.order;
+    host->refreshPlayback(transport);
+    REQUIRE(host->status().music.order==committed&&host->status().music.current()->key==26);
+    REQUIRE(host->status().music.playing&&host->status().music.position==8);
+    transport.order=std::make_shared<const Queue>(1,order->back());
+    transport.playing=false;host->refreshPlayback(transport);
+    REQUIRE(host->status().music.playing&&host->status().music.current()->key==26);
     REQUIRE(music.order->size()==maxQueue*3);
+}
+
+void karaokePlayback(int correction=0){
+    Audio audio(nullptr);audio.volume=0;
+    AudioPipe received;
+    // One guest measures individual packets and simulates a slow output.
+    // The host and a second, muted guest both use real WASAPI callbacks.
+    received.outputMs=190;
+    auto host=Room::host(networks(true).front(),L"Singer",audio.broadcast,{},0,false,RoomMode::Karaoke);
+    REQUIRE(eventually([&]{return host->status().live;}));
+    auto guest=Room::join(host->status().invite,L"Guest",0,true,&received);
+    REQUIRE(eventually([&]{return guest->status().live&&audio.broadcast.active;}));
+    REQUIRE(eventually([&]{return guest->status().latency.music>=230&&audio.broadcast.targetMs>=230;}));
+    test::SlowLink slow;
+    // Keep the round trip constant for the two asymmetric paths. Only
+    // the test knows their one-way delays, just as in a real calibration.
+    int base=correction?150:140;
+    auto invite=slow.connectRoom(host->status().invite,base-correction,base+correction);
+    auto listener=Room::join(invite,L"Muted output",0,true);
+    REQUIRE(eventually([&]{
+        auto state=listener->status();
+        return state.live&&state.latency.rtt>=275&&state.latency.music==audio.broadcast.targetMs;
+    },10));
+    audio.visualizer.active=true;
+    auto& output=listener->visualizer();
+    output.active=true;
+    REQUIRE(!audio.mic.active()&&!listener->microphone());
+    double hostBeat=0,guestBeat=0;
+    auto observe=[&]{
+        // Both spectra see the actual scheduled PCM before local volume.
+        auto sample=now(); // One poll for both meters, nominally every 10 ms.
+        if(!hostBeat&&audio.visualizer.energy>.1f)hostBeat=sample;
+        if(!guestBeat&&output.energy>.1f)guestBeat=sample;
+        return hostBeat&&guestBeat;
+    };
+    // Match the host room tick. Measure the guest's decoded Opus signal,
+    // including room transport and the host's real WASAPI render callback.
+    auto reduce=[&](bool on){
+        REQUIRE(host->setVocalReduction(on));
+        REQUIRE(eventually([&]{return guest->status().music.karaoke.reduceVocals==on;}));
+        audio.roomVocals=host->status().music.karaoke.reduceVocals;
+    };
+    AudioPipe::Stamp stamp;
+    auto measure=[&]{
+        // Discard queued audio and allow the crossfade and codec to settle.
+        received.clear();
+        auto start=now(),progress=start;
+        auto frames=audio.frames.load();
+        auto initial=frames;
+        unsigned packets=0;
+        double mid=0,side=0;
+        bool complete=eventually([&]{
+            observe();
+            auto current=audio.frames.load();
+            if(current!=frames){frames=current;progress=now();}
+            float pcm[2*960];
+            while(received.available()>=960){
+                REQUIRE(received.read(pcm,960,&stamp)==960&&stamp.generation);
+                if(++packets<=20)continue;
+                for(int i=0;i<1920;i+=2){
+                    double m=(pcm[i]+pcm[i+1])*.5,s=(pcm[i]-pcm[i+1])*.5;
+                    mid+=m*m;side+=s*s;
+                }
+                if(packets==32)return true;
+            }
+            return false;
+        });
+        if(!complete){
+            auto state=guest->status();
+            auto time=now();
+            std::cerr<<"Karaoke playback received "<<packets<<"/32 packets in "<<(time-start)*1000
+                     <<" ms, first audio "<<audio.firstAudioMs.load()<<" ms, host frames "<<initial<<" -> "<<audio.frames.load()
+                     <<", last progress "<<(time-progress)*1000<<" ms ago, underruns "<<audio.underruns.load()
+                     <<", playing "<<audio.playing.load()<<", audio result "<<std::hex<<audio.error.load()<<std::dec
+                     <<", stream active "<<audio.broadcast.active.load()<<", buffered "<<audio.broadcast.available()
+                     <<", guest live "<<state.live<<", RTT "<<state.latency.rtt<<", target "<<state.latency.music<<" ms\n";
+        }
+        REQUIRE(complete);
+        std::cout<<"Guest center/side RMS "<<std::sqrt(mid/11520)<<" / "<<std::sqrt(side/11520)<<'\n';
+        return std::pair{mid,side};
+    };
+    reduce(false);
+    audio.load({34,(exeDir()/L"test-signals-beats"/L"karaoke.wav").wstring()});
+    // Opening a second WASAPI endpoint and decoding the first block can
+    // take seconds on a busy machine. Measure streaming only after the
+    // first render callback, with the same deadline for every 32 packets.
+    bool ready=eventually([&]{return audio.firstAudioMs>0||FAILED(audio.error.load());},8);
+    std::cout<<"Karaoke WASAPI first audio "<<audio.firstAudioMs.load()<<" ms, frames "<<audio.frames.load()
+             <<", underruns "<<audio.underruns.load()<<", result "<<std::hex<<audio.error.load()<<std::dec<<'\n';
+    REQUIRE(ready&&SUCCEEDED(audio.error.load())&&audio.frames>0);
+    auto [dry,side]=measure();
+    REQUIRE(dry>100&&side>20);
+    REQUIRE(eventually(observe));
+    auto start=audio.firstSignal.load(),scheduled=audio.firstPresentation.load();
+    REQUIRE(start>0&&scheduled-start>=.23);
+    std::cout<<"WASAPI over delayed loopback, RTT "<<listener->status().latency.rtt
+             <<" ms, music scheduled at "<<(scheduled-start)*1000<<" ms, pre-volume meters at "
+             <<(hostBeat-start)*1000<<" / "<<(guestBeat-start)*1000<<" ms (host / guest)\n";
+    // A raw pre-buffer tap would react hundreds of milliseconds early.
+    REQUIRE(hostBeat+audio.broadcast.outputMs*.001+.05>=scheduled);
+    REQUIRE(guestBeat>=start+.12);
+    auto baseline=(guestBeat-hostBeat)*1000;
+    if(correction)REQUIRE(std::abs(baseline+correction)<45);
+    else REQUIRE(std::abs(baseline)<100);
+    reduce(true);
+    auto [backing,wide]=measure();
+    REQUIRE(backing<dry*.25&&wide>side*.75&&wide<side*1.25);
+    reduce(false);
+    auto [restored,after]=measure();
+    REQUIRE(restored>dry*.85&&restored<dry*1.15&&after>side*.75&&after<side*1.25);
+    // A short pause resumes on the running endpoint. A long one must
+    // drain, stop producing packets, then begin a fresh stream on resume.
+    audio.pause(true);Sleep(60);audio.pause(false);
+    REQUIRE(measure().first>100);
+    auto original=stamp.generation;
+    audio.pause(true);
+    Sleep(audio.broadcast.targetMs+250);
+    auto pausedAt=audio.frames.load();
+    received.clear();Sleep(180);
+    REQUIRE(!received.available()&&audio.frames==pausedAt);
+    REQUIRE(eventually([&]{return audio.visualizer.energy<.01f&&output.energy<.01f;}));
+    REQUIRE(audio.presentation().wall>0&&audio.presentation().wall<=now());
+    Music paused;
+    paused.order=std::make_shared<Queue>(Queue{{L"Pause",L"Test",16,34}});
+    paused.position=audio.position;
+    auto point=audio.presentation();
+    host->publish(paused,{},point);
+    REQUIRE(eventually([&]{return guest->status().presentation.wall>0;}));
+    auto remote=guest->status().presentation;
+    REQUIRE(std::abs(remote.wall-point.wall)<.06&&std::abs(remote.sourceEnd-point.sourceEnd)<.001);
+    KaraokeTimeline lyrics;
+    REQUIRE(std::abs(lyrics.position(34,remote,now(),1,false)-point.sourceEnd)<.001);
+    if(correction){
+        REQUIRE(listener->setMusicOffset(correction));
+        REQUIRE(eventually([&]{
+            auto lag=listener->status().latency;
+            return lag.correction==correction&&int(lag.music)==int(audio.broadcast.targetMs)+correction;
+        },8));
+    }
+    hostBeat=guestBeat=0;
+    audio.pause(false);
+    REQUIRE(measure().first>100&&stamp.generation!=original);
+    REQUIRE(audio.frames>pausedAt&&eventually(observe));
+    std::cout<<"Resumed pre-volume WASAPI meter onset difference "<<std::abs(hostBeat-guestBeat)*1000
+             <<" ms (10 ms polling)\n";
+    if(correction){
+        auto adjusted=(guestBeat-hostBeat)*1000;
+        std::cout<<"WASAPI path "<<base-correction<<"/"<<base+correction<<" ms, correction "<<correction
+                 <<" ms, initial skew "<<baseline<<" ms, calibrated resume skew "<<adjusted<<" ms\n";
+        REQUIRE(std::abs(adjusted)<45);
+        REQUIRE(!listener->microphone());
+    }else REQUIRE(std::abs(hostBeat-guestBeat)<.1);
+    original=stamp.generation;
+    // Seek close to EOF. The endpoint must keep running until the final
+    // delayed samples have had time to reach the host's output.
+    received.clear();
+    audio.load({34,(exeDir()/L"test-signals-beats"/L"karaoke.wav").wstring()},{},15.5);
+    REQUIRE(eventually([&]{
+        while(received.available()>=960){
+            if(received.read(nullptr,960,&stamp)==960&&stamp.generation!=original)return true;
+        }
+        return false;
+    }));
+    REQUIRE(eventually([&]{return !audio.playing;}));
+    REQUIRE(audio.position>15.9&&audio.presentation().wall>0&&audio.presentation().wall<=now()+.020);
+    REQUIRE(!audio.mic.active()&&audio.volume==0&&SUCCEEDED(audio.error));
+    std::cout<<"Karaoke WASAPI quick resume, drained pause, seek and EOF with "
+             <<audio.broadcast.targetMs<<" ms common music timing OK\n";
 }
 
 void playback(){
@@ -382,6 +739,7 @@ void playback(){
         auto frames=audio.frames.load();
         REQUIRE(eventually([&]{return audio.frames>frames;}));
     }
+    karaokePlayback();
     MFShutdown();CoUninitialize();
     std::cout<<"Muted host, real WASAPI playback, Opus stream, pause, resume and guest exit OK\n";
 }
@@ -389,7 +747,16 @@ void playback(){
 int main(int argc,char** argv){
     try{
         if(argc==2&&std::string_view(argv[1])=="--audio")playback();
-        else{networkRules();audioPipe();session();capacity();nearby();longPlaylist();std::cout<<"Listening room OK\n";}
+        else if(argc==2&&std::string_view(argv[1])=="--calibration"){
+            check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
+            check(MFStartup(MF_VERSION));
+            karaokePlayback(-60);
+            karaokePlayback(60);
+            MFShutdown();CoUninitialize();
+        }else{
+            networkRules();audioPipe();session();studioSound();karaokeSnapshots();karaoke();capacity();nearby();longPlaylist();
+            std::cout<<"Listening room OK\n";
+        }
     }
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

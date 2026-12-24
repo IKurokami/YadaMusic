@@ -18,30 +18,60 @@ bool copyInvite(HWND window,const Str& invite){
 }
 
 }
+void App::stopRoomScan(){
+    auto& t=together;
+    if(!t.scanning&&!t.discoveryAvailable)return;
+    ++t.scanEpoch;
+    t.scanning=t.discoveryAvailable=false;
+    // A following refresh can replace this task. It releases the old
+    // socket first too. Never wait for closesocket or WSACleanup here.
+    roomScanner.enqueueLatest([this]{
+        roomDiscovery.reset();discoveredRooms.clear();
+    },L"discovery");
+}
 void App::scanRooms(bool refresh){
     auto& t=together;
-    t.discovery.reset();t.nearby.clear();t.nearbyPage=0;
     if(t.room)return;
-    // Adapter enumeration can block on VPN drivers. It must not occupy
-    // the UI thread between the click and the first frame of the reveal.
+    t.nearby.clear();t.nearbyPage=0;
     unsigned epoch=++t.scanEpoch;
-    t.scanning=true;
+    t.scanning=true;t.discoveryAvailable=false;
     auto adapters=refresh?std::vector<lan::Network>{}:t.networks;
     auto adapter=t.network;
-    pictures.enqueueInteractive([this,epoch,refresh,adapter,localOnly=cfg.hidden,adapters=std::move(adapters)]()mutable{
-        if(refresh)adapters=lan::networks(localOnly);
-        std::shared_ptr<lan::Discovery> scanner;
-        if(size_t(adapter)<adapters.size())scanner=std::make_shared<lan::Discovery>(adapters[adapter]);
-        post([this,epoch,adapters=std::move(adapters),scanner=std::move(scanner)]()mutable{
+    roomScanner.enqueueLatest([this,epoch,refresh,adapter,localOnly=cfg.hidden,adapters=std::move(adapters)]()mutable{
+        roomDiscovery.reset();discoveredRooms.clear();
+        if(closing||epoch!=together.scanEpoch)return;
+        try{
+            if(refresh)adapters=lan::networks(localOnly);
+            if(size_t(adapter)<adapters.size()&&epoch==together.scanEpoch)
+                roomDiscovery=std::make_unique<lan::Discovery>(adapters[adapter]);
+            if(roomDiscovery&&!roomDiscovery->available())roomDiscovery.reset();
+        }catch(...){roomDiscovery.reset();}
+        post([this,epoch,adapters=std::move(adapters),available=bool(roomDiscovery)]()mutable{
             auto& t=together;
-            if(epoch!=t.scanEpoch||t.room||dialog()!=Dialog::Together)return;
+            if(epoch!=t.scanEpoch||t.room)return;
             t.networks=std::move(adapters);
-            t.discovery=std::move(scanner);
-            t.discoveryAvailable=t.discovery&&t.discovery->available();
+            t.discoveryAvailable=available;
             t.scanning=false;
+            t.prepared=0; // Refresh the opening snapshot with the actual adapter.
             request();
         });
-    },true);
+    },L"discovery");
+}
+void App::pollRooms(){
+    // Nonblocking recvfrom can still lead to a blocking route lookup.
+    // Keep at most one queued poll and publish only changes to this lobby.
+    roomScanner.enqueueLatest([this,epoch=together.scanEpoch.load()]{
+        if(closing||epoch!=together.scanEpoch||!roomDiscovery)return;
+        auto nearby=roomDiscovery->poll();
+        if(epoch!=together.scanEpoch||nearby==discoveredRooms)return;
+        discoveredRooms=nearby;
+        post([this,epoch,nearby=std::move(nearby)]()mutable{
+            auto& t=together;
+            if(epoch!=t.scanEpoch||t.room)return;
+            if(t.nearby.size()!=nearby.size()){t.nearbyMotion.jump(0);t.nearbyMotion.to(1);}
+            t.nearby=std::move(nearby);
+        });
+    },L"poll");
 }
 void App::roomVisuals(){
     auto& t=together;
@@ -56,8 +86,9 @@ void App::roomVisuals(){
         t.queueSlide.jump(0);t.queueSlide.to(1);
         if(t.panel==Together::Panel::Queue)menuScroll().to(0);
     }
-    if(current&&!canvas.imageSize(current|0x8000000000000000ull))
-        queueCover(current,artworkSize(std::max(canvas.w(),canvas.h())*scale,true),true);
+    const auto wallpaperSize=artworkSize(std::max(canvas.w(),canvas.h())*scale,true);
+    if(current&&canvas.imageSize(current|0x8000000000000000ull)<wallpaperSize)
+        queueCover(current,wallpaperSize,true);
     auto seedHere=seeds.contains(current)?seeds[current]:seed;
     if(!t.paletteReady||t.paletteSeed!=seedHere||t.paletteDark!=dark){
         auto next=Theme::make(seedHere,dark);
@@ -69,8 +100,15 @@ void App::roomVisuals(){
         Ids keys;
         // Animate only the visible slice, including duplicate songs.
         int first=std::max(0,t.rows.first);
-        int end=std::min(int(m.remaining()),std::max(t.rows.end,first+12));
-        for(int i=first;i<end;++i)keys.push_back((*m.order)[m.next(i)].key);
+        QueueSlice local{playback.queue.size(),playback.cursor,true,playback.repeat};
+        int end=std::min(int(t.room&&!t.hosting?m.remaining():local.displayed()),std::max(t.rows.end,first+12));
+        for(int i=first;i<end;++i){
+            if(t.room&&!t.hosting)keys.push_back((*m.order)[m.next(i)].key);
+            else{
+                auto index=local.index(i);
+                keys.push_back(t.hosting&&index<t.ledger.rows.size()?t.ledger.rows[index].key:playback.queue[index]);
+            }
+        }
         if(!reduce&&t.firstRow==first&&t.visibleKeys!=keys){
             t.rows.reflow(t.visibleKeys,keys);
             // Draw the incoming lead row last, above the songs it passes.
@@ -97,13 +135,17 @@ void App::roomVisuals(){
         if(found==t.presence.end()){
             bool fromKnock=t.admittedId!=0&&person.id==t.admittedId;
             if(fromKnock)t.admittedId=0;
-            t.presence.push_back({person,double(i),0,fromKnock,fromKnock?t.knockOrigin.y:0.f});
+            const bool hostRow=t.hosting&&person.id==t.status.me;
+            t.presence.push_back({person,double(i),hostRow?1.:0.,fromKnock,fromKnock?t.knockOrigin.y:0.f});
             found=t.presence.end()-1;
             t.badge.jump(0);t.badge.to(1);
         }else if(found->person.shape!=person.shape||found->person.photo!=person.photo)found->appear.jump(.42);
         found->person=person;found->appear.to(1);found->slot.to(double(i));
     }
     if(t.selected&&!t.status.member(t.selected))t.selected=0;
+    if(t.panel==Together::Panel::Singers&&!roomIndex(t.singerKey)){
+        roomPage(Together::Panel::Queue);roomNotice(L"Song removed from queue");
+    }
     if(t.panel==Together::Panel::Picker&&t.guest()&&!t.status.can(lan::RequestSongs))
         roomPage(Together::Panel::Requests);
 }
@@ -125,25 +167,41 @@ void App::roomCommand(lan::Command command){
 }
 void App::leaveRoom(){
     auto& t=together;
+    cancelMusicBatch(true);
+    resetShuffle();
+    audio->roomVocals=false;
+    if(std::exchange(t.monitorStarted,false))audio->mic.enable(false);
     if(t.guest()&&pulse.active())leavePulse(false);
     ++t.session;
+    if(t.adding){t.adding.reset();pruneMusic();}
     if(t.hosting&&t.compareOwner&&mixState.compare){
         mixState.compare=false;publishMix();
     }
     t.compareOwner=0;t.localCompare=false;t.requestedFilters=0;
     t.lookup.request_stop();t.artRequest.request_stop();t.busy=false;t.term.clear();t.choices.clear();
-    if(t.room)t.room->visualizer().active.store(false,std::memory_order_relaxed);
-    t.room.reset();restoreLocalPlayer();
+    if(t.room){
+        t.room->requestStop();
+        if(t.hosting)audio->broadcast.active=false; // Room clears targetMs before releasing the pipe.
+        // The room owns a network thread and WASAPI endpoints. Retire them
+        // off the UI thread, even when leaving during connection or startup.
+        roomScanner.enqueueInteractive([room=std::shared_ptr<lan::Room>(std::move(t.room))]()mutable{
+            room.reset();
+        },true);
+    }
+    restoreLocalPlayer();
     t.spec={};t.specPeak={};t.bassEnv=t.midEnv=t.highEnv=t.energyEnv=0.f;
     t.panel=Together::Panel::Queue;t.requestDetail=t.selected=t.lastReceipt=t.currentKey=0;
+    t.timeline={};
+    t.singerKey=0;t.sharingMic=t.startingMic=t.monitorOnStart=false;t.registrations.clear();t.singing=lan::Singing::None;
+    t.pendingTurns.clear();
     t.presence.clear();t.feedback.clear();t.priorCover=t.rendered=0;t.lastSong=t.priorSong={};
     t.paletteReady=false;
     t.status={};t.invite.clear();t.copied=0;t.hosting=t.upcoming=t.manual=t.avatarOpen=false;
-    t.shared=true;t.peoplePage=0;t.published.reset();t.ledger={};t.activity.clear();
+    t.shared=true;t.peoplePage=0;resetRoomOrder();
+    t.ledger={};t.activity.clear();
     t.decoding.clear();t.downloading.clear();t.sendFx=t.sendRemix=false;
     t.rows={};t.visibleKeys.clear();
     t.actionOrigin=t.lastStopRect.w>0?t.lastStopRect:Rect{};
-    t.roomMorph=Together::Morph::Leave;
     t.admittedId=0;t.lastPeopleCount=0;
     t.knockReveal.jump(0);t.livePill.to(0);t.countPulse.jump(1);
     t.connection.jump(0);t.connection.to(1);
@@ -167,10 +225,9 @@ void App::roomTick(){
                 if(t.status.knocks.size()<state.knocks.size()&&!visibleRoom)
                     showToast(state.knocks.back().name+L" wants to join · Ctrl + T");
                 if(arrived){
-                    if(t.roomMorph!=Together::Morph::Create&&t.lastBeaconRect.w>0)
-                        t.actionOrigin=t.lastBeaconRect;
-                    t.roomMorph=Together::Morph::Live;
-                    t.connection.jump(0);t.connection.to(1);
+                    // Creating the room is one transition, even when the host
+                    // becomes ready between two presents.
+                    if(!t.hosting){t.connection.jump(0);t.connection.to(1);}
                     t.livePill.jump(0);t.livePill.to(1);
                 }
                 request();
@@ -190,8 +247,29 @@ void App::roomTick(){
                     L"Already requested",L"Please try again shortly",L"Permission required",L"The queue has changed"};
                 roomNotice(Str(messages[unsigned(state.response)]));
             }
+            const auto& karaoke=state.music.karaoke;
+            if(arrived&&t.hosting)t.room->volume(muted||cfg.hidden?0:volume);
+            auto mic=t.room->microphoneState();
+            if(t.sharingMic&&mic==Microphone::State::Starting){
+                t.sharingMic=false;t.startingMic=true;request();
+            }
+            if(t.startingMic&&mic==Microphone::State::Live){
+                t.startingMic=false;t.sharingMic=true;
+                if(std::exchange(t.monitorOnStart,false))t.room->setMonitor(true,decks.mic*.01f);
+                roomNotice(L"Mic live in this room · Use headphones");
+            }else if((t.sharingMic||t.startingMic)&&mic!=Microphone::State::Live&&mic!=Microphone::State::Starting){
+                t.room->setMicrophone(false);
+                roomNotice(t.startingMic?L"Microphone unavailable. Check Windows microphone access.":
+                                        L"Microphone disconnected · You are muted");
+                t.sharingMic=t.startingMic=t.monitorOnStart=false;
+            }
+            audio->roomVocals.store(t.hosting&&state.live&&karaoke.singer&&karaoke.reduceVocals,
+                                    std::memory_order_relaxed);
+            bool showTiming=visibleRoom||dialog()==Dialog::AudioDevices;
+            if(t.status.music.karaoke!=karaoke||(showTiming&&t.status.latency!=state.latency))request();
             t.status=std::move(state);
             if(t.hosting){
+                if(!t.published&&!t.preparing)t.ledger.sync(playback.queue,roomActor());
                 if(!pulse.active()){
                     if(t.compareOwner){
                         auto owner=t.status.member(t.compareOwner);
@@ -199,14 +277,30 @@ void App::roomTick(){
                             t.compareOwner=0;mixState.compare=false;publishMix();
                         }
                     }
-                    if(t.ledger.sync(playback.queue,roomActor()))t.published.reset();
                     for(auto c:t.room->takeCommands())roomCommand(c);
                     for(auto& edit:t.room->takeEdits())processRoomEdit(edit);
-                    for(auto& group:t.room->takeCollections())queueCollection(group);
+                    queueRoomCollection();
                     for(auto& r:t.status.requests)if(r.direct)queueRequest(r);
                 }
+                prepareRoomOrder();
                 t.status.music=roomMusic();
-                t.room->publish(t.status.music);
+                auto stamp=t.status.music.karaoke.interactive&&current&&audio->current==current&&!pulse.active()?
+                    audio->presentation():Audio::Presentation{};
+                if(t.preparing){
+                    t.room->refreshPlayback(t.status.music,stamp);
+                }else{
+                    auto music=t.status.music;
+                    if(music.current()){music.order=t.published;music.cursor=unsigned(playback.cursor-t.window.first);}
+                    // Hold registrations until the order containing their
+                    // occurrence keys has actually reached the room.
+                    if(t.room->publish(std::move(music),t.registrations,stamp,t.window)){
+                        t.registrations.clear();
+                        for(auto edit:t.pendingTurns)
+                            if(!t.room->sing(edit.key,edit.action,edit.member))roomNotice(L"This turn is no longer available");
+                        t.pendingTurns.clear();
+                    }else resetRoomOrder();
+                }
+                if(t.status.music.karaoke.interactive)t.status.music.karaoke=t.room->status().music.karaoke;
             }else if(t.status.live){
                 followRoom(t.status);
                 if(t.sendFx){sendRoomEdit(lan::Change::Equalizer);t.sendFx=false;}
@@ -225,13 +319,7 @@ void App::roomTick(){
             if(t.room&&t.panel==Together::Panel::Picker&&typing&&editIndex==2)roomLookup(Together::Search,true);
         }
         if(!t.room){
-            if(t.discovery){
-                auto nearby=t.discovery->poll();
-                if(t.nearby!=nearby){
-                    if(t.nearby.size()!=nearby.size()){t.nearbyMotion.jump(0);t.nearbyMotion.to(1);}
-                    t.nearby=std::move(nearby);request();
-                }
-            }
+            if(t.discoveryAvailable)pollRooms();
             t.status.music=roomMusic();
         }
         roomVisuals();
@@ -280,7 +368,7 @@ void App::roomAction(Action a){
             t.sleeve.jump(1);t.arrival.jump(1);t.queueSlide.jump(1);t.connection.jump(1);
             t.tab.jump(1);t.detail.jump(1);t.badge.jump(1);t.color.jump(1);
             t.playShape.jump(t.status.music.playing);
-            t.roomMorph=T::Morph::None;t.admittedId=0;
+            t.admittedId=0;
             t.lastPeopleCount=t.status.people.size();
             t.knockReveal.jump(t.hosting&&!t.status.knocks.empty()?1:0);
             t.livePill.jump(t.status.live?1:0);t.countPulse.jump(1);
@@ -288,7 +376,13 @@ void App::roomAction(Action a){
         }
         return;
     }
-    if(dialog()!=Dialog::Together)return;
+    if(dialog()!=Dialog::Together){
+        // The lyric dock and Ctrl+Shift+M share the room's microphone.
+        // A stale monitor action must never start a separate local capture.
+        if(!t.room||!t.status.live||!t.status.music.karaoke.interactive)return;
+        if(a.arg!=T::ShareMic&&(a.arg!=T::Monitor||!t.sharingMic))return;
+        showStageControls();
+    }
     t.error.clear();
     switch(a.arg){
     case T::Return:hide();return;
@@ -310,9 +404,9 @@ void App::roomAction(Action a){
     case T::Choose:t.network=a.slot;scanRooms();break;
     case T::Manual:t.manual=!t.manual;lostFocus();break;
     case T::Visible:t.discoverable=!t.discoverable;break;
-    case T::Create:case T::Join:case T::JoinNearby:{
+    case T::Create:case T::CreateKaraoke:case T::Join:case T::JoinNearby:{
         if(t.room||!loaded)return;
-        bool host=a.arg==T::Create;
+        bool host=a.arg==T::Create||a.arg==T::CreateKaraoke;
         if(host&&size_t(t.network)>=t.networks.size()){t.error=L"Connect to a LAN or VPN and refresh.";break;}
         if(a.arg==T::Join&&t.invite.empty()){t.error=L"Paste a room invite to join.";break;}
         std::optional<lan::Nearby> nearby;
@@ -323,16 +417,16 @@ void App::roomAction(Action a){
         t.name=trim(t.name).substr(0,24);
         lostFocus();saveRoomProfile();
         focus=pressed=0;keyboard=false;t.hosting=host;t.peoplePage=0;t.upcoming=false;
-        t.roomMorph=host?T::Morph::Create:T::Morph::Join;
-        t.actionOrigin=host?t.lastCreateRect:a.arg==T::JoinNearby?Rect{}:t.lastJoinRect;
-        t.subtitleOrigin=t.lastSubtitleRect;
-        t.lastBeaconRect={};
+        t.actionOrigin=a.arg==T::Join?t.lastJoinRect:Rect{};
         t.connection.jump(0);t.connection.to(1);
-        ++t.scanEpoch;t.scanning=false;t.discovery.reset();t.nearby.clear();
-        ++t.session;t.artRequest=std::stop_source{};t.ledger={};t.published.reset();t.status={};
+        stopRoomScan();t.nearby.clear();
+        cancelMusicBatch(true);
+        ++t.session;t.artRequest=std::stop_source{};t.ledger={};resetRoomOrder();t.status={};
         menuScroll().jump(0);
-        if(host)t.room=lan::Room::host(t.networks[t.network],t.name.empty()?L"Host":t.name,audio->broadcast,t.photo,t.shape,t.discoverable);
-        else t.room=lan::Room::join(t.invite,t.name,muted||cfg.hidden?0:volume,cfg.hidden,nullptr,t.photo,t.shape,nearby);
+        lan::VoiceIO devices{nullptr,nullptr,routes.main,routes.voice,routes.roomMic};
+        if(host)t.room=lan::Room::host(t.networks[t.network],t.name.empty()?L"Host":t.name,audio->broadcast,
+            t.photo,t.shape,t.discoverable,a.arg==T::CreateKaraoke?lan::RoomMode::Karaoke:lan::RoomMode::Listen,devices);
+        else t.room=lan::Room::join(t.invite,t.name,muted||cfg.hidden?0:volume,cfg.hidden,nullptr,t.photo,t.shape,nearby,devices);
         t.invite.clear();
         break;
     }
@@ -350,6 +444,34 @@ void App::roomAction(Action a){
         break;
     case T::Stop:leaveRoom();menuScroll().jump(0);break;
     case T::Share:if(t.hosting)t.shared=!t.shared;break;
+    case T::NextSinger:
+        if(t.hosting&&t.room)t.room->nextSinger();
+        break;
+    case T::ReduceVocals:
+        if(t.hosting&&t.room)t.room->setVocalReduction(!t.status.music.karaoke.reduceVocals);
+        break;
+    case T::ShareMic:
+        if(t.room&&t.status.live&&t.status.music.karaoke.interactive){
+            bool enable=!t.sharingMic&&!t.startingMic;
+            if(enable&&missingInput(devices::RoomMic)){roomNotice(L"Room microphone disconnected. Open Audio devices.");break;}
+            // Transfer an existing monitor to the shared stream. Never start
+            // a second local mix when the room microphone becomes live.
+            t.monitorOnStart=enable&&audio->mic.status().enabled();
+            if(t.monitorOnStart){
+                audio->mic.enable(false);
+                t.monitorStarted=false;
+            }
+            if(!t.room->setMicrophone(enable)){
+                t.monitorOnStart=false;
+                roomNotice(L"Microphone unavailable. Check Windows microphone access.");break;
+            }
+            t.sharingMic=false;t.startingMic=enable;
+            roomNotice(enable?L"Starting microphone…":L"Your mic is muted");
+        }
+        break;
+    case T::Monitor:
+        toggleLocalMic(true);
+        break;
     case T::Members:lostFocus();t.upcoming=false;t.detail.jump(0);t.detail.to(1);break;
     case T::Upcoming:roomPage(T::Panel::Queue);break;
     case T::History:roomPage(T::Panel::Activity);break;
@@ -358,11 +480,9 @@ void App::roomAction(Action a){
     case T::Next:roomCommand(lan::Command::Next);break;
     case T::Toggle:roomCommand(t.status.music.playing?lan::Command::Pause:lan::Command::Play);break;
     case T::Jump:case T::PlayNext:case T::MoveDown:case T::Remove:{
-        auto& m=t.status.music;
-        if(!m.order)break;
-        auto at=std::ranges::find(*m.order,unsigned(a.slot),&lan::Song::key);
-        if(at==m.order->end())break;
-        size_t i=at-m.order->begin();
+        auto at=roomIndex(unsigned(a.slot));
+        if(!at)break;
+        size_t i=*at;
         if(i>=playback.queue.size())break;
         if(a.arg==T::Jump){moveTo(i,0,true);menuScroll().jump(0);}
         else if(a.arg==T::Remove)removeQueued(i);
@@ -374,7 +494,6 @@ void App::roomAction(Action a){
     case T::Queue:roomDestination(Page::Queue);return;
     case T::Library:roomDestination(Page::Library);return;
     case T::Remix:roomDestination(Page::Remix);return;
-    case T::Equalizer:roomDestination(Page::Equalizer);return;
     case T::Lyrics:
         hide();
         if(current&&!coverLyrics)action(A::Lyrics);

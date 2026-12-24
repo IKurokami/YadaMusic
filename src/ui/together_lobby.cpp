@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
 #include "ui/popover.h"
+#include "ui/room_icons.h"
 
 namespace pm {
 void App::roomField(Rect r,int index,View hint,float s,bool active){
@@ -23,10 +24,14 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
     using T=Together;
     auto& t=together;auto& room=t.status;
     auto group=motion(r,open,0,flow::Axis::None);
+    // Every lobby state uses the same connected three-slot card stack so
+    // transitions smoothly resize cards and clip content with zero fading.
     const float c=reduce?1.f:t.connection.unit();
     const float ce=flow::smooth(c);
     auto ink=theme.ink,sub=theme.sub,blue=theme.accent,soft=ink.alpha(.074f);
     const float gap=3*s,pad=13*s;
+    const bool compactSetup=r.h<501*s;
+    const float setupNetH=(compactSetup?146:180)*s;
     auto card=[&](Rect box,int index=0,int count=1){
         groupCell(box,groups::ends(index,count,26*s,6*s),theme.surface.alpha(.63f));
     };
@@ -49,24 +54,24 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         if(keyboard&&focus==n.key)canvas.box(box.inset(-2*s),box.w/2,blue,1.5f);
     };
     if(!t.room){
-        const bool leaving=t.roomMorph==T::Morph::Leave&&c<1.f;
-        auto identity=Rect{r.x,r.y,r.w,leaving?std::lerp(68*s,66*s,ce):66*s};
+        const bool leaving=c<1.f;
+        const float liveTopH=68*s,liveStopH=41*s,liveRightsH=40*s,liveBottomH=liveRightsH+gap+liveStopH;
+        const float liveMidH=std::max(80*s,r.b()-liveTopH-gap-liveBottomH-9*s);
+        auto identity=Rect{r.x,r.y,r.w,leaving?std::lerp(liveTopH,66*s,ce):66*s};
         card(identity,0,3);
         avatar({identity.x+11*s,identity.cy()-22*s,44*s,44*s});
         roomField({identity.x+64*s,identity.cy()-22*s,identity.w-74*s,44*s},0,L"Display name",s,activePanel);
-        bool compact=r.h<501*s;
-        float revealLower=leaving?flow::smooth((c-.08f)/.78f):1.f;
-        float netShift=leaving?(1.f-ce)*-14*s:0.f;
-        auto net=Rect{r.x,identity.b()+gap+netShift,r.w,(compact?146:180)*s};
-        if(leaving)canvas.mask(r,26*s,revealLower);
+        bool compact=compactSetup;
+        float netH=leaving?std::lerp(liveMidH,setupNetH,ce):setupNetH;
+        auto net=Rect{r.x,identity.b()+gap,r.w,netH};
         card(net,1,3);
+        canvas.clip(net);
         if(!compact){
             top(net,L"Network",ic::devices);
             button({A::Listen,T::Refresh},{net.r()-43*s,net.y+7*s,32*s,32*s},ic::refresh,L"Refresh networks",soft,sub,19*s);
         }
         float y=net.y+(compact?9:46)*s;
         Rect line{net.x+10*s,y,net.w-20*s,44*s};
-        t.lastSubtitleRect=line;
         bool valid=size_t(t.network)<t.networks.size();
         auto nextIndex=valid?(t.network+1)%int(t.networks.size()):0;
         auto networkName=valid?t.networks[t.network].name:Str(t.scanning?L"Checking networks…":L"No active network");
@@ -87,13 +92,17 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         canvas.text(t.discoverable?L"Visible nearby":L"Invite only",{visibility.x+34*s,visibility.y,visibility.w-93*s,visibility.h},13.5f*s,ink,570);
         toggle({visibility.r()-45*s,visibility.cy()-11*s,41*s,22*s},publish);
         Rect create{line.x,net.b()-51*s,line.w,41*s};
-        t.lastCreateRect=create;
-        pill({A::Listen,T::Create},create,ic::add,L"Create room",valid?blue:soft,valid?theme.onAccent:sub,false,14*s);
-        Rect nearby{r.x,net.b()+gap,r.w,std::max(1.f,r.b()-net.b()-gap)};
-        card(nearby,2,3);top(nearby,t.manual?L"Join by invite":L"Nearby rooms",t.manual?ic::link:ic::music_cast);
+        connected(create,{
+            {{A::Listen,T::Create},ic::headphones,L"Create room",false,Tone::Filled,true,.86f,!valid||!loaded},
+            {{A::Listen,T::CreateKaraoke},ic::mic,L"Create karaoke room",false,Tone::Accent,true,1.14f,!valid||!loaded,false,L"Karaoke"}
+        },false,13*s);
+        canvas.unclip();
+        float nearbyTop=net.b()+gap;
+        Rect nearby{r.x,nearbyTop,r.w,std::max(1.f,r.b()-nearbyTop)};
+        card(nearby,2,3);
+        canvas.clip(nearby);
+        top(nearby,t.manual?L"Join by invite":L"Nearby rooms",t.manual?ic::link:ic::music_cast);
         Rect swap{nearby.x+10*s,nearby.b()-46*s,nearby.w-20*s,36*s};
-        if(leaving&&t.actionOrigin.w>0)
-            swap=mix(t.actionOrigin,swap,ce);
         pill({A::Listen,T::Manual},swap,t.manual?ic::arrow_back:ic::link,t.manual?L"Nearby rooms":L"Use an invite",soft,blue,false,13*s);
         Rect list{nearby.x+10*s,nearby.y+46*s,nearby.w-20*s,std::max(0.f,nearby.b()-46*s-nearby.y-50*s)};
         if(t.manual){
@@ -135,108 +144,156 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
                 canvas.icon(ic::login,{row.r()-40*s,row.y,31*s,row.h},20*s,theme.onTint);
             }
         }
-        if(leaving)canvas.unmask();
+        canvas.unclip();
         return;
     }
     if(!room.live){
-        // Keep the listener's identity card anchored at top while the clicked
-        // Create/Join button morphs directly into the spinning beacon below it.
+        // Keep the listener's identity card anchored; card 1 grows from setup's
+        // network height while the bottom card shrinks cleanly into Cancel.
+        const float targetBodyH=std::max(1.f,r.b()-68*s-2*gap-41*s);
         Rect head{r.x,r.y,r.w,std::lerp(66*s,68*s,ce)};
-        card(head,0,2);
+        card(head,0,3);
         avatar({head.x+11*s,head.cy()-22*s,44*s,44*s});
         auto displayName=t.name.empty()?(t.hosting?Str(L"Host"):Str(L"Listener")):t.name;
+        float subSlide=(1.f-ce)*10*s;
+        canvas.clip(head);
         canvas.text(displayName,{head.x+65*s,head.cy()-22*s,head.w-82*s,23*s},16*s,ink,690);
         canvas.text(t.hosting?L"Starting room…":room.waiting?L"Waiting for approval…":L"Connecting…",
-                    {head.x+65*s,head.cy()+s,head.w-82*s,20*s},12.5f*s,sub,510);
-        Rect body{r.x,head.b()+gap,r.w,std::max(1.f,r.b()-head.b()-gap)};
-        card(body,1,2);
-        auto targetMark=body.center(82*s,82*s).move(0,-42*s);
-        auto mark=c<1.f&&t.actionOrigin.w>0?mix(t.actionOrigin,targetMark,ce):targetMark;
-        t.lastBeaconRect=mark;
-        auto beaconColor=mix(t.hosting?blue:theme.tint,theme.tint,ce);
-        if(c<.35f)canvas.box(mark,std::min(mark.w,mark.h)*.5f,beaconColor.alpha(1.f-c/.35f));
-        canvas.form(mark,theme.tint,shape::Form::Cookie,std::min(open,std::max(.15f,ce)),reduce?0.f:float(std::fmod(clock*55,360.)));
-        moving|=!reduce;
-        canvas.icon(ic::headphones,mark,std::min(39*s,mark.h*.48f),theme.onTint);
-        float textAlpha=c<1.f?flow::smooth((c-.28f)/.58f):1.f;
-        canvas.text(t.hosting?L"Opening room…":room.waiting?L"Waiting for the host…":L"Joining room…",
-                    body.center(body.w-24*s,35*s).move(0,22*s+(1.f-textAlpha)*14*s),17*s,ink.alpha(textAlpha),660,Mid);
-        Rect stopTarget{r.x,r.b()-41*s,r.w,41*s};
-        t.lastStopRect=stopTarget;
-        Rect cancelBox=c<1.f?mix(body.center(143*s,41*s).move(0,82*s),stopTarget,ce):stopTarget;
-        pill({A::Listen,T::Stop},cancelBox,0,L"Cancel",soft,ink);
+                    {head.x+65*s,head.cy()+s+subSlide,head.w-82*s,20*s},12.5f*s,sub,510);
+        canvas.unclip();
+        Rect body{r.x,head.b()+gap,r.w,std::lerp(setupNetH,targetBodyH,ce)};
+        card(body,1,3);
+        canvas.clip(body);
+        float markSide=std::lerp(42*s,82*s,ce);
+        Rect mark=body.center(markSide,markSide).move(0,-28*s*ce);
+        canvas.form(mark,theme.tint,shape::Form::Cookie,std::max(.3f,ce),reduce||t.hosting?0.f:float(std::fmod(clock*55,360.)));
+        moving|=!reduce&&!t.hosting;
+        const bool karaoke=room.music.karaoke.singer!=0;
+        canvas.icon(karaoke?ic::mic:ic::headphones,mark,std::min(39*s,mark.h*.48f),theme.onTint);
+        canvas.text(karaoke?L"Opening karaoke room…":t.hosting?L"Opening room…":room.waiting?L"Waiting for the host…":L"Joining room…",
+                    body.center(body.w-24*s,35*s).move(0,26*s+(1.f-ce)*16*s),17*s,ink,660,Mid);
+        canvas.unclip();
+        Rect stopSlot{r.x,body.b()+gap,r.w,std::max(1.f,r.b()-body.b()-gap)};
+        t.lastStopRect={r.x,r.b()-41*s,r.w,41*s};
+        card(stopSlot,2,3);
+        canvas.clip(stopSlot);
+        Rect cancelBox{stopSlot.x+8*s*(1.f-ce),stopSlot.cy()-std::lerp(18*s,20.5f*s,ce),
+                       stopSlot.w-16*s*(1.f-ce),std::lerp(36*s,41*s,ce)};
+        pill({A::Listen,T::Stop},cancelBox,ic::close,L"Cancel",soft,ink);
+        canvas.unclip();
         return;
     }
     const bool entering=c<1.f;
-    const bool fromCreate=entering&&(t.roomMorph==T::Morph::Live||t.roomMorph==T::Morph::Create)&&t.actionOrigin.w>0;
+    // Linked 3-slot stack: Card 0 keeps the identity anchored; Card 1 (Lobby)
+    // expands downward from setup's Network card height; Card 2 compresses
+    // cleanly into the Rights + Stop bar anchored at the bottom (zero fades).
     Rect net{r.x,r.y,r.w,entering?std::lerp(66*s,68*s,ce):68*s};
     card(net,0,2);
     avatar({net.x+11*s,net.cy()-22*s,44*s,44*s});
-    float w=net.w-(t.hosting?132:82)*s;
+    float copyReserve=t.hosting?std::lerp(82.f,132.f,ce):82.f;
+    float w=net.w-copyReserve*s;
     auto me=room.member(room.me);
-    canvas.text(me?me->name:t.name,{net.x+65*s,net.cy()-22*s,w,23*s},16*s,ink,690);
     auto subtitle=room.network+L"  ·  "+(t.hosting?(room.advertising?Str(L"Visible nearby"):Str(L"Invite only")):room.address);
-    float subFromY=t.subtitleOrigin.h>0?t.subtitleOrigin.cy()-10*s:net.cy()+14*s;
-    float subY=entering?std::lerp(subFromY,net.cy()+s,ce):net.cy()+s;
-    float subAlpha=entering?flow::smooth((c-.1f)/.6f):1.f;
-    canvas.text(subtitle,{net.x+65*s,subY,w,20*s},12.5f*s,sub.alpha(subAlpha),510);
+    canvas.clip(net);
+    canvas.text(me?me->name:t.name,{net.x+65*s,net.cy()-22*s,w,23*s},16*s,ink,690);
+    const float detailY=net.cy()+s+(entering?(1.f-ce)*10*s:0.f);
+    const auto access=t.hosting?(room.advertising?ic::visibility:ic::lock):ic::link;
+    canvas.icon(access,{net.x+65*s,detailY,15*s,20*s},14*s,sub);
+    canvas.text(subtitle,{net.x+84*s,detailY,w-19*s,20*s},12.5f*s,sub,510);
     if(t.hosting){
         bool copied=clock<t.copied;
         Rect copyTarget{net.r()-56*s,net.cy()-21*s,44*s,42*s};
-        if(fromCreate){
-            // Morph the clicked Create room pill straight into Copy invite.
-            Rect travel=mix(t.actionOrigin,copyTarget,ce);
-            float rad=std::lerp(20.5f*s,16*s,ce);
-            auto fillColor=mix(blue,copied?theme.alt:theme.tint,ce);
-            auto iconColor=mix(theme.onAccent,copied?theme.onAlt:theme.onTint,ce);
-            canvas.box(travel,rad,fillColor);
-            canvas.icon(copied?ic::check:ic::content_copy,travel,20*s,iconColor);
-            auto& n=node({A::Listen,T::Copy},copyTarget,copied?L"Invite copied":L"Copy invite");
-            (void)n;
-        }else{
-            button({A::Listen,T::Copy},copyTarget,copied?ic::check:ic::content_copy,
-                   copied?L"Invite copied":L"Copy invite",copied?theme.alt:theme.tint,copied?theme.onAlt:theme.onTint,20*s,16*s);
-        }
+        float copyW=std::max(1.f,copyTarget.w*ce);
+        Rect copyDraw{copyTarget.r()-copyW,copyTarget.y,copyW,copyTarget.h};
+        canvas.clip(copyDraw);
+        auto& copyNode=node({A::Listen,T::Copy},copyTarget,copied?L"Invite copied":L"Copy invite");
+        float p=copyNode.press.unit(),h=copyNode.hover.unit();
+        Rect face=copyDraw.inset(1.5f*p-.5f*h);
+        canvas.box(face,16*s,copied?theme.alt:theme.tint);
+        state(copyNode,face,16*s,copied?theme.onAlt:theme.onTint);
+        canvas.icon(copied?ic::check:ic::content_copy,face,20*s,copied?theme.onAlt:theme.onTint);
+        canvas.unclip();
     }
-    Rect stop{r.x,r.b()-41*s,r.w,41*s};
-    t.lastStopRect=stop;
-    Rect stopDraw=entering?stop.move(0,(1.f-ce)*18*s):stop;
-    auto leave=t.hosting?L"End room":L"Leave room";
-    auto& end=node({A::Listen,T::Stop},stop,leave);
-    groupCell(stopDraw,{6*s,21*s},mix(theme.surface,theme.red,.10f).alpha(entering?ce:1.f),&end,theme.red);
-    canvas.icon(ic::logout,{stopDraw.x+11*s,stopDraw.y,25*s,stopDraw.h},19*s,theme.red.alpha(entering?ce:1.f));
-    canvas.text(leave,stopDraw,14*s,theme.red.alpha(entering?ce:1.f),660,Mid);
-    Rect rightsTarget{r.x,stop.y-43*s,r.w,40*s};
-    Rect rights=entering?Rect{rightsTarget.x,std::lerp(stop.y,rightsTarget.y,ce),rightsTarget.w,std::max(1.f,rightsTarget.h*ce)}:rightsTarget;
-    if(t.hosting){
-        auto& share=node({A::Listen,T::Share},rightsTarget,L"Guest playback",t.shared);
-        groupCell(rights,{21*s,6*s},theme.surface.alpha(.68f*ce),&share,ink);
-        if(ce>.2f){
-            float ra=flow::smooth((c-.22f)/.55f);
-            canvas.icon(ic::tune,{rights.x+12*s,rights.y,25*s,rights.h},19*s,blue.alpha(ra));
-            canvas.text(L"Guest playback",{rights.x+44*s,rights.y,rights.w-110*s,rights.h},13.5f*s,ink.alpha(ra),620);
-            toggle({rights.r()-52*s,rights.cy()-11*s,41*s,22*s},share);
-        }
-    }else{
-        auto capability=[&](int index,lan::Access access,wchar_t icon,View text){
-            bool enabled=room.can(access);
-            float width=(rights.w-10*s)/6;
-            Rect box{rights.x+index*(width+2*s),rights.y,width,rights.h};
-            node({A::Text,Id(access),230},box,text).status=enabled?L"Allowed":L"Off";
-            groupCell(box,groups::ends(index,6,17*s,5*s),enabled?theme.tint.alpha(ce):soft.alpha(soft.a*ce),nullptr,{},false);
-            if(ce>.25f)canvas.icon(icon,box,19*s,(enabled?theme.onTint:sub.alpha(.55f)).alpha(ce),enabled);
-        };
-        capability(0,lan::RequestSongs,ic::playlist_add,L"Request access");
-        capability(1,lan::AddSongs,ic::playlist_add_check,L"Direct additions");
-        capability(2,lan::EditQueue,ic::swap_vert,L"Edit queue");
-        capability(3,lan::PlayPause,ic::play_arrow,L"Play or pause");
-        capability(4,lan::SkipSongs,ic::skip_next,L"Skip songs");
-        capability(5,lan::EditSound,ic::equalizer,L"Edit sound");
-    }
+    canvas.unclip();
+
+    Rect stopTarget{r.x,r.b()-41*s,r.w,41*s};
+    t.lastStopRect=stopTarget;
+    Rect rightsTarget{r.x,stopTarget.y-43*s,r.w,40*s};
     Rect membersTarget{r.x,net.b()+gap,r.w,rightsTarget.y-net.b()-gap-9*s};
-    float memH=entering?std::lerp(std::max(80*s,membersTarget.h*.55f),membersTarget.h,ce):membersTarget.h;
+    float memH=entering?std::lerp(std::min(setupNetH,membersTarget.h),membersTarget.h,ce):membersTarget.h;
     Rect members{membersTarget.x,membersTarget.y,membersTarget.w,memH};
-    card(members,1,2);
+    float footGap=entering?std::lerp(gap,9*s,ce):9*s;
+    Rect footRegion{r.x,members.b()+footGap,r.w,std::max(1.f,r.b()-members.b()-footGap)};
+    if(entering){
+        // Bottom slot smoothly compresses from setup's Nearby height into the
+        // live Rights + Stop stack without fading or popping.
+        Rect rightsDraw{footRegion.x,footRegion.y+std::max(0.f,footRegion.h-84*s),footRegion.w,40*s};
+        Rect stopDraw{footRegion.x,stopTarget.y,footRegion.w,41*s};
+        if(footRegion.h>84.5f*s){
+            groups::Ends footEnds{std::lerp(6*s,21*s,ce),std::lerp(26*s,21*s,ce)};
+            groupCell(footRegion,footEnds,theme.surface.alpha(.63f));
+        }
+        canvas.clip(footRegion);
+        if(t.hosting){
+            auto& share=node({A::Listen,T::Share},rightsTarget,L"Guest playback",t.shared);
+            groupCell(rightsDraw,{21*s,6*s},theme.surface.alpha(.68f),&share,ink);
+            canvas.icon(ic::tune,{rightsDraw.x+12*s,rightsDraw.y,25*s,rightsDraw.h},19*s,blue);
+            canvas.text(L"Guest playback",{rightsDraw.x+44*s,rightsDraw.y,rightsDraw.w-110*s,rightsDraw.h},13.5f*s,ink,620);
+            toggle({rightsDraw.r()-52*s,rightsDraw.cy()-11*s,41*s,22*s},share);
+        }else{
+            auto capability=[&](int index,lan::Access access,wchar_t icon,View text){
+                bool enabled=room.can(access);
+                float width=(rightsDraw.w-10*s)/6;
+                Rect box{rightsDraw.x+index*(width+2*s),rightsDraw.y,width,rightsDraw.h};
+                node({A::Text,Id(access),230},box,text).status=enabled?L"Allowed":L"Off";
+                groupCell(box,groups::ends(index,6,17*s,5*s),enabled?theme.tint:soft,nullptr,{},false);
+                canvas.icon(icon,box,19*s,enabled?theme.onTint:sub.alpha(.55f),enabled);
+            };
+            capability(0,lan::RequestSongs,ic::playlist_add,L"Request access");
+            capability(1,lan::AddSongs,ic::playlist_add_check,L"Direct additions");
+            capability(2,lan::EditQueue,ic::swap_vert,L"Edit queue");
+            capability(3,lan::PlayPause,ic::play_arrow,L"Play or pause");
+            capability(4,lan::SkipSongs,ic::skip_next,L"Skip songs");
+            capability(5,lan::EditSound,ic::equalizer,L"Edit sound");
+        }
+        auto leave=t.hosting?L"End room":L"Leave room";
+        auto& end=node({A::Listen,T::Stop},stopTarget,leave);
+        groupCell(stopDraw,{6*s,21*s},mix(theme.surface,theme.red,.10f),&end,theme.red);
+        canvas.icon(ic::logout,{stopDraw.x+11*s,stopDraw.y,25*s,stopDraw.h},19*s,theme.red);
+        canvas.text(leave,stopDraw,14*s,theme.red,660,Mid);
+        canvas.unclip();
+    }else{
+        auto leave=t.hosting?L"End room":L"Leave room";
+        auto& end=node({A::Listen,T::Stop},stopTarget,leave);
+        groupCell(stopTarget,{6*s,21*s},mix(theme.surface,theme.red,.10f),&end,theme.red);
+        canvas.icon(ic::logout,{stopTarget.x+11*s,stopTarget.y,25*s,stopTarget.h},19*s,theme.red);
+        canvas.text(leave,stopTarget,14*s,theme.red,660,Mid);
+        if(t.hosting){
+            auto& share=node({A::Listen,T::Share},rightsTarget,L"Guest playback",t.shared);
+            groupCell(rightsTarget,{21*s,6*s},theme.surface.alpha(.68f),&share,ink);
+            canvas.icon(ic::tune,{rightsTarget.x+12*s,rightsTarget.y,25*s,rightsTarget.h},19*s,blue);
+            canvas.text(L"Guest playback",{rightsTarget.x+44*s,rightsTarget.y,rightsTarget.w-110*s,rightsTarget.h},13.5f*s,ink,620);
+            toggle({rightsTarget.r()-52*s,rightsTarget.cy()-11*s,41*s,22*s},share);
+        }else{
+            auto capability=[&](int index,lan::Access access,wchar_t icon,View text){
+                bool enabled=room.can(access);
+                float width=(rightsTarget.w-10*s)/6;
+                Rect box{rightsTarget.x+index*(width+2*s),rightsTarget.y,width,rightsTarget.h};
+                node({A::Text,Id(access),230},box,text).status=enabled?L"Allowed":L"Off";
+                groupCell(box,groups::ends(index,6,17*s,5*s),enabled?theme.tint:soft,nullptr,{},false);
+                canvas.icon(icon,box,19*s,enabled?theme.onTint:sub.alpha(.55f),enabled);
+            };
+            capability(0,lan::RequestSongs,ic::playlist_add,L"Request access");
+            capability(1,lan::AddSongs,ic::playlist_add_check,L"Direct additions");
+            capability(2,lan::EditQueue,ic::swap_vert,L"Edit queue");
+            capability(3,lan::PlayPause,ic::play_arrow,L"Play or pause");
+            capability(4,lan::SkipSongs,ic::skip_next,L"Skip songs");
+            capability(5,lan::EditSound,ic::equalizer,L"Edit sound");
+        }
+    }
+    if(entering)groupCell(members,{6*s,std::lerp(6*s,26*s,ce)},theme.surface.alpha(.63f));
+    else card(members,1,2);
+    canvas.clip(members);
     if(auto selected=room.member(t.selected);t.hosting&&selected){
         auto move=motion(members,t.detail.unit(),0,flow::Axis::None);
         button({A::Listen,T::BackToList},{members.x+9*s,members.y+8*s,33*s,33*s},ic::arrow_back,L"Back to lobby",soft,ink,18*s);
@@ -251,12 +308,13 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
             permission(lan::EditQueue,ic::swap_vert,L"Edit queue"),
             permission(lan::PlayPause,ic::play_arrow,L"Play or pause"),
             permission(lan::SkipSongs,ic::skip_next,L"Skip and seek"),
-            permission(lan::EditSound,ic::equalizer,L"Remix and equalizer")
+            permission(lan::EditSound,ic::equalizer,L"Edit sound")
         },true,13.5f*s,t.detail.unit());
+        canvas.unclip();
         return;
     }
-    float countScale=t.countPulse.active()?1.f+.18f*std::sin(t.countPulse.unit()*3.14159265f):1.f;
-    top(members,std::format(L"Lobby · {}",room.people.size()),ic::group_work,countScale);
+    float countScale=t.countPulse.active()?1.f+.14f*std::sin(t.countPulse.unit()*3.14159265f):1.f;
+    top(members,std::format(L"Lobby · {}",room.people.size()),ic::people,countScale);
     Rect list{members.x+8*s,members.y+48*s,members.w-16*s,std::max(1.f,members.h-56*s)};
     const float kv=reduce?(t.hosting&&!room.knocks.empty()?1.f:0.f):t.knockReveal.unit();
     if(t.hosting&&kv>.01f){
@@ -267,12 +325,12 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         float ph=std::max(1.f,58*s*kv);
         Rect prompt{list.x,list.y,list.w,ph};
         canvas.clip(prompt);
-        canvas.box(fullPrompt,18*s,theme.tint.alpha(kv));
+        canvas.box(fullPrompt,18*s,theme.tint);
         float d=36*s;
         Rect portrait{fullPrompt.x+10*s,fullPrompt.cy()-d*.5f,d,d};
         drawRoomPhoto(guest.photo,portrait,guest.shape,guest.name,kv);
-        canvas.text(guest.name,{portrait.r()+9*s,fullPrompt.cy()-22*s,fullPrompt.w-156*s,24*s},15*s,theme.onTint.alpha(kv),690);
-        canvas.text(L"Wants to join",{portrait.r()+9*s,fullPrompt.cy(),fullPrompt.w-156*s,21*s},12*s,theme.onTint.alpha(kv),510);
+        canvas.text(guest.name,{portrait.r()+9*s,fullPrompt.cy()-22*s,fullPrompt.w-156*s,24*s},15*s,theme.onTint,690);
+        canvas.text(L"Wants to join",{portrait.r()+9*s,fullPrompt.cy(),fullPrompt.w-156*s,21*s},12*s,theme.onTint,510);
         if(hasLive){
             connected({fullPrompt.r()-96*s,fullPrompt.cy()-20*s,89*s,40*s},{
                 {{A::Listen,T::Decline,int(guest.id)},ic::close,L"Decline listener",false,Tone::Danger},
@@ -295,7 +353,8 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         canvas.form(mark.inset(-wave*16*s),blue.alpha(.15f*(1-wave)),shape::Form::Cookie,1,wave*36);
         canvas.form(mark,theme.tint,shape::Form::Cookie,1,wave*36);
         canvas.icon(room.advertising?ic::music_cast:ic::lock,mark,25*s,theme.onTint,true);
-        canvas.text(L"Waiting for listeners",space.center(space.w-14*s,23*s).move(0,18*s),15*s,ink,660,Mid);
+        canvas.text(room.music.karaoke.singer?L"Waiting for singers":L"Waiting for listeners",
+                    space.center(space.w-14*s,23*s).move(0,18*s),15*s,ink,660,Mid);
         canvas.text(room.advertising?L"Friends nearby can ask to join":L"Share an invite to get started",
                     space.center(space.w-14*s,21*s).move(0,42*s),12.5f*s,sub,500,Mid);
         if(!reduce)moving=true;
@@ -308,16 +367,20 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         float visibility=data.appear.unit();
         float easeV=flow::smooth(visibility);
         bool host=member.id==1,you=member.id==room.me,manage=t.hosting&&!host&&!gone;
+        auto turn=room.music.onStage();
+        bool singer=turn.includes(member.id);
         float targetY=list.y+slot*pitch;
-        // Admitted guests fly straight out of the collapsing knock banner into
-        // their slot; direct arrivals glide up from just below with a tint fade.
+        // Admitted guests slide cleanly from the collapsing knock banner into
+        // their slot; arrivals expand and settle with tint-to-soft (no opacity fade).
         float rowY=targetY;
         if(data.fromKnock&&visibility<1.f&&data.startY>0.f){
             rowY=std::lerp(data.startY,targetY,easeV);
         }else if(!gone&&visibility<1.f){
-            rowY=targetY+(1.f-easeV)*18*s;
+            rowY=targetY+(1.f-easeV)*12*s;
         }
-        Rect row{list.x,rowY,list.w,pitch-2.5f*s};
+        float rowH=gone?std::max(0.f,(pitch-2.5f*s)*easeV):(pitch-2.5f*s);
+        if(rowH<1.f)return;
+        Rect row{list.x,rowY,list.w,rowH};
         if(clipToMembers){
             canvas.clip(members);
             hitClip=screen(members);
@@ -329,26 +392,57 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         auto tone=(!gone&&visibility<1.f)?mix(theme.onTint,baseTone,easeV):baseTone;
         auto rowIndex=int(std::round(data.slot.goal))-t.peoplePage*perPage;
         auto shown=std::min(perPage,total-t.peoplePage*perPage);
-        auto ends=groups::ends(rowIndex,shown,18*s,5*s,1-visibility);
-        if(visibility<1.f&&!gone)canvas.mask({},0,std::min(1.f,visibility*1.4f));
-        else if(visibility<1.f)canvas.mask({},0,visibility);
+        auto ends=groups::ends(rowIndex,shown,18*s,5*s,1-easeV);
         Control* btn=nullptr;
         if(!gone){
             auto& control=node(manage?Action{A::Listen,T::Manage,int(member.id)}:Action{A::Text,member.id,100},row,name);
-            control.status=host?L"Host":manage?L"Member permissions":L"Listener";
+            control.status=singer?(turn.partner?L"Duet singer":L"Current singer"):host?L"Host":manage?L"Member permissions":L"Listener";
+            if(room.music.karaoke.interactive)control.status+=member.mic?L" · Mic live":L" · Mic muted";
             if(manage)btn=&control;
         }
         groupCell(row,ends,fill,btn,tone);
-        float d=std::min(39*s,row.h-6*s);
+        if(gone)canvas.clip(row);
+        float d=std::min(39*s,std::max(1.f,(pitch-2.5f*s)-6*s));
         Rect portrait{row.x+8*s,row.cy()-d/2,d,d};
-        drawRoomPhoto(member.photo,portrait,member.shape,member.name,gone?visibility:1.f);
-        float extra=host?68*s:manage?42*s:17*s;
-        canvas.text(name,{portrait.r()+9*s,row.y,row.r()-portrait.r()-extra,row.h},14*s,tone,620);
+        drawRoomPhoto(member.photo,portrait,member.shape,member.name,gone?easeV:1.f);
+        const bool hostStar=host&&row.w>=280*s;
+        const float tagWidth=(hostStar?63:48)*s;
+        const bool voice=room.music.karaoke.interactive;
+        const float iconWidth=(int(singer)+int(voice))*23*s;
+        const float trailing=host?tagWidth+20*s:manage?42*s:17*s;
+        const float left=portrait.r()+9*s;
+        const float available=row.r()-left-trailing-iconWidth;
+        const bool stack=(host||you||singer||voice)&&canvas.text(name,{0,0,32000,24*s},14*s,{},620)>available;
+        float center=row.cy();
+        float x=row.r()-trailing-iconWidth+8*s;
+        if(stack){
+            // Give the name a full line. Put identity and voice indicators
+            // beside one another below it, leaving the settings button fixed.
+            canvas.text(member.name,{left,center-22*s,row.r()-left-(manage?42:9)*s,21*s},13*s,tone,620);
+            center+=10*s;
+            x=left;
+            if(you){
+                canvas.text(L"You",{x,center-10*s,28*s,20*s},11.5f*s,tone.alpha(.8f),560);
+                x+=30*s;
+            }
+        }else canvas.text(name,{left,row.y,available,row.h},14*s,tone,620);
+        auto mark=[&](wchar_t icon,Color color,bool filled){
+            canvas.icon(icon,{x,center-10*s,21*s,20*s},18*s,color,filled);
+            x+=23*s;
+        };
+        if(voice)mark(member.mic?ic::mic:ic::mic_off,member.mic?theme.accent:tone.alpha(.57f),member.mic);
+        if(singer)mark(turn.partner||turn.open?roomIcons::singers(turn):ic::artist,tone,true);
         if(host){
-            Rect tag{row.r()-57*s,row.cy()-12*s,48*s,24*s};
-            canvas.box(tag,12*s,tone.alpha(.095f));canvas.text(L"Host",tag,12*s,tone,650,Mid);
+            float height=(stack?21:24)*s;
+            Rect tag{x+3*s,center-height*.5f,tagWidth,height};
+            canvas.box(tag,height*.5f,tone.alpha(.095f));
+            if(hostStar){
+                canvas.icon(ic::star,{tag.x+7*s,tag.y,15*s,tag.h},14*s,tone,true);
+                tag.x+=16*s;tag.w-=16*s;
+            }
+            canvas.text(L"Host",tag,12*s,tone,650,Mid);
         }else if(manage)canvas.icon(ic::tune,{row.r()-34*s,row.y,25*s,row.h},18*s,sub);
-        if(visibility<1.f)canvas.unmask();
+        if(gone)canvas.unclip();
         if(clipToMembers){
             canvas.unclip();
             hitClip=screen(list);
@@ -364,6 +458,7 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         bool flyingKnock=data.fromKnock&&data.appear.unit()<1.f&&data.startY>0.f;
         if(flyingKnock)drawMember(data,true);
     }
+    canvas.unclip();
     hitClip={0,0,canvas.w(),canvas.h()};
 }
 

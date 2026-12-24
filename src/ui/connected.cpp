@@ -3,7 +3,7 @@
 namespace pm {
 void UI::groupCell(Rect b,groups::Ends ends,Color bg,Control* control,Color ink,bool vertical){
     if(b.w<=0||b.h<=0)return;
-    if(control&&!control->connected&&!control->disabled)
+    if(control&&!control->connected&&!control->disabled&&!previewControls)
         ends=groups::morphEnds(ends,b.w,b.h,control->shape.unit());
     auto paint=[&](float radius){
         if(bg.a>0)canvas.box(b,radius,bg);
@@ -33,7 +33,7 @@ void UI::groupCell(Rect b,groups::Ends ends,Color bg,Control* control,Color ink,
 
 void UI::groupTile(Rect b,groups::Corners corners,Color bg,Control& control,Color ink){
     if(b.w<=0||b.h<=0)return;
-    if(!control.connected&&!control.disabled)
+    if(!control.connected&&!control.disabled&&!previewControls)
         corners=groups::morphCorners(corners,b.w,b.h,control.shape.unit());
     auto emit=[&](groups::Ends ends){
         auto paint=[&](float radius){
@@ -62,16 +62,35 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
     std::array<groups::State,groups::capacity> springs{};
     std::array<groups::Cell,groups::capacity> cells{};
     std::array<float,groups::capacity> textWidth{};
+    std::array<View,groups::capacity> labels{};
     float main=vertical?group.h:group.w,cross=vertical?group.w:group.h;
+    // Reserve the largest animated gap so hovering a neighbour cannot
+    // flip an entire row between its short and long labels.
+    float required=(groups::gap+1.4f)*float(parts.size()-1);
+    bool canShorten=false;
+    auto measure=[&](size_t i,View label){
+        labels[i]=label;
+        auto& p=parts[i];
+        if(!p.caption&&p.icon)return 36.f;
+        textWidth[i]=canvas.text(label,{0,0,540,32},font,{},620);
+        return std::max(36.f,textWidth[i]+(p.icon?37:15));
+    };
     for(size_t i=0;i<parts.size();i++){
         auto& p=parts[i];
         auto& n=node(p.action,group,p.name,p.checked);
         controls[i]=&n;n.disabled=p.disabled;n.connected=true;
-        bool caption=p.caption||!p.icon;
-        if(caption)textWidth[i]=canvas.text(p.name,{0,0,540,32},font,{},620);
-        float min=vertical?40.f:std::max(36.f,caption?textWidth[i]+(p.icon?37:15):36);
+        if(!vertical&&p.action.type==A::Listen&&p.icon&&!p.caption)n.compactCaption=true;
+        float min=vertical?40.f:measure(i,p.name);
+        required+=min;
+        canShorten|=!p.compactName.empty();
         springs[i]={p.disabled?0.f:n.hover.get(),p.disabled?0.f:n.press.get(),
-            p.disabled?n.select.get():n.shape.get(),p.weight,min};
+            previewControls?0.f:p.disabled?n.select.get():n.shape.get(),p.weight,min};
+    }
+    if(canShorten&&!vertical&&required>main){
+        for(size_t i=0;i<parts.size();i++)if(!parts[i].compactName.empty()){
+            springs[i].minimum=measure(i,parts[i].compactName);
+            controls[i]->compactCaption=true;
+        }
     }
     groups::distribute(main,cross,vertical,{springs.data(),parts.size()},cells);
     for(size_t i=0;i<parts.size();i++){
@@ -89,20 +108,29 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         case Tone::Negative:bg=theme.red;ink=theme.surface;break;
         case Tone::Danger:ink=theme.red;break;
         case Tone::Track:bg=theme.surface.alpha(.64f);ink=theme.onTint;break;
-        // Keep lettering legible over crisp, refracted artwork. Only the
-        // buttons carry the extra colour, just as in Control center.
         case Tone::Glass:bg=p.caption?theme.high.alpha(.73f):theme.ink.alpha(.058f);break;
-        case Tone::Soft:bg=theme.high;break;
+        case Tone::Role:case Tone::Soft:bg=theme.high;break;
         case Tone::Row:bg=theme.surface.alpha(.76f);ink=theme.sub;break;
         case Tone::Transport:bg=theme.accent;ink=theme.onAccent;break;
         case Tone::Play:bg=theme.alt;ink=theme.onAlt;selected=mix(bg,theme.panel,.15f);onSelected=ink;break;
         default:break;
         }
         if(vertical){selected=theme.tint;onSelected=theme.onTint;}
+        if(previewControls&&p.tone!=Tone::Filled&&p.tone!=Tone::Accent&&p.tone!=Tone::Negative){
+            bg=theme.high;selected=theme.tint;onSelected=theme.onTint;
+            if(p.tone==Tone::Track||p.tone==Tone::Row){
+                // Nested controls sit on a translucent track of the same
+                // hue. Separate them with a small tone change, no outline.
+                bg=mix(bg,theme.ink,.10f);
+                ink=p.tone==Tone::Track?theme.accent:theme.ink;
+            }
+        }
         bg=mix(bg,selected,n.color.unit());ink=mix(ink,onSelected,n.color.unit());
         bg=mix(bg,ink,std::clamp(hover*.085f+press*.095f,0.f,.22f));
-        if(vertical&&modal&&p.tone!=Tone::Glass)bg=bg.alpha(.69f);
-        if(p.disabled){bg=bg.alpha(.50f);ink=ink.alpha(.36f);}
+        if(previewControls)bg=previewFill(bg);
+        else if(vertical&&modal&&p.tone!=Tone::Glass&&p.tone!=Tone::Soft)bg=bg.alpha(.69f);
+        // Assigned roles are read-only but still need to identify the singer.
+        if(p.disabled&&!(p.tone==Tone::Role&&p.checked)){bg=bg.alpha(.50f);ink=ink.alpha(.36f);}
         groupCell(b,{cell.leading,cell.trailing},bg,&n,ink,vertical);
         auto center=b.move(0,-.8f*hover+press);
         if(p.tone==Tone::Play){
@@ -118,7 +146,7 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
             float width=std::min(b.w-8,textWidth[i]+prefix+2);
             float x=center.cx()-width*.5f;
             if(p.icon)canvas.icon(p.icon,{x,center.y,19,b.h},19,ink,p.checked||p.filled);
-            canvas.text(p.name,{x+prefix,center.y,width-prefix,b.h},font,ink,620,Mid);
+            canvas.text(labels[i],{x+prefix,center.y,width-prefix,b.h},font,ink,620,Mid);
         }else{
             float iconSize=p.tone==Tone::Transport?std::min(32.f,b.h*.56f):std::min(22.f,b.h*.56f);
             float size=iconSize*(1+.045f*hover-.065f*press+.025f*n.select.get());

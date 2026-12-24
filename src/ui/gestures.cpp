@@ -15,6 +15,7 @@ ScrollMotion* App::gestureSurface(Drag::Type type){
     using T=Drag::Type;
     switch(type){
     case T::PageScroll:return &scroll;
+    case T::PreviewList:return peek.browsing()?&peek.stack.back().list:nullptr;
     case T::MenuScroll:return modal?&menuScroll():nullptr;
     case T::QueueList:return &upNext.list;
     case T::QueueChips:return &upNext.filters;
@@ -38,6 +39,7 @@ App::TabNeighbors App::tabGestures(Action target)const{
     // manufacture an adjacent destination that isn't offered on this page.
     A group=A::None;
     if(dest.page==Page::Library)group=A::Tab;
+    if(dest.page==Page::Settings)group=A::SettingsSection;
     if(dest.music&&(accountSection(dest.page)||(dest.page==Page::Home&&account.signedIn())))group=A::LibrarySource;
     if(dest.page==Page::Search&&dest.music){
         if(target.type==A::SearchSource)group=A::SearchSource;
@@ -67,12 +69,20 @@ bool App::gestureStart(float x,float y){
     auto target=n?n->action:Action{};
     auto type=target.type;
     if(!modal){
-        if(type==A::Peek)return false;
         if(peek.shown()&&peek.contains(x,y)){
-            if(peek.coverStage&&!peek.menu.has(x,y))closePreview();
-            return true;
+            if(peek.browsing()&&peek.viewport.has(x,y)){
+                peek.pinned=true;
+                peek.leave=0;
+                drag.vertical=T::PreviewList;
+            }else if(type==A::Peek)return false;
+            else{
+                if(peek.coverStage&&!peek.menu.has(x,y))closePreview();
+                return true;
+            }
+        }else{
+            if(peek.shown()&&peek.pinned){closePreview();return true;}
+            closePreview(true);
         }
-        closePreview(true);
     }
     const float edge=touching?42.f:32.f;
     const rail::Track track(canvas.w(),canvas.h());
@@ -81,8 +91,13 @@ bool App::gestureStart(float x,float y){
     auto& vertical=drag.vertical;
     // Resolve the topmost layer before looking at rectangles belonging to
     // the page. Sliders, text selection and reorder handles are exclusive.
-    if(modal){
-        if(!menuList.has(x,y)||menuScroll().maximum()<=0)return false;
+    if(vertical==T::PreviewList){
+        // The preview owns both axes, including a list too short to scroll.
+        horizontal=T::Ignore;
+    }else if(modal){
+        if(dialog()==Dialog::Shortcuts&&n)return false;
+        if(!menuList.has(x,y))return false;
+        if(!armQueueHold(x,y,true)&&menuScroll().maximum()<=0)return false;
         vertical=T::MenuScroll;
     }else if(pages.menu){
         if(!pages.sheet.has(x,y)&&!brandRect().has(x,y)){toggleDrawer(false);return true;}
@@ -118,6 +133,7 @@ bool App::gestureStart(float x,float y){
         if(upNext.filters.maximum()>0)horizontal=T::QueueChips;
         vertical=upNext.open?T::QueueList:T::PageScroll;
     }else if(upNext.rows.has(x,y)){
+        armQueueHold(x,y,false);
         vertical=T::QueueList;
     }else if(inPlayer&&upNext.open&&upNext.handle.w>0&&
              x>=upNext.handle.x&&x<upNext.handle.r()&&y>=upNext.handle.y){
@@ -168,18 +184,22 @@ bool App::gestureStart(float x,float y){
         }
     }
     if(!touching&&(!n||n->disabled||drag.interrupted)&&!cfg.hidden)SetCapture(hwnd);
-    if(drag.interrupted){pressed=hot=0;request();}
+    if(drag.interrupted){pressed=hot=0;drag.hold={};request();}
+    if(drag.hold.from>=0&&!drag.hold.cover)SetTimer(hwnd,queueHoldTimer,queueHoldMs,nullptr);
     return drag.interrupted;
 }
 void App::cancelGesture(){
+    studioDragKey=0;
     using T=Drag::Type;
     if(drag.type==T::None)return;
+    if(drag.hold.from>=0)KillTimer(hwnd,queueHoldTimer);
     releaseCandidates(T::None);
     auto last=std::exchange(drag,{});
     if(last.active){
         switch(last.type){
         case T::Rail:finishRail(false);break;
         case T::Reorder:finishOrder(false);break;
+        case T::QueueOrder:finishQueueHold(last,false);break;
         case T::Back:backDrag.to(0);break;
         case T::Shade:toggleControls(last.shadeWasOpen);break;
         case T::Artwork:artSwipe.to(0);break;
@@ -199,7 +219,21 @@ void App::cancelGesture(){
 }
 bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
     using T=Drag::Type;
+    // The docked X can uncover a window button between clicks. Both
+    // WM_LBUTTONDBLCLK and a second tap arrive here as a fresh press.
+    if(msg==WM_LBUTTONDOWN&&shortcutDismissBounds.w>0){
+        auto dismissed=std::exchange(shortcutDismissBounds,{});
+        if(dialog()!=Dialog::Shortcuts&&eventTime-shortcutDismissTime<=GetDoubleClickTime()&&
+           dismissed.inset(-4).has(x,y))return true;
+    }
+    if(msg==WM_LBUTTONUP&&dialog()==Dialog::Shortcuts){
+        if(auto n=at(x,y);n&&n->key==pressed&&n->action.type==A::Cancel){
+            shortcutDismissBounds=n->bounds;
+            shortcutDismissTime=eventTime;
+        }
+    }
     if(msg==WM_LBUTTONDOWN&&mixDrag.held)return true;
+    if(deckPointer(msg,x,y))return true;
     if(remixPointer(msg,x,y))return true;
     if(msg==WM_LBUTTONDOWN){
         if(auto n=at(x,y);n&&n->action.type==A::Compare){
@@ -208,7 +242,10 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
     }
     if(msg==WM_LBUTTONUP&&together.localCompare){compareMix(false);if(GetCapture()==hwnd)ReleaseCapture();return true;}
     if(previewHold(msg,x,y))return true;
-    if(msg==WM_LBUTTONUP&&dwell.hold)closePreview(true);
+    if(msg==WM_LBUTTONUP&&dwell.hold){
+        if(dwell.inside)cancelPreviewDwell();
+        else closePreview(true);
+    }
     if(msg==WM_LBUTTONDOWN){
         auto handled=gestureStart(x,y);
         if(drag.type==T::Pending){
@@ -221,17 +258,25 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
     bool end=msg==WM_LBUTTONUP;
     if(!end&&msg!=WM_MOUSEMOVE)return drag.active||drag.interrupted;
     float dx=x-drag.x,dy=y-drag.y;
+    // Also handle a busy render thread where input precedes the hold timer.
+    if(!drag.active&&drag.hold.from>=0&&eventTime-drag.started>=queueHoldMs&&
+       (!drag.hold.cover||end||std::abs(dy)>=5)){
+        beginQueueHold();
+        if(drag.type==T::None)return true;
+    }
     if(!drag.active){
         auto axis=gesture::direction(dx,dy,touching,end);
         if(axis==gesture::Axis::Pending){
             bool caught=drag.interrupted;
             if(end){
+                if(drag.hold.from>=0)KillTimer(hwnd,queueHoldTimer);
                 releaseCandidates(T::None);drag={};
                 if(caught&&GetCapture()==hwnd)ReleaseCapture();
                 request();
             }
             return caught;
         }
+        if(drag.hold.from>=0){KillTimer(hwnd,queueHoldTimer);drag.hold={};}
         bool sideways=axis==gesture::Axis::Horizontal;
         auto kind=sideways?drag.horizontal:drag.vertical;
         if(kind==T::Indicator)kind=sideways?(!backstack.empty()?T::Quick:T::Ignore):T::Overview;
@@ -247,6 +292,9 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         // A drag in an unsupported direction still cancels the original
         // click. Never activate a song, a tab or a menu item on release.
         if(kind==T::None)kind=T::Ignore;
+        // Once either axis wins, the list owns the contact. Even a long
+        // pause mid-drag must not open a row or dismiss its parent.
+        if(dwell.inside)cancelPreviewDwell();
         releaseCandidates(kind);
         drag.type=kind;
         switch(kind){
@@ -285,7 +333,8 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         default:break;
         }
         drag.active=true;pressed=focus=hot=0;
-        if(!modal)closePreview(true);
+        if(drag.vertical==T::PreviewList&&peek.browsing())peek.stack.back().follow=false;
+        if(!modal&&drag.vertical!=T::PreviewList)closePreview(true);
     }
     // WM_POINTER and mouse timestamps describe input, even if several events
     // reach the render thread together. Use the last movement for hold decay.
@@ -339,6 +388,7 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
             pages.order[drag.slot].dismiss.jump(std::clamp(drag.initial-dy/canvas.h(),0.f,1.f));
         break;
     case T::Reorder:dragOrder(y);break;
+    case T::QueueOrder:updateQueueHold(y,false);break;
     case T::Shade:{
         float travel=controls::travel(shade.trigger,canvas.w(),canvas.h());
         float pull=drag.initial+dy/travel;
@@ -403,6 +453,7 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
         else pages.order[last.slot].dismiss.to(0);
         break;
     case T::Reorder:finishOrder(scroller.inset(-38).has(last.lastX,last.lastY));break;
+    case T::QueueOrder:finishQueueHold(last,true);break;
     case T::Shade:{
         float travel=controls::travel(shade.trigger,canvas.w(),canvas.h());
         double speed=std::clamp(last.velocity/travel,-5.,5.);
@@ -447,10 +498,20 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
     }
 }
 void App::wheel(int delta,bool fine,bool horizontalAxis){
-    if(mixDrag.held||!delta||touchId||drag.type!=Drag::Type::None||pressed||textDragging)return;
+    if(decks.contact.active||mixDrag.held||!delta||touchId||drag.type!=Drag::Type::None||pressed||textDragging)return;
     // Hover is passive. A wheel stroke over the lifted item should dismiss
     // it and scroll immediately, without discarding the first detent.
     if(peek.held)return;
+    if(!modal&&peek.shown()&&(peek.pinned||(peek.browsing()&&peek.contains(mx,my)))){
+        if(peek.browsing()&&!horizontalAxis&&wheelLines){
+            peek.stack.back().follow=false;
+            auto& list=peek.stack.back().list;
+            double amount=wheelLines==WHEEL_PAGESCROLL?list.page()*.9:std::min(list.page()*.92,32.*wheelLines);
+            list.advanceTo(now());list.wheel(-double(delta)/WHEEL_DELTA*amount,fine);
+            request();
+        }
+        return;
+    }
     if(!modal)closePreview();
     if(pages.recent){
         if(!fine)stepRecent(delta<0?1:-1);
@@ -520,16 +581,20 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
     request();
 }
 void App::dragThumb(int message,float y){
+    auto& list=thumbScroll();
     if(message==WM_LBUTTONDOWN){
-        scroll.advanceTo(now());breakFollow();scroll.grab(true);
+        if(&list==&scroll)breakFollow();
+        list.advanceTo(now());list.grab(true);
         if(y<thumbRect.y||y>thumbRect.b())thumbOffset=thumbRect.h*.5f;
         else thumbOffset=y-thumbRect.y;
     }
-    scroll.thumb(maxScroll*(y-scrollTrack.y-thumbOffset)/std::max(1.f,scrollTrack.h-thumbRect.h));
-    if(message==WM_LBUTTONUP)scroll.release();
+    list.thumb(list.maximum()*(y-scrollTrack.y-thumbOffset)/std::max(1.f,scrollTrack.h-thumbRect.h));
+    if(message==WM_LBUTTONUP)list.release();
     request();
 }
 void App::cancelContact(){
+    endDeckContact(false);
+    for(auto& deck:decks.deck)deck.scrub=-1;
     cancelMixDrag();compareMix(false);
     if(!modal)closePreview(true);
     cancelGesture();
@@ -551,14 +616,16 @@ void App::touchInput(UINT message,WPARAM w,LPARAM l){
     bool down=message==WM_POINTERDOWN,end=message==WM_POINTERUP;
     if(down){
         if(modal&&!popup.has(x,y)){hide(true);return;}
-        inputStamp=now();touchId=id;touching=true;
+        if(!inputStamp)inputStamp=now();
+        touchId=id;touching=true;
     }
     UINT msg=down?WM_LBUTTONDOWN:end?WM_LBUTTONUP:WM_MOUSEMOVE;
     bool handled=directGesture(msg,x,y,timestamp);
     if(!handled)pointer(msg,x,y);
     if(down&&!handled&&pressed)previewPointer(x,y,true);
-    if(end||(down&&handled&&!mixDrag.held&&!mixState.compare&&drag.type==Drag::Type::None)){
-        if(dwell.key)closePreview(true);
+    if(end||(down&&handled&&!decks.contact.active&&!mixDrag.held&&!mixState.compare&&drag.type==Drag::Type::None)){
+        if(dwell.inside)cancelPreviewDwell();
+        else if(dwell.key)closePreview(true);
         touchId=0;touching=false;mx=my=-500;hot=pressed=0;request();
     }
 }

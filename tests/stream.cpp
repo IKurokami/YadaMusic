@@ -224,7 +224,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(origin){
             // A live rate change reuses the decoder and its range window.
             auto serial=engine.generation.load();
-            Effects fx;fx.speed={SpeedMode::Nightcore,125};
+            Effects fx;fx.studio=studioPreset(2);
             engine.update(fx);
             for(int i=0;i<200&&engine.playbackRate!=1.25;++i)Sleep(10);
             VERIFY(engine.playbackRate==1.25&&engine.generation==serial&&engine.current==track.id);
@@ -235,7 +235,7 @@ int wmain(int argc,wchar_t** argv)try{
                 return std::abs(engine.playbackRate-value)<.001&&engine.generation==serial;
             };
             VERIFY(awaitRate(.85));
-            draft.compare=true;engine.remix(draft);VERIFY(awaitRate(1.25));
+            draft.compare=true;engine.remix(draft);VERIFY(awaitRate(1.)); // Compare bypasses both scopes.
             draft.compare=false;engine.remix(draft);VERIFY(awaitRate(.85));
             draft.token=9;draft.choice.params.speed=150;engine.remix(draft);Sleep(220);
             VERIFY(awaitRate(.85));
