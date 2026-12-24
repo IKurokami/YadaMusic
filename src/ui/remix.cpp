@@ -23,13 +23,13 @@ Str App::mixTitle()const{
     const auto& c=mixState.choice;
     if(mixState.compare)return L"Original";
     if(!(c.enabled?c.params:fx.studio).intensity)return L"Bypassed";
-    if(c.enabled&&!c.dirty&&c.version)for(auto& v:versions)if(v.id==c.version)return v.name;
+    if(c.enabled&&!c.dirty&&c.version)if(auto v=versions.find(mixState.track,c.version))return v->name;
     const auto& p=c.enabled?c.params:fx.studio;
     return mixName(p);
 }
 RemixSnapshot App::initialMix(Id id){
     RemixSnapshot s{id,++mixToken};
-    for(auto& v:versions)if(v.track==id&&v.pinned){s.choice={v.params,true,false,v.id};break;}
+    if(auto v=versions.pinned(id))s.choice={v->params,true,false,v->id};
     return s;
 }
 void App::leaveMix(bool keepDecks){
@@ -48,9 +48,11 @@ void App::writeVersion(VersionOp op,Version v){
     files.enqueue([this,op,v,token=editingToken,guest=together.guest()]{
         try{
             auto saved=store.change(op,v);
-            bool invalid=false;auto rows=store.versions(invalid);
+            bool invalid=false;VersionIndex rows(store.versions(invalid));
             post([this,op,saved,token,guest,rows=std::move(rows)]()mutable{
-                writingMix=false;versions=std::move(rows);
+                writingMix=false;
+                auto old=std::exchange(versions,std::move(rows));
+                files.enqueue([release=std::move(old)]{});
                 auto& c=mixState.choice;
                 if(op==VersionOp::Delete){
                     deletedMix=saved;
@@ -80,8 +82,8 @@ void App::versionAction(Action a){
     auto& c=mixState.choice;
     switch(a.slot){
     case 0:
-        for(auto& v:versions)if(v.id==a.arg&&v.track==current){
-            editingMix=v;editingToken=mixState.token;editingSong=active()->title;show(Dialog::VersionsMenu);break;
+        if(auto v=versions.find(current,a.arg)){
+            editingMix=*v;editingToken=mixState.token;editingSong=active()->title;show(Dialog::VersionsMenu);
         }
         break;
     case 1:case 12:case 13:case 14:{
@@ -116,10 +118,7 @@ void App::versionAction(Action a){
     case 4:{
         editingMix.id=0;editingMix.pinned=false;editingOp=VersionOp::Duplicate;
         show(Dialog::VersionName);
-        for(int i=2;;i++){
-            input=(editingMix.name.size()<54?editingMix.name:L"Remix")+std::format(L" ({})",i);
-            if(versionError(input,editingMix.track,0,versions).empty())break;
-        }
+        input=versions.duplicateName(editingMix);
         break;
     }
     case 5:editingMix.pinned=!editingMix.pinned;writeVersion(VersionOp::Pin,editingMix);hide();break;
@@ -425,6 +424,11 @@ void App::studioPresets(float x,float& y,float w,const RemixParams& p){
     constexpr int count=studioPresetCount;
     constexpr float gap=3;
     float h=scroller.h<420?49.f:62.f;
+    if(screen({x,y,w,h}).intersect(hitClip).h<=0&&!row.offset.held()){
+        row.bounds={};
+        y+=h+(scroller.h<420?8:12);
+        return;
+    }
     std::array<float,count> widths{};
     float needed=(count-1)*gap;
     for(int i=0;i<count;++i){
@@ -636,34 +640,54 @@ void App::studioRack(float x,float& y,float w){
 
 void App::versionRack(float x,float& y,float w){
     auto& c=mixState.choice;
-    canvas.text(L"My Versions",{x,y,w,42},21,theme.ink,725);y+=46;
+    auto visibleRow=[&]{return screen({x,y,w,42}).intersect(hitClip).h>0;};
+    if(visibleRow())canvas.text(L"My Versions",{x,y,w,42},21,theme.ink,725);
+    y+=46;
     bool stable=!active()->online()||active()->music();
-    if(!stable){canvas.text(L"Preview only · This link has no stable song ID",{x,y,w,42},14,theme.sub);y+=48;}
+    if(!stable){
+        if(visibleRow())canvas.text(L"Preview only · This link has no stable song ID",{x,y,w,42},14,theme.sub);
+        y+=48;
+    }
     if(!together.guest()&&drafts.contains(current)){
-        pill({A::VersionAction,0,11},{x,y,w,42},ic::refresh,L"Restore draft",theme.tint,theme.onTint);y+=48;
+        if(visibleRow())pill({A::VersionAction,0,11},{x,y,w,42},ic::refresh,L"Restore draft",theme.tint,theme.onTint);
+        y+=48;
     }
     if(deletedMix&&deletedMix->track==current){
-        pill({A::VersionAction,0,10},{x,y,w,42},ic::refresh,L"Undo delete",theme.tint,theme.onTint);y+=48;
+        if(visibleRow())pill({A::VersionAction,0,10},{x,y,w,42},ic::refresh,L"Undo delete",theme.tint,theme.onTint);
+        y+=48;
     }
-    groups::Stack savedRows{int(std::ranges::count(versions,current,&Version::track))};
-    if(stable&&!savedRows.count){
-        canvas.text(L"Use Save as to keep a version for this song.",{x,y,w,32},14,theme.sub);y+=38;
+    const auto& rows=versions.forSong(current);
+    if(stable&&rows.empty()){
+        if(visibleRow())canvas.text(L"Use Save as to keep a version for this song.",{x,y,w,32},14,theme.sub);
+        y+=38;
     }
-    for(auto& v:versions)if(v.track==current){
+    // Keep the full scroll extent, but only format timestamps and publish
+    // controls for visible cards. A preview can have its own scale.
+    constexpr float stride=75;
+    float top=y;
+    y+=stride*rows.size();
+    auto first=screen({x,top,w,stride});
+    if(rows.empty()||first.h<=0||first.y>=hitClip.b())return;
+    int count=int(rows.size());
+    int begin=std::clamp(int(std::floor((hitClip.y-first.y)/first.h)),0,count);
+    for(int i=begin;i<count;++i){
+        Rect card{x,top+i*stride,w,72};
+        auto sr=screen(card);
+        if(sr.y>=hitClip.b())break;
+        if(sr.b()<=hitClip.y)continue;
+        auto& v=rows[i];
         auto label=v.name+(v.pinned?L" · Default":L"");
         auto stamp=std::chrono::sys_seconds{std::chrono::seconds(v.updated/1000)};
         auto live=v.params.rendered();
         auto details=std::format(L"{} · {:.2f}× · {} · {:%F %R} UTC",mixName(v.params),live.speed*.01,
             v.params.ownTone?std::format(L"{}% intensity",v.params.intensity):Str(L"Shared EQ"),stamp);
-        Rect card{x,y,w,72};
         auto& n=node({A::VersionAction,v.id},card,label,c.enabled&&c.version==v.id&&!c.dirty);
         n.status=details;
-        auto sr=screen(card);
-        auto outline=groups::clipEnds(savedRows.next(),sr.y,sr.b(),scroller.y,scroller.b(),22);
+        auto outline=groups::clipEnds(groups::ends(i,count,22,6),sr.y,sr.b(),scroller.y,scroller.b(),22);
         groupCell(card,outline,mix(theme.low,theme.tint,n.color.unit()),&n,theme.ink);
-        canvas.text(label,{x+14,y+6,w-60,29},16,theme.ink,660);
-        canvas.text(details,{x+14,y+35,w-45,28},12,theme.sub);
-        canvas.text(L"⋮",{x+w-42,y,40,72},24,theme.ink,650,Mid);y+=75;
+        canvas.text(label,{x+14,card.y+6,w-60,29},16,theme.ink,660);
+        canvas.text(details,{x+14,card.y+35,w-45,28},12,theme.sub);
+        canvas.text(L"⋮",{x+w-42,card.y,40,72},24,theme.ink,650,Mid);
     }
 }
 }

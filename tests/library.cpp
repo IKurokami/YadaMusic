@@ -316,6 +316,25 @@ int wmain()try{
         bool rejected=false;
         try{db.change(VersionOp::Save,item);}catch(...){rejected=true;}
         VERIFY(rejected&&db.read().versions.size()==1);
+        {
+            // Name comparisons use NFC and case folding within a song.
+            VersionIndex index({{11,5,L"Café"},{12,5,L"CAFÉ (2)"},{13,5,L"Café (4)"},
+                {14,5,L"Café (2) (2)"},{15,6,L"Café (3)"},{16,5,L"Remix (2)"},saved});
+            VERIFY(index.forSong(5).size()==5&&index.forSong(5)[1].id==12&&index.forSong(7).empty());
+            VERIFY(!index.pinned(5)&&index.pinned(saved.track)&&index.pinned(saved.track)->id==saved.id);
+            VERIFY(!index.find(6,11)&&!index.find(6,13)&&!index.find(5,999));
+            VERIFY(index.find(5,11)&&index.find(5,12));
+            VERIFY(index.duplicateName(*index.find(5,11))==L"Café (3)");
+            VERIFY(index.duplicateName(*index.find(5,12))==L"CAFÉ (2) (3)");
+            VERIFY(index.duplicateName({0,5,Str(54,L'x')})==L"Remix (3)");
+            VERIFY(!versionError(L" Cafe\u0301 ",5,0,index).empty());
+            VERIFY(versionError(L" Cafe\u0301 ",5,11,index).empty());
+            VERIFY(versionError(L" Cafe\u0301 ",6,0,index).empty());
+            Versions copies;
+            for(Id i=2;i<=10001;++i)copies.push_back({i,9,std::format(L"Test ({})",i)});
+            VersionIndex many(std::move(copies));
+            VERIFY(many.duplicateName({1,9,L"Test"})==L"Test (10002)");
+        }
         auto other=item;other.track=12;other.pinned=false;
         db.change(VersionOp::Save,other);
         other.id=saved.id;other.pinned=true;

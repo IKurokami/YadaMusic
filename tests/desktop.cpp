@@ -22,6 +22,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(argc<2||argc>3)return 2;
     setvbuf(stdout,nullptr,_IONBF,0);
     bool remix=argc==3&&View(argv[2])==L"--remix";
+    bool manyVersions=argc==3&&View(argv[2])==L"--remix-versions";
     bool compactRemix=argc==3&&View(argv[2])==L"--remix-compact";
     bool emptyStudio=argc==3&&View(argv[2])==L"--studio-empty";
     bool shortcuts=argc==3&&View(argv[2])==L"--shortcuts";
@@ -41,6 +42,7 @@ int wmain(int argc,wchar_t** argv)try{
     bool microphone=argc==3&&View(argv[2])==L"--microphone";
     bool discovery=argc==3&&View(argv[2])==L"--discovery";
     bool pulseCancel=argc==3&&View(argv[2])==L"--pulse-cancel";
+    bool primeCancel=argc==3&&View(argv[2])==L"--prime-cancel";
     bool catalogActions=argc==3&&View(argv[2])==L"--catalog-actions";
     bool catalogClose=argc==3&&View(argv[2])==L"--catalog-close";
     bool music=argc==3&&View(argv[2])==L"--music";
@@ -75,6 +77,17 @@ int wmain(int argc,wchar_t** argv)try{
         Store db;db.open(profile);
         db.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"},{L"onlineSuggestions",L"0"}});
         command+=L" --page explore --size 1480x1020 --dpi 96 --seconds 75";
+    }else if(primeCancel){
+        Store db;db.open(profile);
+        Track t;t.path=L"ytm:primeCancel";t.id=stableId(t.path);t.plays=1;
+        t.title=L"Saved";t.artist=L"Fixture";t.duration=83;
+        Track analysis;analysis.path=L"ytm:pulseCancel";analysis.id=stableId(analysis.path);
+        analysis.title=L"Analysis";analysis.artist=L"Fixture";analysis.duration=83;
+        Track next;next.id=11;next.title=L"Following";next.artist=L"Fixture";next.duration=83;
+        next.path=(exeDir()/L"test-signals"/L"Sweep.m4a").wstring();
+        db.playlist(L"",{t.id,analysis.id,next.id},false,{t,analysis,next});
+        db.save({{L"autoplayRadio",L"0"},{L"onlineSuggestions",L"0"},{L"syncSources",L"0"},{L"cache",L"64"}});
+        command+=L" --size 1480x1020 --dpi 96";
     }else if(pulseCancel||discovery){
         Store db;db.open(profile);
         if(pulseCancel){
@@ -210,7 +223,7 @@ int wmain(int argc,wchar_t** argv)try{
     else if(music)command+=L" --query \"Sơn Tùng M-TP\"";
     else if(duet)command+=L" --size 1280x800 --dpi 96 --query \""+test::lyricRecording().title+L"\" --seconds 90";
     else if(emptyStudio)command+=L" --page remix --size 620x565 --dpi 144 --light";
-    else if(gestures||remix||compactRemix||shortcuts||listening||faders||settingsPage){
+    else if(gestures||remix||manyVersions||compactRemix||shortcuts||listening||faders||settingsPage){
         Store store;store.open(profile);
         std::vector<Track> library;
         Ids order;
@@ -228,6 +241,14 @@ int wmain(int argc,wchar_t** argv)try{
         }
         store.playlist(L"",order,false,library);
         if(compactRemix)store.change(VersionOp::Save,{0,order.front(),L"Hall profile",studioPreset(9)});
+        if(manyVersions){
+            // Descending by timestamp and id. The source is first and its
+            // oldest numbered copy is just above the end of the scroll range.
+            for(int i=2;i<=900;++i)
+                store.change(VersionOp::Save,{0,order.front(),std::format(L"Warm ({})",i),studioPreset(1)});
+            store.change(VersionOp::Save,{0,order.front(),L"Warm",studioPreset(9)});
+            store.change(VersionOp::Save,{0,order[1],L"Warm (901)",studioPreset(2)});
+        }
         for(int i=1;i<=12;++i)store.playlist(std::format(L"List {:02}",i),order);
         if(preview){
             store.playlist(L"List 02",{order[3],order[1],order[3],order[5]});
@@ -405,7 +426,7 @@ int wmain(int argc,wchar_t** argv)try{
         return ids;
     };
     auto gate=[&](const wchar_t* name){
-        auto fixture=microphone?L"Mic":pulseCancel?L"Pulse":L"Discovery";
+        auto fixture=microphone?L"Mic":discovery?L"Discovery":L"Reader";
         auto path=std::format(L"Local\\YadaMusic.{}.{}.{}",fixture,pi.dwProcessId,name);
         auto event=OpenEventW(SYNCHRONIZE|EVENT_MODIFY_STATE,FALSE,path.c_str());
         if(!event)throw std::runtime_error("Missing simulated "+utf8(fixture)+" endpoint");
@@ -425,7 +446,32 @@ int wmain(int argc,wchar_t** argv)try{
         }
         printf("UI probe during blocked %s %.3f ms\n",phase,(now()-start)*1000);
     };
-    if(pulseCancel){
+    if(primeCancel){
+        auto reading=gate(L"reading"),stopping=gate(L"stopping"),resume=gate(L"resume");
+        auto resumePrime=gate(L"resumePrime");
+        struct ReleaseReaders {
+            HANDLE prime,pulse;
+            ~ReleaseReaders(){SetEvent(prime);SetEvent(pulse);}
+        } release{resumePrime,resume};
+        find(L"Next song");
+        blocked(reading);
+        invoke(L"Next song");
+        probeUI(stopping,resumePrime,"resume cancellation");
+        find(L"Analysis");
+        invoke(L"Pause");
+        // Both warmup readers are still stuck. Pulse must be able to
+        // cancel a different song without waiting behind either one.
+        invoke(L"Pulse · Play with Z / X  (Ctrl + G)");
+        blocked(reading);
+        invoke(L"Return to player");
+        probeUI(stopping,resume,"Pulse while cancelling resume");
+        SetEvent(resume);
+        invoke(L"Next song");
+        find(L"Following");
+        invoke(L"Pause");
+        SetEvent(resumePrime);
+        find(L"Play");
+    }else if(pulseCancel){
         auto reading=gate(L"reading"),stopping=gate(L"stopping"),resume=gate(L"resume");
         auto open=L"Pulse · Play with Z / X  (Ctrl + G)";
         invoke(open);
@@ -1888,6 +1934,24 @@ int wmain(int argc,wchar_t** argv)try{
         find(L"Apply full mix");find(L"Use effects and speed");find(L"Default for this song");find(L"Delete");
         invoke(L"Use for all songs");find(L"Live Hall");find(L"Intensity");find(L"Keep pitch");
         puts("Studio edited a hybrid and applied a saved mix to all songs at 150%.");
+    }else if(manyVersions){
+        find(L"Minimize player");invoke(L"Remix");find(L"Deck A cue");
+        expectHidden(L"Warm");invoke(L"Versions");find(L"Warm");find(L"Warm (900)");
+        expectHidden(L"Warm (2)");expectHidden(L"Warm (901)");
+        scrollBy(1000000);find(L"Warm (2)");expectHidden(L"Warm");
+        invoke(L"Versions");invoke(L"Warm");find(L"Duplicate");Sleep(430);
+        RECT button{};check(find(L"Duplicate")->get_CurrentBoundingRectangle(&button));
+        POINT point{(button.left+button.right)/2,(button.top+button.bottom)/2};ScreenToClient(hwnd,&point);
+        for(auto msg:{WM_LBUTTONDOWN,WM_LBUTTONUP}){
+            DWORD_PTR result{};
+            auto start=now();
+            if(!SendMessageTimeoutW(hwnd,msg,msg==WM_LBUTTONDOWN?MK_LBUTTON:0,MAKELPARAM(point.x,point.y),
+                    SMTO_BLOCK|SMTO_ABORTIFHUNG,2500,&result))
+                throw std::runtime_error("Duplicate blocked the player");
+            printf("900 versions, Duplicate mouse %s %.3f ms\n",msg==WM_LBUTTONDOWN?"down":"up",(now()-start)*1000);
+        }
+        find(L"Version name");invoke(L"Save");find(L"Warm (901)");find(L"Warm");
+        invoke(L"Decks");find(L"Deck A cue");expectHidden(L"Warm");
     }else if(remix){
         find(L"Minimize player");Sleep(450);invoke(L"Remix");
         find(L"Deck A cue");find(L"Deck B cue");find(L"Deck B play");expectHidden(L"Equalizer");
@@ -3675,6 +3739,13 @@ int wmain(int argc,wchar_t** argv)try{
            !migrated.eq.enabled||migrated.eq.preset!=-1||migrated.eq.bands[5]!=-3||
            migrated.bass!=2||migrated.eq.enhance[2]!=27||migrated.speed!=115||!migrated.keep)
             throw std::runtime_error("Legacy master controls were lost or changed by a song edit");
+    }
+    if(manyVersions){
+        Store reader;reader.open(profile);
+        auto rows=reader.read().versions;
+        if(rows.size()!=902||rows.front().track!=stableId(L"Song 01")||
+           rows.front().name!=L"Warm (901)"||rows.front().params!=studioPreset(9)||rows.front().pinned)
+            throw std::runtime_error("Duplicate lost the first available name, song or sound");
     }
     if(remix){
         Store reader;reader.open(profile);

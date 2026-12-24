@@ -172,7 +172,65 @@ bool decodeMix(const Str& payload,RemixParams& result){
         p.strength>=0&&p.strength<=100&&p.bass>=0&&p.bass<=12&&encodeMix(p)==payload))return false;
     result=p;return true;
 }
-Str versionError(View name,Id track,Id except,const Versions& rows){
+VersionIndex::VersionIndex(Versions rows){
+    slots.reserve(rows.size());
+    for(auto& row:rows){
+        auto& song=songs[row.track];
+        slots.emplace(row.id,song.rows.size());
+        if(row.pinned)song.pinned=song.rows.size();
+        song.names.emplace(versionKey(row.name),row.id);
+        song.rows.push_back(std::move(row));
+    }
+    // Only a stem with a "(2)" can have a first free suffix above 2.
+    // Visit each contiguous run once, even when there are gaps or a
+    // numbered version has itself been duplicated.
+    for(auto& [track,song]:songs)for(auto& [key,id]:song.names){
+        if(!key.ends_with(L" (2)"))continue;
+        auto stem=key.substr(0,key.size()-4);
+        size_t next=3;
+        while(song.names.contains(std::format(L"{} ({})",stem,next)))++next;
+        song.nextCopy.emplace(std::move(stem),next);
+    }
+}
+const Versions& VersionIndex::forSong(Id track)const{
+    static const Versions empty;
+    auto it=songs.find(track);
+    return it==songs.end()?empty:it->second.rows;
+}
+const Version* VersionIndex::find(Id track,Id id)const{
+    auto i=slots.find(id);
+    if(i==slots.end())return nullptr;
+    auto& rows=forSong(track);
+    return i->second<rows.size()&&rows[i->second].id==id?&rows[i->second]:nullptr;
+}
+const Version* VersionIndex::pinned(Id track)const{
+    auto it=songs.find(track);
+    if(it==songs.end()||it->second.pinned==SIZE_MAX)return nullptr;
+    return &it->second.rows[it->second.pinned];
+}
+bool VersionIndex::taken(Id track,Id except,const Str& key)const{
+    auto it=songs.find(track);
+    if(it==songs.end())return false;
+    auto& names=it->second.names;
+    auto match=names.find(key);
+    return match!=names.end()&&match->second!=except;
+}
+Str VersionIndex::duplicateName(const Version& source)const{
+    auto suggest=[&](View stem){
+        size_t next=2;
+        if(auto it=songs.find(source.track);it!=songs.end()){
+            auto& numbers=it->second.nextCopy;
+            if(auto n=numbers.find(versionKey(stem));n!=numbers.end())next=n->second;
+        }
+        return std::format(L"{} ({})",stem,next);
+    };
+    if(source.name.size()<54){
+        auto name=suggest(source.name);
+        if(versionError(name,source.track,0,*this).empty())return name;
+    }
+    return suggest(L"Remix");
+}
+Str versionError(View name,Id track,Id except,const VersionIndex& rows){
     for(auto ch:name)if(u_iscntrl(ch))return L"Remove control characters";
     auto s=cleanName(name),key=versionKey(s);
     if(key.empty())return L"Enter a name";
@@ -182,7 +240,7 @@ Str versionError(View name,Id track,Id except,const Versions& rows){
     if(U_FAILURE(error))return L"Invalid name";
     int count=0;
     while(ubrk_next(chars.get())!=UBRK_DONE)if(++count>60)return L"Use 60 characters or fewer";
-    for(auto& v:rows)if(v.track==track&&v.id!=except&&versionKey(v.name)==key)return L"Name already used for this song";
+    if(rows.taken(track,except,key))return L"Name already used for this song";
     return {};
 }
 Versions Store::versions(bool& invalid,Id pinnedFor){

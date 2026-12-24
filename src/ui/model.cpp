@@ -1,5 +1,6 @@
 #include "ui/app.h"
 #include "audio/decoder.h"
+#include "audio/read_cancellation.h"
 #include <ctime>
 #include <numeric>
 #include <sstream>
@@ -43,12 +44,14 @@ void App::showToast(Str text,double seconds){
 void App::messageError(Str text){showToast(std::move(text),5);island.problem=true;}
 struct App::Hydration {
     Library data;
+    VersionIndex versions;
     LibraryIndex index;
     Bookmarks marks;
     Ids original;
     size_t cursor{};
     void build(Store& store,int startTrack,std::stop_token stop){
         data=store.read(&index,stop);
+        versions=VersionIndex(std::move(data.versions));
         auto& queue=data.queue;
         bool implicitQueue=queue.empty();
         if(queue.empty())queue=index.all.ids();
@@ -116,7 +119,10 @@ void App::load(){
                 stream=provider->resolver(state.track.path.substr(4),mode);
                 accountWorker.enqueueInteractive([stream,prime]{
                     if(prime.stop_requested())return;
-                    try{stream(prime);}catch(...){/* The decoder handles failures on Play. */}
+                    try{
+                        ReadCancellation cancel(prime);
+                        if(!prime.stop_requested())stream(cancel.token());
+                    }catch(...){/* The decoder handles failures on Play. */}
                 });
             }
         }
@@ -152,7 +158,7 @@ Track* App::song(Id id){
 }
 bool App::available(Id id){return song(id)!=nullptr;}
 void App::restore(ResumeState lib){
-    versions=std::move(lib.pinned);
+    versions=VersionIndex(std::move(lib.pinned));
     settings=std::move(lib.settings);
     restoreDevices();
     deckKeys.load(settings[L"djKeys1"]);
@@ -249,7 +255,7 @@ void App::hydrate(Hydration lib){
     // containers in constant time and keep the live clock and decoder intact.
     auto& data=lib.data;
     if(data.invalidMix)messageError(L"Some remix versions are damaged or need a newer app");
-    versions=std::move(data.versions);
+    versions=std::move(lib.versions);
     marks=std::move(lib.marks);lists=std::move(data.lists);
     playback.queue=std::move(data.queue);playback.cursor=lib.cursor;
     savedQueueSlots=std::move(lib.index.queueSlots);

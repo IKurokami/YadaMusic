@@ -11,7 +11,8 @@
 - Adding a large collection now preserves the displayed order and duplicate tracks. Closing the player immediately after a queue edit lets the pending changes finish before saving.
 - You can keep browsing while YadaMusic scans for nearby listening rooms.
 - You can leave Pulse during track analysis and open it again while the previous read finishes. Late results from the old session no longer replace the new chart.
-
+- Skipping a song during preloading no longer makes Pulse wait for that read to stop. Each audio reader handles cancellation independently.
+- Remix looks up saved versions by song. The versions list and mixer skip offscreen controls, and **Duplicate** looks for an unused name on the selected song.
 - Hold any movable **Up next** row for about a third of a second and drag it in Now playing, Listen together or Karaoke. Short taps on row buttons still work.
 - Room icons distinguish available songs, solo turns, open duets and full duets. Compact controls keep their full names in tooltips and screen readers.
 - **Karaoke** supports solo registrations, open duets, partner selection and host approval. **Ctrl + Shift + M** toggles your room mic at any time. **Hear myself** controls local monitoring separately.

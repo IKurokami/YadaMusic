@@ -1,5 +1,6 @@
 #include "ui/app.h"
 #include "audio/decoder.h"
+#include "audio/read_cancellation.h"
 #include <mfapi.h>
 #include <windowsx.h>
 
@@ -9,15 +10,6 @@ struct MediaFoundation {
     HRESULT status=MFStartup(MF_VERSION);
     ~MediaFoundation(){if(SUCCEEDED(status))MFShutdown();}
 };
-}
-
-void App::Pulse::cancel(){
-    if(!request.stop_possible())return;
-    // Detach the session first. A resolver can run blocking stop callbacks,
-    // and the analysis worker itself may be waiting for the reader to exit.
-    auto old=std::exchange(request,std::stop_source{std::nostopstate});
-    if(analyzing)interrupter.enqueueInteractive([old]() mutable {old.request_stop();});
-    else old.request_stop(); // The reader is already gone. Only CPU work remains.
 }
 
 void App::openPulse(Id recording){
@@ -78,7 +70,9 @@ void App::openPulse(Id recording){
         try{
             MediaFoundation mf;
             mfcheck(mf.status);
-            Reader reader(source,0,token);
+            ReadCancellation cancel(token);
+            if(token.stop_requested())return;
+            Reader reader(source,0,cancel.token());
             pm::rhythm::Analyzer analyzer;
             std::array<float,16384> data;
             int progress=0;
@@ -91,7 +85,7 @@ void App::openPulse(Id recording){
                     int percent=int(std::clamp(elapsed/reader.info.duration,0.,1.)*97);
                     if(percent>=progress+2){
                         progress=percent;
-                        post([this,token,percent]{if(token==pulse.request.get_token())pulse.progress=percent;});
+                        post([this,token,percent]{if(!token.stop_requested())pulse.progress=percent;});
                     }
                 }
             }
@@ -101,7 +95,7 @@ void App::openPulse(Id recording){
         }catch(...){error=L"Couldn’t read the complete audio. Try again or choose a local track.";}
         if(token.stop_requested())return;
         post([this,token,result=std::move(result),error=std::move(error)]()mutable{
-            if(token!=pulse.request.get_token()||!pulse.active()||current!=pulse.track)return;
+            if(token.stop_requested()||!pulse.active()||current!=pulse.track)return;
             pulse.analyzing=false;
             pulse.error=std::move(error);
             pulse.analysis=std::make_shared<pm::rhythm::Analysis>(std::move(result));
@@ -126,7 +120,7 @@ void App::updatePulseChart(){
         catch(...){failed=true;}
         if(token.stop_requested())return;
         post([this,chart=std::move(chart),revision,token,failed]()mutable{
-            if(token!=pulse.request.get_token()||revision!=pulse.chartRevision||pulse.phase!=Phase::Setup)return;
+            if(token.stop_requested()||revision!=pulse.chartRevision||pulse.phase!=Phase::Setup)return;
             pulse.chart=std::move(chart);
             pulse.updating=false;
             if(failed)pulse.error=L"Couldn’t generate the map. Try again.";
@@ -136,7 +130,7 @@ void App::updatePulseChart(){
 }
 void App::leavePulse(bool restore){
     if(pulse.live()&&GetForegroundWindow()==hwnd)SetCursor(LoadCursorW(nullptr,IDC_ARROW));
-    pulse.cancel();
+    pulse.request.request_stop();
     pulse.phase=Phase::Off;
     pulse.updating=pulse.startPending=false;
     pulse.analysis={};

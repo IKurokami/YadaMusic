@@ -7,10 +7,11 @@
 namespace pm::yt {
 namespace {
 Handle gate(const wchar_t* name){
-    auto path=std::format(L"Local\\YadaMusic.Pulse.{}.{}",GetCurrentProcessId(),name);
+    auto path=std::format(L"Local\\YadaMusic.Reader.{}.{}",GetCurrentProcessId(),name);
     return Handle(CreateEventW(nullptr,FALSE,FALSE,path.c_str()));
 }
 auto reading=gate(L"reading"),stopping=gate(L"stopping"),resume=gate(L"resume");
+auto resumePrime=gate(L"resumePrime");
 }
 YouTubeMusic::YouTubeMusic(const fs::path&){}
 std::unique_ptr<YouTubeMusic> connect(const fs::path& profile){return std::make_unique<YouTubeMusic>(profile);}
@@ -48,17 +49,21 @@ Str YouTubeMusic::apply(const Command&,Stop){return {};}
 Suggestions YouTubeMusic::suggestions(View,Stop){return {};}
 Str YouTubeMusic::lyrics(View,Stop){return {};}
 ResolveStream YouTubeMusic::resolver(View video,Quality){
-    if(video==L"pulseCancel")return [](Stop stop)->StreamLease{
+    if(video==L"pulseCancel"||video==L"primeCancel")return [prime=video==L"primeCancel"](Stop stop)->StreamLease{
         // A resolver may need to finish a blocking operation in its
         // cancellation callback before the decoder can release its state.
         Handle done(CreateEventW(nullptr,FALSE,FALSE,nullptr));
+        static std::atomic<unsigned> opened{},cancelled{};
         std::stop_callback cancel(stop,[&]{
-            SetEvent(stopping);
-            WaitForSingleObject(resume,10000);
+            if(!prime||++cancelled==2)SetEvent(stopping);
+            auto event=prime?HANDLE(resumePrime):HANDLE(resume);
+            if(WaitForSingleObject(event,15000)==WAIT_OBJECT_0&&prime)SetEvent(resumePrime);
             SetEvent(done);
         });
-        SetEvent(reading);
-        WaitForSingleObject(done,12000);
+        // The Home warmup and the decoder both request the saved track.
+        // Hold both before issuing Next, then release both together.
+        if(!prime||++opened==2)SetEvent(reading);
+        WaitForSingleObject(done,18000);
         throw std::runtime_error("Simulated analysis cancelled");
     };
     return [](Stop){

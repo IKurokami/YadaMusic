@@ -26,7 +26,7 @@ void App::shutdown(){
     if(watchUnlock){WTSUnRegisterSessionNotification(hwnd);watchUnlock=false;}
     pageRequest.request_stop();suggestionRequest.request_stop();lyricRequest.request_stop();accountRequest.request_stop();
     radioRequest.request_stop();primeRequest.request_stop();previewRequest.request_stop();previewArtRequest.request_stop();
-    pulse.cancel();
+    pulse.request.request_stop();
     for(auto& deck:decks.deck)deck.stop.request_stop();
     decks.contact.stop.request_stop();
     together.lookup.request_stop();together.artRequest.request_stop();
@@ -51,7 +51,6 @@ void App::shutdown(){
     roomScanner.finish();pictures.finish(true);files.finish();network.finish(true);
     decks.worker.finish(true);
     decks.clips.finish(true);
-    pulse.interrupter.finish();
     pulse.worker.finish(true);
     catalogWorker.finish(true);suggestionWorker.finish(true);lyricWorker.finish(true);accountWorker.finish(true);radioWorker.finish(true);
     previewWorker.finish(true);

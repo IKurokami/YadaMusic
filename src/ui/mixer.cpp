@@ -247,7 +247,11 @@ void App::drawMixer(Rect r){
     auto b=r.inset(10);
     float col=std::min(100.f,b.w*.218f);
     float left=b.x+col*.5f,right=b.r()-col*.5f,channel=(b.w-2*col)/2;
+    // A few pixels of the mixer can enter below the decks while the
+    // window is resizing. Avoid shaping every lower dial and label.
+    auto inView=[&](Rect area){return screen(area.inset(-2)).intersect(hitClip).h>0;};
     auto key=[&](Id id,int slot,Rect area,View label,View name,bool selected=false){
+        if(!inView(area))return;
         auto& n=node({A::Deck,id,slot},area,name,selected);
         auto fill=mix(theme.surface,theme.accent,n.color.unit()),fg=mix(ink,theme.onAccent,n.color.unit());
         float rad=std::min(14.f+3*n.hover.unit(),area.h*.5f);
@@ -256,6 +260,7 @@ void App::drawMixer(Rect r){
     };
     auto dial=[&](Id id,int slot,float cx,float cy,float size,int value,int lo,int hi,View name,Color color){
         Rect face{cx-size*.5f,cy-size*.5f,size,size};
+        if(!inView(face))return;
         auto& n=node({A::DeckValue,id,slot},face,name);
         n.dial=n.range=true;n.track=screen(face);n.lo=lo;n.hi=hi;n.value=value;
         n.status=id==D::Trim&&value==lo?Str(L"Muted"):std::to_wstring(value)+(hi<100?L" dB":L"%");
@@ -270,7 +275,8 @@ void App::drawMixer(Rect r){
         if(keyboard&&focus==n.key)canvas.box(face,size/2,color,2);
     };
     auto label=[&](float cx,float y,View caption){
-        canvas.text(caption,{cx-col*.5f,y,col,19},11.5f,theme.sub,650,Mid);
+        Rect area{cx-col*.5f,y,col,19};
+        if(inView(area))canvas.text(caption,area,11.5f,theme.sub,650,Mid);
     };
     auto part=[&](float cx,float y,float h){return Rect{cx-col*.5f+1,y,col-2,h};};
     key(D::LoadA,0,part(left,b.y,34),L"Load A",L"Load A");
@@ -296,7 +302,8 @@ void App::drawMixer(Rect r){
         constexpr View names[]{L"Trim",L"High",L"Mid",L"Low",L"Filter"};
         for(int k=0;k<5;++k){
             auto y=start+(k+.5f)*row;
-            if(!j)canvas.text(names[k],{b.cx()-22,y-10,44,20},11.5f,theme.sub,670,Mid);
+            Rect caption{b.cx()-22,y-10,44,20};
+            if(!j&&inView(caption))canvas.text(names[k],caption,11.5f,theme.sub,670,Mid);
             dial(D::Trim+k,j,cx,y,face,v[k],k==4?-100:k?-26:-60,k==4?100:k?6:9,prefix+Str(names[k]),color);
         }
         key(D::Listen,j,{cx-25,cueY,50,30},L"CUE",prefix+L"headphone cue",side.cue);
@@ -354,6 +361,7 @@ void App::drawMixer(Rect r){
     key(D::FxPower,0,part(right,end-41,37),release?L"Release":m.fxOn?L"FX on":L"FX off",
         release?L"Release FX":L"Beat FX power",m.fxOn);
     Rect rail{b.x+39,b.b()-37,b.w-78,37};
+    if(!inView(rail))return;
     canvas.text(L"A",{b.x,b.b()-37,34,37},14,ink,710,Mid);
     canvas.text(L"B",{b.r()-34,b.b()-37,34,37},14,ink,710,Mid);
     auto& f=node({A::DeckValue,D::Cross},rail,L"Crossfader");

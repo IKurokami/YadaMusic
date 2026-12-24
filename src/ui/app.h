@@ -327,7 +327,7 @@ class App final:public UI,private PageContent {
     Settings settings;
     std::unique_ptr<Audio> audio;
     Effects fx;
-    Versions versions;
+    VersionIndex versions;
     std::unordered_map<Id,RemixChoice> drafts;
     std::optional<Version> deletedMix;
     Version editingMix;
@@ -909,9 +909,8 @@ class App final:public UI,private PageContent {
         Phase phase=Phase::Off;
         bool active()const{return phase!=Phase::Off;}
         bool live()const{return phase==Phase::CountIn||phase==Phase::Running;}
-        Worker worker,interrupter;
-        std::stop_source request{std::nostopstate};
-        void cancel();
+        Worker worker;
+        std::stop_source request;
         Id track{},recording{};
         bool resumeMusic{},analyzing{},prepared{};
         bool updating{},startPending{};

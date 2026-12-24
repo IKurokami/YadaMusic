@@ -53,7 +53,27 @@ struct Version {
 };
 enum class VersionOp { Save,Update,Rename,Duplicate,Pin,Delete,Restore };
 using Versions=std::vector<Version>;
-Str versionError(View name,Id track,Id except,const Versions&);
+// Built on the file worker in the same newest-first order as Store::versions.
+// Lookups and drawing must stay local to the selected song.
+class VersionIndex {
+    struct Song {
+        Versions rows;
+        std::map<Str,Id> names;
+        std::map<Str,size_t> nextCopy;
+        size_t pinned=SIZE_MAX;
+    };
+    std::unordered_map<Id,Song> songs;
+    std::unordered_map<Id,size_t> slots;
+public:
+    VersionIndex()=default;
+    explicit VersionIndex(Versions);
+    const Versions& forSong(Id track)const;
+    const Version* find(Id track,Id id)const;
+    const Version* pinned(Id track)const;
+    Str duplicateName(const Version&)const;
+    bool taken(Id track,Id except,const Str& key)const;
+};
+Str versionError(View name,Id track,Id except,const VersionIndex&);
 struct Library {
     Versions versions;
     bool invalidMix{};

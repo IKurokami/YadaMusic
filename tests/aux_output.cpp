@@ -2,6 +2,7 @@
 // Drive the real decoder and the two playback callbacks without audio hardware.
 #include "audio/aux_output.h"
 #include "audio/decoder.h"
+#include "audio/read_cancellation.h"
 #include "audio/console.h"
 #include "audio/dsp.h"
 #include <miniaudio.h>
@@ -51,6 +52,37 @@ void eventually(auto ready,std::source_location site=std::source_location::curre
             std::exit(1);
         }
         Sleep(2);
+    }
+}
+void readerCancelChecks(){
+    std::stop_source warmup,analysis;
+    std::binary_semaphore blocked{0},resume{0},second{0};
+    ReadCancellation first(warmup.get_token()),other(analysis.get_token());
+    std::stop_callback slow(first.token(),[&]{
+        CHECK(std::this_thread::get_id()!=ui);
+        blocked.release();
+        CHECK(resume.try_acquire_for(6s));
+    });
+    std::stop_callback fast(other.token(),[&]{
+        CHECK(std::this_thread::get_id()!=ui);
+        second.release();
+    });
+    CHECK(warmup.request_stop()&&blocked.try_acquire_for(4s));
+    CHECK(analysis.request_stop()&&second.try_acquire_for(4s));
+    resume.release();
+    // A reader may finish before, after or concurrently with Submit.
+    // Destruction must unregister and drain only its own callback.
+    for(int i=0;i<300;++i){
+        std::stop_source parent;
+        std::stop_token child;
+        if(i%3==0)parent.request_stop();
+        {
+            ReadCancellation reader(parent.get_token());
+            child=reader.token();
+            if(i%3==1)parent.request_stop();
+        }
+        parent.request_stop();
+        CHECK(child.stop_requested()==(i%3!=2));
     }
 }
 void cancelChecks(const Source& local){
@@ -197,6 +229,7 @@ void ma_device_uninit(ma_device* device){
 
 int main(){
     ui=std::this_thread::get_id();
+    readerCancelChecks();
     fifoChecks();
     Audio audio(nullptr);
     audio.volume=.5f;audio.broadcast.active=true;
