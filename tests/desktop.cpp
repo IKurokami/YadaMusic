@@ -52,6 +52,7 @@ int wmain(int argc,wchar_t** argv)try{
     bool accounts=argc==3&&View(argv[2])==L"--accounts";
     bool compact=argc==3&&View(argv[2])==L"--compact";
     bool stage=argc==3&&View(argv[2])==L"--stage";
+    bool lyricList=argc==3&&View(argv[2])==L"--lyrics-list";
     bool pulse=argc==3&&View(argv[2])==L"--pulse";
     bool previewLayers=argc==3&&View(argv[2])==L"--preview-layers";
     bool previewLive=argc==3&&View(argv[2])==L"--preview-live";
@@ -223,7 +224,7 @@ int wmain(int argc,wchar_t** argv)try{
     else if(music)command+=L" --query \"Sơn Tùng M-TP\"";
     else if(duet)command+=L" --size 1280x800 --dpi 96 --query \""+test::lyricRecording().title+L"\" --seconds 90";
     else if(emptyStudio)command+=L" --page remix --size 620x565 --dpi 144 --light";
-    else if(gestures||remix||manyVersions||compactRemix||shortcuts||listening||faders||settingsPage){
+    else if(gestures||remix||manyVersions||compactRemix||shortcuts||listening||faders||settingsPage||lyricList){
         Store store;store.open(profile);
         std::vector<Track> library;
         Ids order;
@@ -367,6 +368,7 @@ int wmain(int argc,wchar_t** argv)try{
     auto invoke=[&](const wchar_t* label){
         check(invokePattern(label)->Invoke());printf("Invoked %s\n",utf8(label).c_str());Sleep(150);
     };
+    auto openPulse=[&]{invoke(L"Current song options");invoke(L"Pulse");};
     auto expectHidden=[&](const wchar_t* label){
         VARIANT v{};v.vt=VT_BSTR;v.bstrVal=SysAllocString(label);
         ComPtr<IUIAutomationCondition> cond;check(uia->CreatePropertyCondition(UIA_NamePropertyId,v,&cond));VariantClear(&v);
@@ -401,7 +403,7 @@ int wmain(int argc,wchar_t** argv)try{
         check(find(label)->get_CurrentBoundingRectangle(&rect));
         POINT start{(rect.left+rect.right)/2,(rect.top+rect.bottom)/2};
         ScreenToClient(hwnd,&start);
-        int dpi=compact||compactGestures||compactSettings?144:gestures||duet||settingsPage?96:GetDpiForWindow(hwnd);
+        int dpi=compact||compactGestures||compactSettings?144:gestures||duet||settingsPage||lyricList?96:GetDpiForWindow(hwnd);
         auto move=[&](UINT msg,int step){
             int x=start.x+MulDiv(dx*step,dpi,96*18);
             int y=start.y+MulDiv(dy*step,dpi,96*18);
@@ -461,7 +463,7 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Pause");
         // Both warmup readers are still stuck. Pulse must be able to
         // cancel a different song without waiting behind either one.
-        invoke(L"Pulse · Play with Z / X  (Ctrl + G)");
+        openPulse();
         blocked(reading);
         invoke(L"Return to player");
         probeUI(stopping,resume,"Pulse while cancelling resume");
@@ -473,16 +475,15 @@ int wmain(int argc,wchar_t** argv)try{
         find(L"Play");
     }else if(pulseCancel){
         auto reading=gate(L"reading"),stopping=gate(L"stopping"),resume=gate(L"resume");
-        auto open=L"Pulse · Play with Z / X  (Ctrl + G)";
-        invoke(open);
+        openPulse();
         for(int i=0;i<2;++i){
             blocked(reading);
             invoke(L"Return to player");
             probeUI(stopping,resume,"Pulse cancellation");
-            find(open);
+            find(L"Current song options");
             // Reenter before the old reader unwinds. Its result must
             // not replace the new session with a stale failure.
-            if(!i){invoke(open);find(L"Return to player");}
+            if(!i){openPulse();find(L"Return to player");}
             SetEvent(resume);
         }
     }else if(discovery){
@@ -1056,7 +1057,7 @@ int wmain(int argc,wchar_t** argv)try{
             type(L"Display name",roomName);invoke(L"Use an invite");
             type(L"Paste invite",host->status().invite);invoke(L"Join room");
             find(L"Song 29999");invoke(L"Back to player");find(L"Library");Sleep(500);
-            invoke(L"Pulse · Play with Z / X  (Ctrl + G)");find(L"Hit sounds");invoke(L"Return to player");
+            openPulse();find(L"Hit sounds");invoke(L"Return to player");
             if(!host->takeCommands().empty())throw std::runtime_error("Pulse changed the host transport");
             invoke(L"Playlists");invoke(L"Sparse");find(L"Song 00000 · Artist 14000");Sleep(490);
             auto send=[&](bool shuffle,lan::Placement expectedPlacement){
@@ -1657,7 +1658,7 @@ int wmain(int argc,wchar_t** argv)try{
             order->front()={L"Song 03",L"Test",83,4,{},hostName};
             nowPlaying.order=order;host->publish(nowPlaying);find(L"Song 03");
             invoke(L"Library");
-            invoke(L"Pulse · Play with Z / X  (Ctrl + G)");find(L"Hit sounds");invoke(L"Return to player");
+            openPulse();find(L"Hit sounds");invoke(L"Return to player");
             find(L"Pause");
             if(!host->takeCommands().empty())throw std::runtime_error("Local Pulse interrupted shared playback");
         }
@@ -1707,6 +1708,57 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"FX + speed");invoke(L"Nightcore");
         invoke(L"Reset");invoke(L"Undo");
         find(L"Turn equalizer off");
+    }else if(lyricList){
+        auto key=[&](WPARAM vk){PostMessageW(hwnd,WM_KEYDOWN,vk,1);Sleep(370);};
+        auto bounds=[&](const wchar_t* name){
+            RECT b{};check(find(name)->get_CurrentBoundingRectangle(&b));return b;
+        };
+        auto value=[&](const wchar_t* name){
+            ComPtr<IUIAutomationRangeValuePattern> range;
+            check(find(name)->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&range)));
+            double n{};check(range->get_CurrentValue(&n));return n;
+        };
+        constexpr auto mic=L"Show lyrics in Now Playing",art=L"Show artwork in Now Playing";
+        find(mic);Sleep(530);
+        auto left=bounds(mic),middle=bounds(L"Sleep timer"),right=bounds(L"Play queue");
+        if(left.top!=middle.top||middle.top!=right.top||std::abs(middle.left-left.right)>5||
+           std::abs(right.left-middle.right)>5)throw std::runtime_error("Now Playing tools split apart");
+        expectHidden(L"Pulse · Play with Z / X  (Ctrl + G)");
+        find(L"Expand Up next");
+        invoke(mic);find(art);find(L"Second marker");Sleep(520);
+        expectHidden(L"Expand Up next");find(L"Volume");find(L"Repeat off");
+        auto sleeve=bounds(L"Expand artwork");
+        if(sleeve.top-left.bottom<400||sleeve.bottom-sleeve.top>55)
+            throw std::runtime_error("Artwork still consumes the lyric area");
+        auto libraryOffset=value(L"Scroll");
+        drag(L"Second marker",0,-58);find(L"Follow");
+        if(std::abs(value(L"Scroll")-libraryOffset)>1)throw std::runtime_error("Lyric drag scrolled library");
+        invoke(L"Follow");expectHidden(L"Follow");
+        invoke(L"Second marker");
+        if(std::abs(value(L"Seek")-22)>.5)throw std::runtime_error("Lyric did not seek to the line");
+        invoke(L"Play queue");find(L"Save as playlist");find(art);
+        invoke(L"Play queue");find(L"Songs");find(art);
+        invoke(L"Open lyrics list");find(L"Import LRC, TTML or text");
+        invoke(L"Lyrics list settings");find(L"Classic");invoke(L"Apple Music");
+        find(L"Play on cover");find(L"Second marker");expectHidden(L"Search music");expectHidden(mic);
+        slider(L"Seek",68);invoke(L"End");
+        if(std::abs(value(L"Seek")-70)>.5)throw std::runtime_error("Full list seek failed");
+        key(VK_F11);find(L"Play on cover");expectHidden(L"Collapse player");
+        key(VK_ESCAPE);find(L"Play on cover");
+        key(VK_END);find(L"Follow");invoke(L"Follow");
+        Sleep(2850);expectHidden(L"Lyrics list settings");expectHidden(L"Back");
+        key(VK_TAB);invoke(L"Lyrics list settings");invoke(L"Classic");
+        find(L"Import LRC, TTML or text");find(L"Search music");
+        invoke(L"Back");find(art);find(L"Songs");
+        invoke(art);find(mic);find(L"Expand Up next");Sleep(480);
+        if(!SetWindowPos(hwnd,nullptr,0,0,1030,565,SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER))
+            throw std::runtime_error("Cannot resize lyrics test");
+        invoke(mic);find(L"End");Sleep(490);
+        if(bounds(L"Expand artwork").top-bounds(art).bottom<250)
+            throw std::runtime_error("No room for lyrics on a short window");
+        invoke(L"Open lyrics list");invoke(L"Lyrics list settings");invoke(L"Apple Music");
+        find(L"Play on cover");key(VK_ESCAPE);find(art);find(L"Songs");
+        puts("Panel layout, scroll isolation, timed seek, theme selection, fullscreen and return passed.");
     }else if(settingsPage){
         auto key=[&](WPARAM vk){PostMessageW(hwnd,WM_KEYDOWN,vk,1);Sleep(155);};
         auto focus=[&](const wchar_t* label){check(find(label)->SetFocus());Sleep(90);};
@@ -1741,6 +1793,8 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Back");find(L"Playback settings");
         invoke(L"Library settings");invoke(L"Listening stats");find(L"Back");
         invoke(L"Back");find(L"Audio bookmarks");expectHidden(L"Manage accounts");
+        end();find(L"Open lyrics list");find(L"Classic");invoke(L"Apple Music");
+        if(compactSettings){key(VK_HOME);Sleep(350);}
         drag(L"Find duplicate songs",-315,0);
         find(L"Save new searches on this device");end();
         const auto cache=L"Cache limit in MB";
@@ -2229,7 +2283,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(read(L"Intensity")!=75||read(L"1k Hz")!=-4||read(L"Bass boost")!=6)
             throw std::runtime_error("Saved mix changed after hybrid editing");
     }else if(pulse){
-        invoke(L"Pulse · Play with Z / X  (Ctrl + G)");
+        openPulse();
         expectHidden(L"Seek");
         invoke(L"Hit sounds");
         slider(L"Difficulty",55);
@@ -3518,6 +3572,12 @@ int wmain(int argc,wchar_t** argv)try{
     // Pulse exits immediately after restarting. The media reader may still
     // be opening the new stream when shutdown joins the decoder.
     if(WaitForSingleObject(process,pulse||responsiveness||collections||mixed||largeRoom?28000:6500)!=WAIT_OBJECT_0)throw std::runtime_error("Close timed out");
+    if(lyricList||settingsPage){
+        Store reader;reader.open(profile);
+        auto settings=reader.resume().settings;
+        if(settings.at(L"lyricTheme")!=L"1"||settings.at(L"panelLyrics")!=(lyricList?L"1":L"0"))
+            throw std::runtime_error("Lyrics list and panel preferences did not persist independently");
+    }
     if(catalogClose){
         Store reader;reader.open(profile);auto data=reader.read();
         auto size=originalQueue.size();

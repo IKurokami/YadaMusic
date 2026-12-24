@@ -16,6 +16,11 @@ public:
         if(!timer.h)throw std::runtime_error("Frame timer unavailable");
     }
     double frequency()const{return 1./period;}
+    void reset(bool replaced=false){
+        if(armed){CancelWaitableTimer(timer);armed=false;}
+        deadline=lastSubmit=0;
+        if(replaced){granted=false;prior=nullptr;}
+    }
     void refresh(HWND hwnd,bool force=false){
         auto active=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
         if(monitor==active&&!force)return;
@@ -23,8 +28,7 @@ public:
         DEVMODEW mode{};mode.dmSize=sizeof(mode);
         if(GetMonitorInfoW(active,&info)&&EnumDisplaySettingsW(info.szDevice,ENUM_CURRENT_SETTINGS,&mode)&&mode.dmDisplayFrequency>1)
             period=1./std::clamp(double(mode.dmDisplayFrequency),24.,360.);
-        monitor=active;deadline=lastSubmit=0;
-        if(armed){CancelWaitableTimer(timer);armed=false;}
+        monitor=active;reset();
     }
     HANDLE wait(HANDLE latency,bool draw,bool animate){
         if(latency!=prior){granted=false;prior=latency;}

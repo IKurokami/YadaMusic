@@ -11,7 +11,9 @@
 #include <dxgi1_6.h>
 #include <d2d1_3.h>
 #include <dwrite_3.h>
+#include <atomic>
 #include <list>
+#include <stop_token>
 namespace pm {
 struct Rect {
     float x{},y{},w{},h{};
@@ -95,6 +97,10 @@ struct GlassPipeline {
     void reserve(ID3D11Device*,UINT,UINT,bool filter);
 };
 class Canvas {
+public:
+    struct Prepared;
+    using Hardware=std::shared_ptr<Prepared>;
+private:
     GlassPipeline optics;
     ComPtr<ID2D1StrokeStyle1> fixed;
     HWND window{};
@@ -139,13 +145,16 @@ private:
     struct Cover {ComPtr<ID2D1Bitmap1> bitmap;int requested=0;float subjectY=-1;};
     // Allow two full 2048px sleeves during a track change plus thumbnails.
     Cache<Cover> images{168,40*1024*1024};
+    struct Upload {size_t key;Pixels pixels;int requested;};
+    std::vector<Upload> transfer;
+    bool temporary=false;
     Cache<ComPtr<ID2D1LinearGradientBrush>> gradients{24};
     Cache<ComPtr<ID2D1RadialGradientBrush>> glows{8};
     Handle latency;
     UINT width=0,height=0;
     DWORD occlusionCookie{};
     void initFonts();
-    void initDevice(bool fallback=false);
+    void initDevice(bool warp,Hardware ready={});
     void releaseDevice();
     ID2D1SolidColorBrush* pen(Color c);
     ID2D1Geometry* rounded(float w,float h,float radius);
@@ -162,7 +171,10 @@ public:
     float w()const{return width*96.f/dpi;}
     float h()const{return height*96.f/dpi;}
     HANDLE waitable()const{return latency.h;}
-    void init(HWND);
+    void init(HWND,bool quick=false);
+    bool starting()const{return temporary;}
+    static Hardware prepareHardware(std::stop_token,const std::atomic<double>& idleAt);
+    void keepSoftware();
     ~Canvas();
     void resize(UINT w,UINT h,float dpi);
     void begin(Color bg,bool record=false);
@@ -187,7 +199,7 @@ public:
     void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0,float angle=0);
     void previewGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1);
     HRESULT end(double* presentStart=nullptr);
-    void recover();
+    void recover(Hardware ready={});
     void translate(float x,float y,float zoom=1){
         dc->SetTransform(D2D1::Matrix3x2F(zoom,0,0,zoom,x-pageX,y-pageY));
     }
@@ -245,7 +257,7 @@ public:
     }
     bool image(size_t key,Rect r,float radius=0,float opacity=1,float focusY=.5f);
     void logo(Rect r,float phase);
-    void clearImages(){images.clear();}
+    void clearImages(){images.clear();transfer.clear();}
     void capture(const fs::path& file);
 };
 }

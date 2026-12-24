@@ -86,7 +86,9 @@ void Canvas::previewGlass(Rect r,float radius,const Theme& theme,float x,float y
 void Canvas::glass(Rect r,Color tint,const Lens& l){
     if(r.w<1||r.h<1)return;
     auto& g=optics;
-    if(!g.ps||solidMaterials){
+    // Use the existing solid style while the temporary renderer is active.
+    // This avoids CPU refraction and the extra scene copy on startup.
+    if(temporary||!g.ps||solidMaterials){
         if(l.material==Lens::Material::Preview){
             // A missing shader must never turn a clear preview opaque.
             box(r,l.radius,Color::rgb(0xffffff).alpha(.48f*l.opacity),1);

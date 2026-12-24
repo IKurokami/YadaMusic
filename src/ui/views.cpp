@@ -154,6 +154,7 @@ void App::library(){
 }
 void App::lyricView(){
     heading(L"Lyrics",ic::arrow_back);
+    button(A::LyricSettings,{mainRect.r()-(current?170.f:68.f),mainRect.y+23,42,42},ic::settings,L"Lyrics list settings",theme.low,theme.ink,21);
     auto t=active();
     if(!t){empty(ic::lyrics,L"Choose a song",L"Lyrics follow the current track.");return;}
     float x=mainRect.x+26,w=mainRect.w-52,top=mainRect.y+23;

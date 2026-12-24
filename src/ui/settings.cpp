@@ -146,6 +146,13 @@ void App::themePicker(Rect area){
     }
 }
 
+void App::lyricThemePicker(Rect area){
+    connected(area,{
+        {{A::LyricTheme,Id(LyricTheme::Classic)},ic::view_list,L"Classic",lyricTheme==LyricTheme::Classic,Tone::Soft,true},
+        {{A::LyricTheme,Id(LyricTheme::AppleMusic)},ic::album,L"Apple Music",lyricTheme==LyricTheme::AppleMusic,Tone::Soft,true}
+    });
+}
+
 void App::aboutPage(float x,float& y,float w,bool compact){
     constexpr View edition=YADA_LYRIC_EFFECTS?L"Full":L"Lite";
     constexpr View version=L"Version " YADA_APP_VERSION;
@@ -418,6 +425,11 @@ void App::preferences(){
             L"YouTube Music typing suggestions",onlineSuggestions);
         row(A::SyncSources,ic::lyrics,L"Sync lyrics",L"Use Better Lyrics, Unison and LRCLIB",
             L"Sync with Better Lyrics, Unison and LRCLIB",syncSources);
+        y+=gap;
+        pill({A::Nav,Id(Page::Lyrics)},{x+w-155,y,155,compact?29.f:36.f},ic::open_in_full,L"Open lyrics list",theme.tint,theme.onTint,false,13);
+        headingRow(L"Lyrics list theme",1);
+        lyricThemePicker({x,y,w,44});
+        y+=47;
         break;
     case SettingsTab::Privacy:
         headingRow(L"History",3,L"On this device");

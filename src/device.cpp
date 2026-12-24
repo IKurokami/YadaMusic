@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include <condition_variable>
 #include <wincodec.h>
 namespace pm {
 using namespace D2D1;
@@ -55,28 +56,98 @@ bool Canvas::hasLyricFont(int selection){
 #endif
     return !lyricFamilies[selection].empty();
 }
-void Canvas::init(HWND hwnd) {
+namespace {
+constexpr UINT64 textureBudget=8*1024*1024;
+bool forceWarp(){return GetEnvironmentVariableW(L"YADAMUSIC_WARP",nullptr,0)!=0;}
+HRESULT createDevice(D3D_DRIVER_TYPE type,UINT flags,ID3D11Device** out){
+    return D3D11CreateDevice(nullptr,type,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT|flags,
+        nullptr,0,D3D11_SDK_VERSION,out,nullptr,nullptr);
+}
+// Some drivers defer expensive work until the first real Present. Submit
+// one offscreen pixel while the worker still has exclusive device access.
+// Composition is optional. Only the window thread ever binds the HWND.
+void warmPresent(ID3D11Device* device){
+    ComPtr<IDXGIDevice> gi;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIFactory2> factory;
+    if(FAILED(device->QueryInterface(IID_PPV_ARGS(&gi)))||FAILED(gi->GetAdapter(&adapter))||
+       FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))return;
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    desc.Width=desc.Height=desc.SampleDesc.Count=1;
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    desc.BufferCount=2;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;desc.Scaling=DXGI_SCALING_STRETCH;
+    ComPtr<IDXGISwapChain1> chain;
+    if(SUCCEEDED(factory->CreateSwapChainForComposition(device,&desc,nullptr,&chain)))
+        chain->Present(0,0);
+}
+}
+struct Canvas::Prepared {
+    ComPtr<ID3D11Device> device;
+    GlassPipeline optics;
+};
+Canvas::Hardware Canvas::prepareHardware(std::stop_token stop,const std::atomic<double>& idleAt){
+    if(stop.stop_requested())return {};
+    try{
+        auto result=std::make_shared<Prepared>();
+        // Ownership moves to the window thread after preparation. Only
+        // devices confined to one thread can use SINGLETHREADED.
+        if(FAILED(createDevice(D3D_DRIVER_TYPE_HARDWARE,0,&result->device))||stop.stop_requested())return {};
+        if(result->device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0)
+            result->optics.init(result->device.Get());
+        // Even an offscreen Present can serialize window resizing in the
+        // driver. Keep device creation parallel, then let input settle before
+        // touching the presentation path. Only the worker waits here.
+        while(!stop.stop_requested()){
+            auto remaining=idleAt.load()-now();
+            if(remaining<=0)break;
+            std::mutex mutex;
+            std::unique_lock lock(mutex);
+            std::condition_variable_any delay;
+            delay.wait_for(lock,stop,std::chrono::duration<double>(remaining),[]{return false;});
+        }
+        if(stop.stop_requested())return {};
+        warmPresent(result->device.Get());
+        return result;
+    }catch(const std::exception&){return {};}
+}
+void Canvas::init(HWND hwnd,bool quick) {
     window=hwnd;
     check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2.GetAddressOf()));
     auto spec=StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND);
     check(d2->CreateStrokeStyle(spec,nullptr,0,&round));
     initFonts();
-    // Use one device from the first frame. A second software swap chain
-    // would duplicate the window surfaces, glyph cache and cover uploads.
+    if(quick&&!forceWarp()){
+        temporary=true;
+        try{initDevice(true);return;}
+        catch(const std::runtime_error&){
+            // An unavailable software flip chain must not prevent startup.
+            releaseDevice();
+            temporary=false;
+        }
+    }
     recover();
 }
-void Canvas::initDevice(bool fallback){
-    auto create=[&](D3D_DRIVER_TYPE type){return D3D11CreateDevice(nullptr,type,nullptr,
-        D3D11_CREATE_DEVICE_BGRA_SUPPORT|D3D11_CREATE_DEVICE_SINGLETHREADED,nullptr,0,
-        D3D11_SDK_VERSION,&d3,nullptr,nullptr);};
-    bool forceWarp=GetEnvironmentVariableW(L"YADAMUSIC_WARP",nullptr,0)!=0;
-    software=fallback||forceWarp||FAILED(create(D3D_DRIVER_TYPE_HARDWARE));
-    if(software)check(create(D3D_DRIVER_TYPE_WARP));
-    if(d3->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0)optics.init(d3.Get());
+void Canvas::keepSoftware(){
+    temporary=false;
+    transfer.clear();
+    device->SetMaximumTextureMemory(textureBudget);
+}
+void Canvas::initDevice(bool warp,Hardware ready){
+    software=warp;
+    if(ready&&!warp){
+        d3=std::move(ready->device);
+        optics=std::move(ready->optics);
+    }else{
+        check(createDevice(warp?D3D_DRIVER_TYPE_WARP:D3D_DRIVER_TYPE_HARDWARE,
+            D3D11_CREATE_DEVICE_SINGLETHREADED,&d3));
+        if(d3->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0)optics.init(d3.Get());
+    }
     ComPtr<IDXGIDevice> gi;check(d3.As(&gi));
     check(d2->CreateDevice(gi.Get(),&device));
     check(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&dc));
-    device->SetMaximumTextureMemory(8*1024*1024);
+    device->SetMaximumTextureMemory(temporary?2*1024*1024:textureBudget);
     dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     dc->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     check(dc->CreateSolidColorBrush(ColorF(0u),&brush));
@@ -108,13 +179,18 @@ void Canvas::releaseDevice(){
         // Retire deferred references before creating a successor on this HWND.
         ComPtr<ID3D11DeviceContext> ctx;d3->GetImmediateContext(&ctx);
         ctx->ClearState();ctx->Flush();
+        if(temporary){
+            ComPtr<IDXGIDevice3> dx;
+            if(SUCCEEDED(d3.As(&dx)))dx->Trim();
+        }
     }
     d3.Reset();
     width=height=0;
 }
-void Canvas::recover(){
+void Canvas::recover(Hardware ready){
     if(d3)releaseDevice();
-    try{initDevice();}
+    temporary=false;
+    try{initDevice(forceWarp(),std::move(ready));}
     catch(const std::runtime_error&){
         // Creating a hardware device can succeed even though that adapter
         // cannot present to this window. Leave a working software player.
@@ -122,6 +198,8 @@ void Canvas::recover(){
         releaseDevice();
         initDevice(true);
     }
+    for(const auto& item:transfer)upload(item.key,item.pixels,item.requested);
+    transfer.clear();
 }
 void Canvas::resize(UINT x,UINT y,float scale){
     if(!swap||!x||!y||(x==width&&y==height&&scale==dpi&&target))return;

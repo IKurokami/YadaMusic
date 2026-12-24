@@ -23,7 +23,8 @@ enum class Act {
     Notices,Project,Devices,
     Catalog,MusicFilter,SearchExpand,MusicRow,MusicMore,MusicContinue,MusicRefresh,MusicRadio,MusicRelated,MusicOfficial,MusicShelf,MusicScroll,MusicWeb,MusicSiteOpen,MusicSiteClear,MusicWebSignIn,MusicBrowser,MusicClearConfirm,
     MusicPlay,MusicShuffle,MusicQuality,MusicAccount,AccountCancel,MusicRate,MusicPlaylist,MusicRename,MusicCommit,
-    MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource
+    MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource,
+    LyricSettings,LyricTheme,PanelLyrics
 };
 using A=Act;
 struct Action {

@@ -182,6 +182,8 @@ void App::restore(ResumeState lib){
     quality=yt::Quality(std::clamp(num(L"musicQuality",0),0,2));
     autoplayRadio=num(L"autoplayRadio",1)!=0;
     syncSources=num(L"syncSources",1)!=0;
+    lyricTheme=num(L"lyricTheme",0)==1?LyricTheme::AppleMusic:LyricTheme::Classic;
+    panelLyrics.enabled=num(L"panelLyrics",0)==1;
 #if YADA_LYRIC_EFFECTS
     stage.style=kinetic::Style(std::clamp(num(L"lyricMotion",0),0,int(kinetic::styles)-1));
     stage.font=std::clamp(num(L"lyricFont",0),0,lyricFontCount-1);
@@ -440,6 +442,7 @@ void App::persist(Id changedBookmark){
     set(L"repeat",orderToSave.repeat);set(L"shuffle",orderToSave.shuffled);set(L"theme",themeMode);set(L"dynamic",dynamic);
     set(L"musicQuality",int(quality));set(L"onlineSuggestions",onlineSuggestions);set(L"autoplayRadio",autoplayRadio);
     set(L"syncSources",syncSources);
+    set(L"lyricTheme",int(lyricTheme));set(L"panelLyrics",panelLyrics.enabled);
     set(L"compactHome",compactHome);set(L"saveSearches",saveSearches);
 #if YADA_LYRIC_EFFECTS
     set(L"lyricMotion",stage.style);

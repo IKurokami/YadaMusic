@@ -149,6 +149,7 @@ void Metrics::write(const fs::path& file,const Audio& audio,bool software,double
     f<<std::format(R"({{
 "firstPresentMs":{:.3f},"libraryPresentMs":{:.3f},"interactiveMs":{:.3f},
 "graphicsReadyMs":{:.3f},"deviceReadyMs":{:.3f},"resumeReadMs":{:.3f},"indexReadyMs":{:.3f},"playButtonMs":{:.3f},
+"hardwarePreparedMs":{:.3f},"graphicsHandoffMs":{:.3f},
 "playRequestMs":{:.3f},"launchToAudioMs":{:.3f},"playToAudioMs":{:.3f},"estimatedPlayToOutputMs":{:.3f},
 "monitorHz":{:.2f},"presents":{},"intervalSamples":{},"intervalP50":{:.3f},"intervalP95":{:.3f},"intervalP99":{:.3f},
 "drawP50":{:.3f},"drawP95":{:.3f},"drawP99":{:.3f},
@@ -172,6 +173,7 @@ void Metrics::write(const fs::path& file,const Audio& audio,bool software,double
 "playerReplies":{},"adTimelines":{},"audioFormats":{},"directFormats":{},"cipheredFormats":{}
 }})",first*1000,meaningful*1000,interactive*1000,
         graphics*1000,accelerated*1000,resume*1000,indexed*1000,playable*1000,
+        hardwarePrepared*1000,graphicsHandoff*1000,
         between(start,playIntent),between(start,signal),between(playIntent,signal),between(playIntent,audio.firstPresentation),
         hz,presents,intervals.size(),
         value(intervals,.5),value(intervals,.95),value(intervals,.99),value(draws,.5),value(draws,.95),value(draws,.99),

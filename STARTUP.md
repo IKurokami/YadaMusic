@@ -11,19 +11,37 @@ results and the online Home feed do not gate the first frame.
    credits, saved settings and pinned mix. The query skips the bookmark range
    and the serialized shuffle order. An implicit queue can use the last saved
    track ID. Account restoration runs separately.
-2. The window uses a single Direct3D device and swap chain from the first
-   frame. Hardware initialization runs alongside the library read. This
-   avoids a second set of surfaces and a second upload of the first covers.
-   Driver startup can delay the first frame. If hardware creation or
-   presentation setup fails, the window retries with WARP. Set
-   `YADAMUSIC_WARP=1` to exercise the software path. The window thread
-   owns presentation and device loss recovery.
+2. The window draws the actual controls with WARP and the existing solid
+   material style. This avoids running the refraction shader on the CPU.
+   After that frame, a worker creates the hardware device and glass shaders.
+   On supported drivers the worker also submits one pixel to an offscreen
+   composition swap chain. Some drivers defer startup work until this first
+   Present. Even offscreen, it can block a window resize, so the worker
+   checks for recent input before submitting. It releases that swap chain
+   before handing off the device. Only the window thread touches the window's
+   swap chain and drawing context. Snapshots skip the temporary renderer.
+   Set `YADAMUSIC_WARP=1` to stay on software with normal materials.
 3. A separate message starts the full library read. The file worker builds the
    lookup tables, validates shuffle state, and decodes bookmarks. The UI takes
    ownership of these containers and preserves the active playback clock.
    Closing before this point cancels the read without saving an incomplete
    queue. When a missing entry leaves a gap in the saved slot numbers, the
    player retains the mapping until it saves a new queue.
+4. The window thread checks for 200 ms of quiet after input or resizing,
+   releases the temporary swap chain, attaches the prepared device and
+   redraws at the current size. Passive mouse movement stops extending the
+   deadline after the first two seconds. Active drags, scrolling and live
+   Pulse rounds still defer the switch. Up to 32 recent decoded covers
+   totalling at most 4 MiB can be reused across this transition. The temporary
+   renderer has a 2 MiB Direct2D texture budget, rising to 8 MiB on the
+   final device. If hardware preparation fails, the existing WARP window
+   restores normal materials. If the adapter cannot present to the window,
+   the renderer falls back to WARP. The window thread handles device loss.
+
+This trades extra CPU time and a short-lived increase in private memory
+for an earlier interactive frame. Temporary animations target at most
+60 Hz during activity and 30 Hz at idle. Input can pre-empt an animation
+wait. A driver call already in progress can still stall a frame.
 
 M4A, MP3 and FLAC files on local drives can reuse the bundled FFmpeg decoder
 with a private file handle. Media Foundation remains available for files
@@ -43,8 +61,13 @@ Build with `YADA_INTERACTIVE_TESTS=ON` and FFmpeg available to generate
 signals. Run the following command in the build directory.
 
 ```powershell
-ctest -R "^(startup_resume|library|audio|codec|stream)$" --output-on-failure -V
+ctest -R "^(startup_graphics|startup_resume|library|audio|codec|stream)$" --output-on-failure -V
 ```
+
+`startup_graphics` draws before hardware preparation, resizes while the
+worker runs, and checks the latest cover pixels and material style across
+the handoff. It also exercises cancellation, software fallback, forced WARP
+and device recovery.
 
 `startup_resume` uses an isolated, muted window and 30,000 generated records.
 It invokes Play through Windows UI Automation, checks that playback advances
@@ -59,12 +82,18 @@ Times in the report are milliseconds from entry to `wWinMain` unless the
 metric describes an interval. External launch timings also include Windows
 process creation and loading the executable.
 
-- `firstPresentMs` measures the first submitted frame.
+- `firstPresentMs` measures the first submitted frame. It excludes process
+  creation and does not measure when a physical display scans out the image.
 - `playButtonMs` measures the first frame with an enabled Play control.
 - `resumeReadMs`, `indexReadyMs` and `libraryPresentMs` separate the small
   selection read, completion of indexing, and display of the full library.
-- `graphicsReadyMs` records initial rendering setup. `deviceReadyMs` starts
-  at the same value and updates when a device is recovered.
+- `graphicsReadyMs` records initial rendering setup. `hardwarePreparedMs`
+  records when the worker finished preparing a GPU. `deviceReadyMs` reports
+  when the final renderer was attached, including later device recoveries.
+  It can remain zero if the player closes before the switch.
+- `graphicsHandoffMs` is the interval on the window thread for replacing
+  the temporary renderer and drawing the next frame. Time spent waiting for
+  a gesture to finish is excluded. `software` describes the renderer at exit.
 - `playRequestMs` records the first Play intent, including a request made while
   the account is being restored.
 - `launchToAudioMs` and `playToAudioMs` end at the first output callback
@@ -78,6 +107,11 @@ process creation and loading the executable.
   playhead and reveal starvation during playback.
 
 For comparisons, alternate the builds on the same profile and display mode.
+Time external window visibility from CreateProcess to IsWindowVisible for
+the new process's main window. That can precede the first paint. Measure
+UI Automation readiness separately, since finding the enabled Play button
+includes cross-process calls. A WM_NULL probe reports message-loop delays
+and cannot measure the time to draw a response to a click.
 Compare process CPU time and private working set at Play availability, then
 again at a fixed time after launch. Record total working set (including
 shared pages) and private commit separately. Sample through a long series

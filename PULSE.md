@@ -1,6 +1,6 @@
 # Pulse
 
-Chọn bài trong YadaMusic, bấm **Ctrl + G** hoặc mở **Now playing** và chọn **Z X**. Khi phân tích xong, bấm **Start round** hoặc **Space**. Bài nhạc phát từ đầu sau ba nhịp đếm. Nếu đang tắt tiếng, nhấn **M**.
+Chọn bài trong YadaMusic, bấm **Ctrl + G** hoặc mở **Current song options (⋮) → Pulse** ở bài đang phát. Khi phân tích xong, bấm **Start round** hoặc **Space**. Bài nhạc phát từ đầu sau ba nhịp đếm. Nếu đang tắt tiếng, nhấn **M**.
 
 ## Cách chơi
 

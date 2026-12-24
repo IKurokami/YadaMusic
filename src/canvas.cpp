@@ -591,12 +591,30 @@ void Canvas::upload(size_t key,const Pixels& img,int requested){
     if(auto cached=images.find(key);cached&&requested>0){
         auto size=cached->bitmap->GetPixelSize();
         if(requested<cached->requested||std::min(size.width,size.height)>std::min(img.width,img.height)){
-            cached->requested=std::max(requested,cached->requested);return;
+            cached->requested=std::max(requested,cached->requested);
+            if(temporary)for(auto& item:transfer)if(item.key==key)item.requested=cached->requested;
+            return;
         }
     }
     auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
     ComPtr<ID2D1Bitmap1> b;
     check(dc->CreateBitmap({img.width,img.height},img.data.data(),img.width*4,&prop,&b));
+    if(temporary){
+        // Reuse the latest decoded thumbnails when the window changes device.
+        // Keep at most 4 MiB for the handoff, even during a long gesture.
+        std::erase_if(transfer,[key](const Upload& item){return item.key==key;});
+        constexpr size_t limit=4*1024*1024/sizeof(uint32_t);
+        if(img.data.size()<=limit){
+            size_t used=img.data.size(),keep=0;
+            for(auto it=transfer.rbegin();it!=transfer.rend()&&keep<31;++it){
+                used+=it->pixels.data.size();
+                if(used>limit)break;
+                ++keep;
+            }
+            transfer.erase(transfer.begin(),transfer.end()-keep);
+            transfer.push_back({key,img,requested});
+        }
+    }
     images.add(key,{std::move(b),requested,img.subjectY},img.data.size()*sizeof(uint32_t));
     // Reserve recent player artwork for transitions, back skips and
     // the second deck. A long queue must not displace the library's

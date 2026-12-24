@@ -49,8 +49,12 @@ View captionLocale(const Lyrics& lyrics,View preference){
 }
 }
 void App::showStageControls(){
-    if(!coverLyrics)return;
-    stage.awakeUntil=now()+2.8;
+    if(appleLyrics()){
+        // The list sleeps even on pause, when there is no playback redraw.
+        stage.awakeUntil=now()+2;
+        SetTimer(hwnd,lyricControlsTimer,2010,nullptr);
+    }else if(coverLyrics)stage.awakeUntil=now()+2.8;
+    else return;
     if(stage.controls.unit()<1)request();
 }
 void App::toggleCoverLyrics(bool returnToWindow){

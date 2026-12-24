@@ -292,6 +292,7 @@ void App::skip(int delta,bool natural){
     moveTo(i);trackDirection=delta<0?-1:1;
 }
 void App::seek(double at){
+    panelLyrics.manualUntil=0;
     if(together.guest()){
         scrub=-1;sendRoomEdit(lan::Change::Seek,playback.cursor,SIZE_MAX,at);return;
     }
@@ -307,6 +308,8 @@ void App::seek(double at){
 void App::setLyrics(Lyrics lines){
     lyrics=std::move(lines);++lyricRevision;
     lyricIndex=-1;plainLine=0;freeScrollUntil=0;
+    panelLyrics.scroll.reset();panelLyrics.manualUntil=0;
+    if(dest.page==Page::Lyrics)scroll.reset();
     island.dirty=true;request();
 }
 void App::readLines(){
@@ -320,7 +323,7 @@ void App::readLines(){
             post([this,text=std::move(text),id=t.id,token]()mutable{
                 if(token.stop_requested()||current!=id)return;
                 setLyrics(std::move(text));textWaiting=false;
-                if(lyrics.needsLookup()&&active()&&active()->music()&&(playing||coverLyrics||dest.page==Page::Lyrics))lookupMusicLyrics(*active());
+                if(lyrics.needsLookup()&&active()&&active()->music()&&(playing||coverLyrics||dest.page==Page::Lyrics||showPanelLyrics()))lookupMusicLyrics(*active());
             });
         },true);
     }

@@ -141,7 +141,20 @@ void App::player(Rect bottom,Rect side,Rect full){
     const float remixWidth=bottom.w>=660?100.f:40.f;
     const float remixLeft=92+helpSlot+remixWidth+4;
     const auto docked=smallPlacement(bottom,remixLeft+10);
-    const auto normal=bigPlacement(side,false);
+    auto normal=bigPlacement(side,false);
+    // Reserve just a sleeve, an inline timeline and a single playback
+    // row below the lyrics. Keep the same live controls through the move.
+    float lines=panelLyrics.reveal.unit();
+    float compact=lines*split*(1-grown);
+    if(lines>0){
+        float x=side.x+20,w=side.w-40,y=side.b()-146;
+        normal.album=mix(normal.album,{x,y,46,46},lines);
+        normal.title=mix(normal.title,{x+79,y-1,w-79,25},lines);
+        normal.byline=mix(normal.byline,{x+79,y+24,w-79,22},lines);
+        normal.font=std::lerp(normal.font,18.f,lines);
+        normal.seek=mix(normal.seek,{x+43,y+51,w-86,30},lines);
+        normal.buttons=mix(normal.buttons,{x+53,y+85,w-106,46},lines);
+    }
     const auto big=bigPlacement(full,true);
     auto path=[&](Rect a,Rect b,Rect c){return mix(mix(a,b,split),c,grown);};
     auto layer=[&](float opacity,auto paint){
@@ -157,20 +170,29 @@ void App::player(Rect bottom,Rect side,Rect full){
         float top=r.y+16-11*(1-open);
         button({A::Expand,1},{r.x+17,top,38,38},large?ic::close_fullscreen:ic::keyboard_arrow_down,
             large?L"Collapse player":L"Minimize player",theme.surface.alpha(.68f),ink,22);
-        float edge=r.r()-(large?157:111);
-        if(together.status.live)roomBadge({r.x+63,top,std::min(180.f,edge-r.x-127),38},RoomEntry::Player);
-        else canvas.text(L"Now playing",{r.x+63,top,edge-r.x-127,38},edge-r.x<223?14.f:15.f,ink,680);
-        auto& game=node(A::Pulse,{edge-59,top,56,38},L"Pulse · Play with Z / X  (Ctrl + G)");
-        auto pad=game.unclipped.inset(game.press.unit()*1.5f);
-        canvas.box(pad,18,theme.accent);
-        canvas.text(L"Z  X",pad,14,theme.onAccent,770,Mid);
-        state(game,pad,18,theme.onAccent);
-        if(large)button(A::Fullscreen,{r.r()-151,top,38,38},immersive?ic::close_fullscreen:ic::open_in_full,
-            immersive?L"Exit full screen":L"Full screen",theme.surface.alpha(.68f),ink,20);
-        connected({r.r()-105,top,88,40},{
+        bool switchable=!large&&panel.goal&&dest.page!=Page::Lyrics;
+        const Part tools[]{
+            {A::PanelLyrics,ic::mic,panelLyrics.enabled?L"Show artwork in Now Playing":L"Show lyrics in Now Playing",panelLyrics.enabled,Tone::Track},
             {A::Timer,stopAt?ic::bedtime:ic::timer,L"Sleep timer",stopAt>0,Tone::Track},
             {{A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue",dest.page==Page::Queue,Tone::Track}
-        });
+        };
+        auto group=std::span(tools).subspan(switchable?0:1);
+        float width=44.f*group.size();
+        Rect label{r.x+63,top,r.w-88-width-(large?46:0),38};
+        if(switchable&&panelLyrics.enabled){
+            if(together.status.live){
+                roomBadge({label.x,top,label.w-43,38},RoomEntry::Player);
+                label={label.r()-38,top,38,38};
+            }else label.w=78;
+            auto& openList=node({A::Nav,Id(Page::Lyrics)},label,L"Open lyrics list");
+            state(openList,label,18,ink);
+            if(!together.status.live)canvas.text(L"Lyrics",{label.x+3,top,49,38},15,ink,700);
+            canvas.icon(ic::open_in_full,{label.r()-28,top,20,38},17,ink);
+        }else if(together.status.live)roomBadge({label.x,top,std::min(180.f,label.w),38},RoomEntry::Player);
+        else canvas.text(L"Now playing",label,15,ink,680);
+        if(large)button(A::Fullscreen,{r.r()-151,top,38,38},immersive?ic::close_fullscreen:ic::open_in_full,
+            immersive?L"Exit full screen":L"Full screen",theme.surface.alpha(.68f),ink,20);
+        connected({r.r()-17-width,top,width,40},group);
     });
     auto firstControl=visible.size();
     artRect=path(docked.album,normal.album,big.album);
@@ -188,6 +210,9 @@ void App::player(Rect bottom,Rect side,Rect full){
         canvas.unmask();
         return;
     }
+    layer(enter(lines,.55f,1)*enter(split,.88f,1)*(1-enter(grown,0,.15f)),[&]{
+        panelLyricView({r.x+15,r.y+62,r.w-30,normal.title.y-side.y-74});
+    });
     auto& artworkButton=node(onCover?A::CoverTap:A::Expand,artRect,onCover?(playing?L"Pause on cover":L"Play on cover"):
         open<.52f?L"Open player":large?L"Exit full player":L"Expand artwork");
     artworkButton.artwork=artRect;
@@ -318,13 +343,13 @@ void App::player(Rect bottom,Rect side,Rect full){
         }else titleLine(by,subtitle,byBox.move(shift*.55f,0),14+1.5f*open,byInk,520);
         if(keyboard&&focus==by.key)canvas.box(byBox,9,theme.accent,2);
     });
-    layer(detail*enter(w,97,220),[&]{
-        auto y=titleRect.y+7;
+    layer(detail*enter(w,97,198),[&]{
+        auto y=titleRect.y+7-4*compact;
         bool remote=together.temporary.contains(current);
         if(w>258)connected({titleRect.r()-86,y,86,42},{
             {{remote?A::FindRecording:A::Like,current},remote?ic::search:ic::favorite,remote?L"Find recording":t->liked?L"Unlike":L"Like",t->liked,Tone::Track},
-            {{A::More,current},ic::more_vert,L"Song options",false,Tone::Track}
-        });else button({A::More,current},{titleRect.r()-41,y,41,42},ic::more_vert,L"Song options",theme.surface,ink);
+            {{A::More,current},ic::more_vert,L"Current song options",false,Tone::Track}
+        });else button({A::More,current},{titleRect.r()-41,y,41,42},ic::more_vert,L"Current song options",theme.surface,ink);
     });
     float dockVisible=1-enter(open,.08f,.36f);
     layer(dockVisible,[&]{
@@ -342,7 +367,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         shortcutButton({r.r()-50,cy-20,40,40});
     });
     if(!fullTray)layer((dockVisible+detail)*enter(sliderRect.w,46,112),[&]{seekBar(sliderRect);});
-    layer(detail*enter(sliderRect.w,147,205),[&]{
+    layer(detail*enter(sliderRect.w,147,205)*(1-enter(compact,0,.35f)),[&]{
         float x=sliderRect.x,y=sliderRect.b();
         canvas.text(timeText(scrub>=0?scrub:position),{x,y,62,21},12.5f,sub,620);
         Str formatLabel=t->format;
@@ -355,12 +380,20 @@ void App::player(Rect bottom,Rect side,Rect full){
         canvas.text(timeText(length),{sliderRect.r()-62,y,62,21},12.5f,sub,620,Right);
     });
     layer(enter(buttons.w,100,144),[&]{transport(buttons);});
-    layer(detail*enter(extra.w,163,228),[&]{
+    const Part shuffle{A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled,Tone::Track};
+    const Part repeat{A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,
+        playback.repeat==0?L"Repeat off":playback.repeat==1?L"Repeat all":L"Repeat one",playback.repeat!=0,Tone::Track};
+    layer(enter(compact,.82f,1),[&]{
+        canvas.text(timeText(scrub>=0?scrub:position),{sliderRect.x-43,sliderRect.y,43,sliderRect.h},12,sub,620);
+        canvas.text(timeText(length),{sliderRect.r(),sliderRect.y,43,sliderRect.h},12,sub,620,Right);
+        connected({buttons.x-53,buttons.y,46,46},{shuffle});
+        connected({buttons.r()+7,buttons.y,46,46},{repeat});
+    });
+    layer(detail*enter(extra.w,163,228)*(1-enter(compact,0,.22f)),[&]{
         auto group=extra.move(0,23*(1-detail));
         canvas.box(group,25,theme.surface.alpha(.58f));
         connected(group.inset(4),{
-            {A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled,Tone::Track},
-            {A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,playback.repeat==0?L"Repeat off":playback.repeat==1?L"Repeat all":L"Repeat one",playback.repeat!=0,Tone::Track},
+            shuffle,repeat,
             {A::Lyrics,ic::lyrics,L"Lyrics",dest.page==Page::Lyrics,Tone::Track},
             {{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Remix",dest.page==Page::Remix,Tone::Track}
         });
@@ -373,8 +406,10 @@ void App::player(Rect bottom,Rect side,Rect full){
         }
         area.y+=62;
         area.h-=62;
-        area=area.move(0,(1-enter(open,.86f,1))*65);
-        queueSheet(area,firstControl);
+        float hideTray=compact*(1-upNext.lift.unit());
+        area=area.move(0,(1-enter(open,.86f,1))*65+hideTray*68);
+        if(hideTray<.999f)queueSheet(area,firstControl);
+        else upNext.travel=std::max(1.f,area.h-61);
     }
     if(onCover)canvas.unmask();
     canvas.unmask();

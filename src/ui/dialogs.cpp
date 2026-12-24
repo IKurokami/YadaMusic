@@ -69,6 +69,10 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::Details:headline=L"Track details";height=330;break;
     case Dialog::Timer:headline=L"Sleep timer";rows=stopAt?6:5;break;
     case Dialog::Sort:headline=L"Sort songs";rows=5;break;
+    case Dialog::LyricSettings:
+        headline=L"Lyrics list theme";
+        height=!current?143.f:lyrics.timed?273.f:196.f;
+        break;
     case Dialog::Edit:headline=L"Edit library details";height=406;break;
     case Dialog::Source:headline=L"Add from a link";height=270;break;
     default:return;
@@ -81,7 +85,8 @@ void App::overlay(DialogLayer& layer,size_t level){
     // Keep the cover actions visible. When the preferred menu would run
     // into the dock, tighten its margins first and keep 40-DIP buttons.
     bool fromCover=level==0&&peek.coverStage&&rows;
-    bool tight=(fromCover&&height>peek.menu.y-22)||(layer.fromPreview&&rows&&height>canvas.h()-24);
+    bool tight=(fromCover&&height>peek.menu.y-22)||
+        ((layer.fromPreview||showing==Dialog::More)&&rows&&height>canvas.h()-24);
     float pitch=tight?42.f:showing==Dialog::Artists?60.f:47.f;
     if(tight)height=70+rows*pitch;
     height=std::min(height,canvas.h()-24);
@@ -171,7 +176,13 @@ void App::overlay(DialogLayer& layer,size_t level){
         option(A::Directory,ic::create_new_folder,L"Add a folder");
         option(A::Service,ic::link,L"Open a YouTube Music link");break;
     case Dialog::More:if(t){
-        if(chosen==current)option({A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Remix");
+        if(chosen==current){
+            connected({x,y,wide,pitch-2},{
+                {{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Remix",false,Tone::Glass,true},
+                {A::Pulse,ic::bolt,L"Pulse",false,Tone::Glass,true}
+            });
+            y+=pitch+4;
+        }
         if(together.temporary.contains(chosen)){
             const auto& item=layer.subject;
             option({A::FindRecording,chosen},ic::search,L"Find recording in YouTube Music");
@@ -307,6 +318,27 @@ void App::overlay(DialogLayer& layer,size_t level){
         hitClip=shell;
         if(auto guide=scrollThumb(listScroll,area.h,area.h,28.f,16.f);guide.max>0)
             canvas.box({body.r()+5,area.y+guide.offset,4,guide.size},2,theme.muted);
+    }break;
+    case Dialog::LyricSettings:{
+        lyricThemePicker({x,y,wide,44});y+=53;
+        if(!current)break;
+        connected({x,y,wide,42},{
+            {A::ImportLyrics,ic::upload_file,L"Import lyrics",false,Tone::Soft,true},
+            {A::FindLyrics,ic::search,L"Find lyrics",false,Tone::Soft,true}
+        });
+        if(auto songNow=this->active();lyrics.timed&&songNow){
+            y+=51;
+            Rect sync{x,y,wide-98,38};
+            auto& reset=node({A::Offset,2},sync,L"Reset lyric sync");
+            reset.status=std::format(L"{:+} ms",songNow->offset);
+            state(reset,sync,14,theme.accent);
+            canvas.text(L"Sync    "+reset.status,sync.move(6,0),15,theme.ink,620);
+            connected({x+wide-92,y,92,38},{
+                {{A::Offset,0},ic::remove,L"Subtract 50 ms"},
+                {{A::Offset,1},ic::add,L"Add 50 ms"}
+            });
+            lyricCredit({x+6,y+44,wide-12,25},Left);
+        }
     }break;
     case Dialog::Sort:{
         View names[]={L"Title",L"Artist",L"Album",L"Duration",L"Most played"};

@@ -6,8 +6,10 @@ void App::scrollSettings(){
     SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0,&wheelLines,0);
     SystemParametersInfoW(SPI_GETWHEELSCROLLCHARS,0,&wheelChars,0);
 }
-void App::breakFollow(){
-    if(dest.page==Page::Lyrics){
+void App::breakFollow(bool side){
+    if(side){
+        panelLyrics.manualUntil=now()+4;SetTimer(hwnd,panelFollowTimer,4010,nullptr);
+    }else if(dest.page==Page::Lyrics){
         freeScrollUntil=now()+4;SetTimer(hwnd,6,4010,nullptr);
     }
 }
@@ -15,6 +17,7 @@ ScrollMotion* App::gestureSurface(Drag::Type type){
     using T=Drag::Type;
     switch(type){
     case T::PageScroll:return &scroll;
+    case T::PanelLyrics:return &panelLyrics.scroll;
     case T::PreviewList:return peek.browsing()?&peek.stack.back().list:nullptr;
     case T::MenuScroll:return modal?&menuScroll():nullptr;
     case T::QueueList:return &upNext.list;
@@ -119,6 +122,9 @@ bool App::gestureStart(float x,float y){
     }else if(searchFocus||textDragging||(n&&(n->range||n->edit)))return false;
     else if(type==A::Overview){
         horizontal=vertical=T::Indicator;
+    }else if(appleLyrics()){
+        if(canScroll&&scroller.has(x,y))vertical=T::PageScroll;
+        if(x<edge)horizontal=T::Back;
     }else if(!expanded&&(type==A::Nav||!n)&&track.hit(x,y)>=0){
         drag.slot=track.hit(x,y);
         vertical=T::Rail;
@@ -141,6 +147,8 @@ bool App::gestureStart(float x,float y){
         vertical=y<upNext.rows.y?T::QueueSheet:T::QueueList;
     }else if(inPlayer&&coverLyrics&&stage.tools&&stage.options.has(x,y)){
         if(stage.list.has(x,y))vertical=T::EffectsList;
+    }else if(panelLyrics.bounds.has(x,y)){
+        vertical=T::PanelLyrics;
     }else if(inPlayer){
         bool art=(type==A::Expand||type==A::CoverTap)&&artRect.has(x,y);
         if(art&&playback.queue.size()>1)horizontal=T::Artwork;
@@ -330,6 +338,7 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
             toggleControls(true);break;
         case T::Player:drag.initial=expanded||panel.unit()>.5f?1.f:0.f;break;
         case T::PageScroll:breakFollow();break;
+        case T::PanelLyrics:breakFollow(true);break;
         default:break;
         }
         drag.active=true;pressed=focus=hot=0;
@@ -367,6 +376,7 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
             surface->release(delta?0:elapsed);
             if(drag.type==T::Carousel)if(auto row=carousel(drag.carousel))row->snap();
             if(drag.type==T::PageScroll)breakFollow();
+            if(drag.type==T::PanelLyrics)breakFollow(true);
         }
     }else switch(drag.type){
     case T::Rail:moveRail(y);break;
@@ -522,7 +532,7 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
         }
         return;
     }
-    if(!modal&&(pages.menu||searchFocus||(!coverLyrics&&!immersive&&island.shell.has(mx,my))))return;
+    if(!modal&&(pages.menu||searchFocus||(!coverLyrics&&!immersive&&!appleLyrics()&&island.shell.has(mx,my))))return;
     if(!modal||dialog()==Dialog::Together){
         if(auto n=at(mx,my);!horizontalAxis&&n&&n->action.type==A::Volume){
             setVolume((muted?0:volume)+delta/120.f*.04f);return;
@@ -565,6 +575,8 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
         return;
     }else if(upNext.open&&playerRect.has(mx,my)){
         if(!horizontalAxis)owner=&upNext.list;
+    }else if(panelLyrics.bounds.has(mx,my)){
+        if(!horizontalAxis){owner=&panelLyrics.scroll;breakFollow(true);}
     }else if(horizontalAxis){
         if(auto row=carousel(carouselAt(mx,my))){
             if(!fine){row->step(delta/WHEEL_DELTA);request();return;}

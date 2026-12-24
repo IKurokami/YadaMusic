@@ -221,7 +221,7 @@ add_library(desktop STATIC src/ui/ui.cpp src/ui/identity.cpp src/ui/connected.cp
     src/ui/surfaces.cpp src/ui/home.cpp src/ui/home_sections.cpp src/ui/equalizer.cpp src/ui/remix.cpp src/ui/decks.cpp src/ui/deck_keys.cpp src/ui/mixer.cpp src/ui/reorder.cpp src/ui/up_next.cpp
     src/ui/navigation.cpp src/ui/discovery.cpp src/ui/artist.cpp src/ui/loading.cpp
     src/ui/music.cpp src/ui/music_actions.cpp src/ui/music_views.cpp src/ui/search.cpp src/ui/accounts.cpp
-    src/ui/browse.cpp src/ui/views.cpp src/ui/settings.cpp src/ui/dialogs.cpp src/ui/shortcuts.cpp src/ui/input.cpp src/ui/island.cpp src/ui/native_edit.cpp src/ui/media.cpp src/ui/accessibility.cpp)
+    src/ui/browse.cpp src/ui/views.cpp src/ui/lyric_list.cpp src/ui/settings.cpp src/ui/dialogs.cpp src/ui/shortcuts.cpp src/ui/input.cpp src/ui/island.cpp src/ui/native_edit.cpp src/ui/media.cpp src/ui/accessibility.cpp)
 target_precompile_headers(desktop PRIVATE src/ui/app.h)
 set_property(SOURCE src/ui/settings.cpp APPEND PROPERTY COMPILE_DEFINITIONS "YADA_APP_VERSION=L\"${PROJECT_VERSION}\"")
 target_compile_definitions(graphics PRIVATE YADA_LYRIC_EFFECTS=$<BOOL:${YADA_LYRIC_EFFECTS}>)
@@ -322,9 +322,10 @@ if(YADA_INTERACTIVE_TESTS)
     set_tests_properties(gestures gestures_compact PROPERTIES TIMEOUT 125 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
     set_tests_properties(compact_chrome PROPERTIES TIMEOUT 65 FIXTURES_REQUIRED signals)
     add_test(NAME cover_lyrics COMMAND desktop_test $<TARGET_FILE:YadaMusic> --stage)
+    add_test(NAME desktop_lyrics_list COMMAND desktop_test $<TARGET_FILE:YadaMusic> --lyrics-list)
     # Compares live WASAPI cue times to UI Automation, then switches
     # window modes. Keep other desktop renderers off this timing path.
-    set_tests_properties(cover_lyrics PROPERTIES TIMEOUT 65 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
+    set_tests_properties(cover_lyrics desktop_lyrics_list PROPERTIES TIMEOUT 65 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
     add_executable(overview_test tests/overview.cpp)
     target_include_directories(overview_test PRIVATE src)
     target_link_libraries(overview_test PRIVATE windowscodecs ole32)
@@ -367,6 +368,10 @@ add_executable(glass_test tests/glass.cpp)
 target_link_libraries(glass_test PRIVATE graphics)
 add_test(NAME glass COMMAND glass_test)
 set_tests_properties(glass PROPERTIES TIMEOUT 30)
+add_executable(startup_graphics_test tests/startup_graphics.cpp)
+target_link_libraries(startup_graphics_test PRIVATE graphics)
+add_test(NAME startup_graphics COMMAND startup_graphics_test)
+set_tests_properties(startup_graphics PROPERTIES TIMEOUT 30)
 add_executable(codec_test tests/codec.cpp)
 target_link_libraries(codec_test PRIVATE playback ws2_32)
 add_test(NAME codec COMMAND codec_test)

@@ -6,7 +6,7 @@ namespace pm {
 void App::render(){
     if(!initialized||IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd)))return;
     if(immersive&&dialog()!=Dialog::Together&&
-       (!expanded||!current||searchFocus||shade.active||pages.active()))fullscreen(false);
+       ((!expanded&&!appleLyrics())||!current||searchFocus||shade.active||pages.active()))fullscreen(false);
     if(coverLyrics&&(searchFocus||shade.active||pages.active()))toggleCoverLyrics();
     bool wasMoving=moving,invalidated=dirty||libraryDirty;
     bool levelOnly=std::exchange(fader.onlyLevel,false);
@@ -83,6 +83,7 @@ void App::render(){
     moving|=upNext.filters.advanceTo(clock);
     if(backPreview&&drag.type!=Drag::Type::Back&&!tick(backDrag,{340,.91},.0005))backPreview=false;
     if(canScroll)moving|=scroll.advanceTo(clock);
+    if(panelLyrics.bounds.h>0)moving|=panelLyrics.scroll.advanceTo(clock);
     if(dest.page==Page::Home)moving|=picks.advance(clock);
     if(dest.music)for(auto& row:dest.music->shelves)moving|=row.advance(clock);
     controlMotion();reorderMotion();
@@ -140,7 +141,7 @@ void App::render(){
     if(auto n=byKey(hot);n&&(n->action.type==A::Seek||n->action.type==A::Drawer||
         (n->action.type==A::Expand&&n->artwork.w>=160)))stable=false;
     if(dest.page==Page::Settings&&dest.settings==SettingsTab::About&&!expanded)stable=false;
-    const bool liveLyrics=(dest.page==Page::Lyrics&&lyrics.timed&&!expanded)||coverLyrics;
+    const bool liveLyrics=(((dest.page==Page::Lyrics&&!expanded)||showPanelLyrics())&&lyrics.timed)||coverLyrics;
     if(liveLyrics||stage.reveal.active())stable=false;
     bool reuse=stable&&!invalidated&&(lifting?peek.cached:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);
     // During a sustained drag the underlying glass, artwork, library rows
@@ -209,7 +210,7 @@ void App::render(){
     bool cursorWasIdle=stage.controls.unit()<.01f;
     shade.trigger={};
     layout();
-    if(!immersive&&!coverLyrics&&(!stage.reveal.active()||island.presenting())&&!pages.covered()){
+    if(!immersive&&!coverLyrics&&!appleLyrics()&&(!stage.reveal.active()||island.presenting())&&!pages.covered()){
         drawIsland();
         if(!recordFrame)islandOverlay();
     }
@@ -300,7 +301,7 @@ void App::render(){
     moving|=advancePlayback;
     if(!island.presenting()&&island.delayedNotice>0&&!modal){dismissSearch();}
     bool onlinePending=(!expanded&&dest.music&&dest.music->busy)||extendingRadio||fetchingChips||
-        ((dest.page==Page::Lyrics||coverLyrics)&&textWaiting);
+        ((dest.page==Page::Lyrics||coverLyrics||showPanelLyrics())&&textWaiting);
     // When a snapshot drills into a collection, scroll the final list or
     // artist page only after it has real bounds. Keep its source stationary.
     if(cfg.preview&&cfg.previewScroll>0&&cfg.previewItems.empty()&&!onlinePending&&!grouping&&!importing&&
@@ -392,7 +393,7 @@ void App::render(){
 }
 void App::animatedLayer(){
     brandDisc.draw(canvas,yada::recordPhase(position)+brandTurn);
-    if(!immersive&&!coverLyrics)islandOverlay();
+    if(!immersive&&!coverLyrics&&!appleLyrics())islandOverlay();
     if(waveBounds.w>0)canvas.wave(waveBounds,length>0?float(position/length):0.f,3.5f*amplitude.unit(),
         float(std::fmod(clock*38,32.)),theme.accent,theme.onTint.alpha(.22f));
     if(meterBounds.w>0){
@@ -422,6 +423,7 @@ void App::composePage(){
 }
 void App::layout(){
     upNext.rows=upNext.handle=upNext.chips={};
+    panelLyrics.bounds={};
     float w=canvas.w(),h=canvas.h();
     bool wide=w>=1030;
     panel.to(current&&wide&&!mini&&dest.page!=Page::Remix);expand.to(current&&expanded);
@@ -432,8 +434,9 @@ void App::layout(){
     // Controls fade independently of the fitted photo and the lyric clock.
     auto hoveredControl=byKey(hot);
     bool onFader=hoveredControl&&hoveredControl->action.type==A::Volume;
-    bool showControls=!coverLyrics||!playing||stage.tools||upNext.open||modal||onFader||
-        scrub>=0||pressed||drag.active||touchId||peek.key||(keyboard&&focus)||clock<stage.awakeUntil||cfg.preview;
+    const bool apple=appleLyrics();
+    bool showControls=(!apple&&(!coverLyrics||!playing||stage.tools||upNext.open||onFader||cfg.preview))||
+        modal||scrub>=0||pressed||drag.active||touchId||peek.key||(keyboard&&focus)||clock<stage.awakeUntil;
     stage.controls.to(showControls);
     tick(stage.controls,showControls?Token{430,.99}:Token{164,1});
     stage.list=stage.options={};
@@ -442,6 +445,19 @@ void App::layout(){
 #endif
     if(!panel.goal&&!expand.goal&&upNext.open)toggleUpNext(false);
     tick(panel,spatial);tick(expand,spatial);
+    panelLyrics.reveal.to(showPanelLyrics());
+    tick(panelLyrics.reveal,{305,.96});
+    if(apple){
+        // Keep a real page for Back and Recents, but leave the entire client
+        // area to the two columns. The cover player has its own layout.
+        mainRect=hitClip={0,0,w,h};playerRect=pages.grip={};
+        scope=2;canScroll=false;island.lyric.flying=false;
+        canvas.beginPage(mainRect,theme.bg);
+        appleLyricView();
+        canvas.endPage();
+        canvas.drawPage(mainRect);
+        return;
+    }
     float rail=pm::rail::width(w);
     float gap=w<740?10.f:16.f;
     float pw=std::clamp(w*.298f,328.f,440.f);

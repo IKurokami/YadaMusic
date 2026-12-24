@@ -57,6 +57,12 @@ void App::shutdown(){
     for(auto& worker:artworkWorkers)worker.finish(true);
     if(audio&&!cfg.report.empty())metrics.write(cfg.report,*audio,canvas.software,searchMs,provider->stats());
 }
+bool App::canSwitchGraphics(){
+    return pendingGraphics&&!closing&&!finishingQueue&&!IsIconic(hwnd)&&!inputStamp&&!pressed&&!touching&&
+        !drag.active&&!sidebar.active&&scrub<0&&!textDragging&&GetCapture()!=hwnd&&
+        !pulse.live()&&!peek.key&&!pages.inOverview()&&!nav.active()&&
+        (!canScroll||!scroll.active())&&(!dialogDepth||!menuScroll().active());
+}
 void App::resetGraphics(){
     for(auto& d:backstack)d.preview.Reset();
     for(auto& card:pages.order)card.preview.Reset();
@@ -68,9 +74,13 @@ void App::resetGraphics(){
     cachedFrame=recordFrame=peek.cached=false;
     previewSlide={};
     together.discardSurfaces();
-    canvas.recover();
-    if(cfg.dpi)canvas.resize(UINT(cfg.width*scale),UINT(cfg.height*scale),float(cfg.dpi));
-    noArt.clear();
+    bool switching=bool(pendingGraphics);
+    canvas.recover(std::move(pendingGraphics));
+    if(cfg.dpi){
+        RECT client{};GetClientRect(hwnd,&client);
+        canvas.resize(client.right,client.bottom,96*scale);
+    }
+    if(!switching)noArt.clear();
     metrics.accelerated=now()-metrics.start;
     request();
 }
@@ -103,8 +113,9 @@ int App::run(HINSTANCE instance,int show){
     audio=std::make_unique<Audio>(hwnd);provider=yt::connect(cfg.root);
     automation=std::make_unique<Accessibility>(hwnd);
     DragAcceptFiles(hwnd,TRUE);
-    load();scrollSettings();canvas.init(hwnd);
-    metrics.accelerated=metrics.graphics=now()-metrics.start;
+    load();scrollSettings();canvas.init(hwnd,!cfg.preview);
+    metrics.graphics=now()-metrics.start;
+    if(!canvas.starting())metrics.accelerated=metrics.graphics;
     if(cfg.dpi)canvas.resize(w,h,float(cfg.dpi));
     else scale=canvas.dpi/96;
     themeMode=cfg.dark?2:cfg.light?1:0;panel.jump(0);
@@ -119,6 +130,30 @@ int App::run(HINSTANCE instance,int show){
         if(!IsWindowVisible(hwnd)&&!cfg.report.empty())ShowWindow(hwnd,SW_SHOWNOACTIVATE);
     }
     render();
+    // No part of driver startup gates the first interactive frame. Join
+    // only when leaving run(), after the window has been hidden on close.
+    std::jthread graphics;
+    if(canvas.starting()){
+        try{
+            graphics=std::jthread([this](std::stop_token stop){
+                auto ready=Canvas::prepareHardware(stop,graphicsIdleAt);
+                if(stop.stop_requested())return;
+                post([this,ready=std::move(ready),stamp=now()]()mutable{
+                    if(!canvas.starting())return; // Device loss already replaced it.
+                    if(ready){
+                        metrics.hardwarePrepared=stamp-metrics.start;
+                        pendingGraphics=std::move(ready);
+                    }else{
+                        canvas.keepSoftware();
+                        metrics.accelerated=metrics.graphics;
+                    }
+                });
+            });
+        }catch(const std::system_error&){
+            canvas.keepSoftware();
+            metrics.accelerated=metrics.graphics;
+        }
+    }
     // Resolve RichEdit once after first paint. While the player is idle,
     // prepare its hidden child on the owning thread. No field gains focus.
     if(!cfg.preview)shellWorker.enqueue([this]{
@@ -142,6 +177,12 @@ int App::run(HINSTANCE instance,int show){
         if(picked)events[n++]=picked;
         if(event)events[n++]=event;
         DWORD timeout=drawable&&!event?0:INFINITE;
+        // A completed gesture may leave a completely static window. Wake
+        // once the input grace period expires even without another frame.
+        if(timeout&&canSwitchGraphics()){
+            auto remaining=graphicsIdleAt.load()-now();
+            timeout=std::min(timeout,DWORD(std::max(0.,std::ceil(remaining*1000))));
+        }
         if(nextOrderSlice&&timeout)
             timeout=DWORD(std::clamp(std::ceil((nextOrderSlice-now())*1000),0.,2.));
         double waiting=event&&inputStamp&&!cfg.report.empty()?now():0.;
@@ -173,9 +214,17 @@ int App::run(HINSTANCE instance,int show){
             if(!pulse.live()&&processed%8==0&&(moving||dirty)&&now()-inputStart>.0015)break;
         }
         if(pulse.live()&&processed<=100)pulse.queueEmpty=now();
+        double handoff=0;
+        if(canSwitchGraphics()&&now()>=graphicsIdleAt.load()&&
+           !HIWORD(GetQueueStatus(QS_INPUT|QS_SENDMESSAGE))){
+            handoff=now();
+            resetGraphics();
+            cadence.reset(true);
+        }
         if(!closing&&!finishingQueue&&!IsIconic(hwnd)&&!canvas.occluded&&((IsWindowVisible(hwnd)||cfg.hidden)&&(dirty||moving))&&
-            !cadence.wait(canvas.waitable(),true,moving&&!dirty)){
+            (handoff||!cadence.wait(canvas.waitable(),true,moving&&!dirty))){
             auto stamp=now();render();
+            if(handoff)metrics.graphicsHandoff=now()-handoff;
             bool idle=stamp-lastInteraction>.5&&!pressed&&!drag.active&&!scroll.active()&&
                 !pulse.active()&&!modal&&!pages.visible()&&!shade.visible()&&
                 !peek.key&&!sidebar.active&&!searchFocus&&scrub<0;
@@ -190,7 +239,10 @@ int App::run(HINSTANCE instance,int show){
             // Cover effects follow the audio clock at up to 60 Hz. The list
             // needs 30 Hz between scrolls and a cached wave only 24 Hz.
             // Active controls and transitions bypass playback pacing.
-            double minimum=roomInFlight()&&dialogs.front().animating()?0.:
+            // Avoid asking WARP to animate at 144-360 Hz during startup.
+            // A new input still pre-empts this animation deadline in wait().
+            double minimum=canvas.starting()&&!pulse.live()?(idle?1./30.:1./60.):
+                roomInFlight()&&dialogs.front().animating()?0.:
                 idle&&coverLyrics&&playbackOnly?1./60.:
                 idle&&playbackOnly&&cachedFrame?1./24.:
                 ambient||listeningIdle||(idle&&playbackOnly&&dest.page!=Page::Remix)?1./30.:0.;
@@ -261,7 +313,7 @@ void App::fullscreen(bool enable){
         // lobby. Leave the underlying player and its dock untouched.
         immersive=true;
         together.enteredFullscreen=roomView;
-        if(!roomView)expanded=true;
+        if(!roomView&&!appleLyrics())expanded=true;
         island.lyric.flying=false;
         auto style=(beforeStyle&~LONG_PTR(WS_OVERLAPPEDWINDOW|WS_MAXIMIZE))|WS_POPUP;
         SetWindowLongPtrW(hwnd,GWL_STYLE,style);
@@ -292,8 +344,13 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return DefWindowProcW(hwnd,msg,w,l);
     }
     if((msg>=WM_MOUSEFIRST&&msg<=WM_MOUSELAST)||(msg>=WM_KEYFIRST&&msg<=WM_KEYLAST)||
-       (msg>=WM_POINTERUPDATE&&msg<=WM_POINTERUP)||msg==Accessibility::command)
+       (msg>=WM_POINTERUPDATE&&msg<=WM_POINTERUP)||msg==Accessibility::command){
         lastInteraction=now();
+        // Passive pointer motion can continue indefinitely. Bound its grace
+        // period while still protecting captured gestures and direct input.
+        if(canvas.starting()&&(msg!=WM_MOUSEMOVE||pressed||lastInteraction-metrics.start<2.))
+            graphicsIdleAt=lastInteraction+graphicsQuietPeriod;
+    }
     switch(msg){
     case WM_SYSCOMMAND:
         // Bare Alt after a wheel gesture would enter the modal menu loop.
@@ -341,7 +398,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return HTCLIENT;
     }
     case WM_NCMOUSEMOVE:
-        if(coverLyrics&&w==HTCAPTION)showStageControls();
+        if(w==HTCAPTION)showStageControls();
         break;
     case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT){
         if(pulse.live()){
@@ -351,7 +408,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
                 return TRUE;
             }
         }
-        if(!pulse.active()&&coverLyrics&&stage.controls.unit()<.01f){SetCursor(nullptr);return TRUE;}
+        if(!pulse.active()&&(coverLyrics||appleLyrics())&&stage.controls.unit()<.01f){SetCursor(nullptr);return TRUE;}
         auto n=at(mx,my);
         bool grip=drag.active||(n&&n->action.type==A::Reorder);
         SetCursor(LoadCursorW(nullptr,grip?IDC_SIZEALL:!n?IDC_ARROW:n->edit?IDC_IBEAM:IDC_HAND));return TRUE;
@@ -367,6 +424,10 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         return 0;
     case WM_SIZE:
+        if(canvas.starting()&&metrics.presents){
+            lastInteraction=now();
+            graphicsIdleAt=lastInteraction+graphicsQuietPeriod;
+        }
         if(sidebar.active){cancelGesture();sidebar={};}
         if(initialized&&w==SIZE_MINIMIZED){releaseDeckKeys();endDeckContact(false);pausePulse();resumePending=true;}
         if(initialized&&w!=SIZE_MINIMIZED){
@@ -458,7 +519,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale))return 0;
         if(msg==WM_LBUTTONDOWN&&modal&&!popup.has(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale)){hide(true);return 0;}
         if(msg==WM_MOUSEMOVE||msg==WM_MOUSELEAVE){
-            if(!immersive&&!coverLyrics)islandPointer(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale,msg==WM_MOUSELEAVE);
+            if(!immersive&&!coverLyrics&&!appleLyrics())islandPointer(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale,msg==WM_MOUSELEAVE);
             if(msg==WM_MOUSEMOVE&&dialog()==Dialog::Shortcuts){
                 // Text is transparent to at(). Wake an idle page only on
                 // crossing a row's original bounds, even as its face grows.
@@ -573,6 +634,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case WM_TIMER:
         switch(w){
         case devicesTimer:KillTimer(hwnd,w);scanDevices();break;
+        case lyricControlsTimer:case panelFollowTimer:
         case 2:case 6:case 7:case 11:case 12:case 13:KillTimer(hwnd,w);request();break;
         case 3:if(playing&&reduce&&!IsIconic(hwnd))request();else if(!playing||!reduce)KillTimer(hwnd,3);break;
         case 4:

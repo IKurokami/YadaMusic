@@ -155,7 +155,7 @@ void App::lookupMusicLyrics(const Track& track){
             lyricsNeedLength=needLength;
             if(needLength&&active()&&active()->duration>0){lookupMusicLyrics(*active());return;}
             if(lyrics.lines.empty()||(result.timed&&(cachedTimed||!lyrics.timed||result.wordTimed())))setLyrics(std::move(result));
-            if(lyrics.lines.empty()&&!error.empty()&&(coverLyrics||dest.page==Page::Lyrics))messageError(std::move(error));
+            if(lyrics.lines.empty()&&!error.empty()&&(coverLyrics||dest.page==Page::Lyrics||showPanelLyrics()))messageError(std::move(error));
         });
     },true);
 }

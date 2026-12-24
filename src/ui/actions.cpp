@@ -167,11 +167,12 @@ void App::action(Action a){
     if(a.type==A::Listen&&a.arg==Together::Compose&&!metrics.firstComposeMs)metrics.firstComposeMs=ms;
 }
 void App::performAction(Action a){
+    if(a.type==A::Pulse&&modal)hide();
     if(pulse.active()||a.type==A::Pulse){pulseAction(a);return;}
     if(a.type==A::Peek){previewAction(a);return;}
     if(pages.menu&&a.type!=A::Drawer&&(!peek.shown()||a.type==A::Nav))toggleDrawer(false);
     if(pages.recent&&a.type==A::Nav)toggleOverview(false);
-    if(a.type>=A::Catalog||a.type==A::SearchSource){
+    if((a.type>=A::Catalog&&a.type<=A::LibrarySource)||a.type==A::SearchSource){
         musicAction(a);request();return;
     }
     auto id=a.arg;
@@ -375,7 +376,30 @@ void App::performAction(Action a){
     case A::Lyrics:
         if(upNext.open)toggleUpNext(false);
         if(current)toggleCoverLyrics();else go(Page::Lyrics);break;
-    case A::FindLyrics:onlineLyrics();break;
+    case A::LyricSettings:show(Dialog::LyricSettings);break;
+    case A::LyricTheme:
+        if(id>Id(LyricTheme::AppleMusic))break;
+        if(dialog()==Dialog::LyricSettings)hide();
+        if(lyricTheme!=LyricTheme(id)){
+            if(immersive&&appleLyrics())fullscreen(false);
+            lyricTheme=LyricTheme(id);
+            if(dest.page==Page::Lyrics){
+                scroll.reset();freeScrollUntil=0;lyricIndex=-1;focus=0;
+            }
+            for(auto& page:backstack)if(page.page==Page::Lyrics){page.preview.Reset();page.scrollY=0;}
+            persist();
+        }
+        break;
+    case A::PanelLyrics:
+        if(upNext.open)toggleUpNext(false);
+        panelLyrics.enabled=!panelLyrics.enabled;
+        panelLyrics.manualUntil=0;
+        if(panelLyrics.enabled&&active()&&active()->music()&&lyrics.needsLookup()&&!textWaiting)
+            lookupMusicLyrics(*active());
+        persist();break;
+    case A::FindLyrics:
+        if(dialog()==Dialog::LyricSettings)hide();
+        onlineLyrics();break;
     case A::LyricCredit:{
         auto url=lyrics.creditUrl(id==1);
         if(!url.empty())openExternal(std::move(url),L"Could not open the lyric source");
@@ -385,7 +409,7 @@ void App::performAction(Action a){
         syncSources=!syncSources;
         if(active()&&active()->music())readLines();
         persist();break;
-    case A::Continue:freeScrollUntil=0;break;
+    case A::Continue:if(id)panelLyrics.manualUntil=0;else freeScrollUntil=0;break;
     case A::SeekLyric:if(id<lyrics.lines.size()&&active())seek(lyrics.lines[id].time-(active()->offset+lyrics.offset)*.001);break;
     case A::Offset:
         if(active())adjust(A::Offset,id==2?0:std::clamp(active()->offset+(id?50:-50),-60000,60000),true);

@@ -41,8 +41,9 @@ constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
     return {};
 }
-enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint};
+enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,LyricSettings};
 enum class SettingsTab {General,Playback,Library,Privacy,About};
+enum class LyricTheme {Classic,AppleMusic};
 struct Carousel {
     ScrollMotion offset;
     Rect bounds{};
@@ -101,6 +102,7 @@ struct Config {
 struct Metrics {
     double hz=0,start=now(),interactive{},first{},meaningful{};
     double playable{},playIntent{},graphics{},accelerated{},resume{},indexed{};
+    double hardwarePrepared{},graphicsHandoff{};
     struct Message {
         unsigned number{},timer{};
         double ms{};
@@ -175,6 +177,10 @@ class App final:public UI,private PageContent {
     static constexpr UINT mediaMessage=WM_APP+2;
     Config cfg;
     Metrics metrics;
+    Canvas::Hardware pendingGraphics;
+    static constexpr double graphicsQuietPeriod=.2;
+    std::atomic<double> graphicsIdleAt{};
+    bool canSwitchGraphics();
     void resetGraphics();
     std::unique_ptr<MediaKeys> media;
     Worker mediaWorker;
@@ -1005,6 +1011,21 @@ class App final:public UI,private PageContent {
     void stageText(Rect cover,Control& artwork);
     void stageOptions(Rect);
     void lyricCredit(Rect,Align);
+    LyricTheme lyricTheme=LyricTheme::Classic;
+    bool appleLyrics()const;
+    void lyricThemePicker(Rect);
+    void appleLyricView();
+    void lyricColumn(Rect,float center,float font,bool side);
+    struct PanelLyrics {
+        bool enabled{};
+        Rect bounds{};
+        Spring reveal;
+        ScrollMotion scroll;
+        double manualUntil{};
+    } panelLyrics;
+    bool showPanelLyrics()const;
+    void panelLyricView(Rect);
+    static constexpr UINT_PTR lyricControlsTimer=50,panelFollowTimer=51;
     int lyricIndex=-1;
     double freeScrollUntil=0;
     Theme previous{},desired{};
@@ -1117,7 +1138,7 @@ class App final:public UI,private PageContent {
     float artistPage(View name);
     struct Drag {
         enum class Type {
-            None,Pending,Ignore,PageScroll,MenuScroll,PreviewList,Carousel,Reorder,Shade,Back,Tabs,Artwork,Player,
+            None,Pending,Ignore,PageScroll,PanelLyrics,MenuScroll,PreviewList,Carousel,Reorder,Shade,Back,Tabs,Artwork,Player,
             Rail,Drawer,Indicator,Overview,Quick,PanCards,RemoveCard,QueueSheet,QueueList,QueueChips,EffectsList,QueueOrder
         } type=Type::None,horizontal=Type::None,vertical=Type::None;
         bool active=false,interrupted=false,shadeWasOpen=false;
@@ -1249,7 +1270,7 @@ class App final:public UI,private PageContent {
     void setScroll(double value,bool animate=true);
     void wheel(int delta,bool fine=false,bool horizontalAxis=false);
     void scrollSettings();
-    void breakFollow();
+    void breakFollow(bool side=false);
     void touchInput(UINT message,WPARAM,LPARAM);
     void cancelContact();
     void cancelGesture();

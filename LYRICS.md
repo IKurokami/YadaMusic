@@ -1,4 +1,18 @@
-# Lời nhạc trên ảnh bìa
+# Lời bài hát
+
+## Danh sách lời và giao diện Apple Music
+
+Chọn bài hát, mở **Settings → Library → Lyrics list theme** rồi chọn **Classic** (mặc định) hoặc **Apple Music**. Bấm **Open lyrics list** để xem ngay. Khi đang ở **Lyrics list**, bạn có thể đổi giao diện bằng nút bánh răng ở góc trên bên phải. Ứng dụng ghi nhớ lựa chọn cho lần sau.
+
+Giao diện **Apple Music** hiển thị ảnh bìa, thời gian và lời trên nền lấy màu từ bài hát. Nút quay lại và bánh răng tự ẩn sau hai giây. Di chuột để hiện lại, bấm ảnh bìa để phát hoặc tạm dừng, kéo trên thanh thời gian để tua. Nhấn **F11** để bật hoặc tắt toàn màn hình.
+
+## Lời trong cột Now playing
+
+Mở rộng cửa sổ để thấy cột **Now playing**. Bấm **micro** bên cạnh nút hẹn giờ và hàng đợi để chuyển giữa ảnh bìa và lời. Khi xem lời, ảnh bìa thu nhỏ cùng các nút phát ở chân cột. Bấm **Lyrics ↗** ở đầu cột để mở danh sách lời theo giao diện đã chọn.
+
+Với lời đã đồng bộ, bấm một câu để tua đến đó. Cuộn trong cột để đọc trước mà vẫn giữ nguyên vị trí duyệt nhạc. Bấm **Follow** để quay về câu đang hát ngay hoặc chờ bốn giây để ứng dụng tự cuộn theo nhạc. Lời từ tệp văn bản không có mốc thời gian cần cuộn bằng tay.
+
+## Lời nhạc trên ảnh bìa
 
 Mở bài hát rồi nhấn **L** hoặc bấm **Lyrics**. Lời và ảnh bìa dùng hết **cửa sổ hiện tại**, kể cả vùng thanh tiêu đề. Cửa sổ giữ nguyên vị trí và kích thước. Kéo sát mép trên để di chuyển cửa sổ hoặc kéo cạnh để đổi kích thước. Bấm đúp gần mép trên để phóng to hoặc khôi phục.
 
