@@ -1,0 +1,38 @@
+name: iOS preview
+on:
+  push:
+    branches: [release/ios-0.1]
+    paths: ['ios/**', '.github/workflows/ios-preview.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ios
+      - name: Check Swift core, project files and iOS Simulator
+        run: |
+          xcodebuild -version
+          sh ios/check.sh
+      - name: Package unsigned release for Simulator
+        working-directory: ios
+        run: |
+          xcodebuild -project YadaMusic.xcodeproj -scheme YadaMusic \
+            -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO build
+          app=.build/DerivedData/Build/Products/Release-iphonesimulator/YadaMusic.app
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "0.1.0"
+          lipo -archs "$app/YadaMusic"
+          ditto -c -k --keepParent "$app" YadaMusic-iOS-0.1.0-Simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator
+          path: ios/YadaMusic-iOS-0.1.0-Simulator.zip
+          if-no-files-found: error
+          retention-days: 7

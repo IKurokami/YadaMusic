@@ -1,0 +1,23 @@
+{
+  "fill" : {
+    "solid" : "srgb:0.98600,0.96700,1.00000,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "image-name" : "YadaMark.png",
+          "name" : "YadaMusic",
+          "position" : {
+            "scale" : 0.66,
+            "translation-in-points" : [ 0, 0 ]
+          }
+        }
+      ],
+      "specular" : false
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}
