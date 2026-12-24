@@ -1,6 +1,8 @@
 # YadaMusic cho iPhone và iPad
 
-Bản thử nghiệm 0.1.0 dùng SwiftUI, chạy độc lập trên iOS và iPadOS 18 trở lên. Mở `YadaMusic.xcodeproj` trong Xcode 26.1 trở lên, chọn scheme **YadaMusic** và chạy trên Simulator. Khi chạy trên thiết bị thật, chọn Team và đổi bundle ID mẫu `com.yadamusic.ios` nếu cần. Project không có thư viện bên ngoài.
+Bản thử nghiệm 0.2.0 dùng SwiftUI, chạy độc lập trên iOS và iPadOS 18 trở lên. Mở `YadaMusic.xcodeproj` trong Xcode 26.1 trở lên, chọn scheme **YadaMusic** và chạy trên Simulator. Khi chạy trên thiết bị thật, chọn Team và đổi bundle ID mẫu `com.yadamusic.ios` nếu cần. Project không có thư viện bên ngoài.
+
+Gói [0.2.0 cho Simulator](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0) chứa ứng dụng chưa ký dành cho Simulator trên Mac. Để cài lên iPhone hoặc iPad thật, hãy build và ký bằng Xcode từ mã nguồn.
 
 ## Nghe nhạc
 
