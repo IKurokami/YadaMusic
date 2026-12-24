@@ -4,6 +4,14 @@
 
 [Download Full and Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.0.0) · [Explore the gallery](https://yadamusic.pages.dev/features)
 
+**December 24 refresh · [d0d830c](https://github.com/IKurokami/YadaMusic/commit/d0d830c96a84e482e8261e99b2fa0591a4155591)**
+
+- Both Windows ZIPs now show player controls while the GPU initializes. On one test laptop, the median time to a visible search control and responsive window fell from 550 to 199 ms for Full and from 514 to 244 ms for Lite. [See the comparison and test conditions](README.md#windows-performance).
+- Switch between artwork and synchronized lyrics in Now playing. Select a timed line to seek and use **Follow** after scrolling ahead. Choose **Classic** or **Apple Music** under **Settings → Library → Lyrics list theme**.
+- Download the updated Windows package again if you installed an earlier 2.0.0 build. The mobile 0.2.0 previews are unchanged.
+
+**Also in 2.0.0**
+
 - Browse an artist, inspect an album or open a song preview while Now playing stays in view. The grouped layout and queue drawer adapt to compact windows.
 - The floating navigation bar leaves more room for content. Open the redesigned Settings and About views or press **F1** for the searchable shortcut overlay. Its opening and closing animation can reverse mid-transition.
 - Choose the blur strength for previews and menus under **Settings → General → Appearance**. Reduce motion also applies to keyboard shortcuts.

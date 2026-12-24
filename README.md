@@ -5,10 +5,12 @@
   <a href="media/v2-riza.jpg"><img src="media/v2-riza.jpg" width="100%" alt="RIZA’s blue artist page beside Eve’s AIYOU in Now playing"></a>
   <a href="media/v2-artist.jpg"><img src="media/v2-artist.jpg" width="49%" alt="Elektronomia’s top songs with On &amp; On by Cartoon, Jéja and Daniel Levi"></a>
   <a href="media/v2-decks.jpg"><img src="media/v2-decks.jpg" width="49%" alt="On &amp; On and Sky High loaded on the two Remix decks"></a>
-  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">What changed</a></p>
+  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#windows-performance">Windows performance</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">What changed</a></p>
 </div>
 
 ## Get YadaMusic
+
+**Windows 2.0.0 was rebuilt on December 24.** If you already have an earlier 2.0.0 ZIP, download it again for faster startup and synchronized lyrics in Now playing. [Check the new SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.0.0/SHA256SUMS-Windows.txt).
 
 | Platform | Download | What you get |
 | --- | --- | --- |
@@ -25,6 +27,25 @@ Download the SHA-256 checksums from the [Windows release](https://github.com/IKu
 
 **On mobile**, play your own audio, make playlists, reorder the queue and follow line-timed LRC lyrics. Android can browse the online catalog as a guest. iOS can save YouTube Music links and open them again. Online playback opens outside the app. The mobile previews do not yet include account sync, shared rooms, DJ decks or Pulse. See the [Android guide](android/README.md) and [iPhone and iPad guide](ios/README.md).
 
+## Windows performance
+
+On our test laptop, the time to a visible search control and a responsive window fell from **550 to 199 ms** for Full and **514 to 244 ms** for Lite. Full used **5.2 MiB more private RAM** while streaming than the previous build.
+
+| Windows player | Search visible | Idle RAM | Minimized RAM | Streaming RAM | Streaming CPU | CPU while scrolling and playing |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **YadaMusic Full · d0d830c** | **199 ms** | 33.8 MiB | 33.4 MiB | 44.3 MiB | 0.44% | 6.49% |
+| **YadaMusic Lite · d0d830c** | **244 ms** | 33.5 MiB | 33.2 MiB | 43.9 MiB | 0.45% | 6.51% |
+| Full · [8210179](https://github.com/IKurokami/YadaMusic/commit/8210179fb7de703b18b174bbd36cd8596da64695) | 550 ms | 30.5 MiB | 30.0 MiB | 39.1 MiB | 0.47% | 7.77% |
+| Lite · 8210179 | 514 ms | 32.2 MiB | 31.9 MiB | 38.5 MiB | 0.64% | 6.72% |
+| [Aeri (ytm-rs) 0.5.0](https://github.com/grapedjuice/ytm-rs/releases/tag/v0.5.0) | 834 ms | 57.3 MiB | 57.1 MiB | 60.4 MiB | 0.41% | 0.85% |
+| [SimpMusic 2.9.0](https://github.com/maxrave-dev/SimpMusic/releases/tag/v2.9.0) | 5,693 ms | 450.8 MiB | 408.1 MiB | 510.0 MiB | 4.76% | 6.18% |
+| [YouTube Music](https://music.youtube.com/) · Chrome 159 | 2,456 ms | 422.4 MiB | 366.5 MiB | — | — | — |
+| [Pear Desktop 3.12.1](https://github.com/pear-devs/pear-desktop/releases/tag/v3.12.1) | 5,845 ms | 828.4 MiB | 981.3 MiB | — | — | — |
+
+We measured five warm launches per configuration on one Windows 11 laptop with an i5-12500H and 16 GiB RAM. Search visibility is a startup proxy. Results and artwork may still be loading. RAM is the median private working set of the process tree. CPU is the mean share of all 16 logical processors. Idle and minimized each cover two 12-second runs. Streaming covers one 14-second run of the same muted track per verified player, followed by a minimized run and 32 scroll events over 16 seconds. The lists differ across players.
+
+SimpMusic used its original JAR and bundled Java runtime with an isolated launcher and first-run prompts disabled. Chrome ran in a separate app window. We excluded a blank Chrome playback window and a Pear advertisement (—). Pear's minimized RAM varied from 444 to 1,085 MiB across runs. [Explore the comparison](https://yadamusic.pages.dev/#performance) · [Offline report and 1,800 samples (ZIP)](https://github.com/IKurokami/YadaMusic/releases/download/v2.0.0/YadaMusic-Benchmark-d0d830c.zip)
+
 ## Browse without losing your place
 
 Open an artist on the left while the current track stays on the right. Hold a song to preview its credits, queue it next or save it to a playlist. Press **Esc** to step back. For a collaboration, select the artist names to see each artist separately.
@@ -37,7 +58,7 @@ Open an artist on the left while the current track stays on the right. Hold a so
 - **Up next** lets you hold a row and drag it into place. **Play all next** and **Add all to queue** keep the displayed order, even when a song appears twice.
 - **Local artist portraits** use `artist.jpg` next to a song or in the artist folder above an album. PNG and WebP work too.
 - **Settings → General → Appearance** controls Liquid Glass blur and Reduce motion. Set blur to 0% for a clear preview or raise it to soften the background. [See the compact controls](media/v2-compact.jpg).
-- **Lyrics** follow the current line and highlight words when the file includes word timing. The Full edition adds kinetic effects. [Lyrics and timing](LYRICS.md) · [Gestures and previews](EXPRESSIVE.md)
+- **Lyrics** stay in Now playing while you browse. Select the microphone beside the timer, choose a timed line to seek, or press **Follow** to return to the current line. Under **Settings → Library → Lyrics list theme**, choose **Classic** or **Apple Music**. Full adds kinetic effects. [Lyrics and timing](LYRICS.md) · [Gestures and previews](EXPRESSIVE.md)
 
 ## Mix two tracks or save a sound
 
