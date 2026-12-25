@@ -1,5 +1,45 @@
 # YadaMusic changelog
 
+## Windows v2.1.0 · December 25, 2026
+
+[Download Full and Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.1.0) · [Explore the gallery](https://yadamusic.pages.dev/features)
+
+**YouTube Music video playback & RAM optimization**
+
+- YouTube Music tracks with an official video now play synchronized, muted H.264 MP4 adaptive DASH video directly inside Now playing, the expanded player, Cover Lyrics and Apple Music lyrics. The collapsed bottom bar stays artwork-only.
+- Added an icon-only **Image / Video** toggle in Now playing, expanded player, Cover Lyrics and Apple Music lyrics. Rapid switching stays instant while keeping the decoder warm briefly.
+- In right-panel Now playing, video wraps cleanly underneath the top-bar buttons and dissolves downward into the controls, with a recessed vertical volume groove tucked inside the frame instead of protruding Liquid Glass.
+- Removed the Liquid Glass outer frame in all video modes (right panel, expanded player and Cover Lyrics), and disabled the inner hover highlight and dwell preview on the bleeding hero video.
+- Right-panel lyrics now keep the video running smoothly inside the compact 46×46 sleeve.
+- Added **Show music videos** under **Settings → Playback → Streaming quality**.
+- **Memory & minimize fixes**: lowered default video targets from 1080p to 480p (Automatic) and 720p30 (High), replaced three full-resolution BGRA buffers with a single downscaled buffer (`640px` in side panel, `1280px` expanded/lyrics), reused MFT output buffers, stopped decoding immediately when minimized/hidden/occluded, and released the decoder and GPU video surface after 5 seconds idle or in Image mode.
+
+**Settings search**
+
+- Added a cross-section search bar in **Settings** that filters General, Playback, Library, Privacy and About with multi-word folded matching and keywords. Press **Ctrl + F** to focus, **Enter** to finish typing and **Esc** to clear.
+
+**Karaoke voice chat & Listen Together alerts**
+
+- Added open concurrent **Voice chat** mode inside Karaoke rooms so everyone can unmute and speak together, plus **500%** max remote participant mic volume and a **Voice sync** delay indicator.
+- Added host notifications for room joins and song requests via Dynamic Island (accept, decline, open **Room roles**, step through queued requests) and Windows tray notifications when YadaMusic is in the background.
+- Streamlined Listen Together permissions (**Request only**, **Add songs**, **DJ**) and queue placement (**Add to queue**, **Play next**, **Play now**).
+
+**DJ Remix & Queue**
+
+- Added dual-lane **Beat strip** alignment, quick mixer browsing arrows, double-click **Load A / Load B** to clone the opposite deck, **Shift + Load A / B**, hold **Sync** (1s) for master deck, **Shift + Sync** tempo range, **Q** beat snap and **Key** pitch lock.
+- Added offline DJ deck video export via `--deck-audio` / `--deck-video` and `tools/render_decks.py` (see [docs/deck-export.md](docs/deck-export.md)).
+- Separated manual **Add to queue** / **Play next** picks from **Autoplay** inside the queue model so manual picks keep their order across Shuffle and row dragging.
+
+**Material 3 Expressive motion & lyrics**
+
+- Upgraded Home carousels to Material 3 Expressive Multi-browse keylines (large hero cards lead while the two trailing items step down cleanly to Medium and a thin Small capsule).
+- Tuned vertical scroll edge compression and spring physics while keeping unclipped items crisp at 1.0×.
+- Redesigned skeleton loading transitions with shape-kind matching, closest-pair spatial settling, smooth morph deceleration and scroll/resize guards.
+- Opening **Up next** in right-panel Now playing now shrinks the live artwork and pins the live controls to the top above the rising queue (removing the duplicate card inside the queue sheet), using a single-surface video morph so no inner rectangle flashes during transitions.
+- Fixed the right-panel lyrics → Apple Music lyrics transition with smooth crossfade at original scale, bidirectional artwork flight and immediate scroll anchoring to the playhead.
+- Replaced Liquid Glass blur passes with sharp **Liquid Glass dimming** (`0%` bit-exact clear interior with refracted rims).
+- Expanded **Settings → Library → Lyrics sources** with explicit source selection (`Automatic`, `Local files`, `Embedded tags`, `YouTube Music`, `Better Lyrics`, `Unison`, `LRCLIB`, `Lyrics.ovh`, `Custom API`) plus SRT/WebVTT/QRC text support.
+
 ## Windows v2.0.0 · December 24, 2026
 
 [Download Full and Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.0.0) · [Explore the gallery](https://yadamusic.pages.dev/features)

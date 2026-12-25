@@ -5,6 +5,7 @@
 #include "lan/protocol.h"
 #include "lan/voice.h"
 #include "lan/playout.h"
+#include "lan/audience.h"
 #include <deque>
 #include <unordered_set>
 #include <cmath>
@@ -184,6 +185,10 @@ struct Player {
     std::unique_ptr<MusicPlayout> schedule;
     std::atomic<bool> synchronized{};
     std::atomic<unsigned> clockOffset{};
+    AudienceDelay audience;
+    AudienceBudget budget;
+    std::atomic<unsigned> listenerMs{},appliedMs{};
+    std::atomic<bool> newStream{};
     timing::FrameClock clock;
     float level{};
     bool buffering=true;
@@ -202,8 +207,11 @@ struct Player {
     }
     void mix(float* out,unsigned count)noexcept{
         if(synchronized.load(std::memory_order_acquire)){
+            if(newStream.exchange(false))audience.reset();
             unsigned first=clock.advance(timing::frameAt(now()),count);
             schedule->mix(out,count,first+(clockOffset.load()+outputMs())*48);
+            audience.process(out,count,listenerMs.load(std::memory_order_relaxed));
+            appliedMs.store(audience.ms(),std::memory_order_relaxed);
         }else{
             unsigned ready=samples.available();
             if(buffering&&ready<prefill)return;
@@ -223,6 +231,7 @@ struct Player {
     bool play(std::string_view bytes,AudioPipe::Stamp stamp={}){
         if(stamp.generation&&generation!=stamp.generation){
             if(schedule)schedule->clear();
+            newStream=true;
             opus_decoder_ctl(decoder.get(),OPUS_RESET_STATE);
             generation=stamp.generation;
         }
@@ -276,6 +285,15 @@ struct Room::Impl {
     unsigned nextRequest=1;
     std::atomic<float> gain{};
     std::atomic<int> musicOffset{};
+    std::atomic<bool> voiceChatMode{};
+
+    // Snapshot both trims together. The decoder and audio callback never
+    // run under the roster lock.
+    float singerGain(unsigned id){
+        std::scoped_lock guard(mutex);
+        auto person=model.member(id);
+        return person?person->effectiveVoiceGain(VoiceMix::Room)*person->effectiveVoiceGain(VoiceMix::Local):1.f;
+    }
 
     // Under mutex, before the worker takes the roster or outgoing batch.
     // Starting capture never advertises a live mic. Send the state before
@@ -332,6 +350,7 @@ struct Room::Impl {
         voices.enable(false);
         voices.volume(0);
         musicOffset=0;
+        voiceChatMode=false;
         model.latency={};
         model.live=model.waiting=false;
         model.error=std::move(error);
@@ -578,6 +597,7 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
     bool changed=true;
     Latency latency;
     timing::RoomDelay roomDelay;
+    AudienceBudget audience;
     unsigned generation=0;
     int lookahead=0;
     if(opus_encoder_ctl(encoder.get(),OPUS_GET_LOOKAHEAD(&lookahead))!=OPUS_OK)
@@ -597,9 +617,11 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
         auto opus=packet;
         auto stamp=takeNumber(opus),backing=takeNumber(opus);
         int elapsed=int(VoiceChat::tick()-stamp);
-        if(elapsed>1200||elapsed< -100||backing>timing::maxDelay)return true;
-        auto wait=timing::voiceWait(elapsed,backing,latency.music,link.jitter(),voices.outputMs());
-        if(!voices.receive(p.member.id,opus,wait))return false;
+        if(elapsed>1200||elapsed< -100-timing::maxMusicOffset||backing>timing::maxDelay)return true;
+        const bool vc=voiceChatMode.load(std::memory_order_relaxed);
+        auto delay=vc?0u:source.appliedMs.load();
+        auto wait=timing::voiceWait(elapsed,vc?0u:backing,int(delay),link.jitter(),voices.outputMs());
+        if(!voices.receiveGain(p.member.id,opus,wait,singerGain(p.member.id),!vc&&backing&&delay))return false;
         relay(p.member.id,packet);
         return true;
     };
@@ -674,7 +696,7 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
         }
         if(karaoke){
             const bool playing=(changed||time-lastClock>=.2)?m.playing:previous.playing;
-            unsigned base=source.outputMs,required=0,jitter=0;
+            unsigned base=source.outputMs,required=0,jitter=0,voiceLead=0;
             int worst=-1;
             for(auto& peer:peers)if(peer->voice.ready){
                 auto& link=peer->voice;
@@ -683,11 +705,16 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
                 if(link.timing.samples){
                     auto lead=timing::lead(unsigned(link.rtt()),link.jitter(),link.outputMs);
                     required=std::max({required,lead,base});
+                    if(peer->member.mic)
+                        voiceLead=std::max(voiceLead,timing::audienceLead(unsigned(link.rtt()),link.jitter(),voices.outputMs(),false));
                 }
             }
+            const bool vc=voiceChatMode.load(std::memory_order_relaxed);
             auto target=roomDelay.update(required,time);
             source.targetMs=target;
+            source.audienceMs=audience.update(!vc&&voiceLead&&!transmitting,voiceLead);
             latency={worst,jitter,std::max(base,target),timing::extra(target,base),required>timing::maxDelay};
+            latency.audience=source.appliedMs;
             {
                 std::scoped_lock guard(mutex);
                 model.latency=latency;
@@ -704,7 +731,8 @@ void Room::Impl::host(std::stop_token stop,Network network,AudioPipe& source,boo
                             number(link.jitter())+number(target)+number(link.timing.offset));
             }
             for(int i=0;i<3&&transmitting;++i){
-                auto packet=voices.capture(VoiceChat::tick(),playing?latency.music:0);
+                const bool alignVoice=playing&&!vc;
+                auto packet=voices.capture(VoiceChat::tick()-(alignVoice?latency.audience:0),alignVoice?latency.music:0);
                 if(packet.opus.empty())break;
                 relay(local.id,voiceData(packet));
             }
@@ -861,6 +889,11 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
         status.live=true;
         std::scoped_lock guard(mutex);
         if(status.music.order!=model.music.order)discardOldArt(status.music);
+        // Local adjustments survive new host snapshots for this membership.
+        for(auto& person:status.people)if(auto old=model.member(person.id)){
+            person.localDb=old->localDb;
+            person.localPercent=old->localPercent;
+        }
         model=status;
         return true;
     };
@@ -894,7 +927,10 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
         }
         if(type==Type::State){
             auto old=status.people;
+            bool wasPlaying=status.music.playing;
             unsigned revision=readSnapshot(status,payload);
+            voiceChatMode=status.music.karaoke.voiceChat;
+            if(wasPlaying&&!status.music.playing&&player.schedule)player.schedule->clear();
             status.presentation={};
             if(!status.member(status.me))return false;
             if(!voiceReady&&status.music.karaoke.interactive){
@@ -954,10 +990,14 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
             auto sender=takeNumber(payload),stamp=takeNumber(payload),backing=takeNumber(payload);
             int elapsed=int(hostTime()-stamp);
             auto person=status.member(sender);
-            if(!person||!person->mic||sender==status.me||!clockReady||elapsed>1200||elapsed< -100||backing>timing::maxDelay)
+            if(!person||!person->mic||sender==status.me||!clockReady||elapsed>1200||
+               elapsed< -100-timing::maxMusicOffset||backing>timing::maxDelay)
                 return true;
-            auto wait=timing::voiceWait(elapsed,backing,listener.common,status.latency.jitter,voices.outputMs());
-            return voices.receive(sender,payload,wait);
+            const bool vc=voiceChatMode.load(std::memory_order_relaxed);
+            auto delay=vc?0u:player.appliedMs.load();
+            auto wait=timing::voiceWait(elapsed,vc?0u:backing,delay?int(delay)+listener.localOffset():0,
+                                        status.latency.jitter,voices.outputMs());
+            return voices.receiveGain(sender,payload,wait,singerGain(sender),!vc&&backing&&delay);
         }
         if(type==Type::Audio)return (voiceReady&&!output)||player.play(payload);
         if(type==Type::Receipt&&payload.size()==1&&uint8_t(payload[0])<=uint8_t(Response::Stale)){
@@ -970,7 +1010,10 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
             auto member=std::ranges::find(status.people,id,&Member::id);
             if(member==status.people.end()||!readProfile(*member,payload))return false;
             std::scoped_lock guard(mutex);
-            model.people=status.people;return true;
+            if(auto it=std::ranges::find(model.people,id,&Member::id);it!=model.people.end()){
+                it->shape=member->shape;it->photo=member->photo;
+            }
+            return true;
         }
         if(type==Type::Picture){
             if(!incoming.append(payload))return false;
@@ -1028,8 +1071,26 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
         for(auto c:requests)host.queue(Type::Command,std::string(1,char(c)));
         for(auto& [type,data]:outgoingPackets)host.queue(type,data);
         if(voiceReady){
+            bool hearing=false,relayed=false;
+            for(auto& person:status.people)if(person.id!=status.me&&person.mic){
+                hearing=true;relayed|=person.id!=1;
+            }
+            auto rtt=unsigned(std::max(0,status.latency.rtt));
+            // A relayed voice travelled from the other guest to the host
+            // first. The shared lead covers that leg even on asymmetric routes.
+            auto desired=timing::audienceLead(rtt,status.latency.jitter,voices.outputMs(),relayed);
+            const bool vc=voiceChatMode.load(std::memory_order_relaxed);
+            if(relayed)desired=std::max(desired,std::min(timing::maxAudience,listener.common+rtt/2+voices.outputMs()));
+            player.listenerMs=player.budget.update(!vc&&hearing&&!transmitting,desired);
+            unsigned actual=player.appliedMs.load();
+            if(actual!=status.latency.audience){
+                status.latency.audience=actual;
+                std::scoped_lock guard(mutex);model.latency.audience=actual;
+            }
             for(int i=0;i<3&&transmitting&&clockReady;++i){
-                auto packet=voices.capture(hostTime(),status.music.playing?listener.common:0);
+                const bool alignVoice=status.music.playing&&!vc;
+                auto heard=alignVoice?int(actual)+listener.localOffset():0;
+                auto packet=voices.capture(hostTime()-unsigned(heard),alignVoice?listener.common:0);
                 if(packet.opus.empty())break;
                 if(host.output.size()<pictureChunk)host.queue(Type::Voice,voiceData(packet));
             }
@@ -1072,7 +1133,7 @@ std::unique_ptr<Room> Room::host(const Network& network,Str name,AudioPipe& sour
         if(stop.stop_requested())return;
         try{s->host(stop,network,source,discoverable);}
         catch(const std::exception&){s->fail(L"Couldn’t keep the room open.");}
-        source.active=false;source.targetMs=0;
+        source.active=false;source.targetMs=0;source.audienceMs=0;
     });
     return std::unique_ptr<Room>(new Room(std::move(ptr)));
 }
@@ -1185,7 +1246,7 @@ void Room::Impl::commitMusic(Music music,Audio::Presentation presentation){
     }
     if(s.music.karaoke!=music.karaoke||s.music.order!=music.order||s.music.playing!=music.playing||s.music.cursor!=music.cursor||
        s.music.sound!=music.sound||s.music.repeat!=music.repeat||s.music.shuffled!=music.shuffled||
-       s.music.filters!=music.filters||s.music.activity!=music.activity)dirty=true;
+       s.music.filters!=music.filters||s.music.activity!=music.activity||s.music.queued!=music.queued)dirty=true;
     s.music=std::move(music);
     s.presentation=presentation;
     s.updated=now();
@@ -1225,17 +1286,32 @@ bool Room::setVocalReduction(bool enabled){
     impl->dirty=true;
     return true;
 }
-bool Room::admit(unsigned id,bool accept){
+bool Room::setVoiceChat(bool enabled){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    if(!s.host||!s.live||!s.music.karaoke.interactive)return false;
+    if(s.music.karaoke.voiceChat!=enabled){
+        s.music.karaoke.voiceChat=enabled;
+        impl->voiceChatMode=enabled;
+        impl->dirty=true;
+    }
+    return true;
+}
+bool Room::admit(unsigned id,bool accept,std::optional<unsigned> access){
     std::scoped_lock guard(impl->mutex);
     auto& s=impl->model;
     auto it=std::ranges::find(s.knocks,id,&Member::id);
-    if(!s.host||!s.live||it==s.knocks.end())return false;
-    if(accept&&s.people.size()<maxPeople){
+    if(!s.host||!s.live||it==s.knocks.end()||(access&&(*access&~allAccess)))return false;
+    if(accept&&s.people.size()>=maxPeople)return false;
+    if(accept){
         s.people.push_back(*it);
         if(s.approval)s.people.back().access&=~AddSongs;
         else s.people.back().access|=AddSongs;
         if(s.music.shared)s.people.back().access|=playbackAccess;
         else s.people.back().access&=~playbackAccess;
+        // Apply a host's explicit role before publishing the admission.
+        // No first round trip with the room defaults.
+        if(access)s.people.back().access=(*access&RequestSongs)?*access:*access&~AddSongs;
     }
     s.knocks.erase(it);
     return true;
@@ -1259,6 +1335,42 @@ void Room::volume(float value){
 Microphone::State Room::microphoneState()const{return impl->voices.state();}
 bool Room::microphone()const{return impl->voices.enabled();}
 bool Room::monitoring()const{return impl->voices.monitoring();}
+void Room::setVoiceBoost(VoiceBoost boost){impl->voices.setBoost(boost);}
+bool Room::setSingerLevel(unsigned id,VoiceMix mix,int db){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    if(!s.live||!s.music.karaoke.interactive||id==s.me||impl->worker.get_stop_token().stop_requested())return false;
+    if(mix==VoiceMix::Room&&!s.host)return false;
+    auto person=std::ranges::find(s.people,id,&Member::id);
+    if(person==s.people.end())return false;
+    auto& value=mix==VoiceMix::Room?person->voiceDb:person->localDb;
+    auto& percent=mix==VoiceMix::Room?person->voicePercent:person->localPercent;
+    db=std::clamp(db,-Member::maxVoiceDb,Member::maxVoiceDb);
+    if(value!=db||percent!=-1){
+        value=db;percent=-1;
+        if(mix==VoiceMix::Room)impl->dirty=true;
+    }
+    return true;
+}
+bool Room::setSingerPercent(unsigned id,VoiceMix mix,int percent){
+    std::scoped_lock guard(impl->mutex);
+    auto& s=impl->model;
+    if(!s.live||!s.music.karaoke.interactive||id==s.me||impl->worker.get_stop_token().stop_requested())return false;
+    if(mix==VoiceMix::Room&&!s.host)return false;
+    auto person=std::ranges::find(s.people,id,&Member::id);
+    if(person==s.people.end())return false;
+    auto& dbValue=mix==VoiceMix::Room?person->voiceDb:person->localDb;
+    auto& pctValue=mix==VoiceMix::Room?person->voicePercent:person->localPercent;
+    percent=std::clamp(percent,0,Member::maxVoicePercent);
+    int db=percent<=0?-Member::maxVoiceDb:std::clamp(int(std::lround(20.f*std::log10(percent*.01f))),-Member::maxVoiceDb,Member::maxVoiceDb);
+    int storedPct=percent==100?-1:percent;
+    if(storedPct!=pctValue||db!=dbValue){
+        pctValue=storedPct;dbValue=db;
+        if(mix==VoiceMix::Room)impl->dirty=true;
+    }
+    return true;
+}
+float Room::micPeak()const{return impl->voices.micPeak();}
 int Room::musicOffset()const{return impl->musicOffset.load();}
 bool Room::setMusicOffset(int ms){
     std::scoped_lock guard(impl->mutex);

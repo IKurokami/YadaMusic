@@ -13,7 +13,9 @@ public:
     Str apply(const Command&,Stop);
     Suggestions suggestions(View,Stop);
     Str lyrics(View videoId,Stop);
+    VideoInfo videoInfo(View videoId,Stop);
     ResolveStream resolver(View videoId,Quality);
+    ResolveStream videoResolver(View videoId,Quality);
     std::string artwork(View url,Stop);
     Statistics stats()const;
     void cacheLimit(size_t megabytes);

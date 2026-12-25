@@ -9,6 +9,11 @@ float ease(float v){
     v=std::clamp(v,0.f,1.f);
     return v*v*(3-2*v);
 }
+float easeOut(float v){
+    v=std::clamp(v,0.f,1.f);
+    float inv=1.f-v;
+    return 1.f-inv*inv*inv;
+}
 struct ShapeBeat {
     shape::Form form;
     float morph,angle,x,y;
@@ -25,6 +30,15 @@ ShapeBeat beat(double seconds,size_t order,bool still){
     float u=.5f-.5f*std::cos(tau*phase);
     float a=-24.f+f*120.f-11.f*std::sin(tau*phase);
     return {sequence[(step+order)%std::size(sequence)],u,a,std::sin(tau*f/3),std::cos(tau*f/2)};
+}
+PageContent::Placeholder::Kind classifyControl(const Control& n,bool featured){
+    if(featured||n.action.type==A::Daily||n.action.type==A::Mix)return PageContent::Placeholder::Promo;
+    const auto& r=n.unclipped.w>1?n.unclipped:n.bounds;
+    if(r.h<=94.f&&r.w>r.h*1.9f){
+        if(n.artwork.w>1&&n.artwork.cx()>r.cx())return PageContent::Placeholder::Mood;
+        return PageContent::Placeholder::Row;
+    }
+    return PageContent::Placeholder::Card;
 }
 }
 void App::loadingArt(Rect photo,float radius,size_t key,float alpha){
@@ -54,6 +68,7 @@ void App::loadingArt(Rect photo,float radius,size_t key,float alpha){
 void App::loadingFrame(){
     auto& page=*dest.music;
     if(page.busy){
+        if(!loading.waiting)loading.started=clock;
         loading.waiting=true;
         // Only guest Home shows locally ranked picks before the online shelves.
         loading.home=dest.page==Page::Home&&account.active<0&&!accountBusy&&quick.empty()&&page.result->rows.empty();
@@ -61,6 +76,8 @@ void App::loadingFrame(){
         loading.progress=1;
         loading.shapes.clear();
         loading.sample=clock;
+        loading.originScroll=scroll.get();
+        loading.originWidth=scroller.w;
     }else if(loading.waiting){
         loading.waiting=false;
         loading.progress=loading.shapes.empty()||reduce?1.f:0.f;
@@ -70,18 +87,20 @@ void App::loadingFrame(){
 void App::beginResults(){
     if(!loading.home)loading.firstControl=visible.size();
     if(loading.progress>=1||loading.firstRow)return;
-    // Let the destination run normal layout now, including art requests.
-    // The transient layer only controls its opacity while the slots move.
-    float alpha=ease((loading.progress-.06f)/.68f);
+    // Fade the real content in smoothly while matching skeletons settle over it.
+    float alpha=ease(loading.progress/.72f);
     if(alpha<.999f){
         canvas.mask(scroller,0,alpha);
         loading.layer=true;
     }
 }
 void App::paintPlaceholder(const Placeholder& item,size_t order,float settle,Id image){
-    float fade=1-ease((settle-.08f)/.84f);
+    float fade=1-ease((settle-.05f)/.88f);
     if(fade<=0)return;
-    auto wave=beat(loading.sample,order,reduce);
+    // Smoothly decelerate the morph phase from loading.sample instead of
+    // freezing abruptly the instant the network response arrives.
+    double liveTime=reduce?loading.sample:loading.sample+.26*double(easeOut(settle));
+    auto wave=beat(liveTime,order,reduce);
     auto r=item.surface;
     auto f=item.photo;
     Color background=order%3==1?theme.alt:theme.tint;
@@ -91,13 +110,13 @@ void App::paintPlaceholder(const Placeholder& item,size_t order,float settle,Id 
     bool heading=item.kind==Placeholder::Heading;
     if(!heading){
         auto surface=feature?mix(theme.low,background,.72f):row?theme.low:mix(theme.low,background,.42f);
-        float radius=std::min(r.h*.5f,(row?18.f:27.f)+(row?5.f:20.f)*wave.morph*(1-settle));
+        float radius=std::min(r.h*.5f,(row?18.f:24.f)+(row?4.f:16.f)*wave.morph*(1-settle));
         canvas.box(r,radius,surface.alpha(fade));
         float d=std::min(f.w,f.h);
         float amount=wave.morph*(1-settle)+settle;
         float angle=wave.angle+settle*(90.f*std::ceil((wave.angle+16.f)/90.f)-wave.angle);
-        float extent=std::lerp(row?.96f:feature?.91f:.57f,1.05f,settle);
-        auto stamp=f.center(d*extent,d*extent).move(.088f*d*wave.x*(1-settle),.063f*d*wave.y*(1-settle));
+        float extent=std::lerp(row?.96f:feature?.91f:.58f,1.02f,settle);
+        auto stamp=f.center(d*extent,d*extent).move(.075f*d*wave.x*(1-settle),.054f*d*wave.y*(1-settle));
         if(!row&&d>44){
             canvas.mask(r,radius);
             auto shadow=stamp.inset(-.21f*d).move(.25f*d,-.11f*d);
@@ -108,9 +127,9 @@ void App::paintPlaceholder(const Placeholder& item,size_t order,float settle,Id 
             canvas.circle(stamp.cx()+d*.32f,stamp.cy()-.31f*d,.042f*d,strong.alpha(.31f*fade));
             // A cached cover appears inside the moving outline first. Its
             // crop converges on the live image, already drawn underneath.
-            if(image&&settle>.025f&&canvas.imageSize(image)){
+            if(image&&settle>.04f&&canvas.imageSize(image)){
                 canvas.maskForm(stamp,wave.form,amount,angle);
-                canvas.image(image,f.inset(-.075f*d*(1-settle)),0,ease(settle*2.4f)*fade);
+                canvas.image(image,f.inset(-.06f*d*(1-settle)),0,ease(settle*2.2f)*fade);
                 canvas.unmask();
             }
             canvas.unmask();
@@ -119,8 +138,8 @@ void App::paintPlaceholder(const Placeholder& item,size_t order,float settle,Id 
     auto line=[&](Rect text,float phase,float opacity){
         if(text.w<=0||text.h<=0)return;
         float shift=phase*(1-settle);
-        text.w*=.93f+.07f*shift+.07f*settle;
-        text.y+=shift*1.75f;
+        text.w*=.94f+.06f*shift+.06f*settle;
+        text.y+=shift*1.4f;
         canvas.box(text,text.h*.5f,mix(theme.sub,strong,.33f).alpha(opacity*fade));
     };
     line(item.title,wave.x,feature?.23f:.19f);
@@ -133,39 +152,48 @@ void App::placeholder(Placeholder item){
     // A local ranking may still be pending after the network transition.
     // Only the active transition owns geometry for the next frame.
     if(reduce||!loading.waiting)return;
-    // Keep the last presented screen geometry. On completion it can be
-    // different from the final row height, column count and scroll offset.
+    // Keep the last presented screen geometry relative to the current scroll.
     for(auto* box:{&item.surface,&item.photo,&item.title,&item.byline})*box=screen(*box);
     loading.shapes.push_back(item);moving=true;
 }
 float App::loadingShelf(float x,float y,float w,bool quickPicks){
     Carousel pattern;pattern.configure(w,16,true);
-    float dx=pattern.stride,d=dx-13;
+    std::vector<Carousel::Slot> slots;
+    pattern.layout(0,slots);
+    float d=std::min(232.f,pattern.cardWidth);
+    float cardH=d+46;
     if(quickPicks)canvas.text(L"Quick picks",{x,y,w,39},w<620?22.f:25.f,theme.ink,710);
     else placeholder({Placeholder::Heading,{},{},{x,y+10,std::min(w*.48f,215.f),19}});
     y+=50;
-    canvas.clip({x,y-4,w,d+63});
-    for(int i=0;i<=pattern.columns&&i*dx<w;++i){
-        Rect r{x+i*dx,y,d,d};
-        float fraction=i%3==1?.82f:i%3==2?.65f:.73f;
-        placeholder({Placeholder::Card,r,r,{r.x+2,r.b()+13,d*fraction,13},
-            {r.x+2,r.b()+37,d*(1.28f-fraction),9}});
+    canvas.clip({x,y-4,w,cardH+12});
+    for(const auto& item:slots){
+        float shown=std::clamp(item.w/std::max(1.f,d),0.f,1.f);
+        float smallFactor=std::clamp((.52f-shown)/.30f,0.f,1.f);
+        float h=std::lerp(cardH,d,smallFactor);
+        float top=y+(cardH-h)*.5f;
+        Rect r{x+item.x,top,item.w,h};
+        Rect photo{r.x,r.y,r.w,std::min(d,h)};
+        float fraction=item.index%3==1?.82f:item.index%3==2?.65f:.73f;
+        Rect titleRect=shown>.48f?Rect{r.x+4,r.y+d+8,std::max(12.f,(r.w-8)*fraction),13}:Rect{};
+        Rect byline=shown>.48f?Rect{r.x+4,r.y+d+29,std::max(10.f,(r.w-8)*(1.28f-fraction)),9}:Rect{};
+        placeholder({Placeholder::Card,r,photo,titleRect,byline});
     }
     canvas.unclip();
-    return y+d+75;
+    return y+cardH+22;
 }
 float App::loadingMixes(float x,float y,float w){
     bool stack=w<558;
-    float width=stack?w:(w-14)*.5f;
+    constexpr float gapX=3.f;
+    float width=stack?w:(w-gapX)*.5f;
     float h=stack?146.f:std::clamp(width*.39f,148.f,202.f);
     for(int i=0;i<2;++i){
-        Rect r{x+(stack?0:i*(width+14)),y+(stack?i*(h+12):0),width,h};
+        Rect r{x+(stack?0:i*(width+gapX)),y+(stack?i*(h+3):0),width,h};
         float d=std::min(width*.42f,h);
         Rect art{r.r()-d-15,r.cy()-d*.5f,d,d};
         placeholder({Placeholder::Promo,r,art,{r.x+25,r.cy()-31,r.w*.35f,25},
             {r.x+25,r.cy()+12,r.w*.26f,18}});
     }
-    return y+(stack?2*h+12:h)+25;
+    return y+(stack?2*h+3:h)+25;
 }
 float App::loadingResults(float x,float y,float w){
     auto p=dest.music->query.page;
@@ -237,40 +265,96 @@ float App::loadingResults(float x,float y,float w){
 void App::endResults(){
     if(loading.layer){canvas.unmask();loading.layer=false;}
     if(loading.progress>=1)return;
-    // The real controls have their final layout now. Pair only like kinds:
-    // a short shelf must never send its spare cover across a promo panel.
-    std::vector<Control*> songs,promos,quickCards;
+    // Collect real loaded controls and classify them by visual shape so a
+    // skeleton never leaps across unrelated sections or morphs Card <-> Row.
+    struct Target {
+        Control* control{};
+        Placeholder::Kind kind{};
+        Rect box{},photo{};
+    };
+    std::vector<Target> targets;
+    targets.reserve(visible.size()-std::min(visible.size(),loading.firstControl));
     for(size_t j=loading.firstControl;j<visible.size();++j){
         auto* n=visible[j];
-        if(n->bounds.w<8||n->bounds.h<8)continue;
+        auto box=n->unclipped.w>1?n->unclipped:n->bounds;
+        if(box.w<8||box.h<8||n->bounds.w<4||n->bounds.h<4)continue;
+        bool featured=false;
         switch(n->action.type){
         case A::MusicRow:
             if(dest.page==Page::Search&&dest.music&&!loading.firstRow&&!dest.music->search.featured.empty()
-                &&size_t(n->action.slot)==dest.music->search.featured.front()){
-                promos.push_back(n);break;
-            }
-            if(n->action.slot>=0&&size_t(n->action.slot)>=loading.firstRow)songs.push_back(n);
+                &&size_t(n->action.slot)==dest.music->search.featured.front())featured=true;
+            else if(n->action.slot<0||size_t(n->action.slot)<loading.firstRow)continue;
             break;
-        case A::Daily:case A::Mix:promos.push_back(n);break;
-        case A::Quick:quickCards.push_back(n);break;
-        default:break;
+        case A::Daily:case A::Mix:case A::Quick:break;
+        default:continue;
+        }
+        auto photo=n->artwork.w>2?n->artwork:box;
+        targets.push_back({n,classifyControl(*n,featured),box,photo});
+    }
+
+    const float scrollShift=loading.originScroll-scroll.get();
+    const bool allowMorph=!reduce&&std::abs(scroller.w-loading.originWidth)<=24.f&&std::abs(scrollShift)<=160.f;
+    const float maxDist=std::clamp(std::min(scroller.w,scroller.h)*.26f,132.f,228.f);
+
+    // Greedy closest-pair matching strictly within the same visual kind and
+    // a bounded spatial radius. Nearby items glide seamlessly into place;
+    // mismatched or far-off skeletons dissolve calmly in-place instead.
+    std::vector<int> match(loading.shapes.size(),-1);
+    if(allowMorph&&!targets.empty()&&!loading.shapes.empty()){
+        struct Pair {
+            size_t shape{},target{};
+            float cost{};
+        };
+        std::vector<Pair> pairs;
+        for(size_t i=0;i<loading.shapes.size();++i){
+            const auto& s=loading.shapes[i];
+            if(s.kind==Placeholder::Heading)continue;
+            float scx=s.surface.cx(),scy=s.surface.cy()+scrollShift;
+            for(size_t j=0;j<targets.size();++j){
+                const auto& tgt=targets[j];
+                if(tgt.kind!=s.kind)continue;
+                if(loading.home&&tgt.control->action.type!=A::Quick&&s.kind==Placeholder::Card&&s.surface.cy()<scroller.cy())continue;
+                float dx=tgt.box.cx()-scx;
+                float dy=(tgt.box.cy()-scy)*1.35f; // prefer same-row alignment
+                float dist=std::hypot(dx,dy);
+                if(dist>maxDist)continue;
+                float sizeDiff=std::abs(tgt.box.w-s.surface.w)+std::abs(tgt.box.h-s.surface.h);
+                if(sizeDiff>std::max(s.surface.w,s.surface.h)*1.35f)continue;
+                pairs.push_back({i,j,dist+sizeDiff*.35f});
+            }
+        }
+        std::ranges::sort(pairs,{},&Pair::cost);
+        std::vector<bool> usedShape(loading.shapes.size()),usedTarget(targets.size());
+        for(const auto& p:pairs){
+            if(usedShape[p.shape]||usedTarget[p.target])continue;
+            usedShape[p.shape]=true;
+            usedTarget[p.target]=true;
+            match[p.shape]=int(p.target);
         }
     }
-    size_t songIndex=0,mixIndex=0,quickIndex=0;
-    bool topPicks=loading.home;
-    auto take=[](const auto& list,size_t& i)->Control*{return i<list.size()?list[i++]:nullptr;};
+
+    const float viewW=std::max(1.f,scroller.w),viewH=std::max(1.f,scroller.h);
     for(size_t i=0;i<loading.shapes.size();++i){
         auto item=loading.shapes[i];
-        if(item.kind==Placeholder::Promo||item.kind==Placeholder::Heading)topPicks=false;
-        auto* n=item.kind==Placeholder::Heading?nullptr:item.kind==Placeholder::Promo?take(promos,mixIndex):
-            topPicks?take(quickCards,quickIndex):take(songs,songIndex);
-        float delay=.015f*std::min(i,size_t(12));
-        auto t=ease((loading.progress-delay)/.82f);
-        if(t>=1)continue;
-        auto travel=1-std::pow(1-t,3.f);
-        if(n){
-            Rect box=n->bounds;
-            Rect photo=n->artwork.w>2?n->artwork:box;
+        // Keep skeletons anchored to the scrolled content coordinate frame.
+        if(scrollShift!=0){
+            for(auto* r:{&item.surface,&item.photo,&item.title,&item.byline})*r=r->move(0,scrollShift);
+        }
+        // Spatial top-left diagonal stagger rather than raw vector index.
+        const auto& anchor=item.kind==Placeholder::Heading?item.title:item.surface;
+        float normY=std::clamp((anchor.cy()-scroller.y)/viewH,0.f,1.f);
+        float normX=std::clamp((anchor.cx()-scroller.x)/viewW,0.f,1.f);
+        float delay=.12f*std::clamp(normY*.72f+normX*.28f,0.f,1.f);
+        float localT=std::clamp((loading.progress-delay)/(1.f-delay),0.f,1.f);
+        if(localT>=1.f)continue;
+        float t=ease(localT);
+        float travel=easeOut(localT);
+        int matchedIdx=match[i];
+        Id id=0;
+        if(matchedIdx>=0){
+            const auto& tgt=targets[matchedIdx];
+            Rect box=tgt.box;
+            Rect photo=tgt.photo;
             Rect name,sub;
             if(item.kind==Placeholder::Promo){
                 auto d=std::min(box.h,box.w*.45f);
@@ -280,29 +364,38 @@ void App::endResults(){
             }else if(item.kind==Placeholder::Mood){
                 photo={box.r()-69,box.cy()-32,64,64};
                 name={box.x+17,box.cy()-7,box.w*.45f,14};
-            }else if(box.w>photo.w+79&&box.h<=90){
-                name={photo.r()+13,photo.cy()-13,box.w*.34f,12};
-                sub={name.x,photo.cy()+10,box.w*.22f,9};
+            }else if(item.kind==Placeholder::Row){
+                name={photo.r()+13,photo.cy()-13,std::min(item.title.w,std::max(40.f,box.r()-photo.r()-48)),12};
+                sub={name.x,photo.cy()+10,std::min(item.byline.w,name.w*.75f),9};
             }else{
-                box=photo;
-                name={photo.x+1,photo.b()+11,photo.w*.76f,13};
-                sub={photo.x+1,photo.b()+35,photo.w*.53f,10};
+                name={box.x+4,photo.b()+10,std::max(0.f,std::min(item.title.w,box.w-8)),13};
+                sub={box.x+4,photo.b()+31,std::max(0.f,std::min(item.byline.w,box.w-8)),10};
             }
             item.surface=mix(item.surface,box,travel);
             item.photo=mix(item.photo,photo,travel);
-            item.title=mix(item.title,name,travel);
+            if(item.title.w>0)item.title=mix(item.title,name,travel);
             if(item.byline.w>0)item.byline=mix(item.byline,sub,travel);
-        }else{
-            auto shrink=[&](Rect& r){
-                r=r.center(r.w*(1-.42f*t),r.h*(1-.33f*t)).move(0,-13*t);
+            if(item.kind==Placeholder::Card)id=tgt.control->action.arg;
+        }else if(item.kind!=Placeholder::Heading){
+            // Calm in-place settle without leaping upward or shrinking sharply.
+            float shrink=1.f-.06f*t;
+            auto settleRect=[&](Rect& r){
+                if(r.w<=0||r.h<=0)return;
+                r=r.center(r.w*shrink,r.h*shrink);
             };
-            for(auto* r:{&item.surface,&item.photo,&item.title,&item.byline})shrink(*r);
+            settleRect(item.surface);
+            settleRect(item.photo);
+            settleRect(item.title);
+            settleRect(item.byline);
         }
         for(auto* r:{&item.surface,&item.photo,&item.title,&item.byline})*r=r->move(-offsetX,-offsetY);
-        auto id=n&&item.kind==Placeholder::Card?n->action.arg:0;
         paintPlaceholder(item,i,t,id);
     }
-    loading.progress=std::min(1.f,loading.progress+float(std::min(.04,dt)/.48));
+    // Adaptive transition pace: brisk on quick local/cached loads, gently
+    // longer after long waits so the handoff always feels fluid and natural.
+    double waited=loading.started>0?std::max(0.,loading.sample-loading.started):0.3;
+    float duration=std::clamp(float(.34+.14*std::clamp(waited/1.2,0.,1.)),.34f,.48f);
+    loading.progress=std::min(1.f,loading.progress+float(std::min(.04,dt)/duration));
     moving=true;
 }
 }

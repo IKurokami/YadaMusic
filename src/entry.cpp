@@ -16,6 +16,10 @@ static Config parse(){
         Str flag=args[i];
         auto next=[&]()->Str{return i+1<argc?args[++i]:L"";};
         if(flag==L"--profile"){cfg.root=fs::absolute(next());cfg.previousLibrary.clear();}
+        else if(flag==L"--deck-audio"||flag==L"--deck-video"){
+            cfg.deckProject=fs::absolute(next());cfg.deckAudio=flag==L"--deck-audio";
+            cfg.preview=cfg.hidden=cfg.muted=true;
+        }
         else if(flag==L"--snapshot"){cfg.snapshot=fs::absolute(next());cfg.preview=cfg.hidden=true;}
         else if(flag==L"--peek")cfg.previewItems.push_back(next());
         else if(flag==L"--expanded")cfg.fullPlayer=true;
@@ -207,7 +211,10 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     }catch(const std::exception& ex){
         auto msg=pm::wide(ex.what());
         OutputDebugStringW(msg.c_str());
-        if(!wcsstr(GetCommandLineW(),L"--snapshot"))
+        if(wcsstr(GetCommandLineW(),L"--deck-audio")||wcsstr(GetCommandLineW(),L"--deck-video")){
+            std::string error=std::string(ex.what())+"\n";
+            DWORD count{};WriteFile(GetStdHandle(STD_ERROR_HANDLE),error.data(),DWORD(error.size()),&count,nullptr);
+        }else if(!wcsstr(GetCommandLineW(),L"--snapshot"))
             MessageBoxW(nullptr,msg.c_str(),L"YadaMusic could not start",MB_OK|MB_ICONERROR);
     }
     RoUninitialize();return result;

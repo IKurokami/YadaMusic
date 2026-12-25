@@ -173,6 +173,7 @@ lan::Music App::roomMusic(){
         m.filters.push_back({chip.label,chip.selected});
     }
     if(!active()||playback.cursor>=playback.queue.size())return m;
+    m.queued=unsigned(std::min<size_t>(playback.pending(),lan::maxQueue));
     // The host and lobby display the local player immediately. The full
     // network order is independent of this one-song player view.
     m.order=std::make_shared<const lan::Queue>(1,roomRow(playback.cursor));
@@ -371,6 +372,8 @@ void App::followRoom(lan::Status& state){
     }
     bool modesChanged=playback.repeat!=m.repeat||playback.shuffled!=m.shuffled;
     playback.cursor=songNow?m.cursor:0;
+    auto manual=songNow&&m.queued?std::min(playback.queue.size(),playback.cursor+1+*m.queued):0;
+    if(playback.manualEnd!=manual){playback.manualEnd=manual;request();}
     playback.repeat=m.repeat;playback.shuffled=m.shuffled;
     unsigned key=songNow?songNow->key:0;
     bool switchedTrack=first||key!=t.currentKey||(songNow&&current!=playback.queue[playback.cursor]);
@@ -410,10 +413,7 @@ void App::removeLocalInRoom(Id id){
     // Only update the queue that will resume after Leave room.
     auto& local=*together.saved;
     auto& order=local.playback;
-    auto index=std::min(order.cursor,order.queue.size());
-    index-=std::count(order.queue.begin(),order.queue.begin()+index,id);
-    std::erase(order.queue,id);std::erase(order.original,id);
-    order.cursor=order.queue.empty()?0:std::min(index,order.queue.size()-1);
+    order.eraseTrack(id);
     if(local.current==id){
         local.current=order.queue.empty()?0:order.queue[order.cursor];
         local.length=song(local.current)?song(local.current)->duration:0;
@@ -522,7 +522,7 @@ void App::clearQueued(){
         t.ledger.rows={keep};
         roomActivity(roomActor()+L" cleared the queue");
     }
-    playback.queue={current};playback.cursor=0;playback.edited();
+    playback.queue={current};playback.cursor=playback.manualEnd=0;playback.edited();
     saveQueue();request();
 }
 void App::processRoomEdit(const lan::Edit& e){

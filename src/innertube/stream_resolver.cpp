@@ -12,12 +12,13 @@ StreamLease StreamResolver::get(Stop stop){
     if(session==epoch&&unavailable&&now()<retryAfter)throw *unavailable;
     last={};unavailable.reset();
     try{
-        unsigned flags=progressiveRefused?rust::PreferHls:0;
-        auto selected=rust::resolve(*api,videoId,quality,stop,flags);
+        unsigned flags=(!video&&progressiveRefused)?rust::PreferHls:0;
+        auto selected=video?rust::resolveVideo(*api,videoId,quality,stop,flags)
+                           :rust::resolve(*api,videoId,quality,stop,flags);
         if(stop.stop_requested()||epoch!=api->session.epoch())throw MediaError{E_ABORT};
         session=epoch;
         selected.buffer=newStreamCache();
-        if(!selected.isHls()){
+        if(!video&&!selected.isHls()){
             selected.onRefused=[weak=weak_from_this()]{
                 if(auto self=weak.lock())self->markRefused();
             };

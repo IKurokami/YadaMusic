@@ -34,13 +34,16 @@ public:
     bool enabled()const;
     bool monitor(bool,float gain=1.f);
     bool monitoring()const;
+    void setBoost(VoiceBoost);
+    float micPeak()const;
     bool failed()const;
     void volume(float);
     unsigned outputMs()const;
     static unsigned tick(){return unsigned(uint64_t(now()*1000));}
     struct Packet {unsigned stamp{},backing{};std::string opus;};
     Packet capture(unsigned hostTime,unsigned backing);
-    bool receive(unsigned id,std::string_view opus,unsigned waitMs);
+    bool receive(unsigned id,std::string_view opus,unsigned waitMs,int db=0,bool aligned=false);
+    bool receiveGain(unsigned id,std::string_view opus,unsigned waitMs,float gain,bool aligned=false);
     void silence(unsigned id);
     void pump();
 };

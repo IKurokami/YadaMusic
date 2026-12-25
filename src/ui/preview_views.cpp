@@ -176,7 +176,8 @@ void App::previewPageView(Control& card,Rect window,Rect original){
     if(page.busy&&page.size()==0)summary=L"Loading…";
     else if(page.failed&&page.size()==0)summary=L"Preview unavailable";
     else if(queue&&current&&active()){
-        tag=std::format(L"Queue  ·  {} of {}",playback.cursor+1,page.size());
+        tag=together.guest()?std::format(L"Queue  ·  {} of {}",playback.cursor+1,page.size()):
+            std::format(L"Up next  ·  {} queued",playback.pending());
         summary=active()->title;
     }else if(lines)summary=page.subtitle;
     else if(bookmarks)summary=countText(page.size(),L"bookmark",L"bookmarks");
@@ -299,6 +300,7 @@ void App::previewRows(PreviewPage& page,Rect area){
     PreviewGrid grid{count,columns,page.artistGrid&&!page.online};
     int rowCount=grid.rows();
     auto& sections=page.sections;
+    sections.queue=queue?queueSections(false):QueueSections{};
     auto content=sections.top(rowCount,step);
     float overflow=content+int(tail)*step-area.h;
     list.bounds(overflow>.01f?overflow:0.f,area.h,reduce);
@@ -341,6 +343,7 @@ void App::previewRows(PreviewPage& page,Rect area){
         int row=grid.rowOf(i),col=i-grid.first(row),across=grid.width(row);
         float pitch=(bodyArea.w+groups::gap)/across;
         Rect r{area.x+col*pitch,area.y+sections.top(row,step)-list.get(),pitch-groups::gap,step-groups::gap};
+        if(i==sections.queue.split)queueDivider({r.x,r.y-QueueSections::gap,r.w,QueueSections::gap});
         if(auto index=sections.shelf(i);index>=0&&r.y>area.y&&r.y-PreviewSections::height<area.b()){
             auto& group=page.result->shelves[index];
             Rect caption{r.x+10,r.y-PreviewSections::height,r.w-22,PreviewSections::height};
@@ -396,6 +399,8 @@ void App::previewRows(PreviewPage& page,Rect area){
         if(bookmarks)join(label,duration);
         else if(!lines&&!child&&!by.empty())label+=L" · "+by;
         auto& item=node(p.command(child?A::None:A::Play,i),r,label,activeRow);
+        if(queue&&!together.guest()&&size_t(i)>playback.cursor&&size_t(i)<playback.sourceStart())
+            by=by.empty()?L"Queued":L"Queued · "+by;
         item.disabled=lines&&!lyrics.timed;
         item.status=child?L"Browse":lines?duration:activeRow&&playing?L"Pause":L"Play";
         if(p.focusRow==i&&previewSlide.interactive()&&item.bounds.w>0&&item.bounds.h>0){

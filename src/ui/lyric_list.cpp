@@ -21,9 +21,9 @@ void App::lyricColumn(Rect area,float center,float font,bool side){
     auto ink=side?theme.onTint:Color::rgb(0xffffff);
     if(lyrics.lines.empty()){
         bool waiting=textWaiting||lookup;
-        auto label=waiting?L"Finding lyrics…":L"No lyrics yet";
+        View label=waiting?L"Finding lyrics…":lyricStatus.empty()?View(L"No lyrics yet"):View(lyricStatus);
         auto box=area.center(area.w,36).move(0,waiting?0.f:-23.f);
-        canvas.text(label,box,std::min(font,26.f),ink.alpha(.8f),690,Mid);
+        canvas.text(label,box,std::min(font,label.size()>18?15.f:26.f),ink.alpha(.8f),690,Mid);
         node(A::Text,box,label);
         if(!waiting){
             float width=std::min(area.w,290.f);
@@ -122,10 +122,11 @@ void App::panelLyricView(Rect area){
         pill({A::Continue,1},{area.r()-94,area.b()-36,94,34},ic::lyrics,L"Follow",theme.accent,theme.onAccent,false,13);
 }
 
-void App::appleLyricView(){
+void App::appleLyricView(float reveal){
     auto t=active();
     if(!t)return;
     float w=mainRect.w,h=mainRect.h;
+    float easeR=flow::smooth(reveal);
     auto white=Color::rgb(0xffffff);
     // Bound the brightness independently of the light/dark UI preference.
     // The existing palette follows artwork changes and Album colours.
@@ -141,27 +142,38 @@ void App::appleLyricView(){
     float panoramic=std::clamp((w/h-1.45f)/.55f,0.f,1.f);
     float span=std::min(w*std::lerp(.89f,.763f,panoramic),h*1.53f);
     float gap=span*std::lerp(.074f,.105f,panoramic);
+    float aspect=std::clamp(videoAspect.get(),1.f,16.f/9.f);
     float d=stacked?std::min(w*.51f,h*.29f):std::min(span*.408f,h*.62f);
+    float artW=d,artH=d/aspect;
+    if(stacked&&aspect>1.01f){
+        artW=std::min({w*.68f,d*1.32f,h*.29f*aspect});
+        artH=artW/aspect;
+    }
+    const bool canVideo=t->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
     float meta=std::clamp(d*.039f,14.f,25.f);
     float space=std::clamp(d*.094f,16.f,h*.066f);
-    float top=stacked?h*.055f:(h-d-space-meta*4)*.5f+h*.01f;
-    Rect art{(w-(stacked?d:span))*.5f,top,d,d};
+    float extraVideo=canVideo?42.f:0.f;
+    float top=stacked?h*.055f:(h-artH-space-meta*4-extraVideo)*.5f+h*.01f;
+    Rect art{(w-(stacked?artW:span))*.5f,top,artW,artH};
     artRect=art;
-    float radius=d*.024f;
+    float radius=std::min(artW,artH)*.024f;
     auto& coverButton=node(A::CoverTap,art,playing?L"Pause on cover":L"Play on cover");
     coverButton.artwork=art;coverButton.hideTooltip=true;
-    if(!flying||flying!=current)cover(current,art,radius,true);
+    if(!flying||flying!=current){
+        if(videoShowing())drawVideoCover(art,radius,1);
+        else cover(current,art,radius,true);
+    }
     advanceFlight();
     if(keyboard&&focus==coverButton.key)canvas.box(art.inset(-4),radius+4,white,2);
     float hint=coverButton.hover.unit()*stage.controls.unit();
     if(hint>.01f){
-        float size=std::clamp(d*.15f,44.f,76.f);
+        float size=std::clamp(std::min(artW,artH)*.15f,44.f,76.f);
         auto badge=art.center(size,size);
         canvas.circle(badge.cx(),badge.cy(),size*.5f,Color::rgb(0x000000).alpha(.34f*hint));
         canvas.icon(playing?ic::pause:ic::play_arrow,badge,size*.57f,white.alpha(hint),true);
     }
 
-    float railWidth=stacked?std::min(w*.66f,d*1.45f):d*.92f;
+    float railWidth=stacked?std::min(w*.66f,std::max(artW,d*1.45f)):artW*.92f;
     float railY=art.b()+space+meta*1.56f;
     Rect rail{art.cx()-railWidth*.5f,railY-14,railWidth,28};
     double pos=scrub>=0?scrub:position;
@@ -193,21 +205,37 @@ void App::appleLyricView(){
         node({A::Text,current,2},credit,byline);
         canvas.text(byline,credit,meta*.97f,white.alpha(.65f),510,Mid,0,false,-.24f);
     }
+    float belowArt=credit.b();
+    if(canVideo){
+        float tw=std::min(rail.w,84.f);
+        Rect toggle{art.cx()-tw*.5f,belowArt+10,tw,34};
+        belowArt=toggle.b();
+        ThemeScope scoped(theme);
+        theme.surface=Color::rgb(0x121629);
+        theme.onTint=white;
+        theme.accent=Color::rgb(0xffffff);
+        theme.onAccent=Color::rgb(0x101322);
+        videoToggleControls(toggle,white,white.alpha(.76f));
+    }
 
     float columnX=art.r()+gap;
     Rect column{columnX,0,art.x+span-columnX,h};
     if(stacked){
-        float start=credit.b()+h*.023f;
+        float start=belowArt+h*.023f;
         column={w*.10f,start,w*.8f,h-start};
     }
     float font=std::clamp(column.w/12.8f,22.f,std::max(22.f,h*.063f));
-    lyricColumn(column,stacked?column.y+column.h*.35f:art.cy(),font,false);
+    float colSlide=(1.f-easeR)*28.f;
+    if(easeR<.999f)canvas.mask(column,0,easeR);
+    lyricColumn(column.move(0,colSlide),(stacked?column.y+column.h*.35f:art.cy())+colSlide,font,false);
+    if(easeR<.999f)canvas.unmask();
     // No permanent toolbar, player dock, or hit targets from the library.
     float opacity=stage.controls.unit();
     if(opacity>.01f){
         auto first=visible.size();
         auto ink=white.alpha(opacity*.86f);
         button(A::Back,{16,14,42,42},ic::arrow_back,L"Back",{},ink,24);
+        button({A::LyricSources,1},{w-104,14,42,42},ic::manage_search,L"Lyrics sources",{},ink,23);
         button(A::LyricSettings,{w-58,14,42,42},ic::settings,L"Lyrics list settings",{},ink,23);
         if(opacity<.4f)visible.resize(first);
     }

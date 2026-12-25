@@ -1,4 +1,5 @@
 #include "online.h"
+#include "audio/ffmpeg_reader.h"
 #include <sstream>
 #include <shlwapi.h>
 #include <xmllite.h>
@@ -556,27 +557,112 @@ Lyrics parseQrc(View text,const Track& track){
     finishLyrics(result);
     return result;
 }
+namespace {
+// SRT and WebVTT both delimit cues with blank lines. Keep their explicit
+// end times, skip cue identifiers and discard styling and speaker markup.
+Lyrics subtitles(View input){
+    Lyrics out;
+    Lyric cue;
+    bool valid=false,skip=false;
+    auto finish=[&]{
+        if(valid&&!rest(cue.text))out.lines.push_back(std::move(cue));
+        cue={};valid=skip=false;
+    };
+    auto stamp=[](View value){
+        Str field=trim(value);
+        if(auto end=field.find_first_of(L" \t");end!=Str::npos)field.resize(end);
+        if(!field.contains(L':'))return -1.;
+        std::replace(field.begin(),field.end(),L',',L'.');
+        return timestamp(field);
+    };
+    while(!input.empty()&&out.lines.size()<10000){
+        auto eol=input.find(L'\n');
+        auto row=trim(input.substr(0,eol));
+        input.remove_prefix(eol==View::npos?input.size():eol+1);
+        if(row.empty()){finish();continue;}
+        if(skip)continue;
+        if(!valid&&(row==L"NOTE"||row.starts_with(L"NOTE ")||row==L"STYLE"||row==L"REGION")){
+            skip=true;continue;
+        }
+        if(auto split=row.find(L"-->");split!=Str::npos){
+            finish();
+            cue.time=stamp(View(row).substr(0,split));
+            cue.end=stamp(View(row).substr(split+3));
+            valid=cue.time>=0&&cue.end>cue.time;
+            continue;
+        }
+        if(!valid||row.size()+cue.text.size()>16384)continue;
+        if(!cue.text.empty())cue.text+=L' ';
+        View tail=row;
+        while(!tail.empty()){
+            if(tail.front()==L'<'){
+                auto end=tail.substr(0,256).find(L'>');
+                if(end!=View::npos){tail.remove_prefix(end+1);continue;}
+            }
+            if(tail.starts_with(L"&amp;")){cue.text+=L'&';tail.remove_prefix(5);}
+            else if(tail.starts_with(L"&lt;")){cue.text+=L'<';tail.remove_prefix(4);}
+            else if(tail.starts_with(L"&gt;")){cue.text+=L'>';tail.remove_prefix(4);}
+            else if(tail.starts_with(L"&nbsp;")){cue.text+=L' ';tail.remove_prefix(6);}
+            else{cue.text+=tail.front();tail.remove_prefix(1);}
+        }
+    }
+    finish();
+    out.timed=!out.lines.empty();
+    finishLyrics(out);
+    return out;
+}
+}
+Lyrics parseLyricFile(View text,const Track& track){
+    auto first=text.find_first_not_of(L" \r\n\t\ufeff");
+    if(first==View::npos||text.size()>2*1024*1024)return {};
+    text.remove_prefix(first);
+    auto head=text.substr(0,2048);
+    if(head.contains(L"LyricContent=\"")||(head.starts_with(L"[")&&head.contains(L",")&&head.contains(L"("))){
+        auto qrc=parseQrc(text,track);
+        if(!qrc.lines.empty()||head.contains(L"LyricContent=\""))return qrc;
+    }
+    if(head.starts_with(L"WEBVTT")||(iswdigit(head.front())&&head.contains(L"-->")))return subtitles(text);
+    return parseLyrics(text);
+}
 fs::path lyricPath(const fs::path& root,Id id){return root/L"cache"/std::format(L"{}.lrc",id);}
-Lyrics readLyrics(const Track& t,const fs::path& dir){
+Lyrics readLyrics(const Track& t,const fs::path& dir,LyricSource source,std::stop_token stop){
     // An explicit import is a user choice. Among sidecars prefer real
     // word spans to start-only LRC, and either one to unsynced text.
-    auto chosen=parseLyrics(readText(dir/L"lyrics"/std::format(L"{}.lrc",t.id)));
-    if(!chosen.lines.empty())return chosen;
-    if(!t.online()&&!t.path.empty()){
-        for(auto ext:{L".lrc",L".ttml",L".txt"}){
+    if(stop.stop_requested())return {};
+    Lyrics chosen;
+    auto offer=[&](Lyrics row,View name){
+        if(row.lines.empty())return;
+        if(chosen.lines.empty()||(row.timed&&!chosen.timed)||(row.wordTimed()&&!chosen.wordTimed())){
+            chosen=std::move(row);chosen.source=name;
+        }
+    };
+    const bool local=!t.online()&&!t.path.empty();
+    if(source==LyricSource::Auto||source==LyricSource::Files){
+        offer(parseLyricFile(readText(dir/L"lyrics"/std::format(L"{}.lrc",t.id)),t),L"Imported file");
+        if(!chosen.lines.empty())return chosen;
+        if(local)for(View ext:{L".lrc",L".ttml",L".qrc",L".srt",L".vtt",L".txt"}){
+            if(stop.stop_requested())return {};
             auto data=readText(fs::path(t.path).replace_extension(ext));
             if(data.empty())continue;
-            auto row=parseLyrics(data);
-            if(row.wordTimed())return row;
-            if(chosen.lines.empty()||(row.timed&&!chosen.timed))chosen=std::move(row);
-            if(chosen.timed&&View(ext)==L".ttml")break;
+            auto row=parseLyricFile(data,t);
+            if(!row.timed&&(ext==L".srt"||ext==L".vtt"||ext==L".qrc"))continue;
+            auto format=Str(ext.substr(1));
+            CharUpperBuffW(format.data(),DWORD(format.size()));
+            offer(std::move(row),L"Local file · "+format);
+            if(chosen.wordTimed())return chosen;
         }
-        if(!chosen.lines.empty())return chosen;
     }
+    if(local&&(source==LyricSource::Auto||source==LyricSource::Embedded)&&audioPath(t.path)){
+        for(auto& value:embeddedLyrics(t.path,stop)){
+            offer(parseLyricFile(value,t),L"Embedded tags");
+            if(chosen.wordTimed())break;
+        }
+    }
+    if(!chosen.lines.empty()||stop.stop_requested()||(source!=LyricSource::Auto&&source!=LyricSource::Lrclib))return chosen;
     auto cached=parseLyrics(readText(lyricPath(dir,t.id)));
     if(!cached.lines.empty()){
         cached.source=L"LRCLIB";
-        cached.refreshTiming=t.music()&&!cached.wordTimed();
+        cached.refreshTiming=source==LyricSource::Auto&&t.music()&&!cached.wordTimed();
     }
     return cached;
 }

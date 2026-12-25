@@ -3,6 +3,7 @@
 #include "audio/mic_fx.h"
 #include "audio/dsp.h"
 #include "audio/beat.h"
+#include "audio/deck_trace.h"
 #include <cstdio>
 #include <cstring>
 using namespace pm;
@@ -297,12 +298,21 @@ int main(int argc,char** argv){
         VERIFY(std::all_of(silence.begin(),silence.end(),[](float s){return s==0;}));
     }
     {
-    auto click=[](double bpm,double start){
+    auto click=[](double bpm,double start,DeckTrace* trace=nullptr){
         std::vector<float> pcm(2*48000*20);
         for(double t=start;t<20;t+=60/bpm)pcm[2*size_t(t*48000)]=.8f;
+        if(trace)for(int i=0;i<48000*20;i+=1024)
+            trace->push(i,pcm.data()+2*i,unsigned(std::min(1024,48000*20-i)));
         Onsets onset;onset.push(pcm.data(),48000*20);return onset.analyze();
     };
-    auto one=click(120,.1),two=click(122,.21);
+    DeckTrace trace(1);
+    auto one=click(120,.1,&trace),two=click(122,.21);
+    Onsets live;std::vector<float> peaks;double origin{};
+    VERIFY(trace.read(peaks,origin,&live)&&origin==10&&peaks.size()==1000);
+    VERIFY(live.analyze().bpm==one.bpm&&std::ranges::max(peaks)==.8f);
+    std::array<float,960> quiet{};
+    trace.push(Audio::rate*3,quiet.data(),480);
+    VERIFY(!trace.read(peaks,origin,&live)&&origin==3&&peaks.size()==1&&peaks[0]==0);
     auto plan=planBeats(one,two,20,20,1,1,5);
     printf("BPM %.3f %.3f confidence %.2f %.2f overlap %.3f\n",one.bpm,two.bpm,one.confidence,two.confidence,plan.seconds);
     VERIFY(plan.seconds>=4.5&&plan.seconds<=5);

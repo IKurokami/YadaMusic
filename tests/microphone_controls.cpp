@@ -165,13 +165,16 @@ void roomRoutes(){
     }
     {
         VoiceChat voice({nullptr,&output,speakers,phones,micA});
+        voice.setBoost({12,0});
+        CHECK(!voice.enabled()&&!voice.monitoring()&&opens==initial);
         CHECK(voice.enable(true));eventually([&]{return voice.enabled();});
         CHECK(openedId==micA&&voice.monitor(true));
-        feed(.5f);CHECK(!voice.capture(100,0).opus.empty());
+        feed(.005f);CHECK(!voice.capture(100,0).opus.empty());
+        CHECK(std::abs(voice.micPeak()-.0199f)<.0001f);
         releaseDevice.block=true;voice.setDevices(phones,micB);releaseDevice.arrived();
         CHECK(voice.state()==State::Starting&&voice.capture(110,0).opus.empty());
         releaseDevice.proceed.release();eventually([&]{return voice.enabled();});
-        CHECK(openedId==micB&&voice.monitoring());
+        CHECK(openedId==micB&&voice.monitoring()&&voice.micPeak()==0);
         voice.pump();CHECK(output.available()==0);
         CHECK(voice.enable(false));voice.setDevices({},micA);
         CHECK(voice.state()==State::Off);
@@ -255,6 +258,9 @@ int main(){
     std::array<float,960> mix{};
     mic.mix(mix.data(),480,1);
     CHECK(mix.back()>.4f);
+    // Karaoke's local-only monitor can also amplify a weak Remix mic.
+    feed(.01f);mix.fill(0);mic.mix(mix.data(),480,2);
+    CHECK(std::abs(mix.back()-.02f)<.0001f);
     // Output can be paused for much longer than the capture ring holds.
     // A packet reader waiting on available() must be able to resume on
     // fresh audio without first mixing the stale backlog.

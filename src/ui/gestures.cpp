@@ -157,7 +157,7 @@ bool App::gestureStart(float x,float y){
     }else if(!expanded&&mainRect.has(x,y)){
         if(type==A::Reorder&&sortable()&&!n->disabled){
             vertical=T::Reorder;drag.slot=target.slot;
-            drag.initial=y-(scroller.y+drag.slot*68+31.5f-scroll.get());
+            drag.initial=y-n->unclipped.cy();
         }else{
             if(canScroll&&scroll.maximum()>0)vertical=T::PageScroll;
             drag.carousel=carouselAt(x,y);

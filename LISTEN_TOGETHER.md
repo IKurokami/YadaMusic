@@ -45,19 +45,29 @@ All microphones start off. Anyone in a karaoke room can select **Share mic** or 
 
 For local monitoring alone the host can select **Local mic off** during playback. Select **Local mic on** to stop monitoring. Adjust the level on the Remix mixer. Scroll below the mixer for **Voice EQ**, **Mic echo** and **Talkover**. Talkover lowers the music on your device while you speak. These controls leave the guest stream unchanged and never open the microphone on their own. When you start sharing with a local monitor already on, **Hear myself** takes over. The mixer mic button then controls that same monitor.
 
+### Balance karaoke voices
+
+Open **Voice levels** on the microphone bar (the speaker icon on narrow windows) or under **Audio devices**. Levels last for this room. Moving a slider leaves muted microphones off.
+
+- If everyone hears your voice too quietly, open **My audio** and raise **Mic boost** in small steps. Try +6 dB first. It increases the shared input and your own monitor. The meter shows the peak before limiting. If it stays silent while sharing, check **Audio devices → Room microphone**. If it frequently turns red, lower the boost.
+- If only your headphones are too quiet, enable **Hear myself** and raise **Self-monitor volume** from 100% to 150% or 200%. Check the master volume and **Audio devices → Karaoke voices**. The monitor can go up to 400%. The Remix mic dial follows this level during karaoke.
+- If all the other singers sound quiet against the music, raise **Other singers** on your PC.
+
+For a duet, open **Voice levels → Singers**. The host can keep their mic muted and adjust **Room** under each singer’s name. For example, raise one singer by 6 dB and lower the other by 3 dB. Use the updated player on each PC to hear the host’s adjustments. Each listener can add a **This device** adjustment on top of the room setting. These changes leave the singer’s own headphone monitor alone. The reset arrow beside a slider returns just that adjustment to 0 dB.
+
 ### Music timing over a VPN
 
 Use an updated build on each computer. For a Radmin VPN session, select **Radmin VPN** on the host before creating the room. Wait for **Measuring latency…** to change to a number on both computers before starting the first verse.
 
-**RTT** shows the estimated round trip to the host. With multiple guests the host shows the slowest round trip. **Music** shows the target time from producing the music to hearing it. A larger number gives a slower connection more time to deliver packets.
+**RTT** shows the estimated round trip to the host. With multiple guests the host shows the slowest round trip. **Music** shows the target lead for sending the backing track. **Voice sync** shows the extra delay on this listening device while another mic is live.
 
-The host periodically estimates each guest's clock offset, network delay and jitter. It accounts for audio output queues and Opus buffering, timestamps the music on its own clock and waits for the shared playback time. Guests schedule the same samples against that clock and correct small differences in device speed. When music packets repeatedly arrive too close to playback, the guest reports how much more time it needs. The host adjusts the shared buffer even if the ping looks stable. The same schedule applies while singing, chatting or muted. Lyrics and the artwork visualizer follow the buffered music. A pause may take a short time to finish as queued sound plays out.
+The host decodes upcoming music, timestamps it against the host playback clock and sends the samples ahead of time. Each guest schedules them against that clock, accounting for Opus buffering, output latency and device drift. The host adjusts how far ahead it sends when the network changes. Local playback continues at the same rate. Lyrics and the visualizer follow the music on each device.
 
-For example, with a 300 ms round trip, a 57 ms guest output queue and little jitter, the room can choose a 300 ms music target. A host with 22 ms of output latency waits another 278 ms. The guest uses the time left after the packet arrives to play the same beat. Opening a mic leaves this schedule in place.
+Each mic packet carries the time of the beat its singer heard. A listener with a muted mic, including the host, buffers the backing locally for up to 600 ms. The player schedules each incoming voice against the same beat, allowing for the extra hop when another guest sings. Switching roles changes this reserve gradually. Allow a moment for timing to settle. Pausing lets queued sound finish.
 
 The shared buffer is capped at 800 ms. **Sync limit** means the estimated delay exceeds the budget. An affected guest buffers extra music locally to keep sound playing and sees their own later target. Other devices keep the shared schedule. A sudden stall can cause a gap as the player skips late samples.
 
-A remote voice must travel after the singer hears the beat. Two guests also send their voices through the host. On a high-ping Radmin or Tailscale link, follow your local backing track for the beat. Wired headphones and a stable connection help.
+When you share your mic, your headphone monitor stays local. Your partner's voice still has to travel over the network after they hear the beat. On a high-ping Radmin or Tailscale link, use the backing track to stay in time. Wired headphones and a stable connection help.
 
 #### Fine-tune one guest's music
 
@@ -68,13 +78,19 @@ Keep **Music · Auto** unless you can hear a consistent timing difference agains
 3. Wait for the next timing exchange before comparing again. The mic bar shows the applied **Local** offset. For an earlier beat the host may increase the shared buffer first. **Offset limited** means the connection leaves too little delivery time for the full advance.
 4. Choose **Reset** for automatic timing. Leaving the room also clears this adjustment.
 
-The offset moves the music and lyrics together on your PC. It leaves microphone capture, self-monitoring and live voice timing alone. Comparing against a voice relayed over the network includes that voice's own travel time.
+The offset moves the music and lyrics together on your PC. The player includes your correction in mic timestamps and listener timing. Your headphone monitor stays local. Use a shared reference when calibrating because your partner's voice takes time to reach you.
 
 ## Return to the player
 
 Use **Full screen** or **F11** to fill the monitor. Press **F11** again or **Esc** to restore your previous window. Drag the thin bar under the playback buttons to adjust volume. The bar expands on hover. Press **M** to toggle mute.
 
-**Back to player** and **Ctrl + T** close the room view while keeping you connected. **Esc** closes the current editor, detail view or picker first. The headphones show the number of listeners. The animated room indicator in Now playing and Play queue opens the same room. A notification dot marks requests or listeners waiting to join. On narrow windows use the tabs over the left column.
+**Back to player** and **Ctrl + T** close the room view while keeping you connected. **Esc** closes the current editor or detail view first. Hover over the headphones or the room indicator to see how many people are listening, how many want to join and how many songs await review. On narrow windows use the tabs over the left column.
+
+### Review requests while browsing
+
+The host sees a notice in the room. On another page the top island expands with the sender, the requested action and controls to accept or decline. Use the arrow to cycle through pending items. Closing the notice leaves the request pending. Hover over the room shortcut and select **Review** to bring it back. When YadaMusic is minimized or another window has focus, Windows can show a desktop notification. Select it to return to the app.
+
+**Room roles** lets the host choose permissions before admitting someone, or change a member's role from a song request. A new guest keeps the room defaults unless you pick a role. **Request only** allows requests. **Add songs** allows requests, direct additions and queue edits. **DJ** also grants playback, skipping, seeking and sound controls. Individual permissions remain available in **Lobby**.
 
 Volume and mute affect only your device. With playback access, press Space to play or pause and Ctrl + Left or Right to skip. Select the artwork to open lyrics. With sound access, choose **Remix → Studio** and edit **This song** or **All songs**. Listeners hear the host’s mix, including EQ, effects and Intensity. Hold **Compare** to bypass Studio temporarily. Karaoke room vocal reduction remains active. Leaving the room restores the guest’s own settings and drafts.
 
@@ -84,7 +100,9 @@ A guest who selects **Leave room** returns to their personal queue, position and
 
 ## Build the queue together
 
-- Select **Add a song**, search for a recording, choose a liked track or open **Browse music** for the ordinary YouTube Music catalog. Song links also work. Select **Add to end**, **Play next** or **Play now** before choosing the recording.
+- Select **Add a song**, **Request song** or **Register a song** to open Search. Enter a title, paste a YouTube Music song link or switch to **Library**. A watch link that also contains a playlist selects just that recording. A guest choosing a private file can search for a matching recording to share.
+- Select the placement before choosing a result. **Add to queue** follows earlier manual picks and precedes autoplay. **Play next** goes immediately after the current song. **Play now** starts that selection if permitted. **Back to room** cancels the search.
+- A filter in **Up next** uses the current song to refresh **Autoplay**. Played songs, the current position and pending manual picks stay in the queue. Updated guests see the same boundary between manual picks and autoplay as the host.
 - Guests can add songs directly by default. The host plays the selected recording through the host's music service. A guest's local file stays on their computer. Selecting it opens a search for a corresponding recording. The host can also play local files offline.
 - In **Up next** beside Now playing and in the small listening and karaoke queues, hold anywhere on a movable song row for about a third of a second, then drag up or down. The cover and row buttons work too. Stay near an edge to scroll. Release to move the song or press **Esc** to cancel. A quick tap keeps its normal action. A stationary hold on an **Up next** cover previews it. Guests need **Edit queue** to reorder songs.
 - **Open queue** shows the playing song and the rest of the order, including earlier songs. Move items with the drag handle or arrow controls. Right-click a row for actions such as **Play next**. The queue identifies the person who added each occurrence and its most recent mover. **Room activity** shows the last 24 changes, including removals and position changes.
@@ -117,7 +135,7 @@ Run the following from the project root with the build directory for your editio
 ctest --test-dir out/yada-lite -V -R '^(karaoke_room|microphone_controls|listening_playback|karaoke_calibration)$'
 ```
 
-- `karaoke_room` checks registration, duet contention and microphone routing with synthetic audio. It also simulates clock drift, unequal network delays, local timing adjustments and a link beyond the shared limit. Loopback tests compare a nearby guest with one delayed by 140–148 ms each way, and two guests with opposite 210/90 ms and 90/210 ms paths.
+- `karaoke_room` checks registration, duet contention and microphone routing with synthetic audio. It measures quiet input, monitoring, peak limiting and two simultaneous voices with separate host and listener levels. It also simulates clock drift, unequal network delays, local timing adjustments and a link beyond the shared limit. Loopback tests compare a nearby guest with one delayed by 140–148 ms each way, and two guests with opposite 210/90 ms and 90/210 ms paths.
 - `microphone_controls` uses simulated devices to check start, cancel, mute and routing changes.
 - `listening_playback` needs a working Windows audio output. It compares the host and a guest over the delayed link at startup and after a pause. Both outputs use zero volume. The meters sample the signal before local volume at roughly 10 ms intervals. Physical speaker and headset delays are outside this test.
 - `karaoke_calibration` runs the muted WASAPI check over two asymmetric paths. It measures the initial difference in automatic mode and the remaining difference after a guest adjusts by 60 ms in each direction.

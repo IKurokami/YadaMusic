@@ -11,6 +11,7 @@ class Microphone {
     struct Impl;
     std::unique_ptr<Impl> impl;
 public:
+    static constexpr float maxMonitorGain=4.f;
     enum class State:unsigned {Off,Starting,Live,Failed,Closed};
     struct Status {
         unsigned generation{};

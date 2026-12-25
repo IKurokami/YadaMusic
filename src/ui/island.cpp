@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "models/room_picker.h"
 #include <numbers>
 namespace pm {
 namespace {
@@ -10,6 +11,7 @@ float saturate(float x){return std::clamp(x,0.f,1.f);}
 }
 void App::islandPointer(float x,float y,bool leaving){
     auto& i=island;
+    if(together.notices.shown&&!searchFocus){i.hover=false;i.hoverAt=0;return;}
     if(!initialized||modal||shade.visible()||pages.visible()||drag.active)return;
     bool inside=!leaving&&(i.home.inset(-3).has(x,y)||i.shell.inset(-5).has(x,y));
     bool eligible=i.presenting()||i.mode==IslandMode::Rest||x<i.bar.x+45;
@@ -54,7 +56,7 @@ void App::refreshSuggestions(){
     }
     auto take=[&](Id id){
         auto t=song(id);
-        if(!t||(!key.empty()&&!t->folded.contains(key)))return;
+        if(!t||(roomSearch()?!roomMatch(*t,key):!key.empty()&&!t->folded.contains(key)))return;
         out.push_back({t->title,t->artist,id});
     };
     bool sliced=!key.empty()&&!cfg.preview&&all.size()>=backgroundOrder;
@@ -64,6 +66,7 @@ void App::refreshSuggestions(){
     auto limit=key.empty()?3u:remoteSuggestions.terms.empty()&&matches.empty()?5u:2u;
     for(Id id:candidates){take(id);if(out.size()>=limit)break;}
     if(key.empty()){
+        if(roomSearch())return;
         out.push_back({L"Charts",L"Trending on YouTube Music",0,false,false,-1,Shortcut::Charts});
         out.push_back({L"New releases",L"Explore the latest albums",0,false,false,-1,Shortcut::Releases});
         if(out.size()<5)out.push_back({L"Moods & genres",L"Find a mix for the moment",0,false,false,-1,Shortcut::Moods});
@@ -77,6 +80,7 @@ void App::refreshSuggestions(){
     }
     for(size_t j=0;j<matches.size()&&out.size()<5;++j){
         auto& match=matches[j];
+        if(roomSearch()&&!match.track())continue;
         if(!match.valid()||match.title.empty())continue;
         Str description(catalogKind(match.kind));
         description+=L" · "+(match.artist.empty()||match.artist==match.title?Str(L"YouTube Music"):match.artist);
@@ -87,6 +91,10 @@ void App::chooseSuggestion(size_t index){
     auto& i=island;
     if(index>=i.suggestions.size())return;
     auto& s=i.suggestions[index];
+    if(roomSearch()&&s.track){
+        auto id=s.track;
+        dismissSearch();pickRoomSong(id);return;
+    }
     if(s.shortcut!=Shortcut::None){
         auto destination=s.shortcut==Shortcut::Charts?yt::Page::Trending:
             s.shortcut==Shortcut::Releases?yt::Page::Releases:yt::Page::Moods;
@@ -98,7 +106,10 @@ void App::chooseSuggestion(size_t index){
         if(!hit.valid()||s.label!=hit.title)return;
         dismissSearch();
         if(hit.track()){
-            if(auto id=rememberMusic(hit))startRadio(id);
+            if(auto id=rememberMusic(hit)){
+                if(roomSearch())pickRoomSong(id);
+                else startRadio(id);
+            }
         }else openMusic({hit.kind==yt::Kind::Radio?yt::Page::Radio:yt::Page::Details,{},hit});
         return;
     }
@@ -113,9 +124,28 @@ void App::submitSearch(Str value,Rect origin){
     value=trim(value);
     if(value.empty()){dismissSearch();return;}
     if(auto link=yt::parseLink(value)){
+        if(roomSearch()){
+            if(!link->track()){showToast(L"Paste a link to a single song");return;}
+            // A watch URL may carry a playlist or radio id. Only the named
+            // track belongs to this request. Never start the station here.
+            link->kind=yt::Kind::Song;
+            if(auto t=song(stableId(L"ytm:"+link->id));t&&t->music()){
+                link->title=t->title;link->artist=t->artist;link->image=t->image;
+                link->seconds=int(t->duration);
+            }
+            if(link->title.empty())link->title=L"Video · "+link->id;
+            dismissSearch();pageRequest.request_stop();
+            auto page=std::make_shared<CatalogPage>();
+            page->query={yt::Page::Search,link->title};page->query.filter=yt::Filter::Songs;
+            page->result->rows.push_back(*link);
+            page->received=true;page->index();
+            dest.music=std::move(page);dest.title=i.submitted=query=link->title;
+            scroll.reset();canScroll=false;libraryDirty=true;revealSearch();return;
+        }
         dismissSearch();query.clear();expanded=false;openMusic({yt::Page::Details,{},*link});
         return;
     }
+    if(roomSearch()&&value.contains(L"://")){showToast(L"Use a YouTube or YouTube Music song link");return;}
     if(origin.w<=0)origin=textBox.w>0?textBox:Rect{i.bar.x+48,i.bar.y,i.bar.w-98,i.bar.h};
     if(textOffset>0&&searchFocus){origin.x-=textOffset;origin.w+=textOffset;}
     i.title.launch(origin,15,500);
@@ -136,6 +166,7 @@ void App::submitSearch(Str value,Rect origin){
             // the provider until the listener explicitly changes sources.
             dest.music=std::make_shared<CatalogPage>();
             dest.music->query={yt::Page::Search,value};
+            if(roomSearch())dest.music->query.filter=yt::Filter::Songs;
             dest.music->local=true;
         }else{dest.music.reset();loadMusic();}
         scroll.reset();canScroll=false;libraryDirty=true;
@@ -150,6 +181,8 @@ void App::islandMotion(){
     auto& i=island;
     float w=canvas.w();
     TitleBar toolbar{w};
+    roomNoticeMotion();
+    auto& notice=together.notices;
     i.home=toolbar.home();
     bool wasOpen=i.presenting();
     if(modal||touching||shade.visible()||pages.visible())i.hover=false;
@@ -209,7 +242,16 @@ void App::islandMotion(){
     const float extra=float(std::max(size_t(1),amount))*rowHeight+52;
     wanted.h+=extra*i.open.unit()+std::clamp(i.yPull.get(),-40.f,65.f);
     wanted.h=std::max(i.bar.h,wanted.h);
-    moving|=i.geometry.follow(wanted,dt,{940,.86},reduce);
+    if(notice.reveal.goal>0){
+        wanted=toolbar.expanded(true);
+        wanted.w=std::min(520.f,wanted.w);
+        wanted.x=std::clamp(i.home.cx()-wanted.w*.5f,TitleBar::left,
+                            std::max(TitleBar::left,toolbar.right()-wanted.w-6));
+        wanted.y=12;
+        wanted.h=130.f+51.f*notice.options.unit();
+    }
+    // Preserve the island's position and velocity across expansion and dismissal.
+    moving|=i.geometry.follow(wanted,dt,{940,notice.reveal.goal>0?.74:.86},reduce);
     i.shell=i.geometry.get();
     i.shell.x=std::clamp(i.shell.x,TitleBar::left,std::max(TitleBar::left,i.home.x+5));
     i.shell.w=std::clamp(i.shell.w,100.f,toolbar.right()-i.shell.x);
@@ -231,6 +273,7 @@ void App::drawIsland(){
     auto r=i.shell,top=i.bar;
     bool open=i.presenting();
     if(r.w<80)return;
+    if(together.notices.reveal.unit()>.001f&&!open){drawRoomNotice(r);return;}
     float emphasis=i.emphasis.unit();
     float reveal=i.open.unit();
     bool previewing=peek.key&&peek.root().action.type==A::Suggestion;

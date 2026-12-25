@@ -122,7 +122,7 @@ void App::stageAction(Action a){
     request();
 }
 Rect App::stagePlacement(Rect r){
-    auto ratio=canvas.imageAspect(current|fullImage);
+    auto ratio=videoShowing()?videoStatus.aspect:canvas.imageAspect(current|fullImage);
     if(!ratio)ratio=canvas.imageAspect(current);
     if(ratio<=0)ratio=1;
     stage.ratio.to(ratio);tick(stage.ratio,{330,.97});
@@ -222,7 +222,8 @@ void App::stageTransport(Rect dock){
             track->liked?L"Unlike":L"Like",color,track->liked?theme.accent:ink,22,20,track->liked);
         right-=47;
     }
-    connected({right-std::min(145.f,side),controlStrip.cy()-22,std::min(145.f,side),44},{
+    const float groupW=std::min(145.f,side);
+    connected({right-groupW,controlStrip.cy()-22,groupW,44},{
 #if YADA_LYRIC_EFFECTS
         {A::MotionTools,ic::auto_awesome,L"Lyric effects and sync",stage.tools,Tone::Track},
 #else
@@ -231,6 +232,13 @@ void App::stageTransport(Rect dock){
         {A::Lyrics,ic::lyrics,L"Hide cover lyrics",true,Tone::Track},
         {A::QueueSheet,ic::queue_music,L"Expand Up next",upNext.open,Tone::Track}
     });
+    right-=groupW+8;
+    const bool canVideo=track->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
+    if(canVideo){
+        float avail=right-(playbackBar.r()+8);
+        if(avail>=82.f)videoToggleControls({right-82.f,controlStrip.cy()-20,82.f,40},ink,secondary);
+        else if(avail>=40.f)videoToggleControls({right-40.f,controlStrip.cy()-20,40.f,40},ink,secondary);
+    }
     auto rail=Rect{controlStrip.x+45,controlStrip.y-24,controlStrip.w-90,26};
     auto pos=scrub>=0?scrub:position;
     canvas.text(timeText(pos),{controlStrip.x,rail.y,43,26},12,secondary,610);
@@ -247,7 +255,8 @@ void App::stageText(Rect photo,Control& artwork){
         bool waiting=textWaiting||lookup;
         auto area=photo.center(std::min(278.f,photo.w-18),90);
         canvas.box(area.inset(-10),22,black.alpha(.68f));
-        canvas.text(waiting?L"Finding lyrics…":L"No lyrics yet",area.move(0,-23),22,white,730,Mid);
+        View label=waiting?L"Finding lyrics…":lyricStatus.empty()?View(L"No lyrics yet"):View(lyricStatus);
+        canvas.text(label,area.move(0,-23),label.size()>18?15.f:22.f,white,730,Mid);
         if(!waiting){
             float width=area.w*.5f-3;
             pill(A::ImportLyrics,{area.x,area.cy()+4,width,42},ic::upload_file,L"Import",theme.accent,theme.onAccent);
@@ -426,13 +435,14 @@ void App::stageOptions(Rect box){
     {
         auto titleMotion=motion({x,y,w,36},stage.panel.unit(),0,flow::Axis::None);
         if(compact){
-            syncLabel({x,y,w-196,36});
-            connected({x+w-196,y,72,36}, {
+            syncLabel({x,y,w-218,36});
+            connected({x+w-218,y,72,36}, {
                 {{A::Offset,0},ic::remove,L"Subtract 50 ms"},
                 {{A::Offset,1},ic::add,L"Add 50 ms"}
             });
-        }else canvas.text(L"Lyrics",{x+4,y,w-132,36},20,ink,720);
-        connected({x+w-120,y,120,36},{
+        }else canvas.text(L"Lyrics",{x+4,y,w-156,36},20,ink,720);
+        connected({x+w-144,y,144,36},{
+            {{A::LyricSources,1},ic::manage_search,L"Lyrics sources"},
             {A::ImportLyrics,ic::upload_file,L"Import lyrics"},
             {A::FindLyrics,ic::search,L"Find lyrics"},
             {A::MotionTools,ic::close,L"Close lyric tools"}

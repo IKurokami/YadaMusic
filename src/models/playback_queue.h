@@ -3,6 +3,7 @@
 // Queue order and radio extension adapted from ytm-rs src/ui/queue.rs.
 #include "models/shuffle.h"
 #include <unordered_set>
+#include <unordered_map>
 #include <optional>
 #include <random>
 #include <span>
@@ -60,6 +61,18 @@ struct PlaybackQueue {
     size_t cursor{};
     bool shuffled{};
     int repeat{}; // off, all, one
+    // Keep one contiguous order for gapless playback, history and room
+    // occurrence keys. Only [cursor+1, sourceStart()) was queued by hand.
+    // Once it drains, advancing the cursor consumes one source row at a time.
+    size_t manualEnd{};
+    size_t sourceStart()const{
+        return cursor<queue.size()?std::clamp(manualEnd,cursor+1,queue.size()):queue.size();
+    }
+    size_t pending()const{return cursor<queue.size()?sourceStart()-cursor-1:0;}
+    void select(size_t index){
+        if(index>=manualEnd||(index<cursor&&!pending()))manualEnd=0;
+        cursor=index;
+    }
 
     std::optional<size_t> next()const{
         if(queue.empty()||cursor>=queue.size())return {};
@@ -71,11 +84,12 @@ struct PlaybackQueue {
     bool advance(Id expected){
         auto target=next();
         if(!target||queue[*target]!=expected)return false;
-        cursor=*target;return true;
+        select(*target);return true;
     }
     void reset(Ids entries,size_t selected,bool random,std::mt19937& rng){
         auto previous=cursor<queue.size()?queue[cursor]:0;
         queue=std::move(entries);
+        manualEnd=0;
         cursor=queue.empty()?0:std::min(selected,queue.size()-1);
         edited();
         if(random&&!queue.empty()){
@@ -95,22 +109,61 @@ struct PlaybackQueue {
         if(queue.empty()||cursor>=queue.size())return;
         if(!shuffled){
             original=queue;shuffled=true;
-            shuffleSongs(queue,cursor+1,rng,lookup);return;
+            shuffleSongs(queue,sourceStart(),rng,lookup);return;
         }
         auto index=originalAt(cursor);
-        if(index<original.size()){queue.swap(original);cursor=index;}
+        if(index<original.size()){
+            auto queued=pending();
+            auto next=queue.begin()+cursor+1;
+            if(queued&&(index+1+queued>original.size()||
+                    !std::equal(next,next+queued,original.begin()+index+1))){
+                // A drag or Deck A load during shuffle can change which
+                // occurrences belong to the pending block. Keep their order.
+                std::unordered_map<Id,size_t> remove;
+                for(auto it=next;it!=next+queued;++it)++remove[*it];
+                // Prefer unplayed copies of a duplicated recording. Only
+                // draw from history when the user moved one from there.
+                auto missing=queued;
+                auto take=[&](Id id){
+                    auto it=remove.find(id);
+                    if(it==remove.end()||!it->second)return false;
+                    --it->second;--missing;return true;
+                };
+                auto end=std::remove_if(original.begin()+index+1,original.end(),take);
+                original.erase(end,original.end());
+                if(missing){
+                    auto playing=original.begin()+index;
+                    auto last=std::remove_if(original.begin(),playing,take);
+                    index=size_t(last-original.begin());
+                    original.erase(last,playing);
+                }
+                original.insert(original.begin()+index+1,next,next+queued);
+            }
+            queue.swap(original);cursor=index;
+            manualEnd=queued?std::min(queue.size(),cursor+1+queued):0;
+        }
         edited();
     }
     void edited(){original.clear();shuffled=false;}
+    // A single new seed plays now. Keep the played occurrences and the
+    // manual FIFO, even if the new pick has the same ID as one of them.
+    size_t pickSeed(Id id){
+        const auto at=std::min(cursor+1,queue.size());
+        queue.resize(sourceStart());
+        queue.insert(queue.begin()+at,id);
+        manualEnd=queue.size();
+        if(shuffled)original=queue;
+        return at;
+    }
     // Commit a station change only if at least one new track can play.
     // Freeze the actual playback history, including under shuffle.
     size_t tuneRadio(const Ids& incoming,std::mt19937& rng,Id seed){
         if(cursor>=queue.size())return 0;
         PlaybackQueue next{lookup};
-        next.queue.assign(queue.begin(),queue.begin()+cursor+1);
+        next.queue.assign(queue.begin(),queue.begin()+sourceStart());
         next.shuffled=shuffled;
         if(shuffled)next.original=next.queue;
-        auto count=next.appendRadio(incoming,rng,2500,seed);
+        auto count=next.appendRadio(incoming,rng,next.queue.size()+2500,seed);
         if(count){
             queue.swap(next.queue);
             original.swap(next.original);
@@ -130,20 +183,21 @@ struct PlaybackQueue {
         if(shuffled)shuffleSongs(queue,start,rng,lookup);
         return queue.size()-start;
     }
-    // Insert the whole selection in its displayed order. The playing
-    // occurrence is the anchor in both the live and unshuffled queue.
-    size_t insertRange(std::span<const Id> entries,bool immediately){
-        auto offset=immediately&&!queue.empty()?cursor+1:queue.size();
+    // Play next goes before the pending selection. Add to queue is FIFO.
+    // Only source extensions belong at the absolute tail, after autoplay.
+    size_t insertRange(std::span<const Id> entries,bool immediately,bool atEnd=false){
+        auto offset=atEnd?queue.size():immediately&&!queue.empty()?cursor+1:sourceStart();
         if(entries.empty())return offset;
         if(shuffled){
-            auto index=immediately?originalAt(cursor):original.size();
-            original.insert(original.begin()+std::min(index+1,original.size()),entries.begin(),entries.end());
+            auto index=atEnd?original.size():originalAt(cursor)+1+(immediately?0:pending());
+            original.insert(original.begin()+std::min(index,original.size()),entries.begin(),entries.end());
         }
+        if(!atEnd)manualEnd=sourceStart()+entries.size();
         queue.insert(queue.begin()+offset,entries.begin(),entries.end());
         return offset;
     }
-    void insert(Id id,bool immediately){
-        if(id)insertRange({&id,1},immediately);
+    size_t insert(Id id,bool immediately,bool atEnd=false){
+        return id?insertRange({&id,1},immediately,atEnd):queue.size();
     }
     bool erase(size_t index){
         if(index>=queue.size())return false;
@@ -152,15 +206,31 @@ struct PlaybackQueue {
             auto pos=originalAt(index);
             if(pos<original.size())original.erase(original.begin()+pos);
         }
+        if(index<manualEnd)--manualEnd;
         queue.erase(queue.begin()+index);
         if(cursor>index)--cursor;
         if(cursor==queue.size()&&cursor)--cursor;
         if(queue.empty())edited();
         return removedCurrent;
     }
+    void eraseTrack(Id id){
+        auto remaining=[&](size_t end){
+            end=std::min(end,queue.size());
+            return end-std::count(queue.begin(),queue.begin()+end,id);
+        };
+        cursor=remaining(cursor);manualEnd=remaining(manualEnd);
+        std::erase(original,id);std::erase(queue,id);
+        cursor=queue.empty()?0:std::min(cursor,queue.size()-1);
+        if(queue.empty())edited();
+    }
     bool move(size_t from,size_t to){
+        auto split=sourceStart();
+        bool movingCurrent=from==cursor&&!pending();
         if(!moveEntry(queue,from,to))return false;
+        if(from<split&&to>=split)--split;
+        else if(from>=split&&to<=split)++split;
         cursor=movedIndex(cursor,from,to);
+        manualEnd=!movingCurrent&&split>cursor+1?split:0;
         return true;
     }
     std::optional<size_t> nextPosition(size_t from)const{

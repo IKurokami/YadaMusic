@@ -29,8 +29,9 @@ void App::shutdown(){
     pulse.request.request_stop();
     for(auto& deck:decks.deck)deck.stop.request_stop();
     decks.contact.stop.request_stop();
-    together.lookup.request_stop();together.artRequest.request_stop();
+    together.artRequest.request_stop();
     if(dialog()==Dialog::Together&&!together.room)saveRoomProfile();
+    if(videoPlayer){videoPlayer->stop();videoPlayer.reset();}
     restoreLocalPlayer();
     together.room.reset();
     if(audio){
@@ -85,6 +86,11 @@ void App::resetGraphics(){
     request();
 }
 int App::run(HINSTANCE instance,int show){
+    if(!cfg.deckProject.empty()){
+        cfg.width=1536;cfg.height=864;cfg.dpi=120;cfg.hidden=cfg.preview=true;
+        cfg.report.clear();
+        if(cfg.deckAudio)return renderDeckSet();
+    }
     constexpr auto cls=L"YadaMusic.Desktop";
     WNDCLASSEXW wc{sizeof(wc)};
     wc.hInstance=instance;wc.lpszClassName=cls;wc.lpfnWndProc=proc;
@@ -110,7 +116,13 @@ int App::run(HINSTANCE instance,int show){
     DwmSetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&corner,sizeof(corner));
     COLORREF border=DWMWA_COLOR_NONE;
     DwmSetWindowAttribute(hwnd,DWMWA_BORDER_COLOR,&border,sizeof(border));
-    audio=std::make_unique<Audio>(hwnd);provider=yt::connect(cfg.root);
+    audio=std::make_unique<Audio>(hwnd);
+    if(!cfg.deckProject.empty()){
+        canvas.init(hwnd,false);
+        canvas.resize(w,h,float(cfg.dpi));
+        return renderDeckSet();
+    }
+    provider=yt::connect(cfg.root);
     automation=std::make_unique<Accessibility>(hwnd);
     DragAcceptFiles(hwnd,TRUE);
     load();scrollSettings();canvas.init(hwnd,!cfg.preview);
@@ -352,6 +364,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             graphicsIdleAt=lastInteraction+graphicsQuietPeriod;
     }
     switch(msg){
+    case roomNotification:roomBalloonEvent(l);return 0;
     case WM_SYSCOMMAND:
         // Bare Alt after a wheel gesture would enter the modal menu loop.
         // Keep explicit system commands, including Alt+Space and Alt+F4.
@@ -367,7 +380,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             return 0;
         }
         return 0;
-    case WM_SHOWWINDOW:if(!w)closePreview(true);request();break;
+    case WM_SHOWWINDOW:if(!w){closePreview(true);if(initialized)syncVideo();}request();break;
     case WM_ACTIVATEAPP:if(!w&&initialized){releaseDeckKeys();pausePulse();cancelContact();}break;
     case WM_KILLFOCUS:releaseDeckKeys();pausePulse();compareMix(false);break;
     case WM_GETMINMAXINFO:{
@@ -429,7 +442,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             graphicsIdleAt=lastInteraction+graphicsQuietPeriod;
         }
         if(sidebar.active){cancelGesture();sidebar={};}
-        if(initialized&&w==SIZE_MINIMIZED){releaseDeckKeys();endDeckContact(false);pausePulse();resumePending=true;}
+        if(initialized&&w==SIZE_MINIMIZED){releaseDeckKeys();endDeckContact(false);pausePulse();syncVideo();resumePending=true;}
         if(initialized&&w!=SIZE_MINIMIZED){
             if(resumePending){resumePending=false;arriveHome();}
             canvas.occluded=false;
@@ -685,7 +698,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
                 length=audio->duration;
                 if(auto t=active())updateDuration(*t,length);
             }
-            if(lyricsNeedLength&&active()&&active()->music()&&active()->duration>0)lookupMusicLyrics(*active());
+            if(lyricsNeedLength&&active()&&active()->duration>0)lookupMusicLyrics(*active(),!active()->music());
             mediaUpdate();request();
         }return 0;
     case Audio::failed:
@@ -748,7 +761,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         shutdown();DestroyWindow(hwnd);
         return 0;
-    case WM_DESTROY:PostQuitMessage(0);return 0;
+    case WM_DESTROY:roomBalloon();PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(hwnd,msg,w,l);
 }

@@ -341,7 +341,7 @@ bool App::deckKeyEvent(UINT vk,bool down,bool repeat){
     else if(id==LessTrim||id==MoreTrim)adjust(D::Trim,p.strip.trim+(id==LessTrim?-1:1),-60,9);
     else if(id==LessPhones||id==MorePhones)adjust(D::Phones,m.phones+(id==LessPhones?-5:5),0,100);
     else if(id==LessBlend||id==MoreBlend)adjust(D::Blend,m.blend+(id==LessBlend?-5:5),0,100);
-    else if(id==LessMic||id==MoreMic)adjust(D::MicLevel,decks.mic+(id==LessMic?-5:5),0,100);
+    else if(id==LessMic||id==MoreMic)adjust(D::MicLevel,micLevel()+(id==LessMic?-5:5),0,maxMicLevel());
     else if(id==LessMaster||id==MoreMaster)adjust(D::Master,int(std::round(volume*100))+(id==LessMaster?-5:5),0,100);
     else if(id==LessFilter||id==MoreFilter)adjust(D::Filter,p.strip.filter+(id==LessFilter?-5:5),-100,100);
     else if(id==LessDepth||id==MoreDepth)adjust(D::Depth,m.beat(m.route).depth+(id==LessDepth?-5:5),0,100);

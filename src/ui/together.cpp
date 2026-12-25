@@ -146,8 +146,10 @@ void App::roomVisuals(){
     if(t.panel==Together::Panel::Singers&&!roomIndex(t.singerKey)){
         roomPage(Together::Panel::Queue);roomNotice(L"Song removed from queue");
     }
-    if(t.panel==Together::Panel::Picker&&t.guest()&&!t.status.can(lan::RequestSongs))
-        roomPage(Together::Panel::Requests);
+    if(t.finding&&t.guest()&&!t.status.can(lan::RequestSongs)){
+        t.finding=false;
+        roomNotice(L"The host turned off song requests");
+    }
 }
 
 void App::roomCommand(lan::Command command){
@@ -171,6 +173,8 @@ void App::leaveRoom(){
     resetShuffle();
     audio->roomVocals=false;
     if(std::exchange(t.monitorStarted,false))audio->mic.enable(false);
+    t.boost={};t.monitorPercent=100;
+    audio->micGain=decks.mic*.01f;
     if(t.guest()&&pulse.active())leavePulse(false);
     ++t.session;
     if(t.adding){t.adding.reset();pruneMusic();}
@@ -178,7 +182,8 @@ void App::leaveRoom(){
         mixState.compare=false;publishMix();
     }
     t.compareOwner=0;t.localCompare=false;t.requestedFilters=0;
-    t.lookup.request_stop();t.artRequest.request_stop();t.busy=false;t.term.clear();t.choices.clear();
+    t.artRequest.request_stop();t.finding=false;
+    roomBalloon();t.notices={};
     if(t.room){
         t.room->requestStop();
         if(t.hosting)audio->broadcast.active=false; // Room clears targetMs before releasing the pipe.
@@ -221,10 +226,11 @@ void App::roomTick(){
             if(!visibleRoom)messageError(error);
         }else{
             bool arrived=state.live&&!t.status.live;
+            if(t.hosting)syncRoomNotices(state);
             if(arrived||t.status.people!=state.people||t.status.waiting!=state.waiting||t.status.knocks!=state.knocks){
-                if(t.status.knocks.size()<state.knocks.size()&&!visibleRoom)
-                    showToast(state.knocks.back().name+L" wants to join · Ctrl + T");
                 if(arrived){
+                    // Preserve the level of an already audible Remix mic.
+                    if(state.music.karaoke.interactive&&audio->mic.status().enabled())t.monitorPercent=decks.mic;
                     // Creating the room is one transition, even when the host
                     // becomes ready between two presents.
                     if(!t.hosting){t.connection.jump(0);t.connection.to(1);}
@@ -234,8 +240,6 @@ void App::roomTick(){
             }
             if(t.status.requests!=state.requests){
                 t.badge.jump(0);t.badge.to(1);
-                if(t.hosting&&!visibleRoom&&t.status.requests.size()<state.requests.size()&&!state.requests.back().direct)
-                    showToast(L"New song request · Ctrl + T");
                 if(t.requestDetail&&std::ranges::find(state.requests,t.requestDetail,&lan::Suggestion::id)==state.requests.end()){
                     t.requestDetail=0;t.tab.jump(0);t.tab.to(1);t.rows={};t.visibleKeys.clear();
                 }
@@ -255,7 +259,7 @@ void App::roomTick(){
             }
             if(t.startingMic&&mic==Microphone::State::Live){
                 t.startingMic=false;t.sharingMic=true;
-                if(std::exchange(t.monitorOnStart,false))t.room->setMonitor(true,decks.mic*.01f);
+                if(std::exchange(t.monitorOnStart,false))t.room->setMonitor(true,t.monitorPercent*.01f);
                 roomNotice(L"Mic live in this room · Use headphones");
             }else if((t.sharingMic||t.startingMic)&&mic!=Microphone::State::Live&&mic!=Microphone::State::Starting){
                 t.room->setMicrophone(false);
@@ -266,6 +270,7 @@ void App::roomTick(){
             audio->roomVocals.store(t.hosting&&state.live&&karaoke.singer&&karaoke.reduceVocals,
                                     std::memory_order_relaxed);
             bool showTiming=visibleRoom||dialog()==Dialog::AudioDevices;
+            if(dialog()==Dialog::VoiceLevels&&t.sharingMic)request();
             if(t.status.music.karaoke!=karaoke||(showTiming&&t.status.latency!=state.latency))request();
             t.status=std::move(state);
             if(t.hosting){
@@ -313,11 +318,12 @@ void App::roomTick(){
             roomArtwork();
         }
     }
+    if(t.room&&!visibleRoom){
+        auto n=byKey(hot);
+        if((n&&n->action.type==A::Listen&&n->action.arg==Together::Open&&!t.notices.preview&&now()-hoverStart>.42)||
+           (t.notices.preview&&now()>t.notices.previewUntil))request();
+    }
     if(visibleRoom){
-        if(t.searchAt>0&&now()>=t.searchAt&&!editor.composing()){
-            t.searchAt=0;
-            if(t.room&&t.panel==Together::Panel::Picker&&typing&&editIndex==2)roomLookup(Together::Search,true);
-        }
         if(!t.room){
             if(t.discoveryAvailable)pollRooms();
             t.status.music=roomMusic();
@@ -344,6 +350,11 @@ void App::roomDestination(Page page){
 void App::roomAction(Action a){
     using T=Together;
     auto& t=together;
+    if(a.arg>=T::AlertAccept&&a.arg<=T::AlertReview){roomNoticeAction(a);return;}
+    if(roomSearch()&&dialog()!=Dialog::Together){
+        if(a.arg==T::Place||a.arg==T::SongMode){requestAction(a);request();return;}
+        if(a.arg==T::ReturnSearch||a.arg==T::Open){finishRoomSearch();return;}
+    }
     if(a.arg==T::Open){
         if(dialog()==Dialog::Together){back();return;}
         if(modal||pulse.active())return;
@@ -356,7 +367,7 @@ void App::roomAction(Action a){
                 roomProfile();
             }
             t.upcoming=t.manual=t.avatarOpen=false;t.avatar.jump(0);
-            t.panel=T::Panel::Queue;t.selected=t.requestDetail=0;t.choices.clear();t.term.clear();t.searchAt=0;
+            t.panel=T::Panel::Queue;t.selected=t.requestDetail=0;
             t.presence.clear();t.feedback.clear();t.visibleKeys.clear();t.rows={};t.prepared=0;
         }
         if(!t.room)scanRooms(opening||t.networks.empty());
@@ -449,6 +460,13 @@ void App::roomAction(Action a){
         break;
     case T::ReduceVocals:
         if(t.hosting&&t.room)t.room->setVocalReduction(!t.status.music.karaoke.reduceVocals);
+        break;
+    case T::VoiceChat:
+        if(t.hosting&&t.room){
+            bool on=!t.status.music.karaoke.voiceChat;
+            if(t.room->setVoiceChat(on))
+                roomNotice(on?L"Voice chat on · Everyone can open mic and talk together":L"Voice chat off · Beat-synced karaoke mode");
+        }
         break;
     case T::ShareMic:
         if(t.room&&t.status.live&&t.status.music.karaoke.interactive){

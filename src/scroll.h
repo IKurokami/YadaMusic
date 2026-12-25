@@ -13,7 +13,7 @@ private:
     Spring raw;
     double pending{},remaining{},limit{},viewport=1,previousTime{};
     static constexpr double wheelDrag=9.4,attack=54.0,coastDrag=4.4;
-    static constexpr Token edgeToken{335,1},followToken{380,.94},fineToken{9400,1};
+    static constexpr Token edgeToken{360,1},followToken{340,.88},fineToken{9400,1};
     bool reduced=false;
     double clamp(double p)const{return std::clamp(p,0.,limit);}
     double extent()const{return std::clamp(viewport*.205,32.,118.);}

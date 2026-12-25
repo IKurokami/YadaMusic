@@ -1,5 +1,6 @@
 #include "ui/app.h"
 #include "audio/decoder.h"
+#include "ui/beat_strip.h"
 #include <numbers>
 
 namespace pm {
@@ -131,6 +132,17 @@ void App::endDeckContact(bool commit){
     if(GetCapture()==hwnd)ReleaseCapture();
     request();
 }
+int App::micLevel()const{return together.karaoke()?together.monitorPercent:decks.mic;}
+int App::maxMicLevel()const{return together.karaoke()?int(Microphone::maxMonitorGain*100):100;}
+void App::setMicLevel(int value){
+    auto level=std::clamp(value,0,maxMicLevel());
+    auto& t=together;
+    if(t.karaoke())t.monitorPercent=level;
+    else decks.mic=level;
+    audio->micGain=level*.01f;
+    if(t.room&&t.room->monitoring())t.room->setMonitor(true,level*.01f);
+    request();
+}
 void App::toggleLocalMic(bool room){
     // Sharing already owns capture. Use that input for local monitoring
     // even if the user changes this setting from the DJ mixer or a hotkey.
@@ -141,7 +153,7 @@ void App::toggleLocalMic(bool room){
         auto state=t.room->microphoneState();
         if(t.startingMic||state==Microphone::State::Starting)
             roomNotice(L"Room microphone is starting");
-        else if(state==Microphone::State::Live&&t.room->setMonitor(!t.room->monitoring(),decks.mic*.01f))
+        else if(state==Microphone::State::Live&&t.room->setMonitor(!t.room->monitoring(),micLevel()*.01f))
             roomNotice(t.room->monitoring()?L"Listening to your mic · Use headphones":L"Self-monitor off · Mic still live");
         else roomNotice(L"Room microphone unavailable");
         return;
@@ -149,7 +161,7 @@ void App::toggleLocalMic(bool room){
     if(room&&(!t.hosting||!t.room||!t.status.live||!t.status.music.karaoke.singer))return;
     bool on=!audio->mic.status().enabled();
     if(on&&missingInput(devices::LocalMic)){showToast(L"Remix microphone disconnected. Open Audio devices.");return;}
-    audio->micGain=decks.mic*.01f;
+    audio->micGain=micLevel()*.01f;
     together.monitorStarted=room&&on;
     audio->mic.enable(on);
     request();
@@ -162,6 +174,7 @@ void App::clearDecks(){
     decks.contact={};
     decks.sampleSlots=0;decks.fxTap=0;decks.master=0;decks.loaded=-1;decks.queueOnly=false;
     for(auto& d:decks.deck){d.stop.request_stop();d={};}
+    if(audio)for(auto& trace:audio->deckTrace)trace.store(nullptr);
     if(decks.engaged){audio->perform({});audio->drums=0;}
     // Mic monitoring is mixed after the decks. A mic-only session still
     // ends on reset, without interrupting a monitor started by the room.
@@ -171,13 +184,21 @@ void App::clearDecks(){
 void App::scanDeck(int i){
     auto& d=decks.deck[i];
     auto track=song(d.id);
-    if(!track||track->online()||track->path.empty()||together.guest())return;
+    audio->deckTrace[i].store(nullptr);
+    if(!track||together.guest())return;
+    if(track->online()||track->duration>1200){
+        d.trace=std::make_shared<DeckTrace>(track->id);
+        audio->deckTrace[i].store(d.trace);
+        if(track->online())return;
+    }
+    if(track->path.empty())return;
     d.scanning=true;
     decks.worker.enqueue([this,i,src=playSource(*track),cancel=d.stop.get_token()]{
         if(cancel.stop_requested())return;
         auto hr=MFStartup(MF_VERSION,MFSTARTUP_NOSOCKET);
         BeatGrid grid;
         std::array<float,180> peaks{};
+        std::vector<float> envelope;
         double duration=0;
         try{
             mfcheck(hr);
@@ -187,6 +208,7 @@ void App::scanDeck(int i){
             std::array<float,8192> pcm;
             // Never resolve a stream or scan an unbounded recording to draw a seek bar.
             bool overview=duration>0&&duration<=1200;
+            if(overview)envelope.resize(size_t(std::ceil(duration*D::Deck::samplesPerSecond)));
             while(!cancel.stop_requested()){
                 auto start=reader.cursor;
                 unsigned n=reader.pull(pcm.data(),4096);
@@ -195,15 +217,19 @@ void App::scanDeck(int i){
                 else if(!overview)break;
                 if(overview)for(unsigned j=0;j<n;++j){
                     auto slot=size_t(std::clamp((start+j)*peaks.size()/(duration*Audio::rate),0.,double(peaks.size()-1)));
-                    peaks[slot]=std::max({peaks[slot],std::abs(pcm[2*j]),std::abs(pcm[2*j+1])});
+                    float peak=std::max(std::abs(pcm[2*j]),std::abs(pcm[2*j+1]));
+                    peaks[slot]=std::max(peaks[slot],peak);
+                    auto tick=size_t((start+j)*D::Deck::samplesPerSecond/Audio::rate);
+                    if(tick<envelope.size())envelope[tick]=std::max(envelope[tick],peak);
                 }
             }
             if(!cancel.stop_requested())grid=onsets.analyze(cancel);
         }catch(...){}
         if(SUCCEEDED(hr))MFShutdown();
-        if(!cancel.stop_requested())post([this,i,cancel,grid,peaks,duration]{
+        if(!cancel.stop_requested())post([this,i,cancel,grid,peaks,duration,envelope=std::move(envelope)]()mutable{
             if(cancel.stop_requested())return;
             auto& item=decks.deck[i];item.scanning=false;item.grid=grid;item.peaks=peaks;
+            item.envelope=std::move(envelope);
             if(auto track=song(item.id);track&&duration>0&&track->duration<=0){
                 track->duration=duration;invalidateOrder(3);
             }
@@ -232,6 +258,23 @@ void App::syncDecks(){
             m.speed={SpeedMode::Nightcore,100,true};
             m.start=0;m.revision=++decks.sequence;
         }
+    }
+    for(int i=0;i<2;++i){
+        auto& d=decks.deck[i];
+        if(!d.trace)continue;
+        Onsets window;
+        if(!d.trace->read(d.envelope,d.envelopeStart,d.scanning||d.grid.reliable()?nullptr:&window))continue;
+        d.scanning=true;
+        decks.worker.enqueue([this,i,window=std::move(window),cancel=d.stop.get_token()]{
+            auto grid=window.analyze(cancel);
+            if(cancel.stop_requested())return;
+            post([this,i,cancel,grid]{
+                if(cancel.stop_requested())return;
+                auto& d=decks.deck[i];d.scanning=false;
+                if(grid.reliable()){d.grid=grid;if(decks.engaged)publishDecks();}
+                request();
+            });
+        });
     }
 }
 void App::deckTick(){
@@ -328,10 +371,7 @@ void App::deckAdjust(Action a,double value,bool final){
     case D::Level:s.level=v;break;
     case D::Echo:s.echo=v;break;
     case D::Cross:m.cross=v;break;
-    case D::MicLevel:
-        decks.mic=v;audio->micGain=v*.01f;
-        if(together.room&&together.room->monitoring())together.room->setMonitor(true,v*.01f);
-        request();return;
+    case D::MicLevel:setMicLevel(v);return;
     case D::Depth:m.beat(m.route).depth=v;break;
     case D::Phones:m.phones=v;break;
     case D::Blend:m.blend=v;break;
@@ -345,7 +385,7 @@ void App::deckAdjust(Action a,double value,bool final){
     publishDecks();
 }
 void App::deckAction(Action a,bool readShift){
-    if(!active()||a.slot<0||a.slot>1)return;
+    if((!active()&&(readShift||a.arg!=D::LoadA))||a.slot<0||a.slot>1)return;
     if(together.guest()){roomNotice(L"The host controls the decks. Use Studio for shared sound.");return;}
     int i=a.slot;
     auto& m=decks.mix;auto& d=decks.deck[i];auto& other=decks.deck[1-i];auto& p=m.side[i];
@@ -390,9 +430,9 @@ void App::deckAction(Action a,bool readShift){
     auto align=[&]{
         if(!d.bpm()||!other.bpm()){showToast(L"Set the BPM on both decks first");return;}
         m.sync=i;decks.master=1-i;
-        double phase=(deckPosition(1-i)-other.grid.phase)*other.bpm()/60;
-        double own=(at-d.grid.phase)*d.bpm()/60;
-        deckSeek(i,at+std::remainder(phase-own,1.)*60/d.bpm());
+        BeatLane master{deckPosition(1-i),1,other.bpm(),other.phase()};
+        BeatLane own{at,1,d.bpm(),d.phase()};
+        deckSeek(i,at+own.lag(master));
     };
     switch(a.arg){
     case D::Start:
@@ -460,7 +500,7 @@ void App::deckAction(Action a,bool readShift){
         if(shift){d.tap=d.tapped=0;d.taps=0;break;}
         if(delta<.25||delta>1.25){d.taps=0;showToast(L"Tap again on the beat",1);break;}
         d.taps=std::min(5,d.taps+1);
-        d.tapped+=((60./delta)/speed-d.tapped)/d.taps;d.grid.phase=at;break;
+        d.tapped+=((60./delta)/speed-d.tapped)/d.taps;d.tapPhase=at;break;
     }
     case D::Sync:
         if(shift){
@@ -497,13 +537,18 @@ void App::deckAction(Action a,bool readShift){
         double offset=duplicate?deckPosition(1-i):0;
         bool follow=duplicate&&playing&&(i?!m.holdA:m.runB);
         if(!i){
-            auto next=std::ranges::find(playback.queue,selected);
-            if(next!=playback.queue.end())moveTo(size_t(next-playback.queue.begin()),offset,follow,true);
-            else{
-                playback.queue.push_back(selected);
-                if(playback.shuffled)playback.original.push_back(selected);
-                moveTo(playback.queue.size()-1,offset,follow,true);saveQueue();
+            // Deck A is the main transport. Bring the chosen occurrence to
+            // the playhead without skipping the rest of the user's queue.
+            if(selected==current){moveTo(playback.cursor,offset,follow,true);return;}
+            auto next=std::min(playback.cursor+1,playback.queue.size());
+            auto found=std::find(playback.queue.begin()+next,playback.queue.end(),selected);
+            if(found==playback.queue.end()){
+                next=playback.insert(selected,true);
+                queueEdit(-1,int(next),int(playback.cursor));
+            }else if(auto from=size_t(found-playback.queue.begin());from!=next){
+                if(playback.move(from,next))queueEdit(int(from),int(next),int(playback.cursor));
             }
+            moveTo(next,offset,follow,true);saveQueue();
             return;
         }
         if(m.runB)pauseDeck();

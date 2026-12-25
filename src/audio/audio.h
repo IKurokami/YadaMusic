@@ -25,6 +25,7 @@ struct StreamLease {
     uint64_t bytes{};
     double expires{}; // steady clock, zero for an ordinary non-expiring URL
     unsigned bitrate{};
+    unsigned width{},height{};
     double seconds{};
     std::optional<float> gainDb;
     std::shared_ptr<StreamCache> buffer;
@@ -64,6 +65,7 @@ inline PlaybackSpeed resolveSpeed(const Effects& fx,const RemixSnapshot& mix){
 struct AudioInfo { double duration{}; unsigned hz{},bits{},channels{}; };
 AudioInfo probe(const Str& path);
 struct DjMix;
+struct DeckTrace;
 struct Audio {
     static constexpr UINT changed=WM_APP+10,finished=WM_APP+11,failed=WM_APP+12,ready=WM_APP+13,started=WM_APP+14;
     static constexpr UINT micChanged=WM_APP+15;
@@ -72,6 +74,7 @@ struct Audio {
     std::atomic<double> deckTime{};
     std::atomic<unsigned> deckStamp{},deckEnded{},deckError{},drums{};
     std::atomic<float> meterA{},meterB{};
+    std::atomic<std::shared_ptr<DeckTrace>> deckTrace[2];
     void perform(std::shared_ptr<const DjMix> mix){
         std::scoped_lock lock(mutex);console=std::move(mix);++fxVersion;SetEvent(space);
     }
@@ -128,8 +131,13 @@ private:
     std::atomic<unsigned> stampVersion{},stampGeneration{};
     std::atomic<double> stampEnd{},stampWall{};
     std::atomic<unsigned> pendingHits{};
-    static constexpr unsigned capacity=8, blockSize=1024, prebuffer=5;
+    static constexpr unsigned capacity=64, blockSize=1024, prebuffer=5;
     static_assert(prebuffer<capacity);
+    static_assert(prebuffer+lan::timing::maxDelay*lan::timing::framesPerMs/blockSize+1<capacity);
+    unsigned decodeAhead()const noexcept{
+        auto ms=std::min(lan::timing::maxDelay,broadcast.targetMs.load(std::memory_order_relaxed));
+        return prebuffer+(ms*lan::timing::framesPerMs+blockSize-1)/blockSize;
+    }
     struct Block {
         std::array<float,blockSize*2> samples;
         unsigned serial,count,occurrence;

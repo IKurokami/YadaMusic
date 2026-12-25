@@ -230,7 +230,9 @@ void App::preferences(){
     float w=std::min(1240.f,mainRect.w-2*margin),x=mainRect.cx()-w*.5f;
     float y=mainRect.y+(shortPage?11.f:18.f);
     button(A::Back,{x,y,40,40},ic::arrow_back,L"Back",theme.low,theme.ink,22);
-    canvas.text(L"Settings",{x+52,y-3,w-248,46},shortPage?27.f:33.f,theme.ink,755,Left,0,false,-.6f);
+    const bool inlineSearch=w>=760;
+    const float titleW=inlineSearch?176.f:w-212.f;
+    canvas.text(L"Settings",{x+52,y-3,titleW,46},shortPage?27.f:33.f,theme.ink,755,Left,0,false,-.6f);
     Rect keys{x+w-153,y,153,40};
     auto& help=node(A::Shortcuts,keys,L"Keyboard shortcuts");
     canvas.box(keys,20,theme.high.alpha(.73f));
@@ -240,14 +242,52 @@ void App::preferences(){
     auto f1=Rect{keys.r()-37,y+8,28,24};
     canvas.box(f1,8,theme.surface.alpha(.8f));
     canvas.text(L"F1",f1,12,theme.sub,680,Mid);
-    y+=shortPage?50:57;
+    Rect searchBox;
+    if(inlineSearch){
+        float maxW=std::max(180.f,keys.x-(x+52+titleW)-24.f);
+        float sw=std::min(360.f,maxW);
+        searchBox={keys.x-sw-12.f,y,sw,40};
+        y+=shortPage?50:57;
+    }else{
+        y+=shortPage?48:52;
+        searchBox={x,y,w,shortPage?38.f:40.f};
+        y+=searchBox.h+(shortPage?8:11);
+    }
+    const bool searchActive=!modal&&!searchFocus&&typing;
+    auto& searchField=node({A::Field,99},searchBox,L"Search settings");
+    searchField.edit=true;
+    canvas.box(searchBox,searchBox.h*.5f,theme.low.alpha(.92f));
+    if(searchActive||(keyboard&&focus==searchField.key))
+        canvas.box(searchBox,searchBox.h*.5f,theme.accent,1.5f);
+    canvas.icon(ic::search,{searchBox.x+6,searchBox.y,34,searchBox.h},20,theme.sub);
+    Rect searchText{searchBox.x+42,searchBox.y,searchBox.w-42-(settingsQuery.empty()?16.f:38.f),searchBox.h};
+    if(settingsQuery.empty())
+        canvas.text(L"Search settings…",searchText.move(2,0),14.5f,theme.sub);
+    if(searchActive){focus=searchField.key;editText(searchText,settingsQuery,theme.ink,theme.accent);}
+    else canvas.text(settingsQuery,searchText,14.5f,theme.ink);
+    if(!settingsQuery.empty())
+        button(A::ClearSearch,{searchBox.r()-36,searchBox.cy()-16,32,32},ic::close,L"Clear settings search",{},theme.sub,18);
+    const auto needle=searchKey(trim(settingsQuery));
+    const bool searching=!needle.empty();
+    std::vector<Str> tokens;
+    if(searching){
+        size_t pos=0;
+        while(pos<needle.size()){
+            while(pos<needle.size()&&needle[pos]==L' ')++pos;
+            if(pos>=needle.size())break;
+            size_t end=needle.find(L' ',pos);
+            tokens.push_back(needle.substr(pos,end==Str::npos?needle.size()-pos:end-pos));
+            pos=end==Str::npos?needle.size():end;
+        }
+    }
     const float rail=std::clamp(w*.23f,218.f,258.f);
     const float navHeight=sidebarNav?70.f:shortPage?40.f:46.f;
     const float cell=sidebarNav?rail:(w-12)/5;
     for(size_t i=0;i<std::size(sections);i++){
         const auto& s=sections[i];
         Rect box=sidebarNav?Rect{x,y+(navHeight+4)*i,cell,navHeight}:Rect{x+(cell+3)*i,y,cell,navHeight};
-        auto& n=node({A::SettingsSection,i},box,s.accessible,i==size_t(dest.settings));
+        bool selected=!searching&&i==size_t(dest.settings);
+        auto& n=node({A::SettingsSection,i},box,s.accessible,selected);
         n.connected=true;
         float u=n.color.unit(),p=n.press.unit(),over=n.hover.unit();
         auto ink=mix(theme.sub,theme.onTint,u);
@@ -314,7 +354,7 @@ void App::preferences(){
         canvas.icon(ico,{x+4,r.y,indent-4,r.h},compact?20.f:23.f,iconInk,on);
         bool swatches=a.type==A::Dynamic&&dynamic;
         float width=w-indent-(toggleValue?84:58)-(swatches?65:0);
-        bool single=detail.empty()||(compact&&dest.settings==SettingsTab::General);
+        bool single=detail.empty()||(compact&&!searching&&dest.settings==SettingsTab::General);
         canvas.text(title,{x+indent,single?r.y:r.cy()-23,width,single?r.h:25},compact?14.5f:16.f,theme.ink,640);
         if(!single)canvas.text(detail,{x+indent,r.cy()+2,width,compact?19.f:22.f},compact||w<550?12.5f:13.5f,theme.sub,500);
         if(swatches){
@@ -365,7 +405,146 @@ void App::preferences(){
         canvas.icon(ic::arrow_forward,{b.r()-35+2*h,b.y,26,b.h},19,ink);
     };
     float gap=compact?10.f:18.f;
-    switch(dest.settings){
+    if(searching){
+        struct Match {
+            int section;
+            View title,detail,keywords;
+            std::function<void()> draw;
+        };
+        auto matches=[&](int section,View title,View detail,View keywords){
+            Str hay;
+            hay.append(sections[section].title);hay.push_back(L' ');
+            hay.append(title);hay.push_back(L' ');
+            hay.append(detail);hay.push_back(L' ');
+            hay.append(keywords);
+            auto folded=searchKey(hay);
+            for(const auto& token:tokens)if(!folded.contains(token))return false;
+            return true;
+        };
+        std::vector<Match> hits;
+        auto add=[&](int section,View title,View detail,View keywords,std::function<void()> draw){
+            if(matches(section,title,detail,keywords))hits.push_back({section,title,detail,keywords,std::move(draw)});
+        };
+        auto addRow=[&](int section,Action a,wchar_t ico,View title,View detail,View name,View keywords,
+                        std::optional<bool> toggleValue={},bool clear=false){
+            add(section,title,detail,keywords,[&,a,ico,title,detail,name,toggleValue,clear]{
+                row(a,ico,title,detail,name,toggleValue,clear);
+            });
+        };
+        auto addLevel=[&](int section,Action a,wchar_t ico,View title,View name,View keywords,
+                          float value,float maximum,View unit){
+            add(section,title,{},keywords,[&,a,ico,title,name,value,maximum,unit]{
+                level(a,ico,title,name,value,maximum,unit);
+            });
+        };
+        // General
+        addRow(0,{A::Nav,Id(Page::Accounts)},ic::person,L"YouTube Music account",
+               account.signedIn()?View(account.channels[account.active].name):View(L"Sign in or manage accounts"),
+               L"Manage YouTube Music accounts",L"account sign in login profile channel");
+        add(0,L"Appearance theme",L"System, Light or Dark",L"appearance theme mode color colour dark light system",[&]{
+            Rect modes{x,y,w,44.f};
+            if(screen(modes).intersect(scroller).h>0)themePicker(modes);
+            y=modes.b()+4;
+        });
+        addRow(0,A::Dynamic,ic::palette,L"Album colours",L"Match the player to the current cover",
+               L"Use colours from album art",L"dynamic palette color colour cover artwork",dynamic);
+        addRow(0,A::Reduced,ic::speed,L"Reduce motion",systemReduced?L"Managed by Windows":L"Limit movement and transitions",
+               systemReduced?L"Reduced motion by Windows":L"Reduce motion",L"animation accessibility transition speed",reduce);
+        addLevel(0,A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",
+                 L"glass blur transparency dim shader opacity",float(canvas.glassDim),100,L"%");
+        addRow(0,A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
+               L"Compact sections on your personalised Home",L"home layout density compact sections",compactHome);
+        // Playback
+        addRow(1,A::Devices,ic::headphones,L"Audio devices",L"Output, headphones and microphone",
+               L"Audio devices",L"output speaker headphone mic microphone input wasapi device");
+        addRow(1,A::Normalize,ic::graphic_eq,L"ReplayGain",L"Balance volume across tracks with loudness tags",
+               L"Normalise volume with ReplayGain",L"normalize loudness volume balance audio",fx.normalize);
+        addLevel(1,A::Fade,ic::instant_mix,L"Crossfade",L"Crossfade in seconds",
+                 L"fade transition blend gapless seconds",float(fx.fade),15,L"s");
+        add(1,L"Remix Transition",L"Classic or Beat mix",L"beat mix bpm dj remix transition classic",[&]{
+            connected({x,y,w,44},{
+                {{A::MixEdit,Studio::Classic},ic::alt_route,L"Classic",!fx.beatMix,Tone::Soft,true},
+                {{A::MixEdit,Studio::MatchBeats},ic::graphic_eq,L"Beat mix",fx.beatMix,Tone::Soft,true}});
+            y+=47;
+        });
+        addRow(1,{A::Nav,Id(Page::Remix),1},ic::graphic_eq,L"Sound Studio",L"EQ, bass and effects",
+               L"Open Sound Studio",L"eq equalizer bass treble effect studio remix");
+        addRow(1,A::Timer,ic::bedtime,L"Sleep timer",stopAt?L"Change or cancel":L"Off",
+               stopAt?L"Change or cancel sleep timer":L"Sleep timer",L"sleep stop countdown bedtime timer");
+        add(1,L"Streaming quality",L"Automatic, Data saver or High · YouTube Music",
+            L"bitrate quality stream audio youtube music data saver high automatic",[&]{
+            connected({x,y,w,44},{
+                {{A::MusicQuality,0},ic::auto_awesome,L"Automatic",quality==yt::Quality::Automatic,Tone::Soft,true},
+                {{A::MusicQuality,1},ic::cloud,L"Data saver",quality==yt::Quality::Economy,Tone::Soft,true},
+                {{A::MusicQuality,2},ic::headphones,L"High",quality==yt::Quality::High,Tone::Soft,true}});
+            y+=47;
+        });
+        addRow(1,{A::VideoMode,0},ic::slideshow,L"Show music videos",L"Play YouTube Music videos in Now Playing and lyrics",
+               L"Show YouTube Music videos",L"video mv clip youtube music image cover now playing lyrics playback",videoEnabled);
+        addRow(1,A::AutoplayRadio,ic::radio,L"Autoplay related music",L"Start a radio station when the queue ends",
+               L"Start song radio and autoplay related music",L"radio autoplay queue related continue",autoplayRadio);
+        // Library
+        addRow(2,A::Import,ic::library_add,L"Add music",L"Files, folders or links",
+               L"Add music from files, folders or links",L"import local files folders songs links");
+        addRow(2,{A::MusicWeb,0},ic::download,L"Downloads",L"YouTube Music",
+               L"Downloads in YouTube Music",L"offline download youtube music");
+        addRow(2,{A::Nav,Id(Page::Bookmarks)},ic::bookmark,L"Audio bookmarks",L"Saved moments",
+               L"Audio bookmarks",L"bookmark saved moment timestamp");
+        addRow(2,{A::Nav,Id(Page::Stats)},ic::bar_chart,L"Listening stats",L"Plays, songs and likes",
+               L"Listening stats",L"stats statistics plays history likes");
+        addRow(2,{A::Nav,Id(Page::Duplicates)},ic::library_music,L"Find duplicate songs",
+               L"Review matching tracks in your library",L"Find duplicate songs",L"duplicate cleanup matching library");
+        addRow(2,A::OnlineSuggestions,ic::manage_search,L"Search suggestions",L"Show YouTube Music results as you type",
+               L"YouTube Music typing suggestions",L"autocomplete search typing youtube music",onlineSuggestions);
+        addRow(2,A::SyncSources,ic::cloud,L"Sync lyrics",L"Allow additional online lyric services",
+               L"Sync lyrics",L"online synced lrc lyrics service",syncSources);
+        Str lyricDefaultDetail=L"Default · "+Str(lyricSourceName(lyricDefault));
+        addRow(2,A::LyricSources,ic::lyrics,L"Lyrics sources",lyricDefaultDetail,
+               L"Lyrics sources",L"provider default lrclib lyrics");
+        add(2,L"Lyrics list theme",L"Classic or Apple Music",L"classic apple music lyrics theme fullscreen",[&]{
+            lyricThemePicker({x,y,w,44});
+            y+=47;
+        });
+        addRow(2,{A::Nav,Id(Page::Lyrics)},ic::open_in_full,L"Open lyrics list",L"View synced lyrics",
+               L"Open lyrics list",L"lyrics fullscreen list");
+        // Privacy
+        addRow(3,A::SaveSearches,ic::manage_search,L"Save searches",L"Keep new searches in your recent list",
+               L"Save new searches on this device",L"recent history privacy search",saveSearches);
+        addRow(3,A::ForgetSearch,ic::search,L"Clear recent searches",L"Remove saved queries from this device",
+               L"Clear recent searches on this device",L"delete remove erase history query privacy",{},true);
+        addRow(3,A::ClearHistory,ic::history,L"Clear listening history",L"Reset play counts and recent activity",
+               L"Clear listening history on this device",L"delete reset play counts activity privacy",{},true);
+        addLevel(3,A::Cache,ic::storage,L"Cache limit",L"Cache limit in MB",
+                 L"storage disk size mb limit cache",float(cacheMb),256,L"MB");
+        addRow(3,A::ClearCache,ic::cleaning_services,L"Clear online cache",L"Remove cached lyrics, pages and artwork",
+               L"Clear cached lyrics, pages and artwork",L"delete clean remove cache artwork lyrics",{},true);
+        // About
+        addRow(4,{A::SettingsSection,Id(SettingsTab::About)},ic::info,
+               YADA_LYRIC_EFFECTS?L"YadaMusic Full":L"YadaMusic Lite",L"Version " YADA_APP_VERSION,
+               L"About YadaMusic",L"about version update edition windows");
+        addRow(4,A::Project,ic::public_,L"Project on GitHub",L"Source code, releases and issue tracker",
+               L"Project on GitHub",L"github source code issue release");
+        addRow(4,A::Notices,ic::library_books,L"Open-source licences",L"GPLv3 and third-party notices · Opens a text file",
+               L"Open-source licences",L"license licence gpl credits third party");
+        if(hits.empty()){
+            Rect area{x,y+std::max(16.f,(scroller.h-180.f)*.32f),w,160};
+            canvas.icon(ic::search,{area.cx()-24,area.y,48,48},38,theme.sub.alpha(.72f));
+            canvas.text(L"No matching settings",{area.x,area.y+58,area.w,30},18,theme.ink,690,Mid);
+            canvas.text(L"Try another keyword or clear your search.",{area.x,area.y+88,area.w,24},14,theme.sub,510,Mid);
+            pill(A::ClearSearch,{area.cx()-68,area.y+122,136,38},ic::close,L"Clear search",theme.tint,theme.onTint,false,13.5f);
+            y=area.b()+16;
+        }else{
+            for(size_t i=0;i<hits.size();){
+                int sec=hits[i].section;
+                size_t end=i;
+                while(end<hits.size()&&hits[end].section==sec)++end;
+                headingRow(sections[sec].title,int(end-i));
+                for(size_t j=i;j<end;++j)hits[j].draw();
+                y+=gap;
+                i=end;
+            }
+        }
+    }else switch(dest.settings){
     case SettingsTab::General:{
         Rect card{x,y,w,compact?100.f:136.f};
         if(screen(card).b()>scroller.y)accountCard(card,compact);
@@ -377,7 +556,7 @@ void App::preferences(){
         row(A::Dynamic,ic::palette,L"Album colours",L"Match the player to the current cover",L"Use colours from album art",dynamic);
         row(A::Reduced,ic::speed,L"Reduce motion",systemReduced?L"Managed by Windows":L"Limit movement and transitions",
             systemReduced?L"Reduced motion by Windows":L"Reduce motion",reduce);
-        level(A::GlassBlur,ic::bubble_chart,L"Liquid Glass blur",L"Liquid Glass blur in percent",float(canvas.glassBlur),100,L"%");
+        level(A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",float(canvas.glassDim),100,L"%");
         row(A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
             L"Compact sections on your personalised Home",compactHome);
     }break;
@@ -408,6 +587,9 @@ void App::preferences(){
             {{A::MusicQuality,1},ic::cloud,L"Data saver",quality==yt::Quality::Economy,Tone::Soft,true},
             {{A::MusicQuality,2},ic::headphones,L"High",quality==yt::Quality::High,Tone::Soft,true}});
         y+=52;
+        rows={2};
+        row({A::VideoMode,0},ic::slideshow,L"Show music videos",L"Play YouTube Music videos in Now Playing and lyrics",
+            L"Show YouTube Music videos",videoEnabled);
         row(A::AutoplayRadio,ic::radio,L"Autoplay related music",L"Start a radio station when the queue ends",
             L"Start song radio and autoplay related music",autoplayRadio);
     }break;
@@ -420,11 +602,12 @@ void App::preferences(){
         y+=5;
         row({A::Nav,Id(Page::Duplicates)},ic::library_music,L"Find duplicate songs",L"Review matching tracks in your library",L"Find duplicate songs");
         y+=gap;
-        headingRow(L"Search and lyrics",2);
+        headingRow(L"Search and lyrics",3);
         row(A::OnlineSuggestions,ic::manage_search,L"Search suggestions",L"Show YouTube Music results as you type",
             L"YouTube Music typing suggestions",onlineSuggestions);
-        row(A::SyncSources,ic::lyrics,L"Sync lyrics",L"Use Better Lyrics, Unison and LRCLIB",
-            L"Sync with Better Lyrics, Unison and LRCLIB",syncSources);
+        row(A::SyncSources,ic::cloud,L"Sync lyrics",L"Allow additional online lyric services",
+            L"Sync lyrics",syncSources);
+        row(A::LyricSources,ic::lyrics,L"Lyrics sources",L"Default · "+Str(lyricSourceName(lyricDefault)),L"Lyrics sources");
         y+=gap;
         pill({A::Nav,Id(Page::Lyrics)},{x+w-155,y,155,compact?29.f:36.f},ic::open_in_full,L"Open lyrics list",theme.tint,theme.onTint,false,13);
         headingRow(L"Lyrics list theme",1);

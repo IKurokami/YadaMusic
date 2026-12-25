@@ -108,9 +108,31 @@ public:
     }
 };
 
+using Container=std::unique_ptr<AVFormatContext,Release<avformat_close_input>>;
+Container readHeader(Input& input){
+    static std::once_flag log;
+    std::call_once(log,[]{av_log_set_level(AV_LOG_ERROR);});
+    auto ctx=avformat_alloc_context();
+    if(!ctx)throw std::bad_alloc();
+    ctx->pb=input.io.get();
+    ctx->flags|=AVFMT_FLAG_CUSTOM_IO;
+    ctx->interrupt_callback={Input::interrupted,&input};
+    ctx->probesize=64*1024;
+    ctx->max_analyze_duration=500000;
+    ctx->max_probe_packets=48;
+    ctx->max_streams=16;
+    ctx->max_index_size=1024*1024;
+    ctx->skip_estimate_duration_from_pts=1;
+    ctx->io_open=[](AVFormatContext*,AVIOContext**,const char*,int,AVDictionary**){return AVERROR(EPERM);};
+    auto result=avformat_open_input(&ctx,nullptr,nullptr,nullptr);
+    Container header(ctx);
+    input.check(result);
+    return header;
+}
+
 class AVReader final:public StreamDecoder {
     Input input;
-    std::unique_ptr<AVFormatContext,Release<avformat_close_input>> format;
+    Container format;
     std::unique_ptr<AVCodecContext,Release<avcodec_free_context>> codec;
     std::unique_ptr<AVFrame,Release<av_frame_free>> frame{av_frame_alloc()};
     std::unique_ptr<AVPacket,Release<av_packet_free>> packet{av_packet_alloc()};
@@ -121,23 +143,8 @@ class AVReader final:public StreamDecoder {
     int sampleRate{},channels{},sampleFormat=AV_SAMPLE_FMT_NONE;
 
     void openContainer(){
-        static std::once_flag log;
-        std::call_once(log,[]{av_log_set_level(AV_LOG_ERROR);});
-        auto ctx=avformat_alloc_context();
-        if(!ctx)throw std::bad_alloc();
-        ctx->pb=input.io.get();
-        ctx->flags|=AVFMT_FLAG_CUSTOM_IO;
-        ctx->interrupt_callback={Input::interrupted,&input};
-        ctx->probesize=64*1024;
-        ctx->max_analyze_duration=500000;
-        ctx->max_probe_packets=48;
-        ctx->max_streams=16;
-        ctx->max_index_size=1024*1024;
-        ctx->skip_estimate_duration_from_pts=1;
-        ctx->io_open=[](AVFormatContext*,AVIOContext**,const char*,int,AVDictionary**){return AVERROR(EPERM);};
-        auto result=avformat_open_input(&ctx,nullptr,nullptr,nullptr);
-        format.reset(ctx);
-        input.check(result);
+        format=readHeader(input);
+        auto ctx=format.get();
         input.check(avformat_find_stream_info(ctx,nullptr));
         const AVCodec* decoder=nullptr;
         int id=av_find_best_stream(ctx,AVMEDIA_TYPE_AUDIO,-1,-1,&decoder,0);
@@ -483,6 +490,34 @@ public:
     }
 };
 }
+
+// Inspect the container on a file worker. No stream analysis or PCM decoding.
+std::vector<Str> embeddedLyrics(const Str& path,std::stop_token stop)try{
+    if(path.size()<4||path[1]!=L':'||path.contains(L"://")||stop.stop_requested())return {};
+    Input file(path,stop);
+    auto header=readHeader(file);
+    std::vector<Str> values;
+    size_t left=2*1024*1024;
+    auto collect=[&](AVDictionary* tags){
+        const AVDictionaryEntry* tag=nullptr;
+        while(!stop.stop_requested()&&values.size()<12&&(tag=av_dict_get(tags,"",tag,AV_DICT_IGNORE_SUFFIX))){
+            if(!tag->value||!tag->key||strlen(tag->key)>80)continue;
+            auto name=lower(wide(tag->key));
+            if(name!=L"lyrics"&&!name.starts_with(L"lyrics-")&&name!=L"uslt"&&
+               name!=L"unsyncedlyrics"&&name!=L"syncedlyrics"&&name!=L"unsynced lyrics")continue;
+            auto size=strnlen(tag->value,left+1);
+            if(!size||size>left)continue;
+            values.push_back(wide(std::string_view(tag->value,size)));
+            left-=size;
+        }
+    };
+    collect(header->metadata);
+    for(unsigned i=0;i<header->nb_streams;++i){
+        auto stream=header->streams[i];
+        if(stream->codecpar->codec_type==AVMEDIA_TYPE_AUDIO)collect(stream->metadata);
+    }
+    return values;
+}catch(const MediaError&){return {};}
 
 std::unique_ptr<StreamDecoder> StreamDecoder::tryFile(const Str& path,AudioInfo& info,int64_t& cursor,
                                                      double from,std::stop_token stop){

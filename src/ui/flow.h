@@ -33,24 +33,24 @@ inline Pose item(Rect r,Rect view,Axis axis,float opening=1,float order=0){
     float start=horizontal?view.x:view.y;
     float extent=horizontal?view.w:view.h;
     if(n<1||cross<1||extent<1)return {};
-    // A fully contained first row starts flush with its heading. As soon as
-    // clipping starts, the curve picks up a little ahead of the midpoint.
-    float band=n*.86f;
+    // Vertical scroll uses a snappier Material 3 Expressive edge compression
+    // curve that tucks items smoothly into the top and bottom viewport borders
+    // with stronger parallax while keeping unclipped items crisp at 1.0x.
+    float band=n*(horizontal?.86f:.72f);
     float leading=smooth((start-origin)/band);
     float trailing=smooth((origin+n-start-extent)/band);
     float edge=axis==Axis::None?0.f:(trailing-leading)*std::min(1.f,extent/(n*1.3f));
     float cut=std::abs(edge);
     float closed=1-reveal(opening,order);
-    // Narrow sleeves can shrink more than a long song row. A partially
-    // visible row pivots around the clipping edge, so there is no dead strip.
-    float shrink=std::clamp(.39f/(1.f+.092f*cross/n),.14f,.36f);
+    float shrink=std::clamp((horizontal?.39f:.42f)/(1.f+(horizontal?.092f:.065f)*cross/n),
+                            horizontal?.14f:.22f,horizontal?.36f:.368f);
     float k=1-shrink*cut;
     float pivot=edge<0?start:start+extent;
     float x=horizontal?pivot:r.cx();
     float y=horizontal?r.cy():pivot;
     float shift=closed*std::min(24.f,n*.28f);
     float travel=std::clamp((origin+n*.5f-start)*2/extent-1.f,-1.f,1.f);
-    float depth=axis==Axis::None?0.f:std::clamp(.32f*travel+.68f*edge,-1.f,1.f);
+    float depth=axis==Axis::None?0.f:std::clamp((horizontal?.32f:.28f)*travel+(horizontal?.68f:.72f)*edge,-1.f,1.f);
     depth=std::clamp(depth+.36f*closed,-1.f,1.f);
     // Apply the opening transform about the item's own centre so that
     // crossing the centre of the viewport never swaps its pivot mid-reveal.

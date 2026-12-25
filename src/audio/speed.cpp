@@ -1,4 +1,5 @@
 #include "audio/speed.h"
+#include "audio/deck_trace.h"
 #include <SoundTouch.h>
 #include <cmath>
 
@@ -29,6 +30,7 @@ void PlaybackReader::configure(PlaybackSpeed value){
 unsigned PlaybackReader::decoded(float* dest,unsigned frames){
     auto start=double(cursor)/Audio::rate;
     auto n=Reader::pull(dest,frames);
+    if(trace)trace->push(cursor-n,dest,n);
     if(observe&&n){
         auto collect=[&](Onsets& data){
             if(data.values.empty()&&!data.pending)data.origin=start;

@@ -3,6 +3,23 @@
 #include "http.h"
 #include "karaoke.h"
 namespace pm {
+// Stable keys live in the profile. The order here only affects the picker.
+enum class LyricSource {Auto,Files,Embedded,Lrclib,Unison,Better,Ovh,Custom,YouTube,Bini,Legato,Portato,Count};
+struct LyricSourceInfo {View key,name;};
+inline constexpr LyricSourceInfo lyricSources[]={
+    {L"auto",L"Automatic"},{L"files",L"Local files"},{L"embedded",L"Embedded tags"},
+    {L"lrclib",L"LRCLIB"},{L"unison",L"Unison"},{L"better",L"Better Lyrics"},
+    {L"ovh",L"Lyrics.ovh"},{L"custom",L"Custom API"},{L"ytm",L"YouTube Music"},
+    {L"bini",L"BiniLyrics"},{L"legato",L"Legato"},{L"portato",L"Portato"}
+};
+static_assert(std::size(lyricSources)==size_t(LyricSource::Count));
+inline LyricSource lyricSourceFromKey(View key,LyricSource fallback=LyricSource::Auto){
+    for(size_t i=0;i<std::size(lyricSources);++i)if(lyricSources[i].key==key)return LyricSource(i);
+    return fallback;
+}
+inline View lyricSourceName(LyricSource source){return lyricSources[size_t(source)].name;}
+bool lyricSourceAvailable(LyricSource source,const Track* track,bool sync);
+Str lyricApiUrl(View pattern,const Track& track);
 struct LyricCaption {Str language,text;};
 struct Lyric {
     double time{};
@@ -55,13 +72,16 @@ struct Lyrics {
 };
 Lyrics parseLyrics(View text);
 Lyrics parseQrc(View text,const Track& track);
-Lyrics readLyrics(const Track& track,const fs::path& dir);
+Lyrics readLyrics(const Track& track,const fs::path& dir,LyricSource source=LyricSource::Auto,std::stop_token stop={});
+Lyrics parseLyricFile(View text,const Track& track);
+Lyrics parseLyricResponse(std::string_view data,const Track& track,LyricSource source);
 Str findLyrics(const Track&,std::stop_token stop={});
 Str matchLyrics(std::string_view json,double duration,View title={},View artist={});
 Lyrics unisonLyrics(const Track&,std::stop_token);
-Lyrics parseLyricStream(std::string_view events,const Track&);
-Lyrics betterLyrics(const Track&,std::stop_token,const fs::path& profile={},size_t cacheMb=0);
-Lyrics syncedLyrics(const Track&,std::stop_token,const fs::path& profile={},size_t cacheMb=0);
+Lyrics parseLyricStream(std::string_view events,const Track&,LyricSource source=LyricSource::Auto);
+Lyrics betterLyrics(const Track&,std::stop_token,const fs::path& profile={},size_t cacheMb=0,LyricSource source=LyricSource::Auto);
+Lyrics syncedLyrics(const Track&,std::stop_token,const fs::path& profile={},size_t cacheMb=0,
+                    LyricSource source=LyricSource::Auto,View api={});
 int lyricRank(const Lyrics&);
 void trimCache(const fs::path& folder,size_t limitMb);
 fs::path lyricPath(const fs::path& root,Id id);

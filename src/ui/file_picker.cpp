@@ -93,7 +93,7 @@ FilePicker::Task FilePicker::choose(Kind kind,Str name){
         if(kind==Kind::Photo)options|=FOS_DONTADDTORECENT;
         check(dialog->SetOptions(options));
         const COMDLG_FILTERSPEC music[]={{L"Audio and playlists",L"*.mp3;*.wav;*.flac;*.m4a;*.aac;*.ogg;*.opus;*.wma;*.mp4;*.aif;*.aiff;*.ape;*.alac;*.m4b;*.m3u;*.m3u8;*.pls;*.oga;*.webm"},{L"All files",L"*.*"}};
-        const COMDLG_FILTERSPEC lyrics{L"Lyrics",L"*.lrc;*.ttml;*.txt"};
+        const COMDLG_FILTERSPEC lyrics{L"Lyrics",L"*.lrc;*.ttml;*.txt;*.srt;*.vtt;*.qrc"};
         const COMDLG_FILTERSPEC playlist{L"UTF-8 playlist",L"*.m3u8"};
         const COMDLG_FILTERSPEC photo{L"Photos",L"*.jpg;*.jpeg;*.png;*.webp;*.bmp"};
         switch(kind){

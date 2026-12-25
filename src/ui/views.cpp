@@ -142,7 +142,8 @@ void App::library(){
         canvas.text(std::format(L"{} {}",items.size(),items.size()==1?L"song":L"songs"),{x+241,y,w-244,40},13.5f,theme.sub,550,Right);
         y+=56;
     }else{
-        auto info=std::format(L"{} of {}",playback.cursor+1,playback.queue.size());
+        auto info=together.guest()?std::format(L"{} of {}",playback.cursor+1,playback.queue.size()):
+            std::format(L"Up next · {} queued",playback.pending());
         if(radio)info+=L"   ·   "+radio->source.title+L" radio";
         if(together.status.live){
             roomBadge({x,y,std::min(178.f,w*.46f),36},RoomEntry::Queue);
@@ -154,13 +155,14 @@ void App::library(){
 }
 void App::lyricView(){
     heading(L"Lyrics",ic::arrow_back);
-    button(A::LyricSettings,{mainRect.r()-(current?170.f:68.f),mainRect.y+23,42,42},ic::settings,L"Lyrics list settings",theme.low,theme.ink,21);
+    button(A::LyricSettings,{mainRect.r()-(current?217.f:68.f),mainRect.y+23,42,42},ic::settings,L"Lyrics list settings",theme.low,theme.ink,21);
     auto t=active();
     if(!t){empty(ic::lyrics,L"Choose a song",L"Lyrics follow the current track.");return;}
     float x=mainRect.x+26,w=mainRect.w-52,top=mainRect.y+23;
-    connected({x+w-94,top,94,42},{
-        {A::ImportLyrics,ic::upload_file,L"Import LRC, TTML or text"},
-        {A::FindLyrics,ic::search,t->music()&&syncSources?L"Find synced lyrics":t->music()&&lyrics.lines.empty()?L"Find on YouTube Music":L"Find on LRCLIB"}
+    connected({x+w-141,top,141,42},{
+        {A::ImportLyrics,ic::upload_file,L"Import LRC, TTML, SRT, VTT, QRC or text"},
+        {A::FindLyrics,ic::search,L"Find lyrics for this song"},
+        {{A::LyricSources,1},ic::manage_search,L"Lyrics sources"}
     });
     if(lyrics.lines.empty()){
         if(textWaiting||lookup){
@@ -171,7 +173,7 @@ void App::lyricView(){
             canvas.text(t->title,mainRect.center(w,38).move(0,62),20,theme.ink,710,Mid);
             moving|=!reduce;
         }
-        else empty(ic::lyrics,L"No lyrics yet",L"Import LRC, TTML or text, or try an online search.",A::FindLyrics,L"Find lyrics");
+        else empty(ic::lyrics,L"No lyrics yet",lyricStatus.empty()?View(L"Import a file or choose a lyrics source."):View(lyricStatus),A::FindLyrics,L"Find lyrics");
         return;
     }
     float offset=top+53;

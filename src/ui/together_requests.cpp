@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
-#include "models/room_picker.h"
+#include "ui/room_icons.h"
 
 namespace pm {
 void App::roomNotice(Str text){
@@ -11,10 +11,10 @@ void App::roomNotice(Str text){
 }
 void App::roomPage(Together::Panel page){
     auto& t=together;
-    lostFocus();t.lookup.request_stop();t.busy=false;
+    lostFocus();
     t.panel=page;t.requestDetail=0;t.upcoming=true;t.tab.jump(0);t.tab.to(1);
     t.singerKey=0;
-    t.choices.clear();t.term.clear();t.searchAt=0;t.rows={};t.visibleKeys.clear();
+    t.rows={};t.visibleKeys.clear();
     menuScroll().jump(0);focus=0;request();
 }
 bool App::backInRoom(){
@@ -29,86 +29,73 @@ bool App::backInRoom(){
     request();return true;
 }
 
-void App::pickRoomSongs(bool recent,Str term){
+void App::openRoomSearch(Str term,lan::Placement where,lan::Singing singing){
     auto& t=together;
-    t.lookup=std::stop_source{};
-    t.busy=true;
-    auto step=[this,recent,key=searchKey(term),token=t.lookup.get_token(),ids=all,
-               pos=size_t{},matches=Ids{},latest=RoomRecents{}]()mutable{
-        auto& t=together;
-        if(token.stop_requested()||!t.room||t.panel!=Together::Panel::Picker)return false;
-        auto end=std::min(pos+128,ids.size());
-        while(pos<end&&matches.size()<80){
-            if(auto track=song(ids[pos++])){
-                if(recent)latest.add(*track);
-                else if(roomMatch(*track,key))matches.push_back(track->id);
-            }
-        }
-        if(pos<ids.size()&&matches.size()<80)return true;
-        if(recent)matches=latest.finish();
-        t.busy=false;t.choices.clear();
-        for(auto id:matches)if(available(id))t.choices.push_back({id});
-        if(!recent){
-            if(t.choices.empty())roomNotice(L"No matches in your library");
-            t.tab.jump(0);t.tab.to(1);
-        }
-        request();
-        return false;
-    };
-    if(all.size()<backgroundOrder||cfg.preview){while(step()){}}
-    else collectInSlices(std::move(step));
+    if(!t.room||!t.status.live||!t.status.can(lan::RequestSongs))return;
+    bool replace=roomSearch();
+    if(modal)hide();
+    if(immersive)fullscreen(false);
+    if(coverLyrics)toggleCoverLyrics();
+    if(upNext.open)toggleUpNext(false);
+    expanded=false;
+    t.finding=true;t.placement=where;t.singing=singing;
+    auto page=std::make_shared<CatalogPage>();
+    page->query={yt::Page::Search,term};page->query.filter=yt::Filter::Songs;
+    open({Page::Search,Tab::Songs,term,{},false,std::move(page)},replace);
+    if(term.empty())action(A::Search);
+    else revealSearch();
 }
-
-void App::roomLookup(Together::Op source,bool incremental){
+void App::finishRoomSearch(Together::Panel destination){
+    if(!roomSearch())return;
+    together.finding=false;
+    if(modal)hide();
+    dismissSearch();
+    back();
+    roomAction(A::Listen);
+    if(dialog()==Dialog::Together)roomPage(destination);
+}
+void App::pickRoomSong(Id id){
     auto& t=together;
-    if(!t.room||t.panel!=Together::Panel::Picker)return;
-    if(!incremental)lostFocus();
-    t.lookup.request_stop();t.choices.clear();t.busy=false;t.searchAt=0;
-    menuScroll().jump(0);
-    auto term=trim(t.term);
-    if(source==Together::Local){
-        pickRoomSongs(false,std::move(term));
-        request();return;
+    if(!roomSearch()||!t.status.can(lan::RequestSongs))return;
+    if(!id||!song(id)){roomNotice(L"Couldn’t add this song");return;}
+    if(t.guest()){
+        if(!suggestTrack(id,t.placement,t.singing))return;
+        bool direct=t.status.can(lan::AddSongs)&&(t.placement!=lan::Placement::Now||t.status.can(lan::SkipSongs));
+        finishRoomSearch(direct?Together::Panel::Queue:Together::Panel::Requests);
+        return;
     }
-    if(source==Together::Likes&&!account.signedIn()){roomNotice(L"Sign in to YouTube Music first");return;}
-    if(source==Together::Search){
-        if(term.empty()){roomNotice(L"Enter a song or paste a link");return;}
-        if(auto link=yt::parseLink(term);link&&link->track()&&link->valid()){
-            link->title=L"Video · "+link->id;
-            link->image=L"https://i.ytimg.com/vi/"+link->id+L"/hqdefault.jpg";
-            t.choices.push_back({0,*link});request();return;
-        }
-        if(term.contains(L"://")||term.size()>128){roomNotice(L"Use a song title or YouTube Music link");return;}
+    if(!t.hosting)return;
+    if(t.singing!=lan::Singing::None&&!t.room->reserveTurn()){
+        roomNotice(L"The singing list is full. Finish a turn first.");return;
     }
-    // The provider owns the local signed-in session. Credentials, playlists
-    // and unselected results never become part of a room message.
-    yt::Query q{source==Together::Likes?yt::Page::Likes:yt::Page::Search};
-    if(source==Together::Search){q.text=term;q.filter=yt::Filter::Songs;}
-    t.lookup=std::stop_source{};t.busy=true;
-    catalogWorker.enqueue([this,q=std::move(q),token=t.lookup.get_token(),incremental]{
-        if(token.stop_requested())return;
-        std::vector<Together::Choice> choices;
-        bool failed=false;
-        try{
-            auto result=provider->get(q,token);
-            for(auto& entry:result.rows)if(entry.track()&&entry.valid()&&!entry.title.empty()){
-                choices.push_back({0,std::move(entry)});
-                if(choices.size()==80)break;
-            }
-        }catch(...){failed=true;}
-        if(token.stop_requested())return;
-        post([this,token,choices=std::move(choices),failed,incremental]()mutable{
-            auto& t=together;
-            if(token.stop_requested()||!t.room||t.panel!=Together::Panel::Picker)return;
-            t.busy=false;t.choices=std::move(choices);t.tab.jump(0);t.tab.to(1);
-            if(!incremental){
-                if(failed)roomNotice(L"YouTube Music unavailable");
-                else if(t.choices.empty())roomNotice(L"No songs found");
-            }
-            request();
-        });
-    });
-    request();
+    if(!addRoomSong(id,t.placement,roomActor(),t.status.me,t.singing)){
+        roomNotice(L"Couldn’t add this song");return;
+    }
+    finishRoomSearch();
+    roomNotice(t.singing==lan::Singing::Duet?L"Registered · Duet open":
+               t.singing==lan::Singing::Solo?L"Registered for a solo":L"Added to queue");
+}
+float App::roomSearchTools(float x,float y,float w){
+    using T=Together;using P=lan::Placement;using S=lan::Singing;
+    auto& t=together;
+    auto placement=[&](P where){
+        auto item=roomIcons::placement(where);
+        return Part{{A::Listen,T::Place,int(where)},item.icon,item.label,t.placement==where,Tone::Soft,true,
+            1,false,false,item.compact};
+    };
+    bool karaoke=t.karaoke(),stack=karaoke&&w<770;
+    button({A::Listen,T::ReturnSearch},{x,y,40,40},ic::arrow_back,L"Back to room",theme.tint,theme.onTint);
+    auto width=karaoke&&!stack?(w-55)*.5f:std::min(422.f,w-48);
+    connected({x+48,y,width,40},{placement(P::End),placement(P::Next),placement(P::Now)},false,13);
+    if(karaoke){
+        if(stack)y+=45;
+        connected({stack?x:x+55+width,y,stack?w:w-55-width,40},{
+            {{A::Listen,T::SongMode,int(S::Solo)},ic::mic,L"Solo",t.singing==S::Solo,Tone::Soft,true,.78f},
+            {{A::Listen,T::SongMode,int(S::Duet)},ic::person_add,L"Open duet",t.singing==S::Duet,Tone::Soft,true,1,false,false,L"Duet"},
+            {{A::Listen,T::SongMode,int(S::None)},ic::music_note,L"Music only",t.singing==S::None,Tone::Soft,true,1,false,false,L"Music"}
+        },false,13);
+    }
+    return y+51;
 }
 
 bool App::suggestTrack(Id id,lan::Placement where,lan::Singing singing){
@@ -120,10 +107,8 @@ bool App::suggestTrack(Id id,lan::Placement where,lan::Singing singing){
         // A guest's file is private. Search for the matching playable song
         // locally and let them choose which recording to send.
         auto term=track->title+L" "+track->artist;
-        if(dialog()!=Dialog::Together)roomAction(A::Listen);
-        if(dialog()==Dialog::Together){
-            roomPage(Together::Panel::Picker);t.placement=where;t.singing=singing;t.term=term;roomLookup(Together::Search);
-        }
+        openRoomSearch(term,where,singing);
+        roomNotice(L"Choose a matching recording to send to the room");
         return false;
     }
     bool sent=t.room->suggest({track->title,track->artist,track->duration},track->path.substr(4),where,singing);
@@ -251,9 +236,9 @@ void App::insertRoomCollection(const Ids& ids,lan::Placement placement,View acto
     // cursor and occurrence keys, and expose the new rows all at once.
     if(!t.published&&!t.preparing)t.ledger.sync(playback.queue,roomActor());
     bool empty=playback.queue.empty();
-    auto index=empty||placement==lan::Placement::End?playback.queue.size():playback.cursor+1;
     playback.edited();
-    playback.queue.insert(playback.queue.begin()+index,ids.begin(),ids.end());
+    bool end=placement==lan::Placement::End;
+    auto index=playback.insertRange(ids,!end);
     t.ledger.insert(index,ids,actor);
     if(index+ids.size()<playback.queue.size()){
         previewQueueEdit(-1,int(index),int(ids.size()));
@@ -263,20 +248,19 @@ void App::insertRoomCollection(const Ids& ids,lan::Placement placement,View acto
     if(empty||placement==lan::Placement::Now)moveTo(index,0,placement==lan::Placement::Now);
     auto change=std::format(L"{} added {} songs · #{} – #{}",actor,ids.size(),index+1,index+ids.size());
     roomActivity(change);roomNotice(change);
-    saveQueue();upNext.recenter=true;request();
+    saveQueue(true);upNext.recenter=true;request();
 }
 bool App::addRoomSong(Id id,lan::Placement where,View actor,unsigned member,lan::Singing singing){
     auto& t=together;
     if(!song(id)||!t.room||!t.hosting)return false;
     bool empty=playback.queue.empty(),next=where!=lan::Placement::End;
-    int to=int(!empty&&next?playback.cursor+1:playback.queue.size());
     t.actor=actor;
-    playback.insert(id,next);
+    int to=int(playback.insert(id,next));
     queueEdit(-1,to,int(playback.cursor));
     if(t.status.music.karaoke.interactive&&singing!=lan::Singing::None)
         t.registrations.push_back({t.ledger.rows[to].key,member,singing});
     if(where==lan::Placement::Now||empty)moveTo(to,0,where==lan::Placement::Now);
-    t.actor.clear();saveQueue();request();
+    t.actor.clear();saveQueue(true);request();
     return true;
 }
 bool App::queueRequest(const lan::Suggestion& r,std::optional<lan::Placement> overridePlacement){
@@ -330,17 +314,9 @@ void App::requestAction(Action a){
         break;
     case T::SortVotes:
         t.sortVotes=!t.sortVotes;menuScroll().to(0);break;
-    case T::ClosePicker:roomPage(Panel::Queue);break;
     case T::Compose:
-        if(room.can(lan::RequestSongs)){
-            roomPage(Panel::Picker);t.placement=lan::Placement::End;
-            t.singing=room.music.karaoke.interactive?lan::Singing::Solo:lan::Singing::None;
-            // Offer recently played recordings immediately. Search and
-            // likes continue to use this device's own provider session.
-            pickRoomSongs(true);
-            editIndex=2;typing=true;focusField();
-        }
-        break;
+        openRoomSearch({},lan::Placement::End,room.music.karaoke.interactive?lan::Singing::Solo:lan::Singing::None);
+        return;
     case T::Place:
         if(unsigned(a.slot)<=unsigned(lan::Placement::Now))t.placement=lan::Placement(a.slot);
         break;
@@ -365,29 +341,6 @@ void App::requestAction(Action a){
         }else if(!t.room->sing(t.singerKey,op,member))roomNotice(L"This turn is no longer available");
         break;
     }
-    case T::Search:case T::Local:case T::Likes:roomLookup(T::Op(a.arg));break;
-    case T::Pick:
-        if(t.panel==Panel::Picker&&size_t(a.slot)<t.choices.size()){
-            auto& choice=t.choices[a.slot];auto& e=choice.track;
-            if(t.guest()){
-                auto id=choice.local?choice.local:rememberMusic(e);
-                if(!id||!suggestTrack(id,t.placement,t.singing))return;
-                roomPage(room.can(lan::AddSongs)&&(t.placement!=lan::Placement::Now||room.can(lan::SkipSongs))?
-                         Panel::Queue:Panel::Requests);
-            }else{
-                auto id=choice.local?choice.local:rememberMusic(e);
-                if(!id||!song(id)){roomNotice(L"Couldn’t add this song");break;}
-                if(t.singing!=lan::Singing::None&&!t.room->reserveTurn()){
-                    roomNotice(L"The singing list is full. Finish a turn first.");break;
-                }
-                if(addRoomSong(id,t.placement,roomActor(),room.me,t.singing)){
-                    roomPage(Panel::Queue);
-                    roomNotice(t.singing==lan::Singing::Duet?L"Registered · Duet open":
-                               t.singing==lan::Singing::Solo?L"Registered for a solo":L"Added to queue");
-                }else roomNotice(L"Couldn’t add this song");
-            }
-        }
-        break;
     case T::Accept:case T::AcceptNext:case T::AcceptEnd:case T::AcceptNow:
         if(auto found=std::ranges::find(room.requests,unsigned(a.slot),&lan::Suggestion::id);
            t.hosting&&found!=room.requests.end()){

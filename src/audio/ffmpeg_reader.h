@@ -2,6 +2,7 @@
 #include "audio/audio.h"
 
 namespace pm {
+std::vector<Str> embeddedLyrics(const Str& path,std::stop_token);
 // Worker-owned decoder. No libav types, URLs or format parsing reach the output callback.
 class StreamDecoder {
 public:

@@ -65,6 +65,13 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     int first=dest.page==Page::Search&&index>0?1:0;
     int count=dest.page==Page::Search&&!index?1:int(items.size())-first;
     int slot=reorder.from>=0&&sortable()?int(movedIndex(int(index),reorder.from,reorder.to)):int(index);
+    if(queueRow){
+        int split=queueSections(false).split;
+        if(split>=0){
+            if(slot<split)count=split;
+            else{first=split;count-=split;}
+        }
+    }
     float lift=moved?pageRows.emphasis.unit():lifted?reorder.lift.unit():0;
     auto sr=screen(r);
     auto outline=groups::clipEnds(groups::ends(slot-first,count,22,6,lift),sr.y,sr.b(),scroller.y,scroller.b(),22);
@@ -84,7 +91,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     }else if(n.hover.unit()>.02f){
         float a=n.hover.unit();
         canvas.box(thumb,thumbRadius,Color::rgb(0x0a0811).alpha(.39f*a));
-        canvas.rotatingIcon(ic::play_arrow,thumb,21+4*a,Color::rgb(0xffffff).alpha(a),-22*(1-a),true);
+        canvas.rotatingIcon(roomSearch()?ic::add:ic::play_arrow,thumb,21+4*a,Color::rgb(0xffffff).alpha(a),-22*(1-a),true);
     }
     x+=57;
     float right=r.r()-9;
@@ -122,6 +129,8 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     x+=2*n.hover.unit()-n.press.unit();
     titleLine(n,t.title,{x,r.cy()-23,right-x-9,24},15.5f,selected?theme.onTint:theme.ink,660);
     auto by=inQueue?roomCredit(index,t.artist):t.artist;
+    if(queueRow&&!together.guest()&&index>playback.cursor&&index<playback.sourceStart())
+        by=by.empty()?L"Queued":L"Queued · "+by;
     if(inQueue&&together.status.live)n.status=by;
     canvas.text(by,{x,r.cy()+1,right-x-9,21},13.5f,theme.sub,480);
 }
@@ -130,14 +139,17 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
     beginScroll(y,0,artistDetail?0.f:10.f);scope=4;
     if(artistDetail)y=artistPage(dest.title);
     constexpr float stride=68;
+    auto sections=isQueue&&dest.page==Page::Queue?queueSections(false):QueueSections{};
     int top=std::max(0,int((scroll.get()+scroller.y-y)/stride)-1);
     int end=std::min(int(data.size()),top+int(scroller.h/stride)+4);
     bool sorting=sortable()&&reorder.from>=0&&reorder.from<int(data.size());
-    if(sorting)groupCell({mainRect.x+24,y+reorder.to*stride,mainRect.w-48,65},
+    if(sections.split>=top&&sections.split<end)
+        queueDivider({mainRect.x+24,y+sections.split*stride,mainRect.w-48,QueueSections::gap});
+    if(sorting)groupCell({mainRect.x+24,y+sections.top(reorder.to,stride),mainRect.w-48,65},
         groups::ends(reorder.to,int(data.size()),22,6),theme.tint.alpha(.42f));
     if(!previewScope){pageRows.first=std::min(top,end);pageRows.end=end;}
     auto draw=[&](int i){
-        Rect r{mainRect.x+24,y+(i+pageRows.offset(i))*stride,mainRect.w-48,65};
+        Rect r{mainRect.x+24,y+sections.top(i,stride)+pageRows.offset(i)*stride,mainRect.w-48,65};
         if(!sorting&&pageEntry<1){
             float lag=1-entryProgress(float(i-top)+2);
             r=r.move(0,23*lag).inset(3*lag);
@@ -147,7 +159,7 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
             r.x+=tabDirection*(1-std::clamp((tabArrival.unit()-delay)/(1-delay),0.f,1.f))*45;
         }
         if(sortable()){
-            float goal=sorting?(int(movedIndex(i,reorder.from,reorder.to))-i)*stride:0;
+            float goal=sorting?sections.top(int(movedIndex(i,reorder.from,reorder.to)),stride)-sections.top(i,stride):0;
             if(goal||reorder.neighbors.contains(i)){
                 auto& shift=reorder.neighbors[i];shift.to(goal);
                 tick(shift,{490,.81},.05);r.y+=shift.get();
@@ -166,7 +178,7 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
         float pad=24-4*reorder.lift.unit();
         row({mainRect.x+pad,cy+scroll.get()-32.5f,mainRect.w-2*pad,65},data[reorder.from],reorder.from,isQueue,history);
     }
-    endScroll(y+data.size()*stride);
+    endScroll(y+sections.top(int(data.size()),stride));
 }
 void App::collections(float y){
     beginScroll(y);scope=4;

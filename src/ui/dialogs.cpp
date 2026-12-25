@@ -2,6 +2,79 @@
 #include "ui/lift.h"
 #include "ui/popover.h"
 namespace pm {
+void App::lyricSourcePicker(DialogLayer& layer,Rect body){
+    auto target=layer.subject.arg;
+    auto track=target?song(target):nullptr;
+    const bool follow=target&&!lyricOverrides.contains(target);
+    auto selected=lyricChoice(target);
+    float x=body.x,y=body.y,w=body.w;
+    if(current){
+        connected({x,y,w,39},{
+            {{A::LyricScope,0},ic::settings,L"Default",!target,Tone::Soft,true},
+            {{A::LyricScope,1},ic::lyrics,L"This song",target!=0,Tone::Soft,true}
+        });
+        y+=44;
+    }
+    Str status;
+    if(target){
+        if(target!=current)status=L"Song changed. Select This song to update.";
+        else{
+            if(textWaiting||lookup)status=L"Finding lyrics…";
+            else if(!lyrics.lines.empty()){
+                status=lyrics.source;
+                status+=lyrics.wordTimed()?L"  ·  Word sync":lyrics.timed?L"  ·  Line sync":L"  ·  Plain text";
+            }else status=lyricStatus;
+            if(track)status+=(status.empty()?L"":L"  ·  ")+track->title;
+        }
+    }else status=selected==LyricSource::Auto?L"Local lyrics first. Online sync for YouTube Music.":
+        L"Use "+Str(lyricSourceName(selected))+L" for all compatible songs.";
+    Rect info{x+5,y,w-10,28};
+    canvas.text(status,info,13.5f,theme.sub,570);
+    node({A::Text,41},info,status);
+    y+=33;
+    constexpr View descriptions[]={
+        L"Prefer timed lyrics",L"Import or beside the song",L"Inside the audio file",
+        L"Match song and duration",L"Community lyrics",L"Word timing when available",
+        L"Artist and title",L"Your own server",L"Original lyrics",
+        L"YouTube Music songs",L"YouTube Music songs",L"YouTube Music songs"
+    };
+    static_assert(std::size(descriptions)==std::size(lyricSources));
+    float pitch=(body.b()-y-72)/6;
+    const float width=(w-6)*.5f;
+    for(size_t i=0;i<std::size(lyricSources);++i){
+        auto src=LyricSource(i);
+        auto label=lyricSourceName(src);
+        Rect tile{x+float(i%2)*(width+6),y+float(i/2)*pitch,width,pitch-4};
+        auto& n=node({A::PickLyrics,Id(i)},tile,label,src==selected);
+        bool supported=lyricSourceAvailable(src,track,true);
+        n.disabled=(target&&target!=current)||!lyricSourceAvailable(src,track,syncSources);
+        View detail=descriptions[i];
+        if(!supported)detail=src==LyricSource::Embedded?L"Local audio only":L"YouTube Music only";
+        else if(n.disabled&&!syncSources)detail=L"Sync lyrics is off";
+        else if(src==LyricSource::Custom&&!lyricApi.empty())
+            detail=lyricApi.contains(L"{title}")?L"Use saved server":L"YouTube Music only";
+        n.status=detail;
+        float q=n.select.unit();
+        auto ink=mix(theme.ink,theme.onTint,q);
+        auto sub=mix(theme.sub,theme.onTint.alpha(.82f),q);
+        canvas.box(tile,13,mix(theme.low,theme.tint,q));
+        if(!n.disabled)state(n,tile,13,ink);
+        else{ink=mix(theme.low,theme.sub,.72f);sub=mix(theme.low,theme.sub,.65f);}
+        if(src==selected)canvas.icon(ic::check,{tile.r()-34,tile.y,30,tile.h},19,ink);
+        canvas.text(label,{tile.x+13,tile.cy()-20,width-47,23},14.5f,ink,660);
+        canvas.text(detail,{tile.x+13,tile.cy()+1,width-30,18},12.f,sub,510);
+    }
+    y=body.b()-67;
+    canvas.text(!syncSources?L"Enable Sync lyrics in Library settings for more services.":
+        target?L"Choose a source to save it for this song.":L"Online services receive song details when selected.",
+        {x+5,y,w-10,22},13,theme.sub,520);
+    if(target){
+        connected({x,y+28,w,39},{
+            {{A::PickLyrics,Id(LyricSource::Count)},ic::settings,L"Use default",follow,Tone::Soft,true},
+            {A::LyricApi,ic::public_,L"Edit API",false,Tone::Soft,true}
+        });
+    }else pill(A::LyricApi,{x,y+28,w,39},ic::public_,L"Edit API",theme.high,theme.ink);
+}
 void App::overlay(DialogLayer& layer,size_t level){
     PreviewControls foreground(*this,layer.fromPreview);
     bool exit=level>=dialogDepth;
@@ -44,6 +117,8 @@ void App::overlay(DialogLayer& layer,size_t level){
     int rows=0;Str headline;
     float height=0;
     switch(showing){
+    case Dialog::DeckLibrary:headline=L"DJ library";height=514;w=std::min(620.f,canvas.w()-32.f);break;
+    case Dialog::VoiceLevels:headline=L"Voice levels";height=510;break;
     case Dialog::AudioDevices:case Dialog::Endpoint:
         headline=deviceTitle(layer);height=showing==Dialog::AudioDevices?510.f:448.f;
         w=std::min(476.f,canvas.w()-32.f);break;
@@ -71,8 +146,10 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::Sort:headline=L"Sort songs";rows=5;break;
     case Dialog::LyricSettings:
         headline=L"Lyrics list theme";
-        height=!current?143.f:lyrics.timed?273.f:196.f;
+        height=!current?195.f:lyrics.timed?325.f:248.f;
         break;
+    case Dialog::LyricSources:headline=L"Lyrics sources";height=526;w=std::min(498.f,canvas.w()-32);break;
+    case Dialog::LyricApi:headline=L"Custom lyrics API";height=350;w=std::min(484.f,canvas.w()-32);break;
     case Dialog::Edit:headline=L"Edit library details";height=406;break;
     case Dialog::Source:headline=L"Add from a link";height=270;break;
     default:return;
@@ -116,8 +193,10 @@ void App::overlay(DialogLayer& layer,size_t level){
     ItemScope content(*this,playlistPicker?lift::pickerPose(shell,r):pose);
     Rect body=r.inset(tight?12.f:22.f);
     if(!layer.fromPreview&&(showing==Dialog::VersionsMenu||showing==Dialog::VersionName||showing==Dialog::VersionUpdate||
-       showing==Dialog::AudioDevices||showing==Dialog::Endpoint))
-        canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.965f));
+       showing==Dialog::AudioDevices||showing==Dialog::Endpoint||showing==Dialog::VoiceLevels||showing==Dialog::DeckLibrary||
+       showing==Dialog::LyricSources||showing==Dialog::LyricApi))
+        canvas.box(shell.inset(1),radius-1,theme.surface.alpha(
+            showing==Dialog::LyricApi||showing==Dialog::LyricSources?1.f:.965f));
     else if(level&&!layer.fromPreview)canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.72f));
     float x=body.x,y=body.y,wide=body.w;
     canvas.text(headline,{x+5,y,wide-49,38},w<380?20.f:23.f,theme.ink,710);
@@ -169,6 +248,8 @@ void App::overlay(DialogLayer& layer,size_t level){
         flush();
     };
     switch(showing){
+    case Dialog::DeckLibrary:deckLibrary(layer,{x,y,wide,body.b()-y},active);break;
+    case Dialog::VoiceLevels:voiceLevelsPanel(layer,{x,y,wide,body.b()-y});break;
     case Dialog::AudioDevices:case Dialog::Endpoint:
         devicePanel(layer,{x,y,wide,body.b()-y});break;
     case Dialog::Add:
@@ -319,8 +400,29 @@ void App::overlay(DialogLayer& layer,size_t level){
         if(auto guide=scrollThumb(listScroll,area.h,area.h,28.f,16.f);guide.max>0)
             canvas.box({body.r()+5,area.y+guide.offset,4,guide.size},2,theme.muted);
     }break;
+    case Dialog::LyricSources:lyricSourcePicker(layer,{x,y,wide,body.b()-y});break;
+    case Dialog::LyricApi:{
+        bool use=layer.subject.slot!=0;
+        auto value=trim(input);
+        bool valid=value.empty()?!use:!lyricApiUrl(value,Track{}).empty();
+        canvas.text(L"HTTPS address with {title} or {videoId}",{x+3,y,wide-6,24},15,theme.ink,630);
+        canvas.text(L"Optional fields   {artist}   {album}   {duration}",{x+3,y+24,wide-6,22},13.5f,theme.sub,520);
+        editField({x,y+56,wide,48},input,A::Field,active&&typing);
+        auto hint=value.empty()?Str(L"Example   https://example.org/lyrics/{artist}/{title}"):
+            valid?L"Server   "+Http::host(value):Str(L"Check the address and field names.");
+        canvas.text(hint,{x+3,y+108,wide-6,26},13,valid||value.empty()?theme.sub:theme.red,560);
+        canvas.text(L"Only the fields in the address are sent. Use a trusted server. The address is saved on this device without encryption.",
+            {x+3,y+138,wide-6,58},13.5f,theme.sub,510,Left,0,true);
+        connected({body.r()-280,body.b()-42,280,42},{
+            {A::Cancel,0,L"Cancel",false,Tone::Soft,true,.8f},
+            {A::SaveLyricApi,0,use?L"Save and use":value.empty()?L"Clear API":L"Save",false,Tone::Filled,true,1, !valid}
+        });
+        break;
+    }
     case Dialog::LyricSettings:{
         lyricThemePicker({x,y,wide,44});y+=53;
+        pill({A::LyricSources,current?1u:0u},{x,y,wide,42},ic::manage_search,L"Lyrics sources",theme.tint,theme.onTint);
+        y+=52;
         if(!current)break;
         connected({x,y,wide,42},{
             {A::ImportLyrics,ic::upload_file,L"Import lyrics",false,Tone::Soft,true},

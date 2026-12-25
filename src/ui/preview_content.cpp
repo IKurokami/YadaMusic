@@ -392,14 +392,15 @@ void App::previewQueueEdit(int from,int to,int inserted){
     if(!peek.retarget||source.type!=A::Jump||peek.removed)return;
     auto& list=peek.tray?upNext.list:scroll;
     float step=peek.tray?62.f:68.f;
-    float y=(source.slot-(peek.tray&&source.slot>int(playback.cursor)))*step;
+    auto sections=queueSections(peek.tray);
+    float y=sections.top(source.slot-(peek.tray&&source.slot>int(playback.cursor)),step);
     if(from<0&&inserted>1){
         // A full album may push the live anchor past the old scroll limit.
         // Account for the new rows before virtualization tries to find it.
         auto offset=list.get()+inserted*step;
         auto count=playback.queue.size()-size_t(peek.tray);
         auto margin=peek.tray?10.f:22.f;
-        list.bounds(count*step+margin-list.page(),list.page(),reduce);
+        list.bounds(sections.top(int(count),step)+margin-list.page(),list.page(),reduce);
         list.jump(offset);
         return;
     }
@@ -609,13 +610,13 @@ void App::queueCollection(Ids entries,bool next){
     }
     // Rebind queued occurrences once, including any nested menu that
     // still refers to the old slot. The visible rows update as a batch.
-    if(next&&offset+entries.size()<playback.queue.size()){
+    if(offset+entries.size()<playback.queue.size()){
         previewQueueEdit(-1,int(offset),int(entries.size()));
         if(dest.page==Page::Queue)pageRows={};
         if(upNext.open)trayRows={};
     }
     if(empty)moveTo(0,0,false);
-    saveQueue();
+    saveQueue(true);
     showToast(std::format(L"{} {} {}",entries.size(),entries.size()==1?L"song":L"songs",
                           next?L"playing next":L"added to queue"));
 }

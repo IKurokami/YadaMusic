@@ -12,6 +12,7 @@ enum ResolveFlags : unsigned {
     IsPremium = 8,
 };
 StreamLease resolve(InnerTubeClient&,View id,Quality,Stop,unsigned flags=0);
+StreamLease resolveVideo(InnerTubeClient&,View id,Quality,Stop,unsigned flags=0);
 std::string sessionFromHtml(std::string_view cookie,std::string_view html,std::string_view setCookies);
 bool checkPremium(std::string_view cookie,unsigned sessionIndex,std::string_view pageId,Stop);
 std::optional<std::string> updateCookies(std::string_view cookie,std::string_view setCookies);

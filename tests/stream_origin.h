@@ -64,6 +64,14 @@ class StreamOrigin {
         auto error=[&](int code){
             write(sock,std::format("HTTP/1.1 {} Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",code));
         };
+        if(path.starts_with("/lyrics/")){
+            if(path!="/lyrics/Song%2001"){error(404);return;}
+            auto attempt=++lyricRequests;
+            if(attempt>1)for(int i=0;i<130&&!stop.stop_requested();++i)Sleep(10);
+            std::string text=attempt==1?R"({"syncedLyrics":"[00:22]Server marker"})":R"({"lyrics":"Late answer"})";
+            write(sock,std::format("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",text.size(),text));
+            return;
+        }
         if(path=="/stall"){
             for(int i=0;i<220&&!stop.stop_requested();++i)Sleep(10);
             return;
@@ -118,6 +126,7 @@ class StreamOrigin {
 public:
     pm::Str base;
     std::atomic<bool> expired{};
+    std::atomic<unsigned> lyricRequests{};
     std::atomic<unsigned> dropRequests{},midRequests{},cooldownRequests{};
     std::atomic<bool> interruptMid{};
     std::atomic<uint64_t> audioBytes{},nextBytes{};

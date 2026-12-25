@@ -85,6 +85,7 @@ struct Karaoke {
     unsigned singer{}; // Zero for a regular listening room, otherwise an admitted member ID.
     bool reduceVocals{};
     bool interactive{}; // Registration and two-way voice supported by the host.
+    bool voiceChat{}; // Low-latency open group voice chat inside karaoke.
     std::map<unsigned,Singers> turns;
     bool operator==(const Karaoke&)const=default;
 };
@@ -100,6 +101,9 @@ struct Music {
     // on the host that received them from the service.
     std::vector<Filter> filters;
     Karaoke karaoke;
+    // Manual picks following the cursor, relative to any shared queue window.
+    // Older hosts omit the field and retain a single undivided list.
+    std::optional<unsigned> queued;
     const Song* current()const{return order&&cursor<order->size()?&(*order)[cursor]:nullptr;}
     Singers singers(unsigned key)const{
         auto it=karaoke.turns.find(key);
@@ -129,12 +133,29 @@ enum Access:unsigned { RequestSongs=1,PlayPause=2,SkipSongs=4,AddSongs=8,EditQue
 constexpr unsigned playbackAccess=PlayPause|SkipSongs;
 constexpr unsigned defaultAccess=RequestSongs|AddSongs|EditQueue|EditSound;
 constexpr unsigned allAccess=defaultAccess|playbackAccess;
+enum class VoiceMix { Room, Local };
 struct Member {
     unsigned id{};
     Str name;
     Photo photo;
     unsigned access=defaultAccess,shape{};
     bool mic{};
+    static constexpr int maxVoiceDb=18,maxVoicePercent=500;
+    static constexpr float maxVoiceGain=5.f;
+    int voiceDb{},localDb{}; // Only the host's voiceDb is sent in the roster.
+    int voicePercent=-1,localPercent=-1; // -1 derives from dB; 0..500 sets linear gain (0=mute, 500=5x).
+    int effectiveVoicePercent(VoiceMix mix)const{
+        int pct=mix==VoiceMix::Room?voicePercent:localPercent;
+        if(pct>=0)return std::clamp(pct,0,maxVoicePercent);
+        int db=mix==VoiceMix::Room?voiceDb:localDb;
+        return std::clamp(int(std::lround(std::pow(10.f,db/20.f)*100.f)),0,maxVoicePercent);
+    }
+    float effectiveVoiceGain(VoiceMix mix)const{
+        int pct=mix==VoiceMix::Room?voicePercent:localPercent;
+        if(pct>=0)return std::clamp(pct,0,maxVoicePercent)*.01f;
+        int db=mix==VoiceMix::Room?voiceDb:localDb;
+        return db?std::pow(10.f,db/20.f):1.f;
+    }
     bool operator==(const Member&)const=default;
 };
 enum class Placement:unsigned { End,Next,Now };
@@ -216,6 +237,20 @@ struct VoiceIO {
     // Local WASAPI endpoint IDs. Pipes take precedence over device IDs.
     std::wstring musicId{},voiceId{},micId{};
 };
+// Local to this participant. The mic boost precedes both Opus and the
+// self-monitor. The other singers' boost never reaches the relay.
+struct VoiceBoost {
+    static constexpr int maxMicDb=24,maxOthersDb=18,maxOthersPercent=500;
+    int micDb{},othersDb{},othersPercent=-1; // -1 derives from othersDb; 0..500 sets linear gain.
+    int effectiveOthersPercent()const{
+        if(othersPercent>=0)return std::clamp(othersPercent,0,maxOthersPercent);
+        return std::clamp(int(std::lround(std::pow(10.f,std::clamp(othersDb,0,maxOthersDb)/20.f)*100.f)),0,maxOthersPercent);
+    }
+    float effectiveOthersGain()const{
+        if(othersPercent>=0)return std::clamp(othersPercent,0,maxOthersPercent)*.01f;
+        return std::pow(10.f,std::clamp(othersDb,0,maxOthersDb)/20.f);
+    }
+};
 class Room {
     struct Impl;
     std::unique_ptr<Impl> impl;
@@ -241,6 +276,7 @@ public:
     bool sing(unsigned key,Turn action,unsigned selected=0);
     bool nextSinger();
     bool setVocalReduction(bool);
+    bool setVoiceChat(bool);
     // Empty IDs follow Windows. Switching inputs preserves mute.
     void setDevices(std::wstring musicId,std::wstring voiceId,std::wstring micId);
     bool setMicrophone(bool);
@@ -248,11 +284,15 @@ public:
     bool microphone()const;
     bool setMonitor(bool,float gain=1.f);
     bool monitoring()const;
+    void setVoiceBoost(VoiceBoost);
+    bool setSingerLevel(unsigned member,VoiceMix,int db);
+    bool setSingerPercent(unsigned member,VoiceMix,int percent);
+    float micPeak()const;
     // A guest may fine-tune music and lyrics relative to the host for this
     // connection only. A positive value delays them on the local device.
     int musicOffset()const;
     bool setMusicOffset(int ms);
-    bool admit(unsigned id,bool accept);
+    bool admit(unsigned id,bool accept,std::optional<unsigned> access={});
     void profile(Photo,unsigned shape);
     void volume(float);
     void send(Command);

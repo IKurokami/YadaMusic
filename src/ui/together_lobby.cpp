@@ -6,14 +6,14 @@
 namespace pm {
 void App::roomField(Rect r,int index,View hint,float s,bool active){
     auto& t=together;
-    auto& value=index==2?t.term:index?t.invite:t.name;
+    auto& value=index?t.invite:t.name;
     auto& n=node({A::Field,Id(index)},r,hint);
     n.edit=true;
     bool editing=active&&typing&&editIndex==index;
     canvas.box(r,17*s,theme.ink.alpha(index?.085f:.034f));
     if(editing||(keyboard&&focus==n.key))canvas.box(r,17*s,theme.accent,1.5f);
     float start=(index?39:13)*s;
-    if(index)canvas.icon(index==1?ic::content_paste:ic::search,{r.x+10*s,r.y,22*s,r.h},18*s,theme.sub);
+    if(index)canvas.icon(ic::content_paste,{r.x+10*s,r.y,22*s,r.h},18*s,theme.sub);
     else canvas.icon(ic::edit,{r.r()-31*s,r.y,22*s,r.h},16*s,theme.sub);
     Rect label{r.x+start,r.y,r.w-start-(index?10:35)*s,r.h};
     if(value.empty())canvas.text(hint,label,14*s,theme.sub,520);

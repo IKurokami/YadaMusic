@@ -8,9 +8,8 @@ cbuffer Surface : register(b0) {
     float4 optics; // radius, union radius, scale, material
     float4 interaction;
     float4 tint;
-    float4 animation; // blur strength, copy dimensions, opacity
+    float4 animation; // backdrop dimming, copy dimensions, opacity
     float4 rotation;  // cos(angle), sin(angle), left and top edge radii
-    float4 blur;      // mip level, largest texel size, tap spacing, unused
 };
 float2 rotateToLocal(float2 v) {
     return float2(v.x*rotation.x+v.y*rotation.y,-v.x*rotation.y+v.y*rotation.x);
@@ -40,23 +39,6 @@ SamplerState linearClamp : register(s0);
 float3 readAt(float2 pos) {
     float2 px=clamp(pos-sampleBox.xy,.5,animation.yz-.5);
     return scene.SampleLevel(linearClamp,px*sampleBox.zw,0).rgb;
-}
-float3 softSample(float2 pos) {
-    // The scratch texture can be larger than the current copy. Even the
-    // outer bilinear samples must stay within fully populated mip texels.
-    float margin=.5*blur.y;
-    float2 limit=floor(animation.yz/blur.y)*blur.y-margin;
-    float2 px=clamp(pos-sampleBox.xy,margin,limit);
-    return scene.SampleLevel(linearClamp,px*sampleBox.zw,blur.x).rgb;
-}
-float3 softScene(float2 pos) {
-    // A normalized 1:2:1 kernel on both axes after prefiltering. Sampling
-    // the original text at widely spaced offsets leaves multiple copies.
-    float2 dx=float2(blur.z,0),dy=dx.yx;
-    float3 sum=4.*softSample(pos);
-    sum+=2.*(softSample(pos+dx)+softSample(pos-dx)+softSample(pos+dy)+softSample(pos-dy));
-    sum+=softSample(pos+dx+dy)+softSample(pos-dx+dy)+softSample(pos+dx-dy)+softSample(pos-dx-dy);
-    return sum/16.;
 }
 float2 foldedOffset(float2 p,float2 halfSize,float scale) {
     float2 edge=max(0,(halfSize-abs(p))/scale);
@@ -119,8 +101,7 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         return float4(lerp(original,lerp(body,1.,shine),coverage),1);
     }
     float scale=max(.001,min(halfSize.x/141.5,halfSize.y/194.5));
-    // The zero setting leaves the interior bit-exact. Blur covers the
-    // whole pane, but only the 14 DIP rim bends the scene underneath.
+    // Only the rim bends the original scene. Zero dimming is bit-exact inside.
     if(preview){
         if(animation.x<=0. && d < -14.*optics.z)discard;
         scale=min(scale,.47*optics.z);
@@ -144,22 +125,8 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float2 split=worldOffset*(.63*.032);
     float3 base=scene.Load(int3(int2(pos-sampleBox.xy),0)).rgb;
     float3 lens=base;
-    [branch] if(blur.z>0.)lens=softScene(q);
-    else if(dot(offset,offset)>.00001)
+    [branch] if(dot(offset,offset)>.00001)
         lens=float3(readAt(q+split).r,readAt(q).g,readAt(q-split).b);
-    float frost=animation.x;
-    [branch] if(frost>0. && blur.z<=0.) {
-        float2 tap=float2(1.,0.)*(1.+4.*frost)*optics.z;
-        float3 blurred=lens*4.;
-        [unroll] for(int i=0;i<4;++i) {
-            blurred+=2.*(readAt(q+tap)+readAt(q-tap));
-            blurred+=readAt(q+tap*1.9)+readAt(q-tap*1.9);
-            tap=float2(tap.x-tap.y,tap.x+tap.y)*.707107;
-        }
-        lens=lerp(lens,blurred/28.,frost);
-    }
-    // Light UI glass transmits the refracted scene without a colour veil
-    // or exposure floor. Clear panels also pass through the original scene.
     float daylight=smoothstep(.36,.66,tint.g)*saturate(tint.a*6.);
     float3 c=lens;
     [branch] if(tint.a>0. && daylight<1.) {
@@ -178,7 +145,9 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         float3 night=tinted*min(1.,sqrt(.069/max(luminance,.001)));
         c=lerp(lerp(tinted,night,inkZone*saturate(tint.a*6.)),c,daylight);
     }
-    if(!preview)c=lerp(c,tint.rgb,.76*frost);
+    // Attenuate the same pixels at every setting. Preserve the highlights
+    // on the rim and the foreground, both drawn after this step.
+    c*=1.-.6*saturate(animation.x);
     float diagonal=abs(dot(p/halfSize,float2(.5,.5)));
     float light=.24+.25*smoothstep(.05,.83,diagonal);
     float rim=1.-smoothstep(.12*scale,.78*scale+aa*.68,abs(d));

@@ -11,14 +11,23 @@ void App::importDialog(bool folders,bool lyric){
         if(!paths){showToast(L"File picker unavailable");return;}
         if(paths->empty())return;
         if(!lyric){scan(std::move(*paths),false);return;}
-        if(id)files.enqueue([this,id,path=std::move(paths->front())]{
-            auto data=readText(path);auto value=parseLyrics(data);
+        if(id&&song(id))files.enqueue([this,id,track=*song(id),path=std::move(paths->front())]{
+            auto data=readText(path);auto value=parseLyricFile(data,track);
+            auto ext=suffix(path);
+            if(!value.timed&&(ext==L".srt"||ext==L".vtt"||ext==L".qrc"))
+                throw std::runtime_error("Invalid subtitle timing or unsupported QRC file");
             if(value.lines.empty())throw std::runtime_error("Empty or invalid lyrics file");
+            value.source=L"Imported file";
             auto dir=cfg.root/L"lyrics";fs::create_directories(dir);
             if(!writeText(dir/std::format(L"{}.lrc",id),data))throw std::runtime_error("Could not save lyrics");
             post([this,id,value=std::move(value)]()mutable{
+                if(lyricChoice(id)!=LyricSource::Auto&&lyricChoice(id)!=LyricSource::Files){
+                    chooseLyrics(id,LyricSource::Files);
+                    return;
+                }
                 if(current==id){
                     lyricRequest.request_stop();lyricRequest=std::stop_source{};textWaiting=lookup=lyricsNeedLength=false;
+                    lyricStatus.clear();
                     setLyrics(std::move(value));
                 }
             });
@@ -61,13 +70,14 @@ void App::exportDialog(){
 }
 Str& App::field(){
     if(searchFocus)return query;
-    if(dialog()==Dialog::Together)return editIndex==2?together.term:editIndex?together.invite:together.name;
+    if(dialog()==Dialog::Together)return editIndex?together.invite:together.name;
     if(dialog()==Dialog::Edit)return editIndex==0?title:editIndex==1?artist:album;
+    if(!modal&&dest.page==Page::Settings)return settingsQuery;
     return input;
 }
 void App::focusField(bool selectAll){
     if(!typing&&!searchFocus)return;
-    const int id=searchFocus?1:10+int(dialog())*4+editIndex;
+    const int id=searchFocus?1:!modal&&dest.page==Page::Settings?2:10+int(dialog())*4+editIndex;
     editor.changed=[this]{textChanged();};
     editor.scrollKeys=dialog()==Dialog::Shortcuts;
     if(!editor.bound())textOffset=0;
@@ -84,13 +94,9 @@ void App::textChanged(){
     bool changed=s!=editor.contents;
     if(changed){
         s=editor.contents;
-        if(dialog()==Dialog::Shortcuts)menuScroll().jump(0);
+        if(dialog()==Dialog::Shortcuts||dialog()==Dialog::DeckLibrary)menuScroll().jump(0);
+        if(!modal&&dest.page==Page::Settings)scroll.jump(0);
         if(dialog()==Dialog::Together&&editIndex==0)together.editedName=true;
-        if(dialog()==Dialog::Together&&editIndex==2){
-            together.lookup.request_stop();together.busy=false;
-            together.choices.clear();menuScroll().jump(0);
-            together.searchAt=onlineSuggestions&&s.size()>=2&&s.size()<=128&&!s.contains(L"://")?now()+.43:0;
-        }
         if(searchFocus){
             island.dirty=true;island.energyUntil=now()+2.5;
             remoteSuggestions={};suggestionRequest.request_stop();KillTimer(hwnd,14);
@@ -173,6 +179,16 @@ void App::key(UINT vk,bool ctrl,bool shift){
     if(vk==VK_ESCAPE){
         if(decks.contact.active){cancelContact();return;}
         if(mixDrag.held){cancelMixDrag();return;}
+        if(!modal&&!searchFocus&&together.notices.shown&&together.notices.reveal.goal>0){
+            auto& n=together.notices;
+            roomNoticeAction({A::Listen,n.roles?Together::AlertRoles:Together::AlertClose,n.serial});
+            return;
+        }
+        if(!modal&&!immersive&&!coverLyrics&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active&&
+           dest.page==Page::Settings&&(typing||!settingsQuery.empty())){
+            settingsQuery.clear();typing=false;editor.release();KillTimer(hwnd,10);
+            scroll.jump(0);request();return;
+        }
         if(!modal&&!immersive&&!coverLyrics&&!filter.empty()&&dest.page==Page::Library&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active)action(A::ClearFilter);
         else back();return;
     }
@@ -259,6 +275,10 @@ void App::key(UINT vk,bool ctrl,bool shift){
         }
         return;
     }
+    if(ctrl&&vk=='F'&&!modal&&dest.page==Page::Settings&&!shade.active&&!pages.active()){
+        if(searchFocus)dismissSearch();
+        typing=true;editIndex=99;focusField(true);return;
+    }
     if(ctrl&&(vk=='K'||vk=='F')&&!modal){
         if(shade.active)toggleControls(false);
         if(pages.recent)toggleOverview(false);
@@ -274,8 +294,9 @@ void App::key(UINT vk,bool ctrl,bool shift){
             else if(dialog()==Dialog::NewList)action(A::Commit);
             else if(dialog()==Dialog::OnlineList)action(A::MusicCommit);
             else if(dialog()==Dialog::Source)action(A::StreamPlay);
-            else if(dialog()==Dialog::Together)action({A::Listen,editIndex==2?Together::Search:
-                editIndex?Together::Join:Together::Create});
+            else if(dialog()==Dialog::LyricApi)action(A::SaveLyricApi);
+            else if(dialog()==Dialog::Together)action({A::Listen,editIndex?Together::Join:Together::Create});
+            else if(!modal&&dest.page==Page::Settings){typing=false;editor.release();KillTimer(hwnd,10);}
         }
         request();return;
     }
@@ -290,8 +311,9 @@ void App::key(UINT vk,bool ctrl,bool shift){
             if(target>=0&&target<int(items.size())){
                 reorder.id=n->action.arg;
                 orderRows(from,target);
-                if(target*68<scroll.get())setScroll(target*68,false);
-                else if(target*68+63>scroll.get()+scroller.h)setScroll(target*68+64-scroller.h,false);
+                auto top=dest.page==Page::Queue?queueSections(false).top(target,68):target*68.f;
+                if(top<scroll.get())setScroll(top,false);
+                else if(top+63>scroll.get()+scroller.h)setScroll(top+64-scroller.h,false);
             }
             return;
         }

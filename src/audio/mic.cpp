@@ -181,7 +181,9 @@ void Microphone::mix(float* stereo,unsigned frames,float gain)noexcept{
     constexpr unsigned period=Audio::rate/100;
     if(w-r>uint64_t(frames)+2*period){r=w-frames-period;m.level=0;m.fx.reset();}
     unsigned count=std::min(frames,unsigned(w-r));
-    float target=std::min(1.f,gain);
+    // Local monitoring runs before the playback peak limiter. Room capture
+    // continues to read unity gain and applies its own boost before Opus.
+    float target=std::min(maxMonitorGain,gain);
     constexpr float step=1.f/(Audio::rate/200);
     auto settings=effects.load(std::memory_order_relaxed);
     for(unsigned i=0;i<frames;++i){
@@ -191,7 +193,7 @@ void Microphone::mix(float* stereo,unsigned frames,float gain)noexcept{
         }
         m.level+=std::clamp(target-m.level,-step,step);
         // Ease the final millisecond into silence on an input underrun.
-        if(count<frames)m.level=std::min(m.level,float(count-i-1)/(Audio::rate/1000));
+        if(count<frames)m.level=std::min(m.level,target*float(count-i-1)/(Audio::rate/1000));
         float sample=m.ring[(r+i)%Impl::capacity];
         m.fx.mix(stereo+2*i,sample,m.level,settings);
     }

@@ -48,13 +48,20 @@ struct App::Hydration {
     LibraryIndex index;
     Bookmarks marks;
     Ids original;
-    size_t cursor{};
-    void build(Store& store,int startTrack,std::stop_token stop){
+    size_t cursor{},manualEnd{};
+    void build(Store& store,int startTrack,std::stop_token stop,bool autoplay){
         data=store.read(&index,stop);
         versions=VersionIndex(std::move(data.versions));
         auto& queue=data.queue;
         bool implicitQueue=queue.empty();
-        if(queue.empty())queue=index.all.ids();
+        // An empty queue stays empty, including after clearing the last
+        // track and restarting. Legacy profiles can still resume by song ID.
+        Id remembered{};
+        if(implicitQueue){
+            if(auto it=data.settings.find(L"resumeTrack");it!=data.settings.end())
+                remembered=std::wcstoull(it->second.c_str(),nullptr,10);
+            if(startTrack>=0||autoplay||index.tracks.contains(remembered))queue=index.all.ids();
+        }
         if(!queue.empty()){
             auto value=std::max(0,_wtoi(data.settings[L"cursor"].c_str()));
             cursor=std::min(queue.size()-1,size_t(value));
@@ -63,13 +70,16 @@ struct App::Hydration {
                 auto slot=std::ranges::lower_bound(index.queueSlots,value);
                 cursor=std::min(queue.size()-1,size_t(slot-index.queueSlots.begin()));
             }
-            else if(implicitQueue&&data.settings.contains(L"resumeTrack")){
-                auto id=std::wcstoull(data.settings.at(L"resumeTrack").c_str(),nullptr,10);
-                if(id&&queue[cursor]!=id){
-                    auto found=std::ranges::find(queue,id);
-                    if(found!=queue.end())cursor=size_t(found-queue.begin());
-                }
+            else if(implicitQueue&&remembered&&queue[cursor]!=remembered){
+                auto found=std::ranges::find(queue,remembered);
+                if(found!=queue.end())cursor=size_t(found-queue.begin());
             }
+        }
+        if(!implicitQueue){
+            auto end=std::max(0,_wtoi(data.settings[L"queueManualEnd"].c_str()));
+            manualEnd=index.queueSlots.empty()?std::min(queue.size(),size_t(end)):
+                size_t(std::ranges::lower_bound(index.queueSlots,end)-index.queueSlots.begin());
+            if(manualEnd<=cursor+1)manualEnd=0;
         }
         if(_wtoi(data.settings[L"shuffle"].c_str())){
             std::wistringstream saved(std::move(data.settings[L"originalOrder"]));
@@ -135,10 +145,10 @@ void App::load(){
         // Use a normal-priority worker once the controls are available. During
         // heavy CPU load even a tiny list can starve at background priority.
         post([this,startTrack,stop]{
-            files.enqueueInteractive([this,startTrack,stop]{
+            files.enqueueInteractive([this,startTrack,stop,autoplay=cfg.autoplay]{
                 if(stop.stop_requested())return;
                 Hydration lib;
-                lib.build(store,startTrack,stop);
+                lib.build(store,startTrack,stop,autoplay);
                 post([this,lib=std::move(lib),stamp=now()]()mutable{
                     metrics.indexed=stamp-metrics.start;
                     hydrate(std::move(lib));
@@ -177,13 +187,24 @@ void App::restore(ResumeState lib){
     volume=std::clamp(num(L"volume",68)*.01f,0.f,1.f);muted=cfg.muted||num(L"muted",0);
     playback.repeat=std::clamp(num(L"repeat",0),0,2);playback.shuffled=num(L"shuffle",0)!=0;
     dynamic=num(L"dynamic",1)!=0;themeMode=cfg.dark?2:cfg.light?1:std::clamp(num(L"theme",0),0,2);
-    canvas.glassBlur=std::clamp(num(L"glassBlur",0),0,100);
+    canvas.glassDim=std::clamp(num(L"glassDim",num(L"glassBlur",0)),0,100);
     userReduced=num(L"reduced",0)!=0;cacheMb=std::clamp(num(L"cache",64),0,1024);
     quality=yt::Quality(std::clamp(num(L"musicQuality",0),0,2));
     autoplayRadio=num(L"autoplayRadio",1)!=0;
     syncSources=num(L"syncSources",1)!=0;
+    lyricDefault=lyricSourceFromKey(settings[L"lyricSource"]);
+    lyricApi=settings[L"lyricApi"];
+    if(lyricApi.size()>2048||lyricApiUrl(lyricApi,Track{}).empty())lyricApi.clear();
+    constexpr View prefix=L"lyricSource.";
+    for(auto it=settings.lower_bound(Str(prefix));it!=settings.end()&&it->first.starts_with(prefix);){
+        auto id=std::wcstoull(it->first.c_str()+prefix.size(),nullptr,10);
+        auto source=lyricSourceFromKey(it->second,LyricSource::Count);
+        if(id&&source!=LyricSource::Count&&it->first==Str(prefix)+std::to_wstring(id))lyricOverrides[id]=source;
+        it=settings.erase(it);
+    }
     lyricTheme=num(L"lyricTheme",0)==1?LyricTheme::AppleMusic:LyricTheme::Classic;
     panelLyrics.enabled=num(L"panelLyrics",0)==1;
+    videoEnabled=num(L"videoEnabled",1)!=0;
 #if YADA_LYRIC_EFFECTS
     stage.style=kinetic::Style(std::clamp(num(L"lyricMotion",0),0,int(kinetic::styles)-1));
     stage.font=std::clamp(num(L"lyricFont",0),0,lyricFontCount-1);
@@ -259,7 +280,7 @@ void App::hydrate(Hydration lib){
     if(data.invalidMix)messageError(L"Some remix versions are damaged or need a newer app");
     versions=std::move(lib.versions);
     marks=std::move(lib.marks);lists=std::move(data.lists);
-    playback.queue=std::move(data.queue);playback.cursor=lib.cursor;
+    playback.queue=std::move(data.queue);playback.cursor=lib.cursor;playback.manualEnd=lib.manualEnd;
     savedQueueSlots=std::move(lib.index.queueSlots);
     playback.original=std::move(lib.original);playback.shuffled=!playback.original.empty();
     // A play after Clear may already belong to the new history. First
@@ -443,6 +464,7 @@ void App::persist(Id changedBookmark){
     set(L"musicQuality",int(quality));set(L"onlineSuggestions",onlineSuggestions);set(L"autoplayRadio",autoplayRadio);
     set(L"syncSources",syncSources);
     set(L"lyricTheme",int(lyricTheme));set(L"panelLyrics",panelLyrics.enabled);
+    set(L"videoEnabled",videoEnabled);
     set(L"compactHome",compactHome);set(L"saveSearches",saveSearches);
 #if YADA_LYRIC_EFFECTS
     set(L"lyricMotion",stage.style);
@@ -456,10 +478,12 @@ void App::persist(Id changedBookmark){
         settings[std::format(L"lyricPart{}",i)]=pin&&pin<=parts.size()?parts[pin-1].key:View{};
     }
 #endif
-    set(L"glassBlur",canvas.glassBlur);
+    set(L"glassDim",canvas.glassDim);
     set(L"reduced",userReduced);set(L"cache",cacheMb);set(L"mini",mini);
     auto cursor=orderToSave.cursor;
     set(L"cursor",cursor<savedQueueSlots.size()?savedQueueSlots[cursor]:int(cursor));
+    auto end=orderToSave.pending()?orderToSave.sourceStart():0;
+    set(L"queueManualEnd",end&&end<=savedQueueSlots.size()?savedQueueSlots[end-1]+1:int(end));
     settings[L"resumeTrack"]=std::to_wstring(local?local->current:current);
     set(L"sort",sort);set(L"descending",descending);set(L"position",int((local?local->position:position)*1000));
     settings[L"studio"]=encodeMix(sound.studio);
@@ -625,7 +649,12 @@ void App::open(Destination next,bool returning,bool restore){
         backstack.push_back(dest);
     }else if(dest.music&&dest.music.use_count()==1)retireMusic(std::move(dest.music->result));
     stationRequest.request_stop();pendingSort.reset();groupMembers.reset();
+    if(dest.page==Page::Settings&&next.page!=Page::Settings){
+        settingsQuery.clear();
+        if(!searchFocus&&!modal&&typing){typing=false;editor.release();KillTimer(hwnd,10);}
+    }
     dest=std::move(next);dest.preview.Reset();
+    if(dest.page!=Page::Search)together.finding=false;
     if(dest.page==Page::Stats)for(auto& reveal:statReveal)reveal.jump(0);
     libraryDirty=true;scroll.reset();picks={};canScroll=false;freeScrollUntil=0;focus=0;
     if(returning||restore){
@@ -687,6 +716,7 @@ void App::back(){
     if(immersive){fullscreen(false);return;}
     if(expanded){expanded=false;request();return;}
     if(searchFocus||island.hover){dismissSearch();return;}
+    if(roomSearch()){finishRoomSearch();return;}
     if(dest.page==Page::Remix&&deckKeys.open){deckKeyAction(A::DeckKeys);return;}
     if(backstack.empty()){if(dest.page!=Page::Home)go(Page::Home);return;}
     bool restoreControls=dest.viaPanel&&dest.page==Page::Settings;

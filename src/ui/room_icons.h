@@ -16,6 +16,6 @@ struct Placement {
 constexpr Placement placement(lan::Placement where){
     if(where==lan::Placement::Now)return {ic::play_arrow,L"Play now",L"Now"};
     if(where==lan::Placement::Next)return {ic::queue_play_next,L"Play next",L"Next"};
-    return {ic::playlist_add,L"Add to end",L"To end"};
+    return {ic::playlist_add,L"Add to queue",L"Queue"};
 }
 }

@@ -1,4 +1,5 @@
 #include "audio/speed.h"
+#include "audio/deck_trace.h"
 #include "audio/console.h"
 #include "audio/beat_fx.h"
 #include "audio/dsp.h"
@@ -270,8 +271,9 @@ void Audio::decode(){
                 // Process a replacement before blocking. Paused playback can
                 // leave the ring full even after the user removes the next song.
                 auto w=write.load(std::memory_order_relaxed);
-                // Cap queued PCM at 107 ms. The stream byte window remains independent.
-                if(w-read.load(std::memory_order_acquire)>=prebuffer){WaitForSingleObject(space,INFINITE);continue;}
+                // Keep the usual 107 ms for the local device in addition to
+                // the room's send-ahead window. Ordinary playback is unchanged.
+                if(w-read.load(std::memory_order_acquire)>=decodeAhead()){WaitForSingleObject(space,INFINITE);continue;}
                 auto& out=ring[w%capacity];
                 const auto* live=desk&&desk->token==a->source.remix.token?desk.get():nullptr;
                 // Bypass Studio on every audible source. Deck transport, cues,
@@ -295,6 +297,12 @@ void Audio::decode(){
                     }
                 }
                 auto aux=auxiliary&&auxiliary->done.load(std::memory_order_acquire)?auxiliary->reader.get():nullptr;
+                auto attachTrace=[&](PlaybackReader& reader,int side){
+                    auto trace=deckTrace[side].load(std::memory_order_acquire);
+                    reader.trace=trace&&trace->id==reader.source.id?std::move(trace):nullptr;
+                };
+                attachTrace(*a,0);
+                if(aux)attachTrace(*aux,1);
                 if(auxiliary&&auxiliary->done&&!auxiliary->reader)deckError=revision;
                 bool runB=live&&live->runB&&deckEnded!=revision&&deckError!=revision;
                 bool hold=live&&live->holdA;

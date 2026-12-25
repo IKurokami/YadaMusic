@@ -2,6 +2,7 @@
 #pragma once
 #include "models/catalog.h"
 #include "groups.h"
+#include "ui/queue_slice.h"
 
 namespace pm {
 inline constexpr size_t previewLimit=2500;
@@ -76,6 +77,7 @@ struct PreviewSections {
     static constexpr float height=43;
     struct Row {int shelf=-1;float extra{};};
     std::vector<Row> rows;
+    QueueSections queue;
     void build(const yt::Result& result,View title){
         rows.clear();
         if(result.shelves.empty())return;
@@ -94,15 +96,15 @@ struct PreviewSections {
     int shelf(int row)const{return size_t(row)<rows.size()?rows[row].shelf:-1;}
     groups::Ends outline(int row,int count,float outer,float seam)const{
         auto result=groups::ends(row,count,outer,seam);
-        if(shelf(row)>=0)result.leading=outer;
-        if(shelf(row+1)>=0)result.trailing=outer;
+        if(shelf(row)>=0||row==queue.split)result.leading=outer;
+        if(shelf(row+1)>=0||row+1==queue.split)result.trailing=outer;
         return result;
     }
     float top(int row,float stride)const{
-        return row*stride+(rows.empty()?0:rows[std::min(size_t(row),rows.size()-1)].extra);
+        return queue.top(row,stride)+(rows.empty()?0:rows[std::min(size_t(row),rows.size()-1)].extra);
     }
     int rowAt(float y,float stride)const{
-        if(rows.empty())return std::max(0,int(y/stride));
+        if(rows.empty())return std::max(0,int(queue.contentY(y,stride)/stride));
         int lo=0,hi=int(rows.size());
         while(lo<hi){
             int mid=(lo+hi)/2;

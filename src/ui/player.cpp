@@ -49,7 +49,21 @@ void App::releasePrime(){
 }
 void App::startRadio(Id id){
     if(!available(id))return;
-    start({id});
+    if(together.guest()){start({id});return;}
+    if(current&&playback.cursor<playback.queue.size()&&playback.queue[playback.cursor]==current){
+        if(!publishingMusic)cancelMusicBatch(true);
+        resetShuffle();cancelRadio();
+        auto slot=playback.pickSeed(id);
+        if(together.hosting){
+            auto& ledger=together.ledger;
+            if(ledger.rows.size()>=slot){
+                ledger.rows.resize(std::min(ledger.rows.size(),playback.queue.size()-1));
+                ledger.insert(slot,Ids{id},roomActor());
+            }
+            ledger.sync(playback.queue,roomActor());
+        }
+        moveTo(slot);saveQueue();
+    }else start({id});
     extendRadio(-1,true);
 }
 void App::start(Ids order,size_t index,bool random,Call started,uint64_t checkedAt){
@@ -92,7 +106,7 @@ void App::moveTo(size_t index,double from,bool playNow,bool loadDeckA){
     if(together.guest()){sendRoomEdit(lan::Change::Jump,index,SIZE_MAX,from);return;}
     auto t=song(playback.queue[index]);if(!t)return;
     if(finishingQueue){
-        playback.cursor=index;current=t->id;position=from;length=t->duration;
+        playback.select(index);current=t->id;position=from;length=t->duration;
         return;
     }
     resetShuffle();
@@ -106,7 +120,7 @@ void App::moveTo(size_t index,double from,bool playNow,bool loadDeckA){
         previousCover=current;
         trackDirection=index<playback.cursor?-1:1;
     }
-    leaveMix(loadDeckA);playback.cursor=index;current=t->id;
+    leaveMix(loadDeckA);playback.select(index);current=t->id;
     mixState=initialMix(current);mixUndo.reset();
     if(loadDeckA){
         auto& left=decks.deck[0];left.stop.request_stop();left={};left.id=current;
@@ -143,7 +157,14 @@ void App::switched(bool count){
     resetShuffle();
     lyricClock={};
     upNext.recenter=true;
-    if(!radio&&filterSeed&&filterSeed!=current)cancelRadio();
+    if(filterSeed&&filterSeed!=current){
+        // Filter commands belong to one recording. A late reply for the
+        // previous track must never rewrite the new track's autoplay.
+        if(tuning>=0||fetchingChips){
+            radioRequest.request_stop();tuning=-1;extendingRadio=fetchingChips=false;
+        }
+        filterSeed=0;radioChips.clear();upNext.filters.reset();upNext.chips={};
+    }
     if(auto t=active()){
         length=t->duration;
         if(count)markPlayed();
@@ -312,49 +333,80 @@ void App::setLyrics(Lyrics lines){
     if(dest.page==Page::Lyrics)scroll.reset();
     island.dirty=true;request();
 }
-void App::readLines(){
+LyricSource App::lyricChoice(Id id)const{
+    if(auto it=lyricOverrides.find(id);it!=lyricOverrides.end())return it->second;
+    return lyricDefault;
+}
+void App::chooseLyrics(Id id,LyricSource source){
+    if(!id){
+        if(source==LyricSource::Count)return;
+        lyricDefault=source;
+        settings[L"lyricSource"]=lyricSources[size_t(source)].key;
+        persist();
+    }else{
+        // Keep per-song keys out of the periodic save of general settings.
+        if(source==LyricSource::Count)lyricOverrides.erase(id);
+        else lyricOverrides[id]=source;
+        if(!cfg.preview&&!together.temporary.contains(id)){
+            Str value=source==LyricSource::Count?Str{}:Str(lyricSources[size_t(source)].key);
+            files.enqueue([this,id,value=std::move(value)]{
+                store.save({{L"lyricSource."+std::to_wstring(id),value}});
+            });
+        }
+    }
+    if(active()&&(id==current||(!id&&!lyricOverrides.contains(current))))readLines(true);
+    request();
+}
+void App::readLines(bool manual){
     lyricRequest.request_stop();lyricRequest=std::stop_source{};
-    setLyrics({});textWaiting=lookup=lyricsNeedLength=false;
+    setLyrics({});textWaiting=lookup=lyricsNeedLength=false;lyricStatus.clear();
     if(auto t=active()){
+        auto source=lyricChoice(current);
+        // A default specific to YouTube Music never sends a local song to
+        // that service. Local files remain usable while sync is disabled.
+        if(!lyricSourceAvailable(source,t,syncSources)||
+           (source==LyricSource::Custom&&(lyricApi.empty()||(!t->music()&&!lyricApi.contains(L"{title}")))))
+            source=LyricSource::Files;
         textWaiting=true;
-        pictures.enqueueInteractive([this,t=*t,token=lyricRequest.get_token()]{
+        lyricWorker.enqueueInteractive([this,t=*t,source,manual,token=lyricRequest.get_token()]{
             if(token.stop_requested())return;
-            auto text=readLyrics(t,cfg.root);
-            post([this,text=std::move(text),id=t.id,token]()mutable{
+            Lyrics text;
+            try{text=readLyrics(t,cfg.root,source,token);}catch(...){/* Missing or unreadable local metadata. */}
+            if(token.stop_requested())return;
+            post([this,text=std::move(text),id=t.id,source,manual,token]()mutable{
                 if(token.stop_requested()||current!=id)return;
                 setLyrics(std::move(text));textWaiting=false;
-                if(lyrics.needsLookup()&&active()&&active()->music()&&(playing||coverLyrics||dest.page==Page::Lyrics||showPanelLyrics()))lookupMusicLyrics(*active());
+                auto track=active();
+                if(!track)return;
+                if(source==LyricSource::Files||source==LyricSource::Embedded){
+                    if(lyrics.lines.empty()){
+                        if(lyricChoice(id)==LyricSource::Custom&&lyricApi.empty())lyricStatus=L"Set up your custom API in Lyrics sources";
+                        else if(source!=lyricChoice(id))lyricStatus=syncSources?L"Source unavailable for this song":L"Turn on Sync lyrics for online sources";
+                        else lyricStatus=source==LyricSource::Files?L"No local lyrics found":L"No embedded lyrics found";
+                        if(manual)showToast(lyricStatus);
+                    }
+                    return;
+                }
+                if(lyrics.needsLookup()&&(source!=LyricSource::Auto||
+                   (track->music()&&(manual||playing||coverLyrics||dest.page==Page::Lyrics||showPanelLyrics()))))
+                    lookupMusicLyrics(*track,manual);
             });
         },true);
     }
 }
 void App::onlineLyrics(){
     if(!active()||lookup||textWaiting)return;
-    if(active()->music()&&(lyrics.lines.empty()||syncSources)){lookupMusicLyrics(*active());return;}
-    lookup=true;request();
-    network.enqueue([this,t=*active(),limit=cacheMb-cacheMb/2,token=lyricRequest.get_token()]{
-        Str result;
-        try{result=findLyrics(t,token);}
-        catch(...){
-            post([this,id=t.id,token]{
-                if(current!=id||token.stop_requested())return;
-                lookup=false;showToast(L"LRCLIB is unavailable");
-            });
-            return;
-        }
-        if(token.stop_requested())return;
-        if(!result.empty()&&limit){
-            auto path=lyricPath(cfg.root,t.id);std::error_code error;fs::create_directories(path.parent_path(),error);
-            if(writeText(path,result))trimCache(path.parent_path(),limit);
-        }
-        auto lines=parseLyrics(result);
-        post([this,id=t.id,token,lines=std::move(lines)]()mutable{
-            if(current!=id||token.stop_requested())return;
-            lookup=false;
-            if(lines.lines.empty())showToast(L"No lyrics found on LRCLIB");
-            else{lines.source=L"LRCLIB";setLyrics(std::move(lines));}
-        });
-    });
+    auto source=lyricChoice(current);
+    if(source==LyricSource::Files||source==LyricSource::Embedded){readLines(true);return;}
+    if(source==LyricSource::Custom&&(lyricApi.empty()||(!active()->music()&&!lyricApi.contains(L"{title}")))){
+        performAction({A::LyricSources,1});return;
+    }
+    if(!lyricSourceAvailable(source,active(),syncSources)||
+       (source==LyricSource::Auto&&!active()->music()&&!syncSources)){
+        showToast(syncSources?L"Choose a source for this song":L"Turn on Sync lyrics for online sources");
+        return;
+    }
+    lookupMusicLyrics(*active(),true);
 }
 void App::applyFx(){
     if(together.guest()){
@@ -386,6 +438,7 @@ void App::adjust(Action a,double value,bool final){
         }
         break;
     case A::DeckValue:deckAdjust(a,value,final);break;
+    case A::Devices:adjustVoice(a,int(std::round(value)));break;
     case A::Enhance:case A::Band:case A::MixValue:
         remixAction({a.type,a.arg,int(std::round(value))},final);break;
     case A::PulseDim:
@@ -407,8 +460,8 @@ void App::adjust(Action a,double value,bool final){
     case A::Seek:scrub=value;if(final)seek(value);break;
     case A::Volume:setVolume(float(value));return; // setVolume invalidates only the fader when possible.
     case A::Fade:fx.fade=int(std::round(value));applyFx();break;
-    case A::GlassBlur:
-        canvas.glassBlur=std::clamp(int(std::round(value)),0,100);
+    case A::GlassDim:
+        canvas.glassDim=std::clamp(int(std::round(value)),0,100);
         if(final)persist();
         break;
     case A::Cache:cacheMb=int(std::round(value/8)*8);

@@ -6,14 +6,20 @@ Nhấn **Ctrl + R** hoặc **E** từ thư viện để mở Remix trong Lite ho
 
 ![On & On ở deck A và Sky High ở deck B](media/v2-decks.jpg)
 
-1. Chọn một bài làm Deck A. Dùng hai mũi tên trên mixer để duyệt bài, bấm tên ở giữa để đổi nguồn giữa thư viện và hàng đợi. **Load A** hoặc **Load B** nạp bài vào deck tương ứng. Bấm đúp để lấy bài và vị trí của deck còn lại. **Shift + Load A** tìm bài cùng nghệ sĩ hoặc album. **Shift + Load B** mở thư viện.
+1. Bấm **Find tracks** trong Remix, tìm theo tên bài, nghệ sĩ hoặc album. Có thể gõ tiếng Việt không dấu. Nếu chưa có bài nào, chọn **Load A** để đặt bài đầu tiên ở trạng thái tạm dừng. Khi đã có bài, nút **Find tracks** nằm trên thanh nhịp và cho phép chọn **Load A** hoặc **Load B**. A là đầu phát chính và giữ các bài đang chờ. B nạp độc lập, kể cả khi bài chưa có trong hàng đợi.
 2. Bấm Play trên từng deck. Kéo crossfader về A hoặc B để nghe riêng một bên. Hai dãy núm ở giữa chỉnh Trim, High, Mid, Low và Filter. Khi có BPM của cả hai bài, **Smart fader** đổi tempo theo crossfader và mức âm lượng của hai kênh. Khi hai kênh cân bằng, hai bài 100 và 120 BPM cùng phát ở 110 BPM. Dải trầm chuyển dần giữa hai deck và tiếng echo nhỏ dần khi đóng hẳn một kênh. **Smart CFX** kết hợp bộ lọc với echo.
 3. Bấm lên dạng sóng để tua. Xoay vành ngoài khi phát để nắn nhịp. Với bài trên máy, kéo phần mặt đĩa quanh ảnh bìa để scratch trong một đoạn tối đa 8 giây. Giữ Shift khi xoay để tua nhanh. **Shift + OUT** đổi chế độ Vinyl. **Shift + mũi tên duyệt bài** thay đổi độ phóng đại dạng sóng.
-4. Nếu chưa có BPM, gõ nút BPM theo nhịp. **Sync** căn nhịp theo deck kia. Giữ Sync một giây để chọn deck chủ. **Shift + Sync** đổi khoảng chỉnh tempo. **Q** căn mốc vào phách gần nhất. **Key** giữ cao độ khi chỉnh tốc độ.
+4. Nhìn hai dải A và B ở trên cùng. Vạch giữa là vị trí đang phát, các vạch ngắn đánh dấu từng phách. **B late** nghĩa là B trễ, **B early** nghĩa là B sớm. Bấm **Sync** trên B để căn theo A. Nếu chưa nhận diện được nhịp, gõ nút BPM vài lần theo phách. **Shift + BPM** trả về kết quả tự dò. Tệp trên máy dài tối đa 20 phút có dạng sóng xem trước. Với bài trực tuyến, dải sóng hiện dần khi phát và ứng dụng thử dò BPM sau khoảng 10 giây âm thanh.
 5. Khi tạm dừng, bấm **Cue** để đặt mốc. Khi đang phát, bấm Cue để trở về mốc và dừng. Giữ Cue tại mốc để nghe thử. **IN → OUT** đặt vòng lặp thủ công, **4 beat** tạo vòng bốn phách. Trong vòng lặp, dùng **½** hoặc **2×** để đổi độ dài, hoặc bấm IN hay OUT rồi xoay đĩa để sửa đầu mút. Shift kết hợp nút mốc phải để lưu, nút trái để xóa mốc đã gọi. **Shift + 4 beat** kích hoạt vòng đã lưu gần nhất.
 6. **Hot cue**, **Pad FX**, **Jump**, **Sample** lần lượt mở các pad đánh dấu, hiệu ứng, nhảy phách và phát mẫu. Bấm Shift rồi chọn chế độ để vào **Keys**, **FX 2**, **Loop** hoặc **Key ±**. Giữ chuột trên pad hiệu ứng để nghe đến khi thả. Với Sample, Shift + pad dừng mẫu hoặc nạp tối đa tám giây đầu của bài đang duyệt trên máy. Hai deck có tổng cộng 16 ô.
 7. Chọn kênh A, B hoặc cả hai trong **Beat FX**, sau đó chọn hiệu ứng, số phách, độ sâu và bật FX. Shift + nút chọn hiệu ứng đi ngược danh sách. Shift + nút giảm phách dùng BPM tự động. Gõ Shift + nút tăng phách để đặt BPM riêng. Khi Beat FX đang phát, **Shift + FX on** tắt hiệu ứng và lặp nhỏ dần đoạn vừa nghe. Release FX dùng tối đa một giây âm thanh cho mỗi lần lặp.
 8. Để phát từ mốc Cue bằng fader, giữ Shift rồi kéo fader kênh lên từ đáy hoặc kéo crossfader từ mép đối diện về phía kênh đó. Giữ Shift khi kéo về chỗ cũ để dừng và trở về mốc. Nếu dùng nút Shift trên màn hình, bấm lại trước mỗi lần kéo.
+
+Trên mixer, dùng hai mũi tên để duyệt nhanh và bấm tên ở giữa để đổi giữa thư viện và hàng đợi. Bấm đúp **Load A** hoặc **Load B** trên mixer để lấy bài và vị trí của deck kia. **Shift + Load A** tìm bài cùng nghệ sĩ hoặc album. **Shift + Load B** mở thư viện.
+
+Giữ **Sync** một giây để chọn deck chủ. **Shift + Sync** đổi khoảng chỉnh tempo. **Q** căn mốc vào phách gần nhất. **Key** giữ cao độ khi chỉnh tốc độ.
+
+Trong **Up next**, **Add to queue** xếp bài theo thứ tự bạn thêm và **Play next** đưa bài lên đầu nhóm chờ. Khi nhóm này phát hết, ứng dụng tiếp tục lấy từng bài từ **Autoplay**. Bật Shuffle vẫn giữ thứ tự nhóm chờ.
 
 **Split cue** đưa tín hiệu nghe trước vào kênh trái, bản trộn vào kênh phải của cùng thiết bị. **Mic off** bật nghe micro trên máy. Nên dùng tai nghe. **Reset decks** xóa trạng thái biểu diễn và tắt micro trên bàn. Mốc, pad, vòng lặp và trạng thái mixer thuộc phiên biểu diễn. Bản lưu trong Versions chứa thông số Studio của bài.
 
@@ -121,6 +127,10 @@ Hai cách ghép từng phần đều giữ **Intensity** hiện tại và tạo 
 
 Bản nháp chỉ tồn tại trong phiên chạy hiện tại. Khi làm khách trong phòng, bạn vẫn có thể dùng **Save as**. Bản nháp cá nhân chỉ hiện lại sau khi rời phòng, kể cả khi cả hai bên chọn cùng một bài.
 
+## Xuất video bàn DJ
+
+YadaMusic có thể chạy một phiên phối đã chuẩn bị sẵn, xuất âm thanh và vẽ từng khung hình 1920 × 1080 từ cùng một lịch điều khiển. [Hướng dẫn xuất video](docs/deck-export.md) mô tả định dạng dự án, cách đưa các lớp âm thanh vào hai deck và cách tạo MP4 bằng FFmpeg. Tính năng này chạy từ dòng lệnh. Việc tách giọng, căn tốc độ và cắt các đoạn nhạc cần được thực hiện trước khi xuất.
+
 ## Phạm vi hỗ trợ
 
-Bố cục dựa trên [sơ đồ DDJ-FLX4 cho rekordbox trên Windows](https://cdn.rekordbox.com/files/20221108163821/DDJ-FLX4_Hardware_Diagram_en.pdf), có đối chiếu [Mixxx](https://manual.mixxx.org/2.5/en/chapters/user_interface) và [Cue Loops của Serato](https://support.serato.com/hc/en-us/articles/18050017443087-Cue-Loops). [Danh sách nút phần cứng](docs/DDJ-FLX4.md) dùng để đối chiếu. YadaMusic điều khiển bằng phần mềm, chưa có kết nối MIDI hay ghi micro. Smart Fader, Beat FX và Release FX dùng thuật toán riêng của ứng dụng. Ở cửa sổ hẹp, cuộn xuống để xem các mô-đun còn lại. Dạng sóng toàn bài áp dụng cho tệp trên máy dài tối đa 20 phút. Với nguồn trực tuyến, dùng Tap BPM và thanh tua. Vòng lặp lưu tối đa 32 giây âm thanh.
+Bố cục dựa trên [sơ đồ DDJ-FLX4 cho rekordbox trên Windows](https://cdn.rekordbox.com/files/20221108163821/DDJ-FLX4_Hardware_Diagram_en.pdf), có đối chiếu [Mixxx](https://manual.mixxx.org/2.5/en/chapters/user_interface) và [Cue Loops của Serato](https://support.serato.com/hc/en-us/articles/18050017443087-Cue-Loops). Hai dải nhịp tham khảo [dạng sóng của Mixxx](https://manual.mixxx.org/2.3/en_gb/chapters/user_interface) và [Beat Matching Display của Serato](https://support.serato.com/hc/en-us/articles/225126448-Beat-Matching-Display). [Danh sách nút phần cứng](docs/DDJ-FLX4.md) dùng để đối chiếu. YadaMusic điều khiển bằng phần mềm, chưa có kết nối MIDI hay ghi micro. Smart Fader, Beat FX và Release FX dùng thuật toán riêng của ứng dụng. Ở cửa sổ hẹp, cuộn xuống để xem các mô-đun còn lại. Dạng sóng toàn bài áp dụng cho tệp trên máy dài tối đa 20 phút. Vòng lặp lưu tối đa 32 giây âm thanh.

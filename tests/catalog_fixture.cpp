@@ -26,6 +26,15 @@ Result YouTubeMusic::get(const Query& q,Stop stop){
     }
     if(q.page!=Page::Details&&q.page!=Page::Radio)return {};
     result.title=q.source.title;
+    if(q.page==Page::Radio&&q.tuning){
+        // The selected recording differs from the station that started
+        // playback. A command reused from that station must fail this test.
+        if(q.source.id!=L"test_020000"||q.tuning->video!=q.source.id)
+            throw std::runtime_error("Wrong filter seed");
+        for(int n:{20000,20002,20013,20010,22499})
+            result.rows.push_back({Kind::Song,std::format(L"test_{:06}",n),std::format(L"Fixture {:05}",n)});
+        return result;
+    }
     int base=q.source.kind==Kind::Channel?0:q.source.kind==Kind::Playlist?10000:20000;
     for(int i=0;i<2500&&!stop.stop_requested();++i){
         if(i==1){
@@ -43,6 +52,8 @@ Result YouTubeMusic::get(const Query& q,Stop stop){
         result.rows.push_back(std::move(row));
     }
     if(q.page==Page::Radio)result.chips.push_back({L"Fixture filter",{},true});
+    if(q.page==Page::Radio&&q.source.track())
+        result.chips.push_back({L"Fixture genre",{q.source.id,{},L"genre"},false});
     return result;
 }
 Str YouTubeMusic::apply(const Command&,Stop){return {};}

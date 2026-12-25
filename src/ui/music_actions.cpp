@@ -51,7 +51,11 @@ void App::accountAction(yt::Command cmd){
                 closePreview(true);
                 confirmSiteClear=false;
                 pageRequest.request_stop();cancelRadio();
-                if(command!=Op::Restore){releasePrime();locations.clear();}
+                if(command!=Op::Restore){
+                    releasePrime();locations.clear();
+                    if(videoPlayer)videoPlayer->setTrack(0,{},quality);
+                    canvas.clearVideo();
+                }
                 remoteSuggestions={};suggestionRequest.request_stop();lyricRequest.request_stop();
                 textWaiting=lookup=lyricsNeedLength=false;island.dirty=true;
                 for(auto& d:backstack)d.preview.Reset();
@@ -140,7 +144,9 @@ void App::musicAction(Action a){
         break;
     case A::MusicRow:{
         auto row=entry();if(!row.valid())break;
-        if(row.track())playMusic(size_t(a.slot));
+        if(roomSearch()&&row.track()){
+            if(stableId(L"ytm:"+row.id)==a.arg)pickRoomSong(rememberMusic(row));
+        }else if(row.track())playMusic(size_t(a.slot));
         else openMusic({row.kind==yt::Kind::Radio?P::Radio:P::Details,{},row},page->addSong);
         break;
     }
@@ -210,6 +216,7 @@ void App::musicAction(Action a){
     case A::MusicQuality:
         if(primedGeneration)releasePrime();
         quality=yt::Quality(a.arg);locations.clear();syncNext();
+        if(videoPlayer)videoPlayer->setQuality(quality);
         if(active()&&active()->music()&&readyToPlay)seek(position);
         persist();
         break;

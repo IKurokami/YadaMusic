@@ -51,6 +51,41 @@ data: {"provider":"golyrics","results":{"lyrics":"<tt xmlns:ttm='urn:ttm'><body>
     auto l=parseLyricStream(low+rich+low,t);
     VERIFY(l.timed&&l.wordTimed()&&l.ttml&&l.source==L"Better Lyrics"&&l.lines.size()==2);
     VERIFY(lyricRank(l)==0&&lyricRank(parseLyricStream(low,t))==9);
+    using S=LyricSource;
+    auto bini=R"test(data: {"provider":"binimum","results":{"lyrics":"[00:02]Bini test"}}
+
+)test";
+    VERIFY(parseLyricStream(rich+low,t,S::Lrclib).source==L"LRCLIB");
+    VERIFY(parseLyricStream(rich+low+bini,t,S::Bini).source==L"BiniLyrics");
+    VERIFY(parseLyricStream(rich+low,t,S::Bini).lines.empty());
+    VERIFY(parseLyricStream(rich+low,t,S::Legato).lines.empty());
+    VERIFY(lyricSourceAvailable(S::YouTube,&t,false)&&!lyricSourceAvailable(S::Unison,&t,false));
+    VERIFY(lyricSourceAvailable(S::Files,&t,false)&&!lyricSourceAvailable(S::Embedded,&t,true));
+    for(size_t i=0;i<std::size(lyricSources);++i)
+        VERIFY(lyricSourceFromKey(lyricSources[i].key)==S(i));
+    VERIFY(lyricSourceFromKey(L"retired")==S::Auto);
+    Track local;local.path=L"C:\\Test\\sample.flac";local.title=L"Test / ? #";local.artist=L"Đ & {album}";local.duration=42.9;
+    VERIFY(lyricSourceAvailable(S::Unison,&local,true)&&!lyricSourceAvailable(S::YouTube,&local,true));
+    VERIFY(!lyricSourceAvailable(S::Portato,&local,true)&&!lyricSourceAvailable(S::Custom,&local,false));
+    auto url=lyricApiUrl(L"https://example.org/text/{artist}/{title}?seconds={duration}",local);
+    VERIFY(url==L"https://example.org/text/%C4%90%20%26%20%7Balbum%7D/Test%20%2F%20%3F%20%23?seconds=43");
+    VERIFY(lyricApiUrl(L"https://example.org/v/{videoId}",t)==L"https://example.org/v/a-b_cde1234");
+    VERIFY(lyricApiUrl(L"http://127.0.0.1:9999/{title}",local).starts_with(L"http://127.0.0.1:9999/"));
+    for(auto pattern:{L"http://example.org/{title}",L"https://{artist}.example.org/{title}",
+                      L"https://example.org/{path}",L"https://example.org/?missing={artist}",
+                      L"https://name:key@example.org/{title}",L"https://example.org/{title}\r\nBad",
+                      L"https://example.org/{title}/{other}",L"https://example.org/{title}#frag"})
+        VERIFY(lyricApiUrl(pattern,local).empty());
+    auto ovh=parseLyricResponse(R"({"lyrics":"Test one\nTest two"})",local,S::Ovh);
+    VERIFY(ovh.lines.size()==2&&!ovh.timed&&ovh.source==L"Lyrics.ovh");
+    auto custom=parseLyricResponse(R"({"data":{"plainLyrics":"Test","syncedLyrics":"[00:02.12]Matched"}})",local,S::Custom);
+    VERIFY(custom.timed&&custom.source==L"Custom API"&&custom.index(2.13)==0);
+    VERIFY(parseLyricResponse("[00:01]One",local,S::Custom).timed);
+    VERIFY(parseLyricResponse("<html>Not lyrics</html>",local,S::Custom).lines.empty());
+    VERIFY(parseLyricResponse(R"({"error":"missing"})",local,S::Ovh).lines.empty());
+    VERIFY(parseLyricResponse("[]",local,S::Ovh).lines.empty());
+    VERIFY(parseLyricResponse("[ ]",local,S::Custom).lines.empty());
+    VERIFY(parseLyricResponse("{bad",local,S::Custom).lines.empty());
     VERIFY(nearValue(l.lead(),.15)&&nearValue(l.lines[0].time,12.978)&&nearValue(l.lines[0].end,14.576));
     VERIFY(l.playhead(12.827).active==-1&&l.playhead(12.828).active==0&&l.at(12.828).active==-1);
     VERIFY(l.playhead(12.778,50).active==0&&l.playhead(12.828,-50).active==-1);
@@ -94,12 +129,15 @@ data: {"provider":"golyrics","results":{"lyrics":"<tt xmlns:ttm='urn:ttm'><body>
     VERIFY(readLyrics(t,tmp.dir).needsLookup());
     VERIFY(writeText(tmp.dir/L"cache"/L"vocal-a-b_cde1234.sse",wide(rich)));
     VERIFY(betterLyrics(t,{},tmp.dir,8).wordTimed());
+    VERIFY(betterLyrics(t,{},tmp.dir,8,S::Better).wordTimed());
     fs::create_directory(tmp.dir/L"lyrics");
     VERIFY(writeText(tmp.dir/L"lyrics"/L"81.lrc",L"[00:04]Keep me"));
     auto imported=readLyrics(t,tmp.dir);
     VERIFY(!imported.needsLookup()&&imported.lines.size()==1&&imported.lines[0].text==L"Keep me");
     std::stop_source stop;stop.request_stop();
     VERIFY(syncedLyrics(t,stop.get_token(),tmp.dir,8).lines.empty());
+    VERIFY(readLyrics(t,tmp.dir,S::Auto,stop.get_token()).lines.empty());
+    VERIFY(syncedLyrics(t,stop.get_token(),tmp.dir,8,S::Custom,L"https://example.org/{title}").lines.empty());
     puts("Offline: source preference, TTML, QRC, Unicode, overlap, pauses, offset, line fade and cache passed.");
 }
 void compare(const Lyrics& lyrics){

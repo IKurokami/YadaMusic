@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "innertube/rust_backend.h"
 #include "innertube/curl_transport.h"
+#include <charconv>
 #include <cmath>
 
 namespace pm::yt::rust {
@@ -102,7 +103,21 @@ void receive(Context* c,Bytes value,uint64_t size,uint64_t ms,uint64_t ttl,uint6
         auto nl=view.find('\n');
         if(nl!=std::string_view::npos){
             lease.url=wide(view.substr(0,nl));
-            lease.userAgent=wide(view.substr(nl+1));
+            auto rest=view.substr(nl+1);
+            auto nl2=rest.find('\n');
+            if(nl2!=std::string_view::npos){
+                lease.userAgent=wide(rest.substr(0,nl2));
+                auto dims=rest.substr(nl2+1);
+                auto x=dims.find('x');
+                if(x!=std::string_view::npos){
+                    unsigned w{},h{};
+                    std::from_chars(dims.data(),dims.data()+x,w);
+                    std::from_chars(dims.data()+x+1,dims.data()+dims.size(),h);
+                    lease.width=w;lease.height=h;
+                }
+            }else{
+                lease.userAgent=wide(rest);
+            }
         }else{
             lease.url=wide(view);
         }
@@ -132,6 +147,7 @@ extern "C" {
     int pm_ytm_payload(const Bridge*,unsigned,Bytes,Bytes,Bytes);
     int pm_ytm_player(const Bridge*,Bytes,Bytes,unsigned);
     int pm_ytm_resolve(const Bridge*,Bytes,Bytes,Bytes,Bytes,unsigned,Bytes,unsigned,unsigned);
+    int pm_ytm_resolve_video(const Bridge*,Bytes,Bytes,Bytes,Bytes,unsigned,Bytes,unsigned,unsigned);
     int pm_ytm_catalog(const Bridge*,Bytes,Bytes,Bytes,Bytes,Bytes,int,Bytes);
     int pm_ytm_catalog_signed(const Bridge*,Bytes,Bytes,Bytes,Bytes,Bytes,int,Bytes,Bytes,unsigned,Bytes,Bytes);
     int pm_ytm_session_from_html(const Bridge*,Bytes,Bytes,Bytes);
@@ -197,6 +213,27 @@ StreamLease resolve(InnerTubeClient& api,View id,Quality q,Stop stop,unsigned fl
         bool opus=(code==2||code==5);
         c.lease.format=(opus?L"audio/webm#":L"audio/mp4#")+std::to_wstring(c.itag);
     }
+    return std::move(c.lease);
+}
+StreamLease resolveVideo(InnerTubeClient& api,View id,Quality q,Stop stop,unsigned flags){
+    auto epoch=api.session.epoch();
+    api.session.clientVersion(stop,api.counters);
+    auto web=api.session.webSession();
+    auto visitor=web.active()&&!web.visitorData.empty()?web.visitorData:api.session.visitorId();
+    if(web.active()&&web.premium)flags|=IsPremium;
+    Context c;c.api=&api;c.epoch=epoch;c.stats=&api.counters;c.stop=stop;c.allowGetAndSigned=true;
+    Bridge bridge{&c};
+    auto dir=utf8(api.session.profileDir().wstring());
+    int code=pm_ytm_resolve_video(&bridge,bytes(dir),bytes(utf8(id)),bytes(utf8(visitor)),
+        bytes(web.cookie),web.sessionIndex,bytes(web.pageId),unsigned(q),flags);
+    if(c.stop.stop_requested())throw MediaError{E_ABORT};
+    if(c.failure)std::rethrow_exception(c.failure);
+    if(code<=0){
+        throw MediaError{(code==-2||code==-3)?E_ACCESSDENIED:MF_E_UNSUPPORTED_BYTESTREAM_TYPE,
+            c.result.empty()?L"No supported video stream":L"YouTube Music · "+c.result};
+    }
+    if(c.lease.expires<now()+10||!Http::mediaOrigin(c.lease.url))throw MediaError{E_ACCESSDENIED};
+    c.lease.format=L"video/mp4#"+std::to_wstring(c.itag);
     return std::move(c.lease);
 }
 std::string sessionFromHtml(std::string_view cookie,std::string_view html,std::string_view setCookies){

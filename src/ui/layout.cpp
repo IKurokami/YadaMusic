@@ -44,6 +44,7 @@ void App::render(){
         auto& room=together.status;
         bool guest=together.guest();
         auto sample=guest?room.presentation:audio->presentation();
+        if(sample.wall>0)sample.wall+=.001*room.latency.audience;
         if(auto entry=room.music.current();entry&&sample.wall>0&&(guest||audio->current==current)){
             bool predict=guest&&playing&&sample.wall>=room.updated-.05;
             lyricPosition=together.timeline.position(entry->key,sample,clock,rate,predict);
@@ -54,7 +55,7 @@ void App::render(){
             moving|=!playing&&clock<sample.wall;
         }else{
             together.timeline={};
-            if(playing&&guest)lyricPosition=std::max(0.,position-.001*room.latency.music*rate);
+            if(playing)lyricPosition=std::max(0.,position-.001*((guest?room.latency.music:0)+room.latency.audience)*rate);
         }
     }
     lyricClock.tick(lyricPosition,interpolate,clock,rate);
@@ -142,7 +143,9 @@ void App::render(){
         (n->action.type==A::Expand&&n->artwork.w>=160)))stable=false;
     if(dest.page==Page::Settings&&dest.settings==SettingsTab::About&&!expanded)stable=false;
     const bool liveLyrics=(((dest.page==Page::Lyrics&&!expanded)||showPanelLyrics())&&lyrics.timed)||coverLyrics;
-    if(liveLyrics||stage.reveal.active())stable=false;
+    if(liveLyrics||stage.reveal.active()||videoShowing()||videoAspect.active())stable=false;
+    if(together.notices.shown||together.notices.preview||together.notices.hover.active()||
+       together.notices.reveal.active())stable=false;
     bool reuse=stable&&!invalidated&&(lifting?peek.cached:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);
     // During a sustained drag the underlying glass, artwork, library rows
     // and Control center are identical. Refresh ambient motion independently
@@ -213,7 +216,8 @@ void App::render(){
     if(!immersive&&!coverLyrics&&!appleLyrics()&&(!stage.reveal.active()||island.presenting())&&!pages.covered()){
         drawIsland();
         if(!recordFrame)islandOverlay();
-    }
+    }else if(together.notices.reveal.unit()>.001f)drawRoomNotice(island.shell);
+    drawRoomPreview();
     if(!immersive&&!coverLyrics&&island.title.flying&&dest.page==Page::Search){
         auto& t=island.title;
         canvas.text(island.submitted,t.rect.get(),t.size.get(),mix(theme.sub,theme.ink,t.ink.unit()),
@@ -423,6 +427,7 @@ void App::composePage(){
 }
 void App::layout(){
     upNext.rows=upNext.handle=upNext.chips={};
+    const bool hadPanelLyrics=panelLyrics.bounds.h>0;
     panelLyrics.bounds={};
     float w=canvas.w(),h=canvas.h();
     bool wide=w>=1030;
@@ -435,6 +440,26 @@ void App::layout(){
     auto hoveredControl=byKey(hot);
     bool onFader=hoveredControl&&hoveredControl->action.type==A::Volume;
     const bool apple=appleLyrics();
+    const bool enteringApple=apple&&!wasApple;
+    const bool leavingApple=!apple&&wasApple;
+    if(enteringApple){
+        appleReveal.jump(reduce?1:0);
+        appleReveal.to(1);
+        if(lastArtRect.w>2&&lastArtRect.h>2&&!reduce)setFlight(current,lastArtRect);
+        if(hadPanelLyrics&&lyrics.timed&&!lyrics.lines.empty()){
+            // Reset Apple Lyrics scroll so lyricColumn anchors immediately to
+            // the live playhead line instead of sliding from an old offset.
+            scroll.reset();
+            freeScrollUntil=0;
+        }
+        showStageControls();
+    }else if(leavingApple){
+        appleReveal.jump(0);
+        if(lastArtRect.w>2&&lastArtRect.h>2&&!reduce)setFlight(current,lastArtRect);
+        if(showPanelLyrics())panelLyrics.reveal.jump(1);
+    }
+    wasApple=apple;
+    if(apple)tick(appleReveal,{285,.92},.001);
     bool showControls=(!apple&&(!coverLyrics||!playing||stage.tools||upNext.open||onFader||cfg.preview))||
         modal||scrub>=0||pressed||drag.active||touchId||peek.key||(keyboard&&focus)||clock<stage.awakeUntil;
     stage.controls.to(showControls);
@@ -447,15 +472,25 @@ void App::layout(){
     tick(panel,spatial);tick(expand,spatial);
     panelLyrics.reveal.to(showPanelLyrics());
     tick(panelLyrics.reveal,{305,.96});
+    syncVideo();
     if(apple){
         // Keep a real page for Back and Recents, but leave the entire client
-        // area to the two columns. The cover player has its own layout.
+        // area to the two columns. Smoothly crossfade from the previous page
+        // snapshot while the artwork flies into place.
         mainRect=hitClip={0,0,w,h};playerRect=pages.grip={};
         scope=2;canScroll=false;island.lyric.flying=false;
+        float reveal=reduce?1.f:appleReveal.unit();
         canvas.beginPage(mainRect,theme.bg);
-        appleLyricView();
+        appleLyricView(reveal);
         canvas.endPage();
-        canvas.drawPage(mainRect);
+        float easeR=flow::smooth(reveal);
+        if(easeR<.999f&&canvas.hasPrevious()){
+            canvas.box(mainRect,0,theme.bg);
+            Rect prevRect=lastMainRect.w>2&&lastMainRect.h>2?lastMainRect:mainRect;
+            canvas.drawPage(prevRect,true);
+            canvas.drawPage(mainRect,false,easeR);
+        }else canvas.drawPage(mainRect);
+        lastArtRect=artRect;
         return;
     }
     float rail=pm::rail::width(w);
@@ -543,6 +578,8 @@ void App::layout(){
     scope=5;
     if(current)player(bottom,side,full);
     else shortcutButton({w-gap-40,h-48,40,40});
+    lastArtRect=artRect;
+    lastMainRect=mainRect;
     hitClip={0,0,w,h};
     advanceFlight();
     if(!expanded&&grown<.01f&&loaded)homeIndicator({0,h-gap,w,gap});

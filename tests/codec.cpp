@@ -12,7 +12,9 @@ int wmain(int argc,wchar_t** argv)try{
     auto file=argc==1?exeDir()/L"test-signals"/L"Sweep.m4a":fs::absolute(argv[1]);
     StreamOrigin server(file);
     Source src{63,{},0,[&](std::stop_token){
-        return StreamLease{server.base+L"/audio.m4a",L"test",server.firstSize(),now()+120,0,0,-2.f};
+        StreamLease lease{server.base+L"/audio.m4a",L"test",server.firstSize(),now()+120};
+        lease.gainDb=-2.f;
+        return lease;
     }};
     Reader reference(src);
     const auto info=reference.info;

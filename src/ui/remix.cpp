@@ -327,7 +327,7 @@ void App::remixPanel(){
     bool compact=w<665;
     button(A::Back,{x,y,42,42},ic::arrow_back,L"Back",theme.low,theme.ink);
     const bool track=active()!=nullptr;
-    bool wideKeys=w>965||(!track&&w>656);
+    bool wideKeys=w>965||(!track&&w>700);
     canvas.text(L"Remix",{x+52,y,112,42},wideKeys?32.f:27.f,theme.ink,765,Left,0,false,-.6f);
     if(wideKeys)
         pill(A::Listen,{x+158,y+1,174,40},ic::mic,L"Karaoke room",theme.tint,theme.onTint);
@@ -341,7 +341,13 @@ void App::remixPanel(){
     const float header=y+52;
     if(!track){
         if(!previewScope)remixJump={};
-        pill(A::Import,{x+w-144,y+1,144,40},ic::add,L"Add music",theme.tint,theme.onTint);
+        if(!all.empty()&&!together.guest()){
+            if(w>=475)
+                pill(A::DeckLibrary,{x+w-192,y+1,144,40},ic::search,L"Find tracks",theme.accent,theme.onAccent);
+            else
+                button(A::DeckLibrary,{x+w-84,y+1,40,40},ic::search,L"Find tracks",theme.accent,theme.onAccent);
+            button(A::Import,{x+w-40,y+1,40,40},ic::add,L"Add music",theme.tint,theme.onTint);
+        }else pill(A::Import,{x+w-144,y+1,144,40},ic::add,L"Add music",theme.tint,theme.onTint);
         y=header;beginScroll(y);
         studioRack(x,y,w);
         endScroll(y);return;

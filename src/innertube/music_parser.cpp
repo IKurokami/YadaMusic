@@ -455,6 +455,70 @@ Str songCounterpart(Node root,View videoId){
     },64);
     return song;
 }
+namespace {
+bool isMovingVideoType(View t){
+    if(t==L"MUSIC_VIDEO_TYPE_OMV"||t==L"MUSIC_VIDEO_TYPE_UGC"||t==L"MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC")
+        return true;
+    return t.starts_with(L"MUSIC_VIDEO_TYPE_")&&t!=L"MUSIC_VIDEO_TYPE_ATV"&&
+           t!=L"MUSIC_VIDEO_TYPE_PRIVATELY_OWNED_TRACK"&&t!=L"MUSIC_VIDEO_TYPE_PODCAST_EPISODE";
+}
+std::vector<VideoSegment> readSegmentMap(Node match){
+    std::vector<VideoSegment> out;
+    auto list=array(sub(match,"segmentMap"),"segment");
+    if(!list)return out;
+    for(unsigned i=0,n=std::min(64u,unsigned(list->size()));i<n;++i){
+        auto seg=obj((*list)[i]);
+        if(!seg)continue;
+        auto pMs=number(seg,"primaryVideoStartTimeMilliseconds");
+        auto cMs=number(seg,"counterpartVideoStartTimeMilliseconds");
+        auto dMs=number(seg,"durationMilliseconds");
+        if(dMs>0&&dMs<=86400000&&pMs<=86400000&&cMs<=86400000)
+            out.push_back({pMs/1000.,cMs/1000.,dMs/1000.});
+    }
+    std::sort(out.begin(),out.end(),[](const VideoSegment& a,const VideoSegment& b){
+        return a.primaryStart<b.primaryStart;
+    });
+    return out;
+}
+}
+VideoInfo videoTarget(Node root,View videoId){
+    VideoInfo info;
+    if(!root||videoId.empty())return info;
+    auto tabs=path(root,{"contents","singleColumnMusicWatchNextResultsRenderer","tabbedRenderer","watchNextTabbedResultsRenderer"});
+    auto panel=path(at(tabs,"tabs"),{"tabRenderer","content","musicQueueRenderer","content","playlistPanelRenderer"});
+    each(panel,"contents",[&](Node wrapper){
+        if(info.hasVideo)return;
+        if(auto pair=sub(wrapper,"playlistPanelVideoWrapperRenderer")){
+            auto primary=path(pair,{"primaryRenderer","playlistPanelVideoRenderer"});
+            if(str(primary,"videoId")!=videoId)return;
+            auto ptype=videoType(path(primary,{"navigationEndpoint","watchEndpoint"}));
+            if(isMovingVideoType(ptype)){
+                info.hasVideo=true;info.videoId=Str(videoId);return;
+            }
+            each(pair,"counterpart",[&](Node match){
+                if(info.hasVideo)return;
+                auto row=path(match,{"counterpartRenderer","playlistPanelVideoRenderer"});
+                auto watch=path(row,{"navigationEndpoint","watchEndpoint"});
+                auto id=str(row,"videoId");
+                if(isMovingVideoType(videoType(watch))&&id!=videoId&&Entry{Kind::Video,id}.valid()){
+                    info.hasVideo=true;info.videoId=std::move(id);info.segments=readSegmentMap(match);
+                }
+            },5);
+        }else if(auto row=sub(wrapper,"playlistPanelVideoRenderer")){
+            if(str(row,"videoId")!=videoId)return;
+            if(isMovingVideoType(videoType(path(row,{"navigationEndpoint","watchEndpoint"})))){
+                info.hasVideo=true;info.videoId=Str(videoId);
+            }
+        }
+    },64);
+    if(!info.hasVideo){
+        auto cur=path(root,{"currentVideoEndpoint","watchEndpoint"});
+        if(str(cur,"videoId")==videoId&&isMovingVideoType(videoType(cur))){
+            info.hasVideo=true;info.videoId=Str(videoId);
+        }
+    }
+    return info;
+}
 Suggestions suggest(Node root){
     Suggestions out;
     std::unordered_set<Str> seen;

@@ -2,6 +2,7 @@
 // Generation and idle lifetime follow ytm-rs audio.rs. Only the control worker
 // opens, starts, stops and releases the shared-mode Windows audio endpoints.
 #include "audio/dsp.h"
+#include "lan/audience.h"
 #include <miniaudio.h>
 #include <cmath>
 
@@ -18,14 +19,17 @@ struct Audio::Endpoint {
     Audio& audio;
     ma_device device{},aux{};
     bool open{},running{},auxOpen{},split{};
-    std::atomic<bool> drained{},interrupted{},pauseDrained{},auxInterrupted{};
+    std::atomic<bool> drained{},interrupted{},auxInterrupted{},pauseDrained{};
     AuxOutput fifo;
     unsigned auxStream{};
-    unsigned stream{},pauseFrames{},primeFrames{};
+    unsigned stream{},primeFrames{};
+    bool firstPeriod{},scheduled{};
     unsigned serial{},offset{},occurrence{},drainFrames{},missingFrames{};
     float level;
     PeakLimiter limiter,phones;
-    lan::BackingDelay backing;
+    lan::MusicSendAhead ahead;
+    lan::AudienceDelay audience;
+    unsigned pauseFrames{};
     lan::timing::FrameClock clock;
     HitSounds hits;
     explicit Endpoint(Audio& owner):audio(owner),level(owner.volume){}
@@ -118,8 +122,8 @@ struct Audio::Endpoint {
     }
     bool start(){
         interrupted=false;
-        backing.reset();
-        pauseFrames=0;pauseDrained=false;
+        ahead.reset();firstPeriod=true;scheduled=false;
+        audience.reset();audio.broadcast.appliedMs=0;pauseFrames=0;pauseDrained=false;
         if(!++stream)++stream;
         clock={};
         // Shared-mode WASAPI can request several periods back to back
@@ -141,7 +145,7 @@ struct Audio::Endpoint {
         const auto route=a.auxRoute.load();
         if(route.cue&&split){
             // Do not play queued split-channel headphones through the master.
-            backing.reset();limiter={};split=false;
+            limiter={};split=false;
         }
         auto callback=now();
         double queueSeconds=double(device.wasapi.actualBufferSizeInFramesPlayback)/device.playback.internalSampleRate;
@@ -154,37 +158,56 @@ struct Audio::Endpoint {
             return;
         }
         primeFrames=0;
-        auto playBacking=[&](float* pcm,unsigned frames){
-            backing.process(pcm,frames,extra);
-            // Follow the delayed beat and its tail in the room artwork.
-            // The meter stays before local mute, monitoring and hit sounds.
-            if(extra&&a.visualizer.active.load(std::memory_order_relaxed))
-                a.visualizer.push(pcm,frames);
+        auto local=a.broadcast.audienceMs.load(std::memory_order_relaxed);
+        auto listen=[&](float* pcm,unsigned frames){
+            audience.process(pcm,frames,local);
+            a.broadcast.appliedMs.store(audience.ms(),std::memory_order_relaxed);
+            if(a.visualizer.active.load(std::memory_order_relaxed))a.visualizer.push(pcm,frames);
         };
-        auto observed=lan::timing::frameAt(callback);
-        auto due=clock.advance(observed,count)+(output+extra)*lan::timing::framesPerMs;
         if(!a.playing){
-            // The other devices already hold the last packets. Play out
-            // exactly the same tail without advancing the decoder or mic.
             if(pauseDrained)return;
-            if(extra){
-                // Until the device actually stops, keep a contiguous Opus
-                // timeline. A quick resume can happen at any callback.
-                if(a.broadcast.active.load(std::memory_order_relaxed))
-                    a.broadcast.push(data,count,{due,stream});
-                playBacking(data,count);
+            if(audience.frames()){
+                listen(data,count);
                 for(unsigned i=0;i<count*2;++i)data[i]*=level;
                 limiter.process(data,count);
                 if(route.stream&&!route.cue)fifo.push(route,data,count);
                 pauseFrames+=count;
-                if(pauseFrames<backing.tail()+output*48+lan::timing::packet)return;
+                if(pauseFrames<audience.frames()+output*48)return;
             }
             pauseDrained=true;SetEvent(a.control);return;
         }
-        if(pauseFrames){pauseFrames=0;pauseDrained=false;}
+        if(pauseDrained||pauseFrames){
+            ahead.reset();pauseFrames=0;pauseDrained=false;
+            if(!++stream)++stream;
+        }
+        auto observed=lan::timing::frameAt(callback);
+        auto due=clock.advance(observed,count)+output*lan::timing::framesPerMs;
+        auto r=a.read.load(std::memory_order_relaxed);
+        bool sharing=a.broadcast.active.load(std::memory_order_relaxed);
+        bool timed=sharing&&targetMs;
+        if(timed!=scheduled){
+            // Never combine a partial legacy packet with a timed stream.
+            if(!++stream)++stream;
+            ahead.reset(firstPeriod?extra*lan::timing::framesPerMs:0);
+            scheduled=timed;
+        }
+        firstPeriod=false;
+        unsigned wait=0;
+        if(timed){
+            unsigned first{};
+            wait=ahead.prepare(a.broadcast,due,count,extra*lan::timing::framesPerMs,stream,
+                r,offset,a.write.load(std::memory_order_acquire),serial,
+                [&](unsigned index)->const Block&{return a.ring[index%capacity];},
+                a.firstSignal.load(std::memory_order_relaxed)?nullptr:&first);
+            if(first){
+                a.firstPresentation=callback+double(int32_t(first-observed))/rate;
+                a.firstSignal=callback;
+            }
+            if(wait==count)return;
+        }
         unsigned signal=a.firstSignal.load(std::memory_order_relaxed)?0:count;
         if(a.pendingHits.load(std::memory_order_relaxed))hits.trigger(a.pendingHits.exchange(0));
-        unsigned r=a.read.load(std::memory_order_relaxed),done=0;
+        unsigned done=wait;
         double sourceEnd=0;
         float energy=0;
         while(done<count&&serial==a.generation){
@@ -198,7 +221,7 @@ struct Audio::Endpoint {
                 // Give WASAPI time to consume the last partial buffer before
                 // resetting the endpoint. Adjacent prepared songs have no EOF block.
                 drainFrames+=count-done;
-                if(drainFrames>=std::max(rate/20u,output*48u)+backing.tail()){
+                if(drainFrames>=std::max(rate/20u,output*48u)+audience.frames()){
                     a.read.store(r+1,std::memory_order_release);SetEvent(a.space);
                     drained=true;SetEvent(a.control);
                 }
@@ -218,10 +241,8 @@ struct Audio::Endpoint {
             unsigned n=std::min(count-done,b.count-offset);
             // Only the track, including its effects, before this device's gain
             // and local hit sounds. No loopback capture or microphone input.
-            if(a.broadcast.active.load(std::memory_order_relaxed))
+            if(sharing&&!timed)
                 a.broadcast.push(b.samples.data()+2*offset,n,{due+done,stream});
-            if(!extra&&a.visualizer.active.load(std::memory_order_relaxed))
-                a.visualizer.push(b.samples.data()+2*offset,n);
             if(signal==count){
                 for(unsigned i=0;i<n;++i){
                     auto at=2*(offset+i);
@@ -243,9 +264,7 @@ struct Audio::Endpoint {
                 data[2*(done+i)]=left;
                 data[2*(done+i)+1]=right;
             }
-            // Keep the local volume and mute controls immediate, including
-            // when a distant singer needs a long music buffer.
-            playBacking(data+2*done,n);
+            listen(data+2*done,n);
             for(unsigned i=0;i<n;++i){
                 level+=std::clamp(target-level,-.003f,.003f);
                 data[2*(done+i)]*=level;
@@ -266,18 +285,16 @@ struct Audio::Endpoint {
             }
             if(offset==b.count){offset=0;a.read.store(++r,std::memory_order_release);SetEvent(a.space);}
         }
-        // Include the pre-silenced tail so the final delayed frames also
-        // reach the device during EOF drain or an underrun.
+        ahead.consumed(done-wait);
+        // Flush the local limiter on the pre-silenced EOF/underrun tail.
         if(done<count){
-            if(extra&&a.broadcast.active.load(std::memory_order_relaxed))
-                a.broadcast.push(data+2*done,count-done,{due+done,stream});
-            playBacking(data+2*done,count-done);
+            listen(data+2*done,count-done);
             for(unsigned i=done*2;i<count*2;++i)data[i]*=level;
             limiter.process(data+2*done,count-done);
         }
         // Mirror the final local signal, including the gain ramp and tails.
         if(route.stream&&!route.cue)fifo.push(route,data,count);
-        if(!done||serial!=a.generation)return;
+        if(done==wait||serial!=a.generation)return;
         // miniaudio prepares a period before waiting for space to write
         // it. Account for the shared endpoint queue and limiter lookahead,
         // not the decoder's much longer ring. Hardware can add more delay.
@@ -294,8 +311,8 @@ struct Audio::Endpoint {
             a.firstSignal=callback;
             a.firstPresentation=firstDue+double(signal)/rate;
         }
-        a.frames.fetch_add(done,std::memory_order_relaxed);
-        a.rms.store(std::sqrt(energy/(2*done)),std::memory_order_relaxed);
+        a.frames.fetch_add(done-wait,std::memory_order_relaxed);
+        a.rms.store(std::sqrt(energy/(2*(done-wait))),std::memory_order_relaxed);
         if(a.firstAudioMs.load()==0){
             a.firstAudioMs=(now()-a.requestedAt.load())*1000.;
             if(a.window)PostMessageW(a.window,started,serial,LPARAM(a.current.load()));
@@ -357,7 +374,8 @@ void Audio::render(){
             if(device.running&&(device.interrupted||ma_device_get_state(&device.device)==ma_device_state_stopped))
                 device.close();
             if(!playing){
-                if(device.running&&broadcast.targetMs&&!device.pauseDrained)continue;
+                if(device.running&&broadcast.appliedMs&&!device.pauseDrained)continue;
+                if(device.running&&broadcast.targetMs)visualizer.clear();
                 device.stop();
                 device.hits.reset();
                 pendingHits=0;

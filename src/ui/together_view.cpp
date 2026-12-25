@@ -29,11 +29,12 @@ void App::roomBadge(Rect box,RoomEntry entry){
     if(!room.live||box.w<28)return;
     auto singer=room.member(room.music.karaoke.singer);
     auto& n=node({A::Listen,Together::Open,int(entry)},box,singer?L"Return to karaoke room":L"Return to listening room",true);
+    n.hideTooltip=true;
     n.status=singer?L"Current singer · "+singerNames(room.music.onStage()):
         std::format(L"{} listening · {} requests",room.people.size(),room.requests.size());
     if(together.startingMic)n.status+=L" · Starting mic · Ctrl + Shift + M to cancel";
     else if(together.sharingMic)n.status+=L" · Mic live · Ctrl + Shift + M to mute";
-    if(launchingFrom(entry)){n.hideTooltip=true;return;}
+    if(launchingFrom(entry))return;
     auto b=box.inset(1.6f*n.press.unit());
     canvas.box(b,b.h/2,theme.tint);
     state(n,b,b.h/2,theme.onTint);
@@ -76,7 +77,7 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
     if(activePanel){popup=full;menuList={};}
     hitClip=full;
     if(!layer.roomVisible()||width<1||height<1)return;
-    if(activePanel&&!reduce&&(room.music.playing||t.busy||t.bassEnv>.002f||t.energyEnv>.002f))moving=true;
+    if(activePanel&&!reduce&&(room.music.playing||t.bassEnv>.002f||t.energyEnv>.002f))moving=true;
     struct Restore {Theme& target;Theme saved;~Restore(){target=saved;}} restore{theme,theme};
     tick(t.color,slowEffect);tick(t.sleeve,slow);tick(t.badge,fast);tick(t.detail,spatial);
     tick(t.arrival,slow);tick(t.queueSlide,spatial);tick(t.tab,spatial);
@@ -117,13 +118,13 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
         }
         canvas.gradient(full,0,roomPalette.bg.alpha(dark?.45f:.58f),roomPalette.bg.alpha(dark?.57f:.68f),true);
         canvas.endPage();canvas.swapPage(t.wallpaper);
-        t.wallBlur=-1;t.prepared=0;
+        t.wallDim=-1;t.prepared=0;
     }
     auto wallpaper=[&](Rect target){
         canvas.swapPage(t.wallpaper);canvas.drawPage(target);canvas.swapPage(t.wallpaper);
     };
-    if(settled&&(!t.glass.bitmap||t.wallBlur!=canvas.glassBlur||t.solid!=canvas.solidMaterials)){
-        t.wallBlur=canvas.glassBlur;t.solid=canvas.solidMaterials;
+    if(settled&&(!t.glass.bitmap||t.wallDim!=canvas.glassDim||t.solid!=canvas.solidMaterials)){
+        t.wallDim=canvas.glassDim;t.solid=canvas.solidMaterials;
         canvas.beginLayer(t.glass,roomPalette.bg);
         wallpaper(full);
         canvas.panelGlass(board,40*s,roomPalette,-500,-500,1);

@@ -146,6 +146,14 @@ void UI::drawFader(const Fader& f,float level){
         canvas.box(r,0,Color::rgb(0x05060a).alpha(.5f+.07f*f.emphasis));
         float amount=r.h*level;
         canvas.box({r.x,r.b()-amount,r.w,amount},0,Color::rgb(0xffffff).alpha(.94f));
+    }else if(f.kind==Fader::Recessed){
+        float rad=r.w*.5f;
+        canvas.box(r.inset(-1.5f),rad+1.5f,Color::rgb(0x04050a).alpha(.30f*f.opacity));
+        canvas.box(r.move(.8f,.8f),rad,Color::rgb(0xffffff).alpha(.18f*f.opacity),.9f);
+        canvas.mask(r,rad,f.opacity);
+        canvas.box(r,0,Color::rgb(0x05060c).alpha(.56f+.10f*f.emphasis));
+        float amount=r.h*level;
+        canvas.box({r.x,r.b()-amount,r.w,amount},0,Color::rgb(0xffffff).alpha(.94f));
     }else if(f.kind==Fader::Panel){
         canvas.mask(r,r.h*.5f);
         canvas.box(r,0,theme.ink.alpha(.19f));

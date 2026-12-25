@@ -3,16 +3,14 @@
 #include "glass_ps.h"
 namespace pm {
 namespace {
-constexpr UINT maxBlurLevel=4;
 struct alignas(16) Surface {
     using Row=std::array<float,4>;
     Row bounds,other,sampleBox,optics,interaction;
     Color tint;
     Row animation;
     Row rotation;
-    Row blur;
 };
-static_assert(sizeof(Surface)==144);
+static_assert(sizeof(Surface)==128);
 }
 void GlassPipeline::init(ID3D11Device* d){
     d->GetImmediateContext(&gpu);
@@ -22,45 +20,27 @@ void GlassPipeline::init(ID3D11Device* d){
     b.Usage=D3D11_USAGE_DYNAMIC;b.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
     check(d->CreateBuffer(&b,nullptr,&constants));
     D3D11_SAMPLER_DESC sampler{};
-    sampler.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sampler.Filter=D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT;
     sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;
     sampler.ComparisonFunc=D3D11_COMPARISON_NEVER;
     sampler.MaxAnisotropy=1;
-    sampler.MaxLOD=float(maxBlurLevel);
     check(d->CreateSamplerState(&sampler,&linear));
-    UINT support{};
-    canFilter=SUCCEEDED(d->CheckFormatSupport(DXGI_FORMAT_B8G8R8A8_UNORM,&support))&&
-              (support&D3D11_FORMAT_SUPPORT_MIP_AUTOGEN);
 }
 void GlassPipeline::releaseTargets(){
     if(gpu)gpu->OMSetRenderTargets(0,nullptr,nullptr);
     windowView.Reset();back.Reset();cacheView.Reset();cache.Reset();
 }
-void GlassPipeline::reserve(ID3D11Device* d,UINT x,UINT y,bool filter){
-    if(input&&x<=capacityX&&y<=capacityY&&(!filter||mipmapped))return;
+void GlassPipeline::reserve(ID3D11Device* d,UINT x,UINT y){
+    if(input&&x<=capacityX&&y<=capacityY)return;
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width=std::max(capacityX,(x+255u)&~255u);
     desc.Height=std::max(capacityY,(y+127u)&~127u);
     desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
     desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
     ComPtr<ID3D11Texture2D> replacement;ComPtr<ID3D11ShaderResourceView> view;
-    // Only allocate the pyramid on demand. If video memory is tight, the
-    // single-level filter can still soften the scene without a colour veil.
-    if(filter||mipmapped){
-        desc.MipLevels=maxBlurLevel+1;
-        desc.BindFlags|=D3D11_BIND_RENDER_TARGET;
-        desc.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS;
-        if(FAILED(d->CreateTexture2D(&desc,nullptr,&replacement))){
-            canFilter=false;
-            desc.MipLevels=1;
-            desc.BindFlags=D3D11_BIND_SHADER_RESOURCE;
-            desc.MiscFlags=0;
-        }
-    }
-    if(!replacement)check(d->CreateTexture2D(&desc,nullptr,&replacement));
+    check(d->CreateTexture2D(&desc,nullptr,&replacement));
     check(d->CreateShaderResourceView(replacement.Get(),nullptr,&view));
     capacityX=desc.Width;capacityY=desc.Height;
-    mipmapped=desc.MipLevels>1;
     copy=std::move(replacement);input=std::move(view);
 }
 // Zero tint selects clear optics. Keep the theme RGB for the solid
@@ -72,8 +52,7 @@ void Canvas::panelGlass(Rect r,float radius,const Theme& theme,float x,float y,f
     pane.angle=angle;
     glass(r,theme.surface.alpha(0),pane);
 }
-// Use the shared blur setting. Preview glass filters the live scene
-// without adding a colour wash or changing the foreground's opacity.
+// Dimming affects the backdrop behind the preview, before drawing its controls.
 void Canvas::previewGlass(Rect r,float radius,const Theme& theme,float x,float y,float opacity){
     if(opacity<=0)return;
     Lens pane{radius,.08f,0,0,x,y};
@@ -123,26 +102,15 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     auto region=area.inset(-22).intersect({0,0,w(),h()});
     D3D11_BOX source{UINT(region.x*s),UINT(region.y*s),0,
         std::min(width,UINT(std::ceil(region.r()*s))),std::min(height,UINT(std::ceil(region.b()*s))),1};
-    Surface::Row blur{0,1,0,0};
-    if(l.material==Lens::Material::Preview&&glassBlur>0&&g.canFilter){
-        // Keep the sample grid anchored to the window as the preview moves.
-        // The coarsest mip used by trilinear sampling must have whole texels.
-        const float sigma=glassBlur*.08f*s;
-        const float level=std::clamp(std::log2(sigma),0.f,float(maxBlurLevel));
-        const UINT pitch=1u<<UINT(std::ceil(level));
-        source.left&=~(pitch-1);source.top&=~(pitch-1);
-        blur={level,float(pitch),sigma*1.15f,0};
-    }
-    g.reserve(d3.Get(),source.right-source.left,source.bottom-source.top,blur[0]>0);
-    if(!g.canFilter)blur={0,1,0,0};
+    g.reserve(d3.Get(),source.right-source.left,source.bottom-source.top);
     auto shape=[s](Rect v){return Surface::Row{v.cx()*s,v.cy()*s,v.w*s*.5f,v.h*s*.5f};};
     auto radius=[&](float value){return std::min({value,r.w*.5f,r.h*.5f})*s;};
     Surface values{shape(r),shape(l.joined),
         {float(source.left),float(source.top),1.f/g.capacityX,1.f/g.capacityY},
         {radius(l.radius),joined?l.softness*s:0,s,float(l.material)},
         {l.pointerX*s,l.pointerY*s,l.energy,l.material==Lens::Material::Cover?l.rimExtension:l.audio},tint,
-        {glassBlur*.01f,float(source.right-source.left),float(source.bottom-source.top),l.opacity},
-        {cosA,sinA,radius(l.leftRadius),radius(l.topRadius)},blur};
+        {glassDim*.01f,float(source.right-source.left),float(source.bottom-source.top),l.opacity},
+        {cosA,sinA,radius(l.leftRadius),radius(l.topRadius)}};
     auto c=g.gpu.Get();
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check(c->Map(g.constants.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));
@@ -151,7 +119,6 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     auto dst=recording?g.cacheView.Get():g.windowView.Get();
     c->OMSetRenderTargets(0,nullptr,nullptr);
     c->CopySubresourceRegion(g.copy.Get(),0,0,0,0,recording?g.cache.Get():g.back.Get(),0,&source);
-    if(blur[0]>0)c->GenerateMips(g.input.Get());
     D3D11_VIEWPORT vp{std::floor(area.x*s),std::floor(area.y*s),std::ceil(area.w*s)+1,std::ceil(area.h*s)+1,0,1};
     c->RSSetViewports(1,&vp);c->RSSetState(nullptr);
     c->OMSetRenderTargets(1,&dst,nullptr);c->OMSetDepthStencilState(nullptr,0);c->OMSetBlendState(nullptr,nullptr,~0u);

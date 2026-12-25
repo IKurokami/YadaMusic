@@ -40,6 +40,18 @@ pub struct HlsStream {
     pub ttl: u64,
 }
 
+pub struct VideoStream {
+    pub url: String,
+    pub size: u64,
+    pub duration_ms: u64,
+    pub itag: u64,
+    pub bitrate: u64,
+    pub width: u64,
+    pub height: u64,
+    pub ttl: u64,
+    pub user_agent: &'static str,
+}
+
 /// A format's loudness relative to YouTube's target, falling back to the track-level
 /// figure in `playerConfig.audioConfig`.
 pub fn loudness(resp: &Value, format: &Value) -> Option<f32> {
@@ -92,6 +104,26 @@ pub fn ios_producer_audio_stream(
 ) -> anyhow::Result<Stream> {
     let resp = player_with(http, video_id, visitor_data, &IOS_PRODUCER)?;
     pick_audio(&resp, video_id, Want::Aac, "iOS Producer", IOS_PRODUCER.ua)
+}
+
+pub fn video_stream(
+    http: &Http,
+    video_id: &str,
+    visitor_data: &str,
+    want: Want,
+) -> anyhow::Result<VideoStream> {
+    let resp = player_with(http, video_id, visitor_data, &VISIONOS)?;
+    pick_video(&resp, video_id, want, "visionOS", VISIONOS.ua)
+}
+
+pub fn ios_producer_video_stream(
+    http: &Http,
+    video_id: &str,
+    visitor_data: &str,
+    want: Want,
+) -> anyhow::Result<VideoStream> {
+    let resp = player_with(http, video_id, visitor_data, &IOS_PRODUCER)?;
+    pick_video(&resp, video_id, want, "iOS Producer", IOS_PRODUCER.ua)
 }
 
 pub fn hls_audio(
@@ -219,6 +251,40 @@ fn pick_audio(
             })
         })
         .ok_or_else(|| anyhow::anyhow!("no audio stream in {client_label} player response"))
+}
+
+fn pick_video(
+    resp: &Value,
+    video_id: &str,
+    want: Want,
+    client_label: &str,
+    user_agent: &'static str,
+) -> anyhow::Result<VideoStream> {
+    let formats = resp["streamingData"]["adaptiveFormats"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let ttl = policy::authorize(resp, video_id)?;
+    let itags = policy::video_formats(formats, want);
+    itags
+        .iter()
+        .find_map(|itag| {
+            let f = formats
+                .iter()
+                .find(|f| policy::number(&f["itag"]) == Some(*itag) && policy::allowed_video(f))?;
+            Some(VideoStream {
+                url: f["url"].as_str()?.to_owned(),
+                size: policy::number(&f["contentLength"])?,
+                duration_ms: policy::number(&f["approxDurationMs"]).unwrap_or(0),
+                itag: *itag,
+                bitrate: policy::bitrate(f),
+                width: policy::number(&f["width"]).unwrap_or(0),
+                height: policy::number(&f["height"]).unwrap_or(0),
+                ttl,
+                user_agent,
+            })
+        })
+        .ok_or_else(|| anyhow::anyhow!("no H.264 video stream in {client_label} player response"))
 }
 
 struct Client {

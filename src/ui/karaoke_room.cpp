@@ -16,34 +16,48 @@ void App::roomVoice(Rect area,float s,View notice,bool error){
     auto& t=together;auto& state=t.status;
     if(!t.room)return;
     auto& room=*t.room;
-    auto voiceBar=area.center(std::min(area.w-24*s,760*s),36*s);
+    auto voiceBar=area.center(std::min(area.w-24*s,900*s),36*s);
     bool live=t.sharingMic;
+    bool voiceChat=state.music.karaoke.voiceChat;
+    unsigned liveCount=0;
+    for(auto& p:state.people)if(p.mic)++liveCount;
     auto mic=audio->mic.status();
     bool local=live?room.monitoring():t.hosting&&mic.enabled();
     bool openingLocal=!live&&t.hosting&&mic.state==Microphone::State::Starting;
-    auto controls=Rect{voiceBar.x,voiceBar.y,std::min(voiceBar.w*.58f,315*s),voiceBar.h};
+    bool showControlLabels=voiceBar.w>=650*s;
+    auto controls=Rect{voiceBar.x,voiceBar.y,showControlLabels?std::min(voiceBar.w*.49f,430*s):132*s,voiceBar.h};
+    const auto chatAction=t.hosting?Action{A::Listen,T::VoiceChat}:Action{A::Text,0,211};
     connected(controls,{
         {{A::Listen,T::ShareMic},t.startingMic?ic::close:live?ic::mic:ic::mic_off,t.startingMic?L"Cancel mic":live?L"Mute my mic":L"Share mic",live,
-         live?Tone::Danger:Tone::Filled,true},
+         live?Tone::Danger:Tone::Filled,showControlLabels,1.08f,false,false,t.startingMic?L"Cancel":live?L"Mute":L"Mic"},
         {{A::Listen,T::Monitor},ic::headphones,live||!t.hosting?L"Hear myself":openingLocal?L"Starting mic…":local?L"Local mic on":L"Local mic off",
-         local,Tone::Glass,true,1.1f,t.startingMic||(!live&&!t.hosting)}
-    },false,13*s);
+         local,Tone::Glass,showControlLabels,1.04f,t.startingMic||(!live&&!t.hosting),false,live||!t.hosting?L"Monitor":L"Local"},
+        {chatAction,ic::podcasts,t.hosting?L"Voice chat":voiceChat?L"Voice chat on":L"Voice chat",
+         voiceChat,voiceChat?Tone::Accent:Tone::Glass,showControlLabels,.96f,false,voiceChat,L"Chat"}
+    },false,12.5f*s);
     button(A::Devices,{voiceBar.r()-36*s,voiceBar.y,36*s,voiceBar.h},ic::tune,L"Audio devices",theme.tint,theme.onTint,19*s);
-    auto info=Rect{controls.r()+8*s,voiceBar.y,voiceBar.r()-controls.r()-50*s,voiceBar.h};
+    float width=voiceBar.w>=820*s?128*s:36*s;
+    Rect levels{voiceBar.r()-42*s-width,voiceBar.y,width,voiceBar.h};
+    connected(levels,{{{A::Devices,OpenVoiceLevels},ic::volume_up,L"Voice levels",false,Tone::Soft,width>36*s}},false,13*s);
+    auto info=Rect{controls.r()+8*s,voiceBar.y,levels.x-controls.r()-14*s,voiceBar.h};
     auto lag=state.latency;
     Str timing=lag.rtt<0?state.people.size()==1?L"Waiting for singers":L"Measuring latency…":
         std::format(L"{}RTT {} ms  ·  {} {} ms",t.hosting&&state.people.size()>2?L"Max ":L"",
                     lag.rtt,lag.limited?L"Sync limit":L"Music",lag.music);
     Str adjustment;
     if(lag.correction)adjustment=std::format(L"  ·  Local {:+} ms",lag.correction);
+    if(lag.audience)adjustment+=std::format(L"  ·  Voice sync {} ms",lag.audience);
     if(auto requested=room.musicOffset();requested!=lag.correction){
         bool capped=int(lag.music)-lag.correction>=int(lan::timing::maxDelay);
         adjustment+=capped&&requested<lag.correction?L"  ·  Offset limited":L"  ·  Adjusting…";
     }
     Str status=t.startingMic?L"Starting mic…":live?L"Mic live":L"Mic muted";
+    if(voiceChat)status+=liveCount?std::format(L"  ·  Voice chat ({} live)",liveCount):Str(L"  ·  Voice chat on");
+    else if(liveCount)status+=std::format(L" ({} live)",liveCount);
     auto label=notice.empty()?status+L"  ·  "+timing+adjustment:Str(notice);
     auto& n=node({A::Text,0,204},info,label);
-    n.status=std::format(L"{} · Network jitter {} ms · Local buffer ≈ {} ms · Ctrl + Shift + M",
+    n.status=std::format(L"{}{} · Network jitter {} ms · Local buffer ≈ {} ms · Ctrl + Shift + M",
+                         voiceChat?L"Voice chat on · Everyone can open mic and talk together · ":L"",
                          timing+adjustment,lag.jitter,lag.extra);
     if(lag.limited)n.status+=L" · The connection is too slow to keep the music in sync";
     canvas.box(info,18*s,error?theme.red:theme.surface.alpha(.78f));

@@ -83,8 +83,54 @@ void App::applyDevices(){
     audio->mic.setDevice(routes.localMic);
     if(together.room)together.room->setDevices(routes.main,routes.voice,routes.roomMic);
 }
+void App::adjustVoice(Action a,int v){
+    auto& t=together;
+    if(dialog()!=Dialog::VoiceLevels||!t.karaoke())return;
+    if(a.arg==SelfLevel){setMicLevel(v);return;}
+    if(a.arg==MicBoost)t.boost.micDb=std::clamp(v,0,lan::VoiceBoost::maxMicDb);
+    else if(a.arg==SingerBoost){
+        v=std::clamp(v,0,lan::VoiceBoost::maxOthersPercent);
+        t.boost.othersDb=0;
+        t.boost.othersPercent=v==100?-1:v;
+    }else if(a.arg==RoomSinger||a.arg==LocalSinger){
+        auto it=std::ranges::find(t.status.people,unsigned(a.slot),&lan::Member::id);
+        if(it==t.status.people.end())return;
+        auto mix=a.arg==RoomSinger?lan::VoiceMix::Room:lan::VoiceMix::Local;
+        v=std::clamp(v,0,lan::Member::maxVoicePercent);
+        if(t.room->setSingerPercent(it->id,mix,v)){
+            int db=v<=0?-lan::Member::maxVoiceDb:std::clamp(int(std::lround(20.f*std::log10(v*.01f))),-lan::Member::maxVoiceDb,lan::Member::maxVoiceDb);
+            int stored=v==100?-1:v;
+            if(a.arg==RoomSinger){it->voiceDb=db;it->voicePercent=stored;}
+            else{it->localDb=db;it->localPercent=stored;}
+            request();
+        }
+        return;
+    }else return;
+    t.room->setVoiceBoost(t.boost);
+    request();
+}
 void App::deviceAction(Action a){
     switch(a.arg){
+    case OpenVoiceLevels:
+        if(together.karaoke())show(Dialog::VoiceLevels);
+        return;
+    case VoiceTab:case SingerPage:{
+        if(dialog()!=Dialog::VoiceLevels||!together.karaoke())return;
+        auto& layer=dialogs[dialogDepth-1];
+        if(a.arg==VoiceTab)layer.singerLevels=a.slot!=0;
+        else layer.devicePage+=a.slot;
+        focus=0;request();return;
+    }
+    case ResetRoomSinger:case ResetLocalSinger:
+        adjustVoice({A::Devices,a.arg==ResetRoomSinger?RoomSinger:LocalSinger,a.slot},100);
+        return;
+    case ResetVoiceLevels:
+        if(dialog()==Dialog::VoiceLevels&&together.karaoke()){
+            together.boost={};
+            together.room->setVoiceBoost(together.boost);
+            setMicLevel(100);
+        }
+        return;
     case OpenDevices:
         if(!scanningDevices)scanDevices();
         show(Dialog::AudioDevices);return;
@@ -147,6 +193,127 @@ void App::deviceAction(Action a){
 View App::deviceTitle(const DialogLayer& layer)const{
     return layer.kind==Dialog::AudioDevices?L"Audio devices":ports[layer.subject.slot];
 }
+void App::singerLevelsPanel(DialogLayer& layer,Rect body){
+    auto& t=together;
+    auto turn=t.status.music.onStage();
+    std::vector<const lan::Member*> people;
+    for(auto& p:t.status.people)if(p.id!=t.status.me)people.push_back(&p);
+    if(people.empty()){
+        canvas.text(L"Waiting for other singers",body,15,theme.sub,580,Mid);
+        return;
+    }
+    // Put both duet partners on the first page. Actions refer to member
+    // IDs, never row indices that can change while the user drags.
+    std::ranges::stable_sort(people,{},[&](auto p){return turn.includes(p->id)?0:p->mic?1:2;});
+    int pagesCount=(int(people.size())+1)/2;
+    int page=layer.devicePage=std::clamp(layer.devicePage,0,pagesCount-1);
+    float x=body.x,w=body.w,y=body.y;
+    canvas.text(t.hosting?L"Room affects everyone (0–500%). This device affects only you.":L"Adjust each person’s mic up to 500% on this device.",
+                {x+4,y,w-8,27},13,theme.sub,550,Mid);
+    y+=32;
+    for(int i=page*2;i<std::min(int(people.size()),page*2+2);++i){
+        auto& p=*people[i];
+        int id=int(p.id);
+        Rect card{x,y,w,138};
+        groupCell(card,{20,20},theme.low);
+        auto& n=node({A::Text,0,id},card,p.name);
+        canvas.icon(p.mic?ic::mic:ic::mic_off,{x+10,y+6,26,30},20,p.mic?theme.accent:theme.sub);
+        titleLine(n,p.name,{x+42,y+6,w-156,30},16,theme.ink,680);
+        View role=p.id==turn.lead?L"Lead":p.id==turn.partner?L"Partner":p.mic?L"Mic live":L"Mic muted";
+        canvas.text(role,{card.r()-107,y+6,92,30},13,theme.sub,590,Right);
+        auto trim=[&](bool room,int value,float top){
+            Str label=room?L"Room":L"This device";
+            auto name=label+L" · "+p.name;
+            bool edit=!room||t.hosting;
+            auto ink=room?theme.accent:theme.ink;
+            canvas.text(label,{x+14,top,86,40},13,ink,620);
+            auto reading=std::format(L"{}%",value);
+            canvas.text(reading,{card.r()-110,top,57,40},13,ink,660,Right);
+            Rect rail{x+100,top,w-215,40};
+            if(edit){
+                constexpr float limit=lan::Member::maxVoicePercent;
+                slider({A::Devices,room?RoomSinger:LocalSinger,id},rail,name,float(value),0,limit,
+                       theme.accent,theme.sub.alpha(.26f));
+                float mark=rail.x+rail.w*(100.f/limit);
+                canvas.box({mark-1,rail.cy()+9,2,5},1,theme.sub);
+                auto& reset=button({A::Devices,room?ResetRoomSinger:ResetLocalSinger,id},
+                    {card.r()-44,top+2,36,36},ic::restore,L"Reset "+name,theme.surface,theme.sub,18);
+                reset.disabled=value==100;
+            }else{
+                node({A::Text,p.id,210},rail,name+L" · "+reading);
+                canvas.text(L"Set by host",rail,13,theme.sub,530,Mid);
+            }
+        };
+        trim(true,p.effectiveVoicePercent(lan::VoiceMix::Room),y+40);
+        trim(false,p.effectiveVoicePercent(lan::VoiceMix::Local),y+86);
+        y+=144;
+    }
+    if(pagesCount>1){
+        float top=body.b()-39;
+        if(page)button({A::Devices,SingerPage,-1},{x,top,39,39},ic::chevron_left,L"Previous singers",theme.low,theme.ink,20);
+        canvas.text(std::format(L"{} / {}",page+1,pagesCount),{x+44,top,w-88,39},14,theme.sub,620,Mid);
+        if(page+1<pagesCount)button({A::Devices,SingerPage,1},{body.r()-39,top,39,39},ic::chevron_right,L"Next singers",theme.low,theme.ink,20);
+    }
+}
+void App::voiceLevelsPanel(DialogLayer& layer,Rect body){
+    auto& t=together;
+    if(!t.karaoke()){
+        canvas.text(L"Karaoke room closed",body,15,theme.sub,570,Mid);
+        return;
+    }
+    connected({body.x,body.y,body.w,40},{
+        {{A::Devices,VoiceTab,0},ic::headphones,L"My audio",!layer.singerLevels,Tone::Soft,true},
+        {{A::Devices,VoiceTab,1},ic::people,L"Singers",layer.singerLevels,Tone::Soft,true}
+    },false,14);
+    body.y+=50;body.h-=50;
+    if(layer.singerLevels){singerLevelsPanel(layer,body);return;}
+    float x=body.x,w=body.w,y=body.y;
+    // Show the shared input before limiting. A silent capture and muted
+    // headphone playback have very different remedies.
+    auto peak=t.room->micPeak();
+    bool live=t.room->microphone();
+    float db=20.f*std::log10(std::max(peak,.0001f));
+    Str status=t.startingMic?L"Starting mic…":!live?L"Room mic muted":
+        db<=-80?L"No mic signal":db>=-1?L"Peak limited · Lower mic boost":
+        std::format(L"Mic peak {:+} dBFS",int(std::round(db)));
+    auto color=db>=-1?theme.red:theme.accent;
+    Rect meter{x+6,y,w-12,26};
+    node({A::Text,0,209},meter,status);
+    canvas.text(status,meter,13,live?color:theme.sub,630);
+    canvas.text(muted?L"Master muted":std::format(L"Master {}%",int(std::round(volume*100))),
+                meter,13,muted?theme.red:theme.sub,590,Right);
+    Rect track{x+6,y+31,w-12,7};
+    canvas.box(track,4,theme.sub.alpha(.22f));
+    track.w*=std::clamp((db+60)/60,0.f,1.f);
+    if(track.w>0)canvas.box(track,4,color);
+    y+=53;
+    const float pitch=(body.h-103)/3;
+    auto row=[&](DeviceOp op,wchar_t icon,View name,View detail,int value,int maximum){
+        Rect b{x,y,w,pitch-3};
+        groupCell(b,{op==MicBoost?20.f:6.f,op==SingerBoost?20.f:6.f},theme.low);
+        canvas.icon(icon,{x+10,y+5,28,23},19,theme.accent);
+        canvas.text(name,{x+44,y+5,w-130,23},15,theme.ink,670);
+        Str reading=op==MicBoost?(value?std::format(L"+{} dB",value):L"0 dB"):std::format(L"{}%",value);
+        canvas.text(reading,{b.r()-90,y+5,74,23},14,theme.accent,690,Right);
+        canvas.text(detail,{x+16,y+28,w-32,18},12.5f,theme.sub,520);
+        Rect rail{x+16,y+46,w-32,b.h-46};
+        slider({A::Devices,op},rail,name,float(value),0,float(maximum),
+               theme.accent,theme.sub.alpha(.27f));
+        if(op==SingerBoost){
+            float mark=rail.x+rail.w*(100.f/float(maximum));
+            canvas.box({mark-1,rail.cy()+9,2,5},1,theme.sub);
+        }
+        y+=pitch;
+    };
+    row(MicBoost,ic::mic,L"Mic boost",L"Your shared mic, including what you hear",
+        t.boost.micDb,lan::VoiceBoost::maxMicDb);
+    row(SelfLevel,ic::headphones,L"Self-monitor volume",L"Only you hear this change",
+        t.monitorPercent,maxMicLevel());
+    row(SingerBoost,ic::people,L"Other singers",L"Other people’s mics on this device (0–500%)",
+        t.boost.effectiveOthersPercent(),lan::VoiceBoost::maxOthersPercent);
+    canvas.text(L"Use headphones", {x+6,body.b()-38,w-164,38},13,theme.sub,550);
+    pill({A::Devices,ResetVoiceLevels},{body.r()-145,body.b()-38,145,38},ic::restore,L"Reset levels",theme.tint,theme.onTint,false,13);
+}
 void App::devicePanel(DialogLayer& layer,Rect body){
     float x=body.x,y=body.y,w=body.w;
     if(layer.kind==Dialog::Endpoint){
@@ -190,6 +357,8 @@ void App::devicePanel(DialogLayer& layer,Rect body){
             {x+5,body.b()-36,w-10,36},13,theme.sub,510);
         return;
     }
+    if(together.karaoke())
+        pill({A::Devices,OpenVoiceLevels},{body.r()-220,y-55,130,39},ic::volume_up,L"Voice levels",theme.tint,theme.onTint,false,13);
     button({A::Devices,RefreshDevices},{body.r()-84,y-55,39,39},ic::refresh,L"Refresh devices",theme.low,theme.sub,21);
     auto heading=[&](View text,Str info){
         canvas.text(text,{x+6,y,w-12,28},14,theme.accent,720);

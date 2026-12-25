@@ -14,6 +14,8 @@ endforeach()
 
 # Keep click tracks outside the folder scanned by library fixtures.
 file(MAKE_DIRECTORY "${OUT}-beats")
+execute_process(COMMAND "${FFMPEG}" -loglevel error -nostdin -y -f lavfi -i "anullsrc=r=44100:d=3"
+    -metadata "LYRICS=[00:01.250]Embedded marker" -c:a flac "${OUT}-beats/tags.flac" COMMAND_ERROR_IS_FATAL ANY)
 # Distinct center and side tones survive an Opus round trip. This fixture
 # stays outside the library and never needs a capture device.
 set(center "0.18*sin(2*PI*1100*t)")

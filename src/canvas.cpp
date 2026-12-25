@@ -720,4 +720,29 @@ bool Canvas::image(size_t key,Rect r,float radius,float alpha,float focusY){
     dc->DrawBitmap(p->bitmap.Get(),r.raw(),alpha,filter,src);
     if(radius>0)unmask();return true;
 }
+void Canvas::uploadVideo(UINT w,UINT h,const uint8_t* bgra,UINT stride,uint64_t serial){
+    if(!dc||!bgra||!w||!h||!stride)return;
+    if(!videoSurface.bitmap||videoSurface.width!=w||videoSurface.height!=h){
+        auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+            PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE));
+        ComPtr<ID2D1Bitmap1> bmp;
+        if(FAILED(dc->CreateBitmap({w,h},bgra,stride,&prop,&bmp)))return;
+        videoSurface={std::move(bmp),w,h,serial};
+        return;
+    }
+    if(SUCCEEDED(videoSurface.bitmap->CopyFromMemory(nullptr,bgra,stride)))
+        videoSurface.serial=serial;
+}
+bool Canvas::drawVideo(Rect r,float radius,float opacity){
+    if(!videoSurface.bitmap||r.w<=0||r.h<=0||opacity<=0)return false;
+    auto s=videoSurface.bitmap->GetSize();
+    float scale=std::min(s.width/r.w,s.height/r.h);
+    auto src=Rect{(s.width-r.w*scale)*.5f,(s.height-r.h*scale)*.5f,r.w*scale,r.h*scale}.raw();
+    if(radius>0)mask(r,radius);
+    auto filter=scale*96.f/dpi>2.f?D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR:
+        D2D1_INTERPOLATION_MODE_LINEAR;
+    dc->DrawBitmap(videoSurface.bitmap.Get(),r.raw(),opacity,filter,src);
+    if(radius>0)unmask();
+    return true;
+}
 }

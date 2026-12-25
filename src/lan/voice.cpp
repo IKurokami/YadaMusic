@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "lan/voice.h"
+#include "lan/voice_cadence.h"
 #include <miniaudio.h>
 #include <opus.h>
 #include <mutex>
@@ -8,36 +9,43 @@
 namespace pm::lan {
 namespace {
 constexpr unsigned rate=48000,frames=rate*timing::voiceFrame/1000;
-struct Block {double due{};unsigned session{};float pcm[frames];};
+// Zero lookahead for live monitoring. Catch peaks immediately, then ease
+// back over 80 ms instead of clipping each loud syllable at full scale.
+struct VoiceLimiter {
+    float level=1;
+    float apply(float sample,float ceiling)noexcept{
+        float peak=std::abs(sample);
+        level+=std::max(1.e-7f,(1-level)/(rate*.080f));
+        level=std::min(level,peak>ceiling?ceiling/peak:1.f);
+        return sample*level;
+    }
+};
+struct Block {double due{};unsigned session{},count{};float pcm[frames+VoiceCadence::step];};
 // A separate single-writer ring per speaker keeps simultaneous voices on
 // the same timeline. The audio callback never locks or calls a codec.
 struct Stream {
-    static constexpr unsigned capacity=32;
+    static constexpr unsigned capacity=timing::maxAudience/timing::voiceFrame+16;
     Block ring[capacity];
     std::atomic<uint64_t> head{},tail{},discard{};
     unsigned offset{}; // output thread
     unsigned member{}; // network thread
-    double next{};
+    float mixGain=1;
+    VoiceCadence cadence;
     unsigned lastSession{};
     std::unique_ptr<OpusDecoder,decltype(&opus_decoder_destroy)> decoder{nullptr,opus_decoder_destroy};
 
     void clear(){
         discard.store(head.load(std::memory_order_relaxed),std::memory_order_release);
-        member=0;next=0;
+        member=0;cadence={};
         if(decoder)opus_decoder_ctl(decoder.get(),OPUS_RESET_STATE);
     }
-    void push(const float* data,unsigned wait,unsigned session=0){
+    void push(const float* data,unsigned wait,unsigned session=0,bool aligned=false){
         auto h=head.load(std::memory_order_relaxed);
         if(h-tail.load(std::memory_order_acquire)>=capacity)return;
         auto& b=ring[h%capacity];
-        if(session!=lastSession){next=0;lastSession=session;}
+        if(session!=lastSession){cadence={};lastSession=session;}
         b.session=session;
-        double wanted=now()+wait*.001;
-        // Keep a regular 10 ms cadence through small arrival variations.
-        // Re-anchor after a stall or a large backing delay change.
-        b.due=std::abs(wanted-next)<.035?next:wanted;
-        next=b.due+double(frames)/rate;
-        std::copy_n(data,frames,b.pcm);
+        b.count=cadence.prepare(data,b.pcm,now()+wait*.001,aligned,b.due);
         head.store(h+1,std::memory_order_release);
     }
     bool add(float* out,unsigned count,double time,unsigned session=0){
@@ -54,13 +62,10 @@ struct Stream {
                 pos=unsigned(std::lround((b.due-time)*rate));
                 if(pos>=count)break;
             }
-            auto n=std::min(frames-offset,count-pos);
-            for(unsigned i=0;i<n;++i){
-                float value=b.pcm[offset+i];
-                out[2*(pos+i)]+=value;out[2*(pos+i)+1]+=value;
-            }
+            auto n=std::min(b.count-offset,count-pos);
+            for(unsigned i=0;i<n;++i)out[2*(pos+i)]+=b.pcm[offset+i];
             heard=true;pos+=n;offset+=n;
-            if(offset==frames){offset=0;++r;}
+            if(offset==b.count){offset=0;++r;}
         }
         tail.store(r,std::memory_order_release);
         return heard;
@@ -200,8 +205,14 @@ struct VoiceChat::Impl {
     // discard old self audio even when no output callback ran in between.
     std::atomic<unsigned> monitorSession{};
     std::atomic<float> level{1},monitorGain{1};
+    std::atomic<float> micGain{1},othersGain{1},peak{};
+    VoiceLimiter inputLimiter,outputLimiter;
+    float lastMic=1; // room worker
+    float lastOthers=1,lastMonitor=1; // render thread
+    unsigned lastSession{};
     std::mutex inputMutex;
     std::shared_ptr<OpusEncoder> encoder;
+    bool freshInput{}; // guarded by inputMutex
     unsigned encoderGeneration{}; // room worker only
     std::unique_ptr<Stream[]> tracks;
     double lastPump{};
@@ -216,16 +227,24 @@ struct VoiceChat::Impl {
     }
     bool mix(float* out,unsigned count,double time)noexcept{
         std::fill_n(out,2*count,0.f);
-        bool any=tracks[0].add(out,count,time,monitorSession.load());
-        if(any){
-            auto gain=monitorGain.load(std::memory_order_relaxed);
-            for(unsigned i=0;i<2*count;++i)out[i]*=gain;
+        if(!count)return false;
+        // Use the two output channels as scratch for self and remote mono
+        // until their independent gains have been applied.
+        auto session=monitorSession.load();
+        bool any=tracks[0].add(out,count,time,session);
+        for(unsigned i=1;i<maxPeople;++i)any|=tracks[i].add(out+1,count,time);
+        auto self=monitorGain.load(std::memory_order_relaxed);
+        auto others=othersGain.load(std::memory_order_relaxed);
+        auto master=level.load(std::memory_order_relaxed);
+        if(lastSession!=session||!self)lastMonitor=self;
+        lastSession=session;
+        if(any)for(unsigned i=0;i<count;++i){
+            float f=float(i+1)/count;
+            float sample=out[2*i]*std::lerp(lastMonitor,self,f)+out[2*i+1]*std::lerp(lastOthers,others,f);
+            out[2*i]=out[2*i+1]=outputLimiter.apply(sample,1.f)*master;
         }
-        for(unsigned i=1;i<maxPeople;++i)any|=tracks[i].add(out,count,time);
-        if(any){
-            auto gain=level.load(std::memory_order_relaxed);
-            for(unsigned i=0;i<2*count;++i)out[i]=std::clamp(out[i]*gain,-1.f,1.f);
-        }
+        else outputLimiter={};
+        lastMonitor=self;lastOthers=others;
         return any;
     }
 };
@@ -239,13 +258,17 @@ void VoiceChat::setDevices(std::wstring voiceId,std::wstring micId){
         std::scoped_lock lock(v.inputMutex);
         auto generation=v.mic.status().generation;
         v.mic.setDevice(std::move(micId));
-        if(generation!=v.mic.status().generation)v.monitorSession+=2;
+        if(generation!=v.mic.status().generation){
+            v.monitorSession+=2;
+            v.freshInput=true;v.peak=0;
+        }
     }
 }
 bool VoiceChat::enable(bool on){
     auto& v=*impl;
     if(!on){
         v.sending=false;monitor(false);
+        v.peak=0;
         if(!v.io.input)v.mic.enable(false);
         return true;
     }
@@ -260,6 +283,7 @@ bool VoiceChat::enable(bool on){
     std::scoped_lock lock(v.inputMutex);
     if(v.io.input)v.io.input->clear();
     v.encoder=std::move(encoder);
+    v.freshInput=true;v.peak=0;
     v.sending=true;
     return true;
 }
@@ -270,11 +294,16 @@ Microphone::State VoiceChat::state()const{
 bool VoiceChat::enabled()const{return state()==Microphone::State::Live;}
 bool VoiceChat::monitor(bool on,float gain){
     if(on&&!enabled())return false;
-    if(on)impl->monitorGain=std::clamp(gain,0.f,1.f);
+    if(on)impl->monitorGain=std::isfinite(gain)?std::clamp(gain,0.f,Microphone::maxMonitorGain):0.f;
     if(bool(impl->monitorSession.load()&1)!=on)++impl->monitorSession;
     return true;
 }
 bool VoiceChat::monitoring()const{return enabled()&&(impl->monitorSession.load()&1);}
+void VoiceChat::setBoost(VoiceBoost boost){
+    impl->micGain=std::pow(10.f,std::clamp(boost.micDb,0,VoiceBoost::maxMicDb)/20.f);
+    impl->othersGain=boost.effectiveOthersGain();
+}
+float VoiceChat::micPeak()const{return enabled()?impl->peak.load(std::memory_order_relaxed):0.f;}
 bool VoiceChat::failed()const{return impl->sending&&impl->mic.failed();}
 void VoiceChat::volume(float gain){impl->level=std::clamp(gain,0.f,1.f);}
 unsigned VoiceChat::outputMs()const{return impl->io.output?0:impl->speaker.outputMs();}
@@ -289,6 +318,10 @@ VoiceChat::Packet VoiceChat::capture(unsigned hostTime,unsigned backing){
     auto session=v.monitorSession.load();
     auto available=v.io.input?v.io.input->available():v.mic.available();
     if(available<frames)return {};
+    if(v.freshInput){
+        v.inputLimiter={};v.lastMic=v.micGain.load(std::memory_order_relaxed);
+        v.freshInput=false;
+    }
     float stereo[frames*2]{},mono[frames];
     // Never drain a long queue of old speech into a newly healthy link.
     if(v.io.input){
@@ -299,7 +332,17 @@ VoiceChat::Packet VoiceChat::capture(unsigned hostTime,unsigned backing){
     // is opening. Never hold the input lock across WASAPI or Opus.
     lock.unlock();
     if(!v.io.input)v.mic.mix(stereo,frames,1.f);
-    for(unsigned i=0;i<frames;++i)mono[i]=std::clamp(.5f*(stereo[2*i]+stereo[2*i+1]),-1.f,1.f);
+    auto gain=v.micGain.load(std::memory_order_relaxed);
+    float peak=0;
+    for(unsigned i=0;i<frames;++i){
+        float sample=.5f*stereo[2*i]+.5f*stereo[2*i+1];
+        sample=std::isfinite(sample)?std::clamp(sample,-1.f,1.f):0.f;
+        float scale=std::lerp(v.lastMic,gain,float(i+1)/frames);
+        sample*=scale;
+        peak=std::max(peak,std::abs(sample));
+        mono[i]=v.inputLimiter.apply(sample,scale>1?.89f:1.f);
+    }
+    v.lastMic=gain;
     bool monitor=(session&1)&&v.output();
     // Drop codec lookahead from the previous microphone as well as its PCM.
     if(generation!=v.encoderGeneration){
@@ -310,12 +353,17 @@ VoiceChat::Packet VoiceChat::capture(unsigned hostTime,unsigned backing){
     int length=opus_encode_float(encoder.get(),mono,frames,bytes,sizeof(bytes));
     lock.lock();
     if(length<=0||!enabled()||encoder!=v.encoder||generation!=v.mic.status().generation)return {};
+    v.peak.store(std::max(peak,v.peak.load(std::memory_order_relaxed)*.96f),std::memory_order_relaxed);
     if(monitor&&v.monitorSession==session)v.tracks[0].push(mono,0,session);
     lock.unlock();
     unsigned age=std::min(available/48,30u)+(v.io.input?0:10)+3;
     return {hostTime-age,backing,{reinterpret_cast<const char*>(bytes),size_t(length)}};
 }
-bool VoiceChat::receive(unsigned id,std::string_view opus,unsigned waitMs){
+bool VoiceChat::receive(unsigned id,std::string_view opus,unsigned waitMs,int db,bool aligned){
+    db=std::clamp(db,-2*Member::maxVoiceDb,2*Member::maxVoiceDb);
+    return receiveGain(id,opus,waitMs,db?std::pow(10.f,db/20.f):1.f,aligned);
+}
+bool VoiceChat::receiveGain(unsigned id,std::string_view opus,unsigned waitMs,float gain,bool aligned){
     if(!id||opus.empty()||opus.size()>512)return false;
     auto data=reinterpret_cast<const unsigned char*>(opus.data());
     if(opus_packet_get_nb_samples(data,int(opus.size()),rate)!=frames)return false;
@@ -327,11 +375,18 @@ bool VoiceChat::receive(unsigned id,std::string_view opus,unsigned waitMs){
         if(!slot&&!v.tracks[i].member)slot=&v.tracks[i];
     }
     if(!slot)return true;
-    slot->member=id;
     if(!slot->decoder)slot->decoder.reset(opus_decoder_create(rate,1,nullptr));
     float samples[frames];
     if(!slot->decoder||opus_decode_float(slot->decoder.get(),data,int(opus.size()),samples,frames,0)!=frames)return false;
-    slot->push(samples,waitMs);
+    // Scale only this decoded stream. A host forwards the original Opus
+    // packet, so every listener applies the room level exactly once.
+    static const float maxGain=std::pow(10.f,(2*Member::maxVoiceDb)/20.f);
+    gain=std::isfinite(gain)?std::clamp(gain,0.f,maxGain):0.f;
+    float from=slot->member?slot->mixGain:gain;
+    if(from!=1.f||gain!=1.f)for(unsigned i=0;i<frames;++i)
+        samples[i]*=std::lerp(from,gain,float(i+1)/frames);
+    slot->mixGain=gain;slot->member=id;
+    slot->push(samples,waitMs,0,aligned);
     return true;
 }
 void VoiceChat::silence(unsigned id){

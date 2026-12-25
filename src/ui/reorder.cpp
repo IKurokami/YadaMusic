@@ -85,12 +85,15 @@ void App::updateQueueHold(float y,bool scrollEdge){
             moving|=list.get()!=old;
         }
     }
-    const auto center=y-drag.initial-view.y+list.get();
+    float center=y-drag.initial-view.y+list.get();
+    if(!room)center=queueSections(true).contentY(center,step);
     hold.to=std::clamp(int(std::floor(center/step)),0,int(hold.slice.count())-1);
 }
 float App::queueRowTop(bool room,int index,Rect view,float step,float height){
     auto& rows=room?together.rows:trayRows;
     float origin=view.y-(room?menuScroll():upNext.list).get();
+    auto sections=room?QueueSections{}:queueSections(true);
+    origin+=sections.offset(index);
     int held=heldQueueRow(room);
     if(held>=0){
         if(index==held){
@@ -99,7 +102,7 @@ float App::queueRowTop(bool room,int index,Rect view,float step,float height){
             rows.offsets[index].jump((y-origin)/step-index);
             return y;
         }
-        float goal=float(int(movedIndex(index,held,drag.hold.to))-index);
+        float goal=(sections.top(int(movedIndex(index,held,drag.hold.to)),step)-sections.top(index,step))/step;
         if(goal||rows.offsets.contains(index)){
             auto& offset=rows.offsets[index];
             if(reduce)offset.jump(goal);
@@ -152,6 +155,7 @@ void App::dragOrder(float y){
     if(reorder.from<0||items.empty())return;
     reorder.y=y;
     float centre=y-reorder.grab-scroller.y+scroll.get();
+    if(dest.page==Page::Queue)centre=queueSections(false).contentY(centre,stride);
     reorder.to=std::clamp(int(std::floor(centre/stride)),0,int(items.size())-1);
     request();
 }

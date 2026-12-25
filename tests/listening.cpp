@@ -542,13 +542,13 @@ void longPlaylist(){
 
 void karaokePlayback(int correction=0){
     Audio audio(nullptr);audio.volume=0;
-    AudioPipe received;
+    AudioPipe received,mic,voices;
     // One guest measures individual packets and simulates a slow output.
     // The host and a second, muted guest both use real WASAPI callbacks.
     received.outputMs=190;
     auto host=Room::host(networks(true).front(),L"Singer",audio.broadcast,{},0,false,RoomMode::Karaoke);
     REQUIRE(eventually([&]{return host->status().live;}));
-    auto guest=Room::join(host->status().invite,L"Guest",0,true,&received);
+    auto guest=Room::join(host->status().invite,L"Guest",0,true,&received,{},0,{},{&mic,&voices});
     REQUIRE(eventually([&]{return guest->status().live&&audio.broadcast.active;}));
     REQUIRE(eventually([&]{return guest->status().latency.music>=230&&audio.broadcast.targetMs>=230;}));
     test::SlowLink slow;
@@ -621,10 +621,13 @@ void karaokePlayback(int correction=0){
     };
     reduce(false);
     audio.load({34,(exeDir()/L"test-signals-beats"/L"karaoke.wav").wstring()});
-    // Opening a second WASAPI endpoint and decoding the first block can
-    // take seconds on a busy machine. Measure streaming only after the
-    // first render callback, with the same deadline for every 32 packets.
-    bool ready=eventually([&]{return audio.firstAudioMs>0||FAILED(audio.error.load());},8);
+    // A guest on an asymmetric path can sound before the host's first
+    // audible callback. Sample both meters during priming so a real lead
+    // is not reported as zero. Start the packet deadline once ready.
+    bool ready=eventually([&]{
+        observe();
+        return audio.firstAudioMs>0||FAILED(audio.error.load());
+    },8);
     std::cout<<"Karaoke WASAPI first audio "<<audio.firstAudioMs.load()<<" ms, frames "<<audio.frames.load()
              <<", underruns "<<audio.underruns.load()<<", result "<<std::hex<<audio.error.load()<<std::dec<<'\n';
     REQUIRE(ready&&SUCCEEDED(audio.error.load())&&audio.frames>0);
@@ -690,6 +693,21 @@ void karaokePlayback(int correction=0){
         REQUIRE(std::abs(adjusted)<45);
         REQUIRE(!listener->microphone());
     }else REQUIRE(std::abs(hostBeat-guestBeat)<.1);
+    if(!correction){
+        // Exercise the real muted music endpoints. Test pipes keep the
+        // hardware microphone closed and the shared stream independent.
+        auto before=audio.underruns.load();
+        REQUIRE(guest->setMicrophone(true));
+        REQUIRE(eventually([&]{
+            return host->status().latency.audience>0&&listener->status().latency.audience>0;
+        }));
+        REQUIRE(measure().first>100);
+        REQUIRE(guest->setMicrophone(false));
+        REQUIRE(eventually([&]{return !audio.broadcast.audienceMs&&!audio.broadcast.appliedMs;}));
+        REQUIRE(measure().first>100);
+        REQUIRE(audio.underruns.load()==before);
+        std::cout<<"Muted host and remote listener followed a guest mic on/off without a music underrun\n";
+    }
     original=stamp.generation;
     // Seek close to EOF. The endpoint must keep running until the final
     // delayed samples have had time to reach the host's output.

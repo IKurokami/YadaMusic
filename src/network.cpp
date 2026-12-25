@@ -90,25 +90,93 @@ Str Lyrics::creditUrl(bool author)const{
     return Str(L"https://unison.betterlyrics.org/")+(author?L"curator/":L"song/")+urlEncode(key);
 }
 Lyrics unisonLyrics(const Track& track,std::stop_token stop){
-    if(!track.music())return {};
-    auto id=track.path.substr(4);
-    auto url=L"https://unison.betterlyrics.org/lyrics?v="+urlEncode(id)+L"&song="+urlEncode(track.title)+
-        L"&artist="+urlEncode(track.artist)+L"&duration="+std::to_wstring(int(std::clamp(track.duration,0.,360000.)+.5));
-    if(!track.album.empty())url+=L"&album="+urlEncode(track.album);
+    auto id=track.music()?track.path.substr(4):Str{};
+    if(id.empty()&&(track.title.empty()||track.artist.empty()))return {};
+    auto url=L"https://unison.betterlyrics.org/lyrics?song="+urlEncode(track.title)+L"&artist="+urlEncode(track.artist);
+    if(!id.empty())url+=L"&v="+urlEncode(id);
+    if(track.duration>0)url+=L"&duration="+std::to_wstring(int(std::min(track.duration,360000.)+.5));
+    if(!track.album.empty()&&(!id.empty()||track.duration<=0))url+=L"&album="+urlEncode(track.album);
     auto reply=request(url,L"GET",{},{},2*1024*1024,stop);
     if(reply.status!=200)return {};
     auto root=yt::parse(reply.data);
     auto data=yt::sub(root,"data");
     auto format=yt::str(data,"format"),video=yt::str(data,"videoId");
-    if((!video.empty()&&video!=id)||(format!=L"ttml"&&format!=L"lrc"&&format!=L"plain"))return {};
+    if((!id.empty()&&!video.empty()&&video!=id)||(format!=L"ttml"&&format!=L"lrc"&&format!=L"plain"))return {};
     auto result=parseLyrics(yt::str(data,"lyrics"));
     if(result.lines.empty())return {};
     if(result.language.empty())result.language=yt::str(data,"language").substr(0,32);
     result.source=L"Unison";
-    result.unisonVideo=id;
+    result.unisonVideo=id.empty()?video:id;
     auto by=yt::sub(data,"submitter");
     result.curator=trim(yt::str(by,"displayName")).substr(0,60);
     result.curatorKey=yt::str(by,"keyId");
+    return result;
+}
+
+// Only the user-supplied URL template defines the destination. Metadata is
+// percent-encoded after the authority and never expanded a second time.
+Str lyricApiUrl(View pattern,const Track& track){
+    if(pattern.size()>2048||pattern.find_first_of(L" \r\n\t\\#")!=View::npos)return {};
+    bool secure=pattern.starts_with(L"https://");
+    if(!secure&&!pattern.starts_with(L"http://127.0.0.1"))return {};
+    auto path=pattern.find_first_of(L"/?",secure?8:7);
+    if(path==View::npos||pattern.substr(0,path).find_first_of(L"{}@")!=View::npos)return {};
+    const auto host=Http::host(pattern);
+    if(host.empty()||(!secure&&host!=L"127.0.0.1"))return {};
+    Str url;
+    bool song=false;
+    while(!pattern.empty()){
+        auto start=pattern.find_first_of(L"{}");
+        url+=pattern.substr(0,start);
+        if(start==View::npos)break;
+        if(pattern[start]!=L'{')return {};
+        pattern.remove_prefix(start+1);
+        auto end=pattern.find(L'}');
+        if(end==View::npos)return {};
+        auto field=pattern.substr(0,end);
+        if(field==L"title"){url+=urlEncode(track.title);song=true;}
+        else if(field==L"artist")url+=urlEncode(track.artist);
+        else if(field==L"album")url+=urlEncode(track.album);
+        else if(field==L"duration"){
+            if(track.duration>0)url+=std::to_wstring(int(std::min(track.duration,360000.)+.5));
+        }else if(field==L"videoId"){
+            if(track.music())url+=urlEncode(track.path.substr(4));
+            song=true;
+        }else return {};
+        pattern.remove_prefix(end+1);
+        if(url.size()>16384)return {};
+    }
+    return song&&Http::host(url)==host?url:Str{};
+}
+Lyrics parseLyricResponse(std::string_view data,const Track& track,LyricSource source){
+    if(data.empty()||data.size()>2*1024*1024||data.contains('\0'))return {};
+    if(data.starts_with("\xef\xbb\xbf"))data.remove_prefix(3);
+    auto first=data.find_first_not_of(" \t\r\n");
+    if(first==data.npos)return {};
+    data.remove_prefix(first);
+    Str payload;
+    if(data.starts_with('{')){
+        auto root=yt::readDocument(data);
+        if(!root||!root->is_object())return {};
+        auto fields=yt::sub(*root,"data");
+        if(!fields)fields=*root;
+        if(yt::flag(fields,"instrumental"))return {};
+        for(auto key:{"ttml","syncedLyrics","lyrics","plainLyrics"}){
+            payload=yt::str(fields,key);
+            if(!payload.empty())break;
+        }
+    }else if(source==LyricSource::Custom){
+        if(data.starts_with('[')){
+            auto entry=data.find_first_not_of(" \t\r\n",1);
+            if(entry!=data.npos&&(data[entry]=='{'||data[entry]=='"'||data[entry]==']'))return {};
+        }
+        payload=wide(data);
+    }
+    auto heading=lower(trim(View(payload).substr(0,80)));
+    if(heading.starts_with(L"<html")||heading.starts_with(L"<!doctype")||heading.starts_with(L"<body"))return {};
+    auto result=parseLyricFile(payload,track);
+    if(result.lines.empty())return {};
+    result.source=lyricSourceName(source);
     return result;
 }
 }

@@ -20,6 +20,7 @@ class PlaybackReader final : public Reader {
 public:
     RemixProcessor remix;
     bool observe{};
+    std::shared_ptr<DeckTrace> trace;
     Onsets head,tailBeats;
     PlaybackReader(Source src,double from=0,std::stop_token token={});
     ~PlaybackReader();

@@ -84,7 +84,7 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
     using T=Together;using Panel=T::Panel;
     auto& t=together;
     auto& room=t.status;auto& music=room.music;
-    bool picker=t.panel==Panel::Picker,requests=t.panel==Panel::Requests,history=t.panel==Panel::Activity;
+    bool requests=t.panel==Panel::Requests,history=t.panel==Panel::Activity;
     bool queue=t.panel==Panel::Queue;
     QueueSlice local{playback.queue.size(),playback.cursor,true,playback.repeat};
     const bool loadingQueue=t.receiving&&music.order&&music.order->size()==1;
@@ -160,34 +160,7 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
             list.y+=46*s;list.h-=46*s;
         }
     }
-    if(picker){
-        Rect field{list.x+46*s,list.y,list.w-46*s,42*s};
-        button({A::Listen,T::ClosePicker},{list.x,list.y,40*s,42*s},ic::arrow_back,L"Back to queue",surface,ink,19*s);
-        roomField(field,2,L"Song or link",s,activePanel);
-        Rect tools{list.x,field.b()+5*s,list.w,39*s};
-        connected(tools,{
-            {{A::Listen,T::Search},ic::search,L"Search",false,Tone::Filled,true,1.4f},
-            {{A::Listen,T::Likes},ic::favorite,L"Liked songs",false,Tone::Soft,false,.66f,!account.signedIn()},
-            {{A::Listen,T::Catalog},ic::open_in_full,L"Browse music",false,Tone::Soft,false,.66f},
-            {{A::Listen,T::Local},ic::library_music,L"Library",false,Tone::Soft,false,.66f}
-        },false,13*s);
-        using P=lan::Placement;
-        connected(tools.move(0,45*s),{
-            placementButton({A::Listen,T::Place,int(P::End)},P::End,Tone::Glass,t.placement==P::End),
-            placementButton({A::Listen,T::Place,int(P::Next)},P::Next,Tone::Glass,t.placement==P::Next),
-            placementButton({A::Listen,T::Place,int(P::Now)},P::Now,Tone::Glass,t.placement==P::Now)
-        },false,12.5f*s);
-        list.y+=138*s;list.h-=138*s;
-        if(karaoke){
-            using S=lan::Singing;
-            connected(tools.move(0,90*s),{
-                {{A::Listen,T::SongMode,int(S::Solo)},ic::mic,L"Solo",t.singing==S::Solo,Tone::Glass,true,.84f},
-                {{A::Listen,T::SongMode,int(S::Duet)},ic::person_add,L"Open duet",t.singing==S::Duet,Tone::Glass,true,1,false,false,L"Duet"},
-                {{A::Listen,T::SongMode,int(S::None)},ic::music_note,L"Music only",t.singing==S::None,Tone::Glass,true,1,false,false,L"Music"}
-            },false,12.5f*s);
-            list.y+=45*s;list.h-=45*s;
-        }
-    }else if(!history){
+    if(!history){
         auto foot=Rect{list.x,list.b()-45*s,list.w,45*s};
         if(room.live){
             bool allowed=room.can(lan::RequestSongs);
@@ -206,7 +179,7 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
     }
     if(activePanel)menuList=screen(list);
     auto& listScroll=layer.scroll;
-    int total=int(picker?t.choices.size():requests?room.requests.size():history?music.activity.size():upcoming);
+    int total=int(requests?room.requests.size():history?music.activity.size():upcoming);
     float preferred=(requests?88:history?66:room.live&&queue?72:62)*s;
     int slots=std::max(1,int(std::round(list.h/preferred)));
     float step=list.h/slots;
@@ -216,14 +189,14 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
     if(total==0){
         groupCell(list,{(!room.live&&!narrow?6:25)*s,25*s},surface);
         auto mark=list.center(72*s,72*s).move(0,-31*s);
-        float turn=t.busy&&!reduce?float(std::fmod(clock*85,360)):0;
+        float turn=0;
         canvas.form(mark.move(-22*s,3*s),theme.alt.alpha(.40f),shape::Form::Clover,t.tab.unit(),-24+turn);
         canvas.form(mark.move(22*s,0),soft,shape::Form::SoftSquare,t.tab.unit(),26-turn);
         canvas.form(mark,theme.tint,requests?shape::Form::Clover:shape::Form::Cookie,t.tab.unit(),turn-12);
-        canvas.icon(picker?ic::search:requests?ic::playlist_add:history?ic::history:ic::queue_music,mark,30*s,theme.onTint,true);
-        View hint=picker?(t.busy?L"Searching…":L"Find a song"):requests?L"No requests yet":
+        canvas.icon(requests?ic::playlist_add:history?ic::history:ic::queue_music,mark,30*s,theme.onTint,true);
+        View hint=requests?L"No requests yet":
                   history?L"No changes yet":loadingQueue?L"Loading queue…":L"No upcoming songs";
-        View detail=picker?L"Search by title, artist or song link":requests?L"Songs awaiting approval appear here":
+        View detail=requests?L"Songs awaiting approval appear here":
                     history?L"Queue edits will appear here":loadingQueue?L"Getting songs from the host":
                     room.live?L"Add music to listen together":L"Choose music before or after joining";
         canvas.text(hint,list.center(list.w-23*s,28*s).move(0,31*s),16*s,ink,670,Mid);
@@ -308,29 +281,13 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
             }
             return;
         }
-        lan::Song songInfo;
-        Id id{};
-        size_t index{};
-        View image;
-        if(picker){
-            auto& choice=t.choices[i];
-            if(choice.local){
-                auto track=song(choice.local);if(!track)return;
-                id=choice.local;songInfo={track->title,track->artist,track->duration};
-            }else{
-                auto& result=choice.track;
-                songInfo={result.title,result.artist,double(result.seconds)};
-                image=result.image;id=stableId(L"ytm:"+result.id);
-            }
-        }else{
-            index=t.room&&!t.hosting?music.next(i):local.index(i);
-            songInfo=roomRow(index);
-            if(index<playback.queue.size())id=playback.queue[index];
-        }
-        auto action=picker?Action{A::Listen,T::Pick,i}:!t.room?Action{A::Jump,id,int(index)}:
+        size_t index=t.room&&!t.hosting?music.next(i):local.index(i);
+        auto songInfo=roomRow(index);
+        Id id=index<playback.queue.size()?playback.queue[index]:0;
+        auto action=!t.room?Action{A::Jump,id,int(index)}:
             Action{A::Listen,T::Jump,int(songInfo.key)};
         auto& n=node(action,row,songInfo.title);
-        n.disabled=!picker&&t.guest()&&!room.can(lan::SkipSongs);
+        n.disabled=t.guest()&&!room.can(lan::SkipSongs);
         auto credit=queue&&room.live?roomCredit(index,L""):Str{};
         n.status=credit.empty()?songInfo.artist:credit+L" · "+songInfo.artist;
         groupCell(row,ends,fill,&n,text);
@@ -338,16 +295,10 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
         Rect art{row.x+8*s,row.cy()-d/2,d,d};
         n.artwork=art;
         float artRadius=(lead?16+6*(1-t.queueSlide.unit()):11)*s+2*s*n.hover.unit();
-        if(!image.empty())musicCover(id,image,art,artRadius,false);
-        else if(id)cover(id,art,artRadius);
+        if(id)cover(id,art,artRadius);
         float x=art.r()+10*s;
         float right=row.r()-8*s;
-        if(picker){
-            right-=34*s;
-            auto match=t.guest()&&t.choices[i].local&&song(id)&&!song(id)->music();
-            canvas.icon(match?ic::search:ic::add_circle,{right,row.y,30*s,row.h},23*s,blue,true);
-            if(match)n.status=L"Find recording in YouTube Music";
-        }else if(karaoke){
+        if(karaoke){
             auto turn=music.singers(songInfo.key);
             bool edit=room.can(lan::EditQueue)&&index!=playback.cursor;
             right-=(edit?75:37)*s;

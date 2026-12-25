@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(YadaMusic VERSION 2.0.0 LANGUAGES C CXX RC)
+project(YadaMusic VERSION 2.1.0 LANGUAGES C CXX RC)
 if(NOT MSVC OR NOT WIN32)
     message(FATAL_ERROR "YadaMusic requires MSVC and the Windows SDK")
 endif()
@@ -45,7 +45,7 @@ add_library(rhythm STATIC src/rhythm/analysis.cpp src/rhythm/beatmap.cpp src/rhy
 target_include_directories(rhythm PUBLIC src)
 add_library(transport STATIC src/http.cpp src/vault.cpp)
 target_link_libraries(transport PUBLIC models winhttp crypt32)
-add_library(playback STATIC src/audio/beat.h src/audio/remix.h src/audio/audio.cpp src/audio/output.cpp src/audio/mic.cpp src/audio/decoder.cpp src/audio/speed.cpp src/audio/ffmpeg_reader.cpp src/audio/pcm_stream.cpp src/audio/stream.cpp)
+add_library(playback STATIC src/audio/beat.h src/audio/remix.h src/audio/audio.cpp src/audio/output.cpp src/audio/mic.cpp src/audio/decoder.cpp src/audio/speed.cpp src/audio/ffmpeg_reader.cpp src/audio/pcm_stream.cpp src/audio/stream.cpp src/video/video_player.cpp)
 target_include_directories(playback PUBLIC src)
 target_link_libraries(playback PUBLIC transport ape mfplat mfreadwrite mfuuid ole32 avrt PRIVATE yada_ffmpeg miniaudio soundtouch)
 add_library(innertube STATIC
@@ -68,7 +68,7 @@ target_link_libraries(listening_test PRIVATE listening playback ws2_32)
 add_test(NAME listening_room COMMAND listening_test)
 set_tests_properties(listening_room PROPERTIES TIMEOUT 30)
 add_executable(karaoke_test tests/karaoke.cpp)
-target_link_libraries(karaoke_test PRIVATE listening playback ws2_32)
+target_link_libraries(karaoke_test PRIVATE listening playback nlohmann_json::nlohmann_json ws2_32)
 add_test(NAME karaoke_room COMMAND karaoke_test)
 set_tests_properties(karaoke_room PROPERTIES TIMEOUT 45)
 add_executable(rhythm_test tests/rhythm.cpp)
@@ -216,12 +216,12 @@ endif()
 add_library(desktop STATIC src/ui/ui.cpp src/ui/identity.cpp src/ui/connected.cpp src/ui/gestures.cpp src/ui/rail.cpp src/ui/model.cpp src/ui/layout.cpp src/ui/player.cpp src/ui/actions.cpp src/ui/transport.cpp
     src/ui/ordering.cpp src/ui/lyric_stage.cpp src/ui/preview.cpp src/ui/preview_content.cpp src/ui/preview_views.cpp src/ui/pulse.cpp src/ui/pulse_view.cpp
     src/ui/together.cpp src/ui/together_player.cpp src/ui/together_profile.cpp src/ui/together_requests.cpp src/ui/together_view.cpp
-    src/ui/together_lobby.cpp src/ui/together_queue.cpp src/ui/karaoke_room.cpp
+    src/ui/together_lobby.cpp src/ui/together_queue.cpp src/ui/karaoke_room.cpp src/ui/room_alerts.cpp
     src/audio/devices.cpp src/ui/audio_devices.cpp src/ui/file_picker.cpp
-    src/ui/surfaces.cpp src/ui/home.cpp src/ui/home_sections.cpp src/ui/equalizer.cpp src/ui/remix.cpp src/ui/decks.cpp src/ui/deck_keys.cpp src/ui/mixer.cpp src/ui/reorder.cpp src/ui/up_next.cpp
+    src/ui/surfaces.cpp src/ui/home.cpp src/ui/home_sections.cpp src/ui/equalizer.cpp src/ui/remix.cpp src/ui/decks.cpp src/ui/deck_keys.cpp src/ui/mixer.cpp src/ui/deck_export.cpp src/ui/reorder.cpp src/ui/up_next.cpp
     src/ui/navigation.cpp src/ui/discovery.cpp src/ui/artist.cpp src/ui/loading.cpp
     src/ui/music.cpp src/ui/music_actions.cpp src/ui/music_views.cpp src/ui/search.cpp src/ui/accounts.cpp
-    src/ui/browse.cpp src/ui/views.cpp src/ui/lyric_list.cpp src/ui/settings.cpp src/ui/dialogs.cpp src/ui/shortcuts.cpp src/ui/input.cpp src/ui/island.cpp src/ui/native_edit.cpp src/ui/media.cpp src/ui/accessibility.cpp)
+    src/ui/browse.cpp src/ui/views.cpp src/ui/lyric_list.cpp src/ui/video.cpp src/ui/settings.cpp src/ui/dialogs.cpp src/ui/shortcuts.cpp src/ui/input.cpp src/ui/island.cpp src/ui/native_edit.cpp src/ui/media.cpp src/ui/accessibility.cpp)
 target_precompile_headers(desktop PRIVATE src/ui/app.h)
 set_property(SOURCE src/ui/settings.cpp APPEND PROPERTY COMPILE_DEFINITIONS "YADA_APP_VERSION=L\"${PROJECT_VERSION}\"")
 target_compile_definitions(graphics PRIVATE YADA_LYRIC_EFFECTS=$<BOOL:${YADA_LYRIC_EFFECTS}>)
@@ -286,6 +286,8 @@ if(YADA_INTERACTIVE_TESTS)
     set_tests_properties(desktop_remix_versions PROPERTIES TIMEOUT 60 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
     add_test(NAME desktop_remix_compact COMMAND desktop_test $<TARGET_FILE:YadaMusic> --remix-compact)
     add_test(NAME desktop_studio_empty COMMAND desktop_test $<TARGET_FILE:YadaMusic> --studio-empty)
+    add_test(NAME desktop_deck_first COMMAND desktop_test $<TARGET_FILE:YadaMusic> --deck-first)
+    set_tests_properties(desktop_deck_first PROPERTIES TIMEOUT 65 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
     set_tests_properties(desktop_studio_empty PROPERTIES TIMEOUT 65 RUN_SERIAL TRUE)
     add_test(NAME desktop_shortcuts COMMAND desktop_test $<TARGET_FILE:YadaMusic> --shortcuts)
     add_test(NAME desktop_settings COMMAND desktop_test $<TARGET_FILE:YadaMusic> --settings)

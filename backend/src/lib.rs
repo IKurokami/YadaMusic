@@ -372,6 +372,114 @@ extern "C" fn pm_ytm_resolve(
 }
 
 #[unsafe(no_mangle)]
+extern "C" fn pm_ytm_resolve_video(
+    http: &Http,
+    profile_dir: Bytes,
+    video: Bytes,
+    visitor: Bytes,
+    cookie: Bytes,
+    session_index: u32,
+    page_id: Bytes,
+    quality: u32,
+    flags: u32,
+) -> i32 {
+    std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let is_premium = (flags & 8) != 0;
+        let run = || -> Result<innertube::VideoStream> {
+            let dir = Path::new(profile_dir.text()?);
+            let id = video.text()?;
+            let visitor = visitor.text()?;
+            let cookie = cookie.text()?;
+            let page_id = page_id.text()?;
+            ensure!(
+                id.len() == 11
+                    && id
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c)),
+                "Invalid video"
+            );
+            let want = match quality {
+                1 => Want::Economy,
+                2 => Want::High,
+                _ => Want::Play,
+            };
+            if is_premium && !cookie.is_empty() {
+                match webmusic::video_stream(
+                    http,
+                    dir,
+                    cookie,
+                    session_index,
+                    page_id,
+                    visitor,
+                    id,
+                    want,
+                ) {
+                    Ok(v) => return Ok(v),
+                    Err(e) => log::warn!("webmusic video fallback for {id}: {e:#}"),
+                }
+            }
+            match innertube::video_stream(http, id, visitor, want) {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    let needs_account = e.downcast_ref::<innertube::Refused>().is_some_and(|r| {
+                        r.status == "LOGIN_REQUIRED" || r.status == "AGE_CHECK_REQUIRED"
+                    });
+                    if needs_account && !cookie.is_empty() {
+                        if let Ok(v) = webmusic::video_stream(
+                            http,
+                            dir,
+                            cookie,
+                            session_index,
+                            page_id,
+                            visitor,
+                            id,
+                            want,
+                        ) {
+                            return Ok(v);
+                        }
+                    }
+                    if let Ok(v) = innertube::ios_producer_video_stream(http, id, visitor, want) {
+                        return Ok(v);
+                    }
+                    Err(e)
+                }
+            }
+        };
+        match run() {
+            Ok(v) => {
+                let ttl = v.ttl.min(policy::expiry(&v.url).unwrap_or(v.ttl));
+                let payload = format!("{}\n{}", v.url, v.user_agent);
+                // Pack width/height into the unused loudness_db slot? No — append line 3!
+                let full = format!("{payload}\n{}x{}", v.width, v.height);
+                (http.receive)(
+                    http.state,
+                    Bytes::from(&full),
+                    v.size,
+                    v.duration_ms,
+                    ttl,
+                    v.bitrate,
+                    v.itag,
+                    f32::NAN,
+                );
+                1
+            }
+            Err(e) => {
+                let text = e.to_string();
+                (http.receive)(http.state, Bytes::from(&text), 0, 0, 0, 0, 0, f32::NAN);
+                if let Some(r) = e.downcast_ref::<innertube::Refused>() {
+                    if r.status == "LOGIN_REQUIRED" || r.status == "AGE_CHECK_REQUIRED" {
+                        return -3;
+                    }
+                    return -2;
+                }
+                -1
+            }
+        }
+    }))
+    .unwrap_or(-1)
+}
+
+#[unsafe(no_mangle)]
 extern "C" fn pm_ytm_catalog(
     http: &Http,
     endpoint: Bytes,

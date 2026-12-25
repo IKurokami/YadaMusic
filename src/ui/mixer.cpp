@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/beat_strip.h"
 #include <numbers>
 
 namespace pm {
@@ -9,6 +10,148 @@ constexpr View fxNames[]{L"Off",L"Echo",L"Delay",L"Flanger",L"Phaser",L"Trans",L
 constexpr View divisions[]{L"⅛",L"¼",L"½",L"1",L"2",L"4"};
 }
 
+void App::deckLibrary(DialogLayer& layer,Rect body,bool active){
+    Rect search{body.x,body.y,body.w,45};
+    auto& field=node(A::Field,search,L"Search DJ library");
+    field.edit=true;
+    canvas.box(search,20,theme.low);
+    if(active&&typing)canvas.box(search,20,theme.accent,1.5f);
+    canvas.icon(ic::search,{search.x+4,search.y,38,search.h},20,theme.sub);
+    Rect text{search.x+42,search.y,search.w-84,search.h};
+    if(input.empty())canvas.text(L"Song, artist or album",text.move(2,0),14.5f,theme.sub);
+    if(active&&typing){focus=field.key;editText(text,input,theme.ink,theme.accent);}
+    else canvas.text(input,text,15,theme.ink);
+    if(!input.empty())button(A::ClearSearch,{search.r()-39,search.y+5,35,35},ic::close,L"Clear DJ search",{},theme.sub,18);
+
+    auto& list=layer.scroll;
+    auto key=searchKey(input);
+    if(layer.deckFilter!=key||layer.deckRevision!=trackRevision){
+        layer.deckFilter=std::move(key);layer.deckRevision=trackRevision;
+        layer.deckRows.clear();layer.deckScanned=0;list.jump(0);
+    }
+    // Use the library's stable order, independent of the playing source.
+    // Keep work per frame bounded even while typing into a large library.
+    bool filtered=!layer.deckFilter.empty();
+    if(filtered&&active){
+        auto end=std::min(all.size(),layer.deckScanned+2048);
+        while(layer.deckScanned<end){
+            auto id=all[layer.deckScanned++];
+            if(auto t=song(id);t&&t->folded.contains(layer.deckFilter))layer.deckRows.push_back(id);
+        }
+        if(end<all.size())moving=true;
+    }
+    const auto& rows=filtered?layer.deckRows:all;
+    Rect view{body.x,search.b()+12,body.w,std::max(1.f,body.b()-search.b()-12)};
+    constexpr float step=59;
+    list.bounds(std::max(0.f,rows.size()*step-view.h),view.h,reduce);
+    auto saved=hitClip;
+    hitClip=screen(view).intersect(saved);
+    if(active)menuList=hitClip;
+    canvas.clip(view);
+    if(rows.empty())canvas.text(filtered&&layer.deckScanned<all.size()?L"Searching…":L"No tracks found",
+                                view,15,theme.sub,600,Mid);
+    int first=std::max(0,int(list.get()/step));
+    int end=std::min(int(rows.size()),first+int(view.h/step)+2);
+    const int targets=this->active()?2:1;
+    for(int j=first;j<end;++j){
+        auto id=rows[j];auto t=song(id);if(!t)continue;
+        Rect row{view.x,view.y+j*step-list.get(),view.w-6,step-3};
+        canvas.box(row,15,theme.low);
+        cover(id,{row.x+7,row.cy()-21,42,42},10);
+        float width=row.w<380?54.f:72.f;
+        float labelW=row.w-targets*width-76;
+        canvas.text(t->title,{row.x+59,row.y+5,labelW,25},15,theme.ink,665);
+        auto info=t->artist;
+        if(t->duration>0)info+=(info.empty()?Str{}:L" · ")+timeText(t->duration);
+        canvas.text(info,{row.x+59,row.y+29,labelW,21},13,theme.sub,510);
+        for(int i=0;i<targets;++i){
+            auto c=i?theme.alt:theme.accent;
+            Rect area{row.r()-7-(targets-i)*width,row.cy()-18,width-3,36};
+            Str label=i?L"Load B":L"Load A";
+            auto& n=node({A::DeckLibrary,id,i},area,label+L" · "+t->title,decks.deck[i].id==id);
+            auto ink=n.selected?(i?theme.onAlt:theme.onAccent):theme.ink;
+            groupCell(area,{14,14},n.selected?c:mix(theme.surface,c,.13f),&n,ink,false);
+            canvas.text(width<60?(i?L"B":L"A"):View(label),area,13,ink,700,Mid);
+        }
+    }
+    if(auto guide=scrollThumb(list,view.h,view.h,23.f,14.f);guide.max>0)
+        canvas.box({view.r()-3,view.y+guide.offset,3,guide.size},2,theme.sub.alpha(.45f));
+    canvas.unclip();hitClip=saved;
+}
+
+void App::beatStrip(Rect r){
+    if(screen(r).intersect(hitClip).h<=0)return;
+    auto& m=decks.mix;
+    const bool compact=r.w<610;
+    canvas.box(r,22,theme.low);
+    const float label=compact?34.f:87.f,tools=compact?105.f:146.f;
+    Rect graph{r.x+label,r.y+6,r.w-label-tools,r.h-12};
+    const double pixels=std::clamp(graph.w/5.f,68.f,250.f);
+    BeatLane lanes[2]{};
+    for(int i=0;i<2;++i){
+        auto& d=decks.deck[i];
+        double base=i?m.speed.ratio():resolveSpeed(fx,mixState).ratio();
+        auto& lane=lanes[i];
+        lane={std::max(0.,deckPosition(i)),base*m.multiplier(i),d.bpm(),d.phase()};
+        auto color=i?theme.alt:theme.accent;
+        float half=graph.h*.5f;
+        Rect row{graph.x,graph.y+i*half+1,graph.w,half-2};
+        canvas.text(i?L"B":L"A",{r.x+5,row.y,25,row.h},15,color,790,Mid);
+        if(!compact){
+            Str tempo=d.bpm()?std::format(L"{:.1f}",d.bpm()*lane.rate):d.scanning?L"…":L"Tap";
+            canvas.text(tempo,{r.x+30,row.y,50,row.h},13.5f,theme.ink,620,Mid);
+        }
+        canvas.box(row,6,mix(theme.surface,color,.06f));
+        canvas.clip(row);
+        canvas.line(row.x,row.cy(),row.r(),row.cy(),1,color.alpha(.3f));
+        // Peak buckets come from the same decoded samples as the seek
+        // overview. Never synthesize a waveform for an unscanned stream.
+        if(!d.envelope.empty()){
+            constexpr double hz=D::Deck::samplesPerSecond;
+            auto start=lane.at(-row.w*.5/pixels)-d.envelopeStart;
+            auto end=lane.at(row.w*.5/pixels)-d.envelopeStart;
+            auto first=std::max(0,int(std::floor(start*hz)));
+            int last=std::min(int(d.envelope.size()),int(std::ceil(end*hz)));
+            auto step=std::max(1,int(std::round(2.5*hz*lane.rate/pixels)));
+            float width=float(step*pixels/(hz*lane.rate));
+            for(int k=first-first%step;k<last;k+=step){
+                float peak=*std::max_element(d.envelope.begin()+k,d.envelope.begin()+std::min(k+step,last));
+                float x=row.x+float((k/hz-start)*pixels/lane.rate);
+                float h=std::clamp(peak,0.f,1.f)*(row.h-5);
+                if(h>0)canvas.box({x,row.cy()-h*.5f,std::max(1.f,width-.65f),h},.6f,color.alpha(x<row.cx()?.44f:.80f));
+            }
+        }
+        if(lane.bpm>0){
+            double beat=lane.period()*pixels,origin=row.cx()+lane.nearest()*pixels;
+            for(double x=origin-std::floor((origin-row.x)/beat)*beat;x<row.r();x+=beat){
+                auto at=lane.at((x-row.cx())/pixels);
+                if(at<-.001)continue;
+                canvas.line(float(x),row.y,float(x),row.b(),1.5f,theme.ink.alpha(.72f));
+                canvas.box({float(x)-3,i?row.y:row.b()-4,6,4},1.5f,color);
+            }
+        }else if(d.envelope.empty())
+            canvas.text(d.scanning?L"Analyzing…":L"Tap BPM to set beats",row,12,theme.sub,580,Mid);
+        canvas.unclip();
+    }
+    canvas.box({graph.cx()-2,graph.y-2,4,graph.h+4},2,theme.low);
+    canvas.box({graph.cx()-1,graph.y-2,2,graph.h+4},1,theme.ink);
+    Str status=L"Beat match";
+    if(lanes[0].bpm&&lanes[1].bpm){
+        int ms=int(std::round(lanes[1].lag(lanes[0])*1000));
+        status=std::abs(ms)<=12?L"On beat":std::format(L"B {} {} ms",ms>0?L"late":L"early",std::abs(ms));
+    }
+    node({A::Text,0,217},graph,L"Beat match").status=status;
+    Rect right{graph.r()+6,r.y+6,tools-12,r.h-12};
+    canvas.text(status,{right.x,right.y,right.w,right.h-37},compact?11.f:12.5f,theme.ink,640,Mid);
+    Rect action{right.x,right.b()-36,right.w,36};
+    if(cfg.deckProject.empty())
+        pill(A::DeckLibrary,action,compact?0:ic::search,L"Find tracks",theme.tint,theme.onTint,false,13);
+    else{
+        canvas.box(action,18,theme.tint);
+        canvas.text(std::format(L"{:.1f} BPM",m.tempo(0)),action,15,theme.onTint,740,Mid);
+    }
+}
+
 void App::deckSurface(float x,float& y,float w){
     if(together.guest()){
         canvas.text(L"Live mix · The host operates the decks",{x,y,w,42},17,theme.ink,650);
@@ -16,14 +159,20 @@ void App::deckSurface(float x,float& y,float w){
     }
     // The physical deck, mixer and deck take 34 %, 32 %, 34 % of the face.
     // Below the minimum pad width, move whole modules, never individual keys.
-    float h=std::clamp(scroller.h-6,436.f,645.f);
+    float strip=std::clamp(scroller.h*.13f,74.f,96.f);
+    beatStrip({x,y,w,strip});y+=strip+6;
+    float h=std::clamp(scroller.h-strip-12,436.f,645.f);
     float middle=std::clamp(w*.32f,318.f,478.f);
     if(w>=940){
-        float side=(w-middle-12)/2;
-        drawDeck({x,y,side,h},0);
-        drawMixer({x+side+6,y,middle,h});
-        drawDeck({x+w-side,y,side,h},1);
-        y+=h+9;
+        // Keep the pads and crossfader in view on short laptop screens.
+        float zoom=std::clamp((scroller.h-strip-12)/h,.83f,1.f);
+        ItemScope face(*this,pose.then({x,y,zoom}));
+        middle/=zoom;
+        float side=(w/zoom-middle-12)/2;
+        drawDeck({0,0,side,h},0);
+        drawMixer({side+6,0,middle,h});
+        drawDeck({w/zoom-side,0,side,h},1);
+        y+=h*zoom+9;
     }else{
         if(w>=638){
             float side=(w-6)/2;
@@ -198,7 +347,11 @@ void App::drawDeck(Rect r,int i){
         Str label=std::to_wstring(j+1);
         bool onPad=false;
         switch(d.mode){
-        case 0:onPad=d.hot[j].has_value();if(onPad)label=d.shift?L"Clear":timeText(*d.hot[j]);break;
+        case 0:
+            onPad=d.hot[j].has_value();
+            if(onPad)label=d.shift?L"Clear":timeText(*d.hot[j]);
+            if(!cfg.deckProject.empty())onPad=d.hotKey==j+1;
+            break;
         case 1:label=Str(padFx[j])+(d.shift?L"+":L"");onPad=p.pads&(257u<<j);break;
         case 2:label=d.shift&&j>=6?Str(j==6?L"÷2":L"×2"):std::format(L"{:+}",d.jump(j));break;
         case 3:
@@ -288,7 +441,7 @@ void App::drawMixer(Rect r){
     Rect browse{first+34,b.y,last-first-68,34};
     auto& librarySwitch=node({A::Deck,D::Browse},browse,decks.queueOnly?L"Browse library":L"Browse play queue",decks.queueOnly);
     if(track)librarySwitch.status=track->title;
-    canvas.text(track?track->title:L"Library",browse,12,ink,710,Mid);
+    canvas.text(!cfg.deckProject.empty()?L"STEMS":track?track->title:L"Library",browse,12,ink,710,Mid);
     state(librarySwitch,browse,12,ink);
     float start=b.y+41,end=b.b()-45,space=end-start;
     float row=std::min(62.f,(space-101)/5),face=std::min(row-1,52.f);
@@ -336,7 +489,7 @@ void App::drawMixer(Rect r){
         hearSelf?L"Mic on":L"Mic off",together.startingMic?L"Room microphone is starting":
         sharedMic?hearSelf?L"Stop hearing myself":L"Hear myself":
         starting?L"Cancel microphone start":hearSelf?L"Disable local microphone":L"Enable local microphone",hearSelf);
-    dial(D::MicLevel,0,left,start+41+size*.5f,size,decks.mic,0,100,L"Microphone level",theme.accent);
+    dial(D::MicLevel,0,left,start+41+size*.5f,size,micLevel(),0,maxMicLevel(),L"Microphone level",theme.accent);
     key(D::Color,0,part(left,start+space*.27f,36),L"Smart CFX",L"Smart color FX",m.colorFx);
     knob(D::Blend,left,start+space*.40f,L"Cue mix",L"Headphone cue to master mix",m.blend);
     knob(D::Phones,left,start+space*.61f,L"Phones",L"Headphone level",m.phones);

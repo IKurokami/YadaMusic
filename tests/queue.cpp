@@ -8,6 +8,7 @@
 #include "models/room_queue.h"
 #include "models/room_picker.h"
 #include "ui/queue_slice.h"
+#include "ui/beat_strip.h"
 #include "models/playback_recovery.h"
 #include <cstdio>
 
@@ -381,8 +382,8 @@ int main(){
     VERIFY(order.queue.size()==15&&order.queue[12]==13&&order.queue[14]==15);
     order.toggle(rng);
     order.insert(18,true);order.insert(19,false);
-    VERIFY(order.shuffled&&order.next()==2&&order.queue[2]==18&&order.queue.back()==19);
-    VERIFY(!order.erase(16)&&order.shuffled);
+    VERIFY(order.shuffled&&order.next()==2&&order.queue[2]==18&&order.queue[3]==19);
+    VERIFY(!order.erase(3)&&order.shuffled&&order.pending()==1);
     order.toggle(rng);
     VERIFY(order.cursor==1&&order.queue[2]==18&&order.queue[3]==3&&order.queue.back()==15);
     order.toggle(rng);
@@ -404,12 +405,59 @@ int main(){
         VERIFY(order.insertRange(batch,true)==0&&order.queue==batch&&order.cursor==0);
         order.reset({2,2,3,4,5},1,false,rng);
         order.toggle(rng);
-        VERIFY(order.insertRange(batch,true)==2&&order.insertRange(batch,false)==9);
+        VERIFY(order.insertRange(batch,true)==2&&order.insertRange(batch,false)==6);
         VERIFY(order.shuffled&&order.cursor==1&&order.next()==2);
         VERIFY(std::equal(batch.begin(),batch.end(),order.queue.begin()+2));
-        VERIFY(std::equal(batch.begin(),batch.end(),order.queue.begin()+9));
+        VERIFY(std::equal(batch.begin(),batch.end(),order.queue.begin()+6));
         order.toggle(rng);
-        VERIFY(order.cursor==1&&order.queue==Ids({2,2,6,4,6,2,3,4,5,6,4,6,2}));
+        VERIFY(order.cursor==1&&order.queue==Ids({2,2,6,4,6,2,6,4,6,2,3,4,5})&&order.pending()==8);
+    }
+    {
+        order.reset({1,2,3,4,5},1,false,rng);
+        order.insert(8,false);order.insert(9,false);
+        auto seed=order.pickSeed(7);
+        order.select(seed);
+        VERIFY(seed==2&&order.queue==Ids({1,2,7,8,9})&&order.pending()==2);
+        VERIFY(order.tuneRadio({1,2,7,8,10,11},rng,7)==2);
+        VERIFY(order.queue==Ids({1,2,7,8,9,10,11})&&order.sourceStart()==5);
+        order.select(3);
+        VERIFY(order.tuneRadio({7,8,9,12,13},rng,8)==2);
+        VERIFY(order.queue==Ids({1,2,7,8,9,12,13})&&order.cursor==3&&order.pending()==1);
+        order.reset({1,2,3,4,5},1,false,rng);
+        VERIFY(order.pending()==0&&order.sourceStart()==2);
+        VERIFY(order.insert(7,false)==2&&order.insert(8,false)==3&&order.insert(9,true)==2);
+        VERIFY(order.queue==Ids({1,2,9,7,8,3,4,5})&&order.pending()==3);
+        order.toggle(rng);
+        VERIFY(order.advance(9)&&order.pending()==2&&order.queue[3]==7&&order.queue[4]==8);
+        order.toggle(rng);
+        VERIFY(order.advance(7)&&order.advance(8)&&!order.pending()&&order.advance(3));
+        VERIFY(order.insert(6,false)==6&&order.advance(6)&&order.advance(4));
+        VERIFY(order.insert(7,false)==8&&order.tuneRadio({7,8,10,11},rng,0)==2);
+        VERIFY(order.pending()==1&&order.advance(7)&&order.advance(10)&&order.advance(11));
+        order.reset({1,2,3,4},0,false,rng);
+        order.insert(5,false);
+        VERIFY(order.move(4,1)&&order.pending()==2);
+        VERIFY(order.move(2,4)&&order.pending()==1);
+        VERIFY(order.insert(6,false,true)==5&&order.pending()==1);
+        VERIFY(order.erase(0)&&!order.pending()&&order.queue[order.cursor]==4);
+        order.reset({2,1,3,4,5,6},1,false,rng);
+        order.insert(2,false);order.insert(8,false);
+        order.toggle(rng);
+        auto moved=order.queue.back();
+        VERIFY(order.move(order.queue.size()-1,2)&&order.pending()==3);
+        order.toggle(rng);
+        VERIFY(order.queue[2]==moved&&order.queue[3]==2&&order.queue[4]==8);
+        order.eraseTrack(2);
+        VERIFY(order.cursor==0&&order.pending()==2&&order.advance(moved)&&order.advance(8));
+        for(float stride:{62.f,68.f}){
+            QueueSections sections{3};
+            for(int i=0;i<10;++i)VERIFY(int(sections.contentY(sections.top(i,stride)+30,stride)/stride)==i);
+        }
+        BeatLane a{10,1,120,0},b{7.5,1.25,96,.025};
+        VERIFY(a.period()==b.period()&&a.at(.5)==10.5&&b.at(.5)==8.125);
+        VERIFY(std::abs(b.nearest()-.02)<1.e-8&&std::abs(b.lag(a)-.02)<1.e-8);
+        b.time=b.at(b.lag(a));
+        VERIFY(std::abs(b.lag(a))<1.e-8);
     }
     Ids large;
     for(Id i=1;i<=2500;++i)large.push_back(i);

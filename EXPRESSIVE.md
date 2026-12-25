@@ -22,7 +22,13 @@ Các hàng trong cùng nhóm dùng chung đường bao ngoài. Khi kéo một b�
 
 Chọn đúng mạng và nhấn **Create room**. Bạn bè có thể chọn tên chủ phòng ở **Nearby rooms** và chờ duyệt. Tắt **Visible nearby** trước khi tạo nếu chỉ muốn mời bằng liên kết riêng. Bấm vào ảnh đại diện để đổi ảnh và hình dáng. Lựa chọn được lưu riêng theo từng hồ sơ.
 
-Trong **Up next**, chọn **Add a song** để tìm bài, xem nhạc đã thích hoặc mở kho nhạc bằng **Browse music**. Dòng thông tin bên dưới tên bài cho biết ai thêm và ai vừa chuyển bài. Xem các thay đổi gần đây trong **Room activity**. Chủ phòng có thể bật **Review songs**, duyệt từng bài ở **Requests** và chỉnh quyền từng người ở **Lobby**.
+Trong **Up next**, chọn **Add a song** để mở trang tìm kiếm. Gõ tên bài, dán link YouTube Music hoặc chọn **Library**. Chọn **Add to queue** để xếp sau các bài đã thêm tay và trước phần tự phát. Chọn **Play next** để đưa bài lên ngay sau bài đang chạy, hoặc **Play now** để phát ngay nếu có quyền. Chọn một kết quả để quay lại phòng. Chủ phòng có thể bật **Review songs**, duyệt từng bài ở **Requests** và chỉnh quyền từng người ở **Lobby**.
+
+Khi hát karaoke, máy chủ gửi trước nhạc nền theo đồng hồ của phòng. Nếu bạn tắt mic và có người khác hát, **Voice sync** cho biết máy bạn đang giữ nhạc nền thêm bao lâu để căn giọng từng người vào đúng phách. Tính năng này cũng áp dụng cho chủ phòng. Khi song ca, hãy bám vào nhạc nền và dùng **Hear myself** để nghe trực tiếp giọng mình. Tiếng của bạn hát cùng vẫn cần thời gian truyền qua mạng.
+
+Rê chuột lên biểu tượng phòng để xem số người nghe, người chờ vào và bài chờ duyệt. Khi có yêu cầu mới, chủ phòng sẽ thấy thông báo ngay trong phòng. Nếu bạn đang ở trang khác, Dynamic Island mở rộng để bạn chấp nhận, từ chối hoặc chọn **Room roles**. Bấm mũi tên để xem yêu cầu tiếp theo. Khi ứng dụng ở nền, bấm thông báo Windows để quay lại. Đóng thông báo vẫn giữ yêu cầu trong danh sách. Chọn **Review** trên thẻ xem trước để mở lại.
+
+Chọn **Request only** để khách chỉ gửi yêu cầu. **Add songs** cho phép thêm bài trực tiếp và sửa hàng đợi. **DJ** có thêm quyền phát, tạm dừng, chuyển bài, tua và chỉnh âm thanh. Nếu bạn giữ mặc định khi duyệt người mới, ứng dụng sẽ dùng quyền chung của phòng.
 
 Nhấn **Back to player** để trở lại trình phát mà vẫn ở trong phòng. Hàng đợi, lời bài hát và Remix Studio vẫn dùng phiên nghe chung. Âm lượng và tắt tiếng chỉ áp dụng trên máy của bạn. Nhấn biểu tượng phòng để quay lại. Chọn **Leave room** để khôi phục hàng đợi cá nhân hoặc **End room** để kết thúc phòng nếu bạn là chủ phòng.
 
@@ -68,7 +74,7 @@ Với nhạc YouTube Music, ứng dụng dùng mã kênh của từng người �
 
 Với nhạc trên máy, ứng dụng chỉ tìm ảnh trong thư viện của bạn. Đặt `artist.jpg` trong thư mục bài nhạc hoặc thư mục mang tên nghệ sĩ ngay phía trên thư mục album. Ứng dụng cũng nhận `artist.png`, `artist.jpeg` và `artist.webp`. Khi thiếu ảnh riêng, ứng dụng tìm bìa của một bài chỉ có nghệ sĩ đó. Nếu chỉ có bài hát chung, thẻ hiện chữ cái đầu của tên. Nếu Windows hỗ trợ, ứng dụng tự căn chân dung trên máy và chỉ giữ vị trí cắt theo chiều dọc cùng ảnh trong bộ nhớ.
 
-Trong **Settings → General → Appearance**, kéo **Liquid Glass blur** về **0%** để nhìn xuyên qua bản xem trước và menu con. Tăng thanh trượt để làm mờ cảnh phía sau kính. Tiêu đề, ảnh bìa và nút bấm vẫn rõ, nền giữ độ sáng gốc và chỉ mép kính khúc xạ hình ảnh. Khi không dùng được hiệu ứng kính, ứng dụng chỉ vẽ đường viền quanh bản xem trước.
+Trong **Settings → General → Appearance**, kéo **Liquid Glass dimming** về **0%** để giữ độ sáng gốc. Tăng thanh trượt để giảm ánh sáng từ nền hắt qua kính. Độ mờ luôn ở 0%. Chữ và nút bấm giữ độ sáng, mép kính vẫn khúc xạ hình ảnh.
 
 Các bảng **Add music**, **Sort**, **Sleep timer** và tùy chọn bài hát mở gần nút vừa bấm. Các bảng này và **Control center** dùng kính trong. Viền kính khúc xạ hình ảnh phía sau, còn phần phẳng giữ nguyên màu và độ nét của nền. Khi bật chế độ tương phản cao của Windows, ứng dụng có thể thay kính bằng màu đặc để dễ đọc.
 
@@ -89,7 +95,7 @@ Khi cuộn theo chiều ngang hoặc dọc, mục đang đi qua mép thu nhỏ d
 
 Sau khi đăng nhập, mở **Liked** hoặc **Playlists** trên thanh bên để xem thư viện **YouTube Music**. Nút làm mới lấy lại danh sách từ tài khoản. Chọn **On this device** để xem các bài đã đánh dấu và danh sách đã lưu trong YadaMusic. Bạn cũng có thể vuốt ngang để đổi nguồn.
 
-Khi bật **Settings → Start song radio and autoplay related music**, bấm riêng một bài YouTube Music trong **Liked** để tạo hàng đợi theo bài đó. Chọn **Play all** để nghe theo thứ tự danh sách hoặc **Shuffle** để phát ngẫu nhiên. Khi đang xem một album hoặc playlist thông thường, chọn một bài sẽ giữ thứ tự của album hoặc playlist.
+Khi bật **Settings → Start song radio and autoplay related music**, bấm riêng một bài YouTube Music trong **Liked** để phát bài đó và cập nhật phần tự phát. Chọn thể loại trong **Up next** sẽ làm mới **Autoplay** dựa trên bài đang phát. Lịch sử, vị trí đang nghe và các bài đã xếp tay được giữ lại. Chọn **Play all** để nghe theo thứ tự danh sách hoặc **Shuffle** để phát ngẫu nhiên. Khi đang xem một album hoặc playlist thông thường, chọn một bài sẽ giữ thứ tự của album hoặc playlist.
 
 ## Khi nghe nhạc
 

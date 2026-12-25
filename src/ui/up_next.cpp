@@ -59,10 +59,25 @@ float App::queueFilters(float x,float y,float w){
     return y+48;
 }
 
-void App::queueSheet(Rect area,size_t firstControl){
+QueueSections App::queueSections(bool tray)const{
+    auto start=playback.sourceStart();
+    if((together.guest()&&!together.status.music.queued)||start>=playback.queue.size())return {};
+    return {int(start)-int(tray)};
+}
+void App::queueDivider(Rect r){
+    if(screen(r).intersect(hitClip).h<=0)return;
+    auto count=playback.queue.size()-playback.sourceStart();
+    auto label=std::format(L"Autoplay · {}",count);
+    auto& n=node({A::Text,0,218},r,label);
+    n.status=L"After queued songs";
+    canvas.icon(ic::queue_music,{r.x+6,r.y,23,r.h},17,theme.sub);
+    canvas.text(label,{r.x+34,r.y,150,r.h},13,theme.sub,670);
+    if(r.w>206)canvas.line(r.x+172,r.cy(),r.r()-12,r.cy(),1,theme.sub.alpha(.22f));
+}
+void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
     auto& tray=upNext;
     float u=tray.lift.unit();
-    float dx=9*(1-u);
+    float dx=pinnedPlayer?0.f:9*(1-u);
     tray.travel=std::max(1.f,area.h-61);
     Rect body{area.x+dx,area.y+tray.travel*(1-u),area.w-2*dx,area.h};
     // The drawer runs to the player's edges, so the existing player mask
@@ -101,31 +116,34 @@ void App::queueSheet(Rect area,size_t firstControl){
     canvas.text(L"Up next",{caption.x+35,caption.y,90,39},15.5f,theme.ink,710);
     auto next=playback.next();
     auto upcoming=next?song(playback.queue[*next]):nullptr;
-    auto subtitle=tray.open?std::format(L"{} / {}",playback.cursor+1,playback.queue.size()):
+    auto subtitle=tray.open?(together.guest()?std::format(L"{} / {}",playback.cursor+1,playback.queue.size()):
+        std::format(L"{} queued",playback.pending())):
         upcoming?upcoming->title:extendingRadio?Str(L"Finding songs…"):Str(L"End of queue");
     canvas.text(subtitle,{caption.x+113,caption.y,caption.w-148,39},13,theme.sub,540,tray.open?Right:Left);
     canvas.rotatingIcon(ic::keyboard_arrow_up,{caption.r()-31,caption.y,31,39},22,theme.accent,180*u);
     shortcutButton({body.r()-helpSlot,body.y+8,40,40});
     if(u>.001f){
         float x=body.x+13,y=body.y+57,w=body.w-26;
-        auto t=active();
-        Rect nowRow{x,y,w,65};
-        {
-            auto cardMotion=motion(nowRow,u,0,flow::Axis::None);
-            canvas.box(nowRow,21,theme.tint);
-            cover(current,{x+9,y+9,47,47},14);
-            bool wide=w>=358;
-            auto controls=wide?129.f:82.f;
-            auto captionWidth=w-81-controls;
-            canvas.text(t->title,{x+66,y+9,captionWidth,25},15,theme.onTint,690);
-            canvas.text(roomCredit(playback.cursor,t->artist),{x+66,y+33,captionWidth,22},13,theme.onTint.alpha(.78f),520);
-            Rect buttons{nowRow.r()-controls-9,y+11,controls,43};
-            Part playToggle{A::Play,ic::play_arrow,playing?L"Pause":L"Play",playing,Tone::Play};
-            Part nextTrack{A::Next,ic::skip_next,L"Next song",false,Tone::Track};
-            if(wide)connected(buttons,{{A::Previous,ic::skip_previous,L"Previous song",false,Tone::Track},playToggle,nextTrack});
-            else connected(buttons,{playToggle,nextTrack});
+        if(!pinnedPlayer){
+            auto t=active();
+            Rect nowRow{x,y,w,65};
+            {
+                auto cardMotion=motion(nowRow,u,0,flow::Axis::None);
+                canvas.box(nowRow,21,theme.tint);
+                cover(current,{x+9,y+9,47,47},14);
+                bool wide=w>=358;
+                auto controls=wide?129.f:82.f;
+                auto captionWidth=w-81-controls;
+                canvas.text(t->title,{x+66,y+9,captionWidth,25},15,theme.onTint,690);
+                canvas.text(roomCredit(playback.cursor,t->artist),{x+66,y+33,captionWidth,22},13,theme.onTint.alpha(.78f),520);
+                Rect buttons{nowRow.r()-controls-9,y+11,controls,43};
+                Part playToggle{A::Play,ic::play_arrow,playing?L"Pause":L"Play",playing,Tone::Play};
+                Part nextTrack{A::Next,ic::skip_next,L"Next song",false,Tone::Track};
+                if(wide)connected(buttons,{{A::Previous,ic::skip_previous,L"Previous song",false,Tone::Track},playToggle,nextTrack});
+                else connected(buttons,{playToggle,nextTrack});
+            }
+            y+=75;
         }
-        y+=75;
         y=queueFilters(x,y,w);
         constexpr float step=62;
         auto& list=tray.list;
@@ -134,7 +152,8 @@ void App::queueSheet(Rect area,size_t firstControl){
         // copies of the same track in their original positions.
         int count=std::max(0,int(playback.queue.size())-1);
         int cursor=int(playback.cursor);
-        list.bounds(std::max(0.f,count*step+10-view.h),view.h,reduce);
+        auto sections=queueSections(true);
+        list.bounds(std::max(0.f,sections.top(count,step)+10-view.h),view.h,reduce);
         if(tray.recenter&&!list.held()){
             auto target=cursor*step;
             if(u<.85f||std::abs(target-list.get())>2*view.h)list.jump(target);
@@ -146,6 +165,8 @@ void App::queueSheet(Rect area,size_t firstControl){
             canvas.clip(view);hitClip=tray.rows;
             int first=std::max(0,int(list.get()/step)-1);
             int end=std::min(count,first+int(view.h/step)+3);
+            if(sections.split>=first&&sections.split<end)
+                queueDivider({x,view.y+sections.split*step-list.get(),w,QueueSections::gap});
             if(!count){
                 Rect emptyRow{x,y,w,52};
                 canvas.text(extendingRadio?L"Finding songs…":L"End of queue",emptyRow,14,theme.sub,570,Mid);
@@ -169,7 +190,9 @@ void App::queueSheet(Rect area,size_t firstControl){
                     canvas.box(row.move(0,4*lift).inset(-2*lift),17,Color::rgb(0x080816).alpha(.18f*lift));
                     fill=mix(fill,theme.tint,lift);
                 }
-                auto ends=groups::clipEnds(groups::ends(rowIndex,count,18,5,lift),
+                int base=sections.offset(rowIndex)?sections.split:0;
+                int limit=sections.split>=0&&rowIndex<sections.split?sections.split:count;
+                auto ends=groups::clipEnds(groups::ends(rowIndex-base,limit-base,18,5,lift),
                     row.y,row.b(),view.y,view.b(),18);
                 groupCell(row,ends,fill,&n,ink);
                 Rect art{x+7,row.y+7,45,45};
@@ -180,6 +203,8 @@ void App::queueSheet(Rect area,size_t firstControl){
                 }
                 titleLine(n,track->title,{x+63,row.y+7,w-124,24},14.5f,ink,650);
                 auto by=roomCredit(i,track->artist);
+                if(!earlier&&size_t(i)<playback.sourceStart())
+                    by=by.empty()?L"Queued":L"Queued · "+by;
                 if(together.status.live)n.status=by;
                 canvas.text(by,{x+63,row.y+30,w-124,21},13,theme.sub,510);
                 if(track->duration>0)canvas.text(timeText(track->duration),{row.r()-59,row.y,47,row.h},12.5f,theme.sub,530,Right);

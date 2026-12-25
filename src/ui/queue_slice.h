@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <cstddef>
+#include <algorithm>
 
 namespace pm {
+// The same divider participates in rendering, hit testing and drag targets.
+struct QueueSections {
+    int split=-1;
+    static constexpr float gap=32;
+    float offset(int row)const{return split>=0&&row>=split?gap:0.f;}
+    float top(int row,float stride)const{return row*stride+offset(row);}
+    float contentY(float y,float stride)const{
+        return split<0?y:y-std::clamp(y-split*stride,0.f,gap);
+    }
+};
 // The tray skips the pinned song. A room starts after it and may wrap at
 // the end of the order. Never include the repeated playing row in a drag.
 struct QueueSlice {

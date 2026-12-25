@@ -190,7 +190,13 @@ std::string snapshot(const Music& m,const std::vector<Member>& people,const std:
     for(auto& f:m.filters)if(filters.size()<24)filters.push_back({utf8(label(f.label,48)),f.selected});
     for(auto& member:people){
         members.push_back({member.id,utf8(member.name),member.access,member.shape,bool(member.photo)});
-        if(m.karaoke.interactive)members.back().push_back(member.mic);
+        if(m.karaoke.interactive){
+            members.back().push_back(member.mic);
+            if(member.voiceDb||member.voicePercent>=0){
+                members.back().push_back(member.voiceDb);
+                if(member.voicePercent>=0)members.back().push_back(member.voicePercent);
+            }
+        }
     }
     for(auto& r:requests){
         inbox.push_back({r.id,r.member,songInfo(r.song),utf8(r.video),r.direct,unsigned(r.placement),r.votes});
@@ -200,8 +206,10 @@ std::string snapshot(const Music& m,const std::vector<Member>& people,const std:
     Json state{{"members",members},{"requests",inbox},{"activity",log},{"order",revision},{"cursor",m.cursor},
                 {"shuffle",m.shuffled},{"repeat",m.repeat},{"playing",m.playing},{"control",m.shared},
                 {"pos",m.position},{"rate",m.rate},{"duration",m.duration},{"sound",soundInfo(m.sound)},{"filters",filters}};
+    if(m.queued)state["queued"]=std::min(*m.queued,maxQueue);
     if(m.karaoke.singer)state["karaoke"]={{"singer",m.karaoke.singer},{"reduceVocals",m.karaoke.reduceVocals}};
     if(m.karaoke.interactive){
+        if(m.karaoke.voiceChat)state["karaoke"]["voiceChat"]=true;
         auto& turns=state["karaoke"]["turns"]=Json::array();
         for(auto& [key,t]:m.karaoke.turns)turns.push_back({key,t.lead,t.partner,t.open});
     }
@@ -224,6 +232,8 @@ unsigned readSnapshot(Status& s,std::string_view bytes){
         s.people.push_back({id,text(person.at(1),24),photo,person.at(2).get<unsigned>()&allAccess,
             unsigned(bounded(person.at(3),0,shapeCount-1))});
         if(person.size()>5)s.people.back().mic=person.at(5).get<bool>();
+        if(person.size()>6)s.people.back().voiceDb=bounded(person.at(6),-Member::maxVoiceDb,Member::maxVoiceDb);
+        if(person.size()>7)s.people.back().voicePercent=bounded(person.at(7),0,Member::maxVoicePercent);
     }
     s.requests.clear();
     for(auto& item:inbox){
@@ -243,6 +253,7 @@ unsigned readSnapshot(Status& s,std::string_view bytes){
         if(auto turns=k->find("turns");turns!=k->end()){
             require(turns->is_array()&&turns->size()<=maxTurns);
             m.karaoke.interactive=true;
+            if(auto vc=k->find("voiceChat");vc!=k->end())m.karaoke.voiceChat=vc->get<bool>();
             for(auto& row:*turns){
                 auto key=unsigned(bounded(row.at(0),1,INT_MAX));
                 Singers t{unsigned(bounded(row.at(1),1,INT_MAX)),unsigned(bounded(row.at(2),0,INT_MAX)),
@@ -253,7 +264,7 @@ unsigned readSnapshot(Status& s,std::string_view bytes){
         }
     }
     if(!m.karaoke.interactive){
-        for(auto& p:s.people)p.mic=false;
+        for(auto& p:s.people){p.mic=false;p.voiceDb=0;p.voicePercent=-1;}
         for(auto& r:s.requests)r.singing=Singing::None;
     }
     const auto& filters=j.at("filters");
@@ -261,6 +272,8 @@ unsigned readSnapshot(Status& s,std::string_view bytes){
     m.filters.clear();
     for(auto& f:filters)m.filters.push_back({text(f.at(0),48),f.at(1).get<bool>()});
     m.cursor=unsigned(bounded(j.at("cursor"),0,maxQueue-1));
+    m.queued.reset();
+    if(auto queued=j.find("queued");queued!=j.end())m.queued=unsigned(bounded(*queued,0,maxQueue));
     m.playing=j.at("playing").get<bool>();m.shared=j.at("control").get<bool>();
     m.shuffled=j.at("shuffle").get<bool>();m.repeat=bounded(j.at("repeat"),0,2);
     m.position=seconds(j.at("pos"));m.duration=seconds(j.at("duration"));

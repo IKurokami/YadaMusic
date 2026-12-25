@@ -1,6 +1,6 @@
 #pragma once
 #include "audio/console.h"
-#include "audio/beat.h"
+#include "audio/deck_trace.h"
 #include "ui/ui.h"
 #include "library.h"
 
@@ -47,15 +47,20 @@ struct Decks {
         bool shift{},keep{},marking{},quantize{},scanning{};
         std::array<std::optional<double>,8> hot{};
         std::array<float,180> peaks{};
+        static constexpr int samplesPerSecond=DeckTrace::hz;
+        std::vector<float> envelope;
+        double envelopeStart{};
+        std::shared_ptr<DeckTrace> trace;
         BeatGrid grid;
         double cue{},tap{},in{},scrub=-1,previous=-1;
         int taps{};
-        double tapped{};
+        double tapped{},tapPhase{};
         std::stop_source stop;
         double bpm()const{return tapped?tapped:grid.reliable()?grid.bpm:0.;}
+        double phase()const{return tapped?tapPhase:grid.phase;}
         double snap(double time)const{
             if(!quantize||!bpm())return time;
-            return std::max(0.,grid.phase+std::round((time-grid.phase)*bpm()/60.)*60/bpm());
+            return std::max(0.,phase()+std::round((time-phase())*bpm()/60.)*60/bpm());
         }
     } deck[2];
     struct Contact {

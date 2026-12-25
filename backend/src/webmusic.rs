@@ -2,7 +2,7 @@
 // Adapted from ytm-rs src/webmusic.rs & src/ytmapi.rs for synchronous host Http callbacks.
 use crate::{
     Http, Request,
-    innertube::{Refused, Stream, Want, audio_format, loudness},
+    innertube::{Refused, Stream, VideoStream, Want, audio_format, loudness},
     jsc, policy,
 };
 use anyhow::{Result, ensure};
@@ -426,7 +426,140 @@ pub fn audio_stream(
     let opus = f["mimeType"]
         .as_str()
         .is_some_and(|m| m.starts_with("audio/webm") && m.contains("opus"));
+    let final_url = solve_format_url(profile_dir, &player, f)?;
 
+    let ttl = resp["streamingData"]
+        .get("expiresInSeconds")
+        .and_then(policy::number)
+        .unwrap_or(300)
+        .min(21600);
+    ensure!(ttl >= 15, "Stream expired");
+
+    Ok(Stream {
+        url: final_url,
+        size,
+        duration_ms,
+        loudness_db,
+        opus,
+        itag,
+        bitrate: policy::bitrate(f),
+        ttl,
+        user_agent: UA,
+    })
+}
+
+pub fn video_stream(
+    http: &Http,
+    profile_dir: &Path,
+    cookie: &str,
+    session_index: u32,
+    page_id: &str,
+    visitor_data: &str,
+    video_id: &str,
+    want: Want,
+) -> Result<VideoStream> {
+    let player = jsc::prepare(http, profile_dir)?;
+    let mut body = json!({
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": VERSION,
+                "hl": "en",
+                "gl": "US"
+            }
+        },
+        "videoId": video_id,
+        "playbackContext": {
+            "contentPlaybackContext": {
+                "html5Preference": "HTML5_PREF_WANTS",
+                "signatureTimestamp": player.sts
+            }
+        },
+        "contentCheckOk": true,
+        "racyCheckOk": true,
+    });
+    if !visitor_data.is_empty() {
+        body["context"]["client"]["visitorData"] = json!(visitor_data);
+    }
+
+    const ORIGIN: &str = "https://music.youtube.com";
+    let mut req = http
+        .post("https://music.youtube.com/youtubei/v1/player?prettyPrint=false")
+        .header("User-Agent", UA)
+        .header("X-YouTube-Client-Name", "67")
+        .header("X-YouTube-Client-Version", VERSION)
+        .header("Origin", ORIGIN)
+        .header("X-Origin", ORIGIN)
+        .header("Referer", ORIGIN);
+    if !visitor_data.is_empty() {
+        req = req.header("X-Goog-Visitor-Id", visitor_data);
+    }
+    let raw = sign(req, cookie, session_index, page_id, ORIGIN)?
+        .json(&body)
+        .send()?;
+    let resp: Value = serde_json::from_slice(raw)?;
+    http.measure(&resp);
+
+    let status = &resp["playabilityStatus"];
+    if status["status"] != "OK" {
+        return Err(Refused {
+            status: status["status"].as_str().unwrap_or("UNPLAYABLE").to_owned(),
+            reason: status["reason"]
+                .as_str()
+                .unwrap_or("no reason given")
+                .to_owned(),
+        }
+        .into());
+    }
+    ensure!(
+        resp["videoDetails"]["videoId"] == video_id
+            && !policy::timeline(&resp)
+            && resp["videoDetails"]["isLive"] != true
+            && resp["videoDetails"]["isUpcoming"] != true,
+        "This track requires the official YouTube Music player"
+    );
+
+    let formats = resp["streamingData"]["adaptiveFormats"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let f = formats
+        .iter()
+        .take(256)
+        .filter(|f| {
+            policy::allowed_video_codec(f, true)
+                && (f.get("url").is_some() || f.get("signatureCipher").is_some())
+        })
+        .min_by_key(|f| policy::video_rank(f, want))
+        .ok_or_else(|| anyhow::anyhow!("no H.264 video stream in web player response"))?;
+    let itag = policy::number(&f["itag"]).unwrap_or(0);
+    let size = policy::number(&f["contentLength"])
+        .ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
+    let duration_ms = policy::number(&f["approxDurationMs"]).unwrap_or(0);
+    let width = policy::number(&f["width"]).unwrap_or(0);
+    let height = policy::number(&f["height"]).unwrap_or(0);
+    let final_url = solve_format_url(profile_dir, &player, f)?;
+    let ttl = resp["streamingData"]
+        .get("expiresInSeconds")
+        .and_then(policy::number)
+        .unwrap_or(300)
+        .min(21600);
+    ensure!(ttl >= 15, "Stream expired");
+
+    Ok(VideoStream {
+        url: final_url,
+        size,
+        duration_ms,
+        itag,
+        bitrate: policy::bitrate(f),
+        width,
+        height,
+        ttl,
+        user_agent: UA,
+    })
+}
+
+fn solve_format_url(profile_dir: &Path, player: &jsc::Player, f: &Value) -> Result<String> {
     let (raw_url, cipher) = match f["url"].as_str() {
         Some(u) => (u.to_owned(), None),
         None => {
@@ -449,7 +582,7 @@ pub fn audio_stream(
     let n = pairs.iter().find(|(k, _)| k == "n").map(|(_, v)| v.clone());
     let (n_out, sig_out) = jsc::solve(
         profile_dir,
-        &player,
+        player,
         n.as_deref(),
         cipher.as_ref().map(|(s, _)| s.as_str()),
     )?;
@@ -468,25 +601,7 @@ pub fn audio_stream(
         policy::origin(&final_url),
         "Unexpected media origin in web music response"
     );
-
-    let ttl = resp["streamingData"]
-        .get("expiresInSeconds")
-        .and_then(policy::number)
-        .unwrap_or(300)
-        .min(21600);
-    ensure!(ttl >= 15, "Stream expired");
-
-    Ok(Stream {
-        url: final_url,
-        size,
-        duration_ms,
-        loudness_db,
-        opus,
-        itag,
-        bitrate: policy::bitrate(f),
-        ttl,
-        user_agent: UA,
-    })
+    Ok(final_url)
 }
 
 fn pick_format(formats: &[Value], want: Want) -> Option<&Value> {

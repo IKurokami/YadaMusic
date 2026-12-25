@@ -28,6 +28,7 @@ public:
     std::atomic<bool> active{};
     // Only the room writes targetMs. Output reports its device queue.
     std::atomic<unsigned> targetMs{},outputMs{30};
+    std::atomic<unsigned> audienceMs{},appliedMs{};
     bool push(const float* src,unsigned frames)noexcept{return push(src,frames,{});}
     bool push(const float* src,unsigned frames,Stamp stamp)noexcept{
         auto start=head.load(std::memory_order_relaxed);
@@ -85,34 +86,50 @@ public:
     void clear()noexcept{read(nullptr,capacity);}
 };
 
-// Host playback thread only. Assign each frame its future output slot,
-// just as the guests do. Growing the target inserts a gap after pending
-// frames instead of replaying the end of a line. A shorter target lets
-// the newer samples overwrite the overlap. No pitch change or mic delay.
-class BackingDelay {
-    static constexpr unsigned capacity=48*timing::maxDelay+1;
-    std::unique_ptr<float[]> samples=std::make_unique_for_overwrite<float[]>(capacity*2);
-    unsigned read{},pending{};
+// One read-ahead cursor on the existing decoded stereo ring. The device is
+// always the owner of the playhead. Changing a network budget changes only
+// how much *future* music to send, never the PCM heard on either endpoint.
+class MusicSendAhead {
+    unsigned sent{},startup{};
+    bool padded{};
 public:
-    void reset()noexcept{read=pending=0;}
-    unsigned tail()const noexcept{return pending;}
-    void process(float* stereo,unsigned count,unsigned ms)noexcept{
-        unsigned frames=48*std::min(ms,timing::maxDelay);
-        if(!frames){reset();return;}
-        if(frames>pending){
-            auto start=(read+pending)%capacity;
-            auto first=std::min(frames-pending,capacity-start);
-            std::fill_n(samples.get()+2*start,2*first,0.f);
-            std::fill_n(samples.get(),2*(frames-pending-first),0.f);
+    void reset(unsigned lead=0)noexcept{sent=0;startup=lead;padded=false;}
+    // Silence is permitted only at device start (or after a seek), while
+    // the first packets are travelling. Joining a running track never primes.
+    unsigned prepare(AudioPipe& pipe,unsigned time,unsigned count,unsigned lead,
+                     unsigned generation,unsigned index,unsigned offset,unsigned end,
+                     unsigned serial,auto blockAt,unsigned* firstSignal=nullptr)noexcept{
+        unsigned wait=std::min(startup,count);
+        unsigned budget=count+lead;
+        unsigned goal=budget>startup?budget-startup:0;
+        // Bound work on a callback even when a slow peer joins mid-song.
+        goal=std::min(goal,sent+count+2*timing::packet);
+        unsigned skip=sent+offset;
+        while(sent<goal&&index!=end){
+            auto& block=blockAt(index++);
+            if(block.serial!=serial)break;
+            if(!block.count){
+                // Flush the last partial Opus packet and encoder lookahead.
+                if(!padded){
+                    static constexpr float silence[4*timing::packet]{};
+                    padded=pipe.push(silence,2*timing::packet,{time+startup+sent,generation});
+                }
+                break;
+            }
+            if(skip>=block.count){skip-=block.count;continue;}
+            unsigned take=std::min(block.count-skip,goal-sent);
+            if(!pipe.push(block.samples.data()+2*skip,take,{time+startup+sent,generation}))break;
+            if(firstSignal&&!*firstSignal)for(unsigned i=0;i<take;++i){
+                auto p=block.samples.data()+2*(skip+i);
+                if(std::abs(p[0])>.0001f||std::abs(p[1])>.0001f){
+                    *firstSignal=time+startup+sent+i;break;
+                }
+            }
+            sent+=take;skip=0;
         }
-        pending=frames;
-        for(unsigned i=0;i<count;++i){
-            auto write=(read+frames)%capacity;
-            samples[2*write]=stereo[2*i];
-            samples[2*write+1]=stereo[2*i+1];
-            stereo[2*i]=samples[2*read];stereo[2*i+1]=samples[2*read+1];
-            read=(read+1)%capacity;
-        }
+        startup-=wait;
+        return wait;
     }
+    void consumed(unsigned count)noexcept{sent-=std::min(sent,count);}
 };
 }

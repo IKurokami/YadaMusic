@@ -142,6 +142,15 @@ Str RecommendationService::lyrics(View id,Stop stop){
     if(tabs.lyrics.empty())return {};
     return detail::lyricsText(api.call({Endpoint::Browse,tabs.lyrics},stop));
 }
+VideoInfo RecommendationService::video(View id,Stop stop){
+    requireTrack({Kind::Song,Str(id)});
+    auto info=detail::videoTarget(api.call({Endpoint::Song,id},stop),id);
+    if(!info.hasVideo&&api.session.hasWebSession()){
+        try{info=detail::videoTarget(api.call({Endpoint::Radio,id},stop),id);}
+        catch(...){if(stop.stop_requested())throw;}
+    }
+    return info;
+}
 YouTubeMusic::YouTubeMusic(const fs::path& root):api(std::make_shared<InnerTubeClient>(root)){}
 Status YouTubeMusic::status()const {return api->session.status();}
 Result YouTubeMusic::get(const Query& q,Stop stop){
@@ -191,9 +200,15 @@ Str YouTubeMusic::apply(const Command& cmd,Stop stop){
 }
 Suggestions YouTubeMusic::suggestions(View q,Stop stop){return SearchService{*api}.suggest(q,stop);}
 Str YouTubeMusic::lyrics(View id,Stop stop){return RecommendationService{*api}.lyrics(id,stop);}
+VideoInfo YouTubeMusic::videoInfo(View id,Stop stop){return RecommendationService{*api}.video(id,stop);}
 ResolveStream YouTubeMusic::resolver(View id,Quality quality){
     requireTrack({Kind::Song,Str(id)});
-    auto stream=std::make_shared<StreamResolver>(api,Str(id),quality);
+    auto stream=std::make_shared<StreamResolver>(api,Str(id),quality,false);
+    return [stream](Stop stop){return stream->get(stop);};
+}
+ResolveStream YouTubeMusic::videoResolver(View id,Quality quality){
+    requireTrack({Kind::Video,Str(id)});
+    auto stream=std::make_shared<StreamResolver>(api,Str(id),quality,true);
     return [stream](Stop stop){return stream->get(stop);};
 }
 std::string YouTubeMusic::artwork(View url,Stop stop){return api->covers.get(url,stop);}

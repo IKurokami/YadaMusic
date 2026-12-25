@@ -103,14 +103,15 @@ int main()try{
                         auto green=[&](int y){return int((frame.pixels[y*frame.w+365]>>8)&255);};
                         return std::abs(green(176)-green(177));
                     };
-                    c.glassBlur=50;
+                    c.glassDim=50;
                     auto half=draw(3);
-                    c.glassBlur=100;
+                    c.glassDim=100;
                     auto full=draw(3);
-                    c.glassBlur=0;
-                    if(contrast(clear)<=contrast(half)||contrast(half)<=contrast(full)||
-                       contrast(full)>64||full.pixels[0]!=clear.pixels[0])
-                        throw std::runtime_error("Glass blur did not progressively soften the panel");
+                    c.glassDim=0;
+                    if(contrast(clear)!=255||std::abs(contrast(half)-179)>1||std::abs(contrast(full)-102)>1||
+                       (half.pixels[177*half.w+365]&0xffffff)||(full.pixels[177*full.w+365]&0xffffff)||
+                       full.pixels[0]!=clear.pixels[0])
+                        throw std::runtime_error("Glass dimming bled across adjacent one-pixel lines");
                 }
                 for(UINT y=0;y<out.h;y++)for(UINT x=0;x<out.w;x++){
                     float cx=(x+.5f)/scale,cy=(y+.5f)/scale;
@@ -240,7 +241,7 @@ int main()try{
                 if(y<whole.y+86||y>whole.b()-86)
                     c.box({0,y,960*px,px},0,Color::rgb(i%2?0x162b6e:0xffcd61));
             }
-            // A uniform patch catches any exposure or tint applied with the blur.
+            // A uniform patch checks for a colour shift at different exposures.
             c.box({432,128,96,144},0,Color::rgb(dark?0x375284:0xffce92));
             // Compare the shared panel path with an untinted lens.
             if(pass==7){
@@ -256,42 +257,34 @@ int main()try{
         auto original=lift(0),image=lift(1),pointer=lift(2);
         auto control=lift(3),released=lift(4),joined=lift(5);
         auto previewAt=[&](int strength){
-            c.glassBlur=strength;
+            c.glassDim=strength;
             auto frame=lift(6);
             if(lift(7).pixels!=frame.pixels)
-                throw std::runtime_error("Preview and submenu glass do not match at the same blur level");
-            if(c.glassBlur!=strength)
-                throw std::runtime_error("Preview glass changed the global blur setting");
+                throw std::runtime_error("Preview and submenu glass do not match at the same dimming level");
+            if(c.glassDim!=strength)
+                throw std::runtime_error("Preview glass changed the global dimming setting");
             return frame;
         };
         auto preview=previewAt(0),half=previewAt(50),full=previewAt(100);
         if(preview.pixels==original.pixels)
             throw std::runtime_error("Clear preview lost its refracted edge");
-        // Average red-channel contrast over ten complete pairs of 16 DIP
-        // stripes. Their midpoint is (0xf4 + 0x08) / 2 = 126.
-        auto contrast=[&](const Frame& frame){
-            double sum=0;
-            unsigned count=0;
-            for(UINT y=UINT(152*dpi/96);y<248*dpi/96;++y)
-                for(UINT x=UINT(80*dpi/96);x<400*dpi/96;++x){
-                    sum+=std::abs(int((frame.pixels[size_t(y)*frame.w+x]>>16)&255)-126);
-                    ++count;
-                }
-            return sum/count;
+        // Every interior pixel must match the original at reduced brightness,
+        // including abrupt stripe boundaries and individual physical lines.
+        auto dimmed=[](uint32_t source,uint32_t actual,int strength){
+            for(int shift:{0,8,16}){
+                auto expected=int((source>>shift)&255)*(1.-.006*strength);
+                if(std::abs(int((actual>>shift)&255)-expected)>1.)return false;
+            }
+            return true;
         };
-        auto sharp=contrast(preview),medium=contrast(half),soft=contrast(full);
-        printf("Preview and submenu (%g DPI, %s) contrast at 0/50/100: %.2f / %.2f / %.2f\n",
-               dpi,dark?"dark":"light",sharp,medium,soft);
-        if(sharp<110||medium>=sharp-5||soft>=medium-10)
-            throw std::runtime_error("Increasing blur did not progressively soften the preview interior");
         // A page turn moves the rim. Its background stays in window space.
         auto moved=lift(8);
         c.solidMaterials=true;
         auto fallback=lift(6);
         c.solidMaterials=false;
-        c.glassBlur=0;
+        c.glassDim=0;
         if(lift(6).pixels!=preview.pixels)
-            throw std::runtime_error("Returning to zero blur did not restore clear glass");
+            throw std::runtime_error("Returning to zero dimming did not restore clear glass");
         if(released.pixels!=original.pixels)throw std::runtime_error("The fully released frame did not restore the page");
         for(UINT y=0;y<image.h;y++)for(UINT x=0;x<image.w;x++){
             float a=(x+.5f)*96/dpi,b=(y+.5f)*96/dpi;
@@ -302,12 +295,12 @@ int main()try{
             }
             bool changed=image.pixels[n]!=original.pixels[n];
             if(whole.inset(21).has(a,b)&&preview.pixels[n]!=original.pixels[n])
-                throw std::runtime_error("Zero blur changed the preview interior");
+                throw std::runtime_error("Zero dimming changed the preview interior");
             if(whole.inset(48).has(a,b)&&moved.pixels[n]!=full.pixels[n])
-                throw std::runtime_error("Preview blur moved with the glass during a page turn");
-            if(a>456&&a<504&&b>152&&b<248&&
-               (half.pixels[n]!=original.pixels[n]||full.pixels[n]!=original.pixels[n]))
-                throw std::runtime_error("Preview blur tinted or dimmed a uniform colour");
+                throw std::runtime_error("Preview background moved with the glass during a page turn");
+            if(whole.inset(21).has(a,b)&&
+               (!dimmed(original.pixels[n],half.pixels[n],50)||!dimmed(original.pixels[n],full.pixels[n],100)))
+                throw std::runtime_error("Preview dimming changed sharpness or colour balance");
             if(whole.inset(12).has(a,b)&&fallback.pixels[n]!=original.pixels[n])
                 throw std::runtime_error("Preview fallback painted an opaque background");
             if(!whole.inset(-2).has(a,b)){
@@ -364,11 +357,11 @@ int main()try{
             if(green(lines.pixels[n])-green(lines.pixels[n+lines.w])!=255)++softened;
         }
     }
-    // A smaller menu reuses the previous texture. Test fractional mip levels
-    // against its right/bottom edges and check sharp controls drawn afterwards.
+    // A smaller menu reuses the previous texture. Check fractional exposure
+    // at its right/bottom edges and sharp controls drawn afterwards.
     c.resize(957,577,120);
     for(int strength:{1,37,85,100}){
-        c.glassBlur=strength;
+        c.glassDim=strength;
         auto t=Theme::make(0x486fc5,true);
         auto colour=Color::rgb(0x497aba);
         c.begin(colour,true);
@@ -377,12 +370,16 @@ int main()try{
         c.replay(false);
         c.capture(file);check(c.end());Frame frame(file);
         for(UINT y=320;y<frame.h;++y)for(UINT x=620;x<frame.w;++x){
-            auto expected=x==652&&y<480?0xffffffu:0x497abau;
-            if((frame.pixels[size_t(y)*frame.w+x]&0xffffff)!=expected)
-                throw std::runtime_error("Preview sampled stale pixels or blurred its foreground");
+            auto pixel=frame.pixels[size_t(y)*frame.w+x];
+            bool foreground=x==652&&y<480;
+            for(int shift:{0,8,16}){
+                double expected=foreground?255.:((0x497abau>>shift)&255)*(1.-.006*strength);
+                if(std::abs(int((pixel>>shift)&255)-expected)>1.)
+                    throw std::runtime_error("Preview sampled stale pixels or dimmed its foreground");
+            }
         }
     }
-    c.glassBlur=0;
+    c.glassDim=0;
     // Verify rotated panelGlass follows the card angle without leaking outside
     // its rotated rounded silhouette.
     uint64_t rotInside=0,rotOutside=0,rotLeaked=0;

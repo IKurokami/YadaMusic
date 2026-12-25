@@ -36,6 +36,7 @@ float App::searchHeading(bool local){
     if(local)button(A::Sort,{x+w-40,y+2,40,40},ic::sort,L"Sort",theme.low,theme.ink,20);
     else button(A::MusicRefresh,{x+w-40,y+2,40,40},ic::refresh,L"Refresh music results",theme.low,theme.ink,20);
     y+=56;
+    if(roomSearch())return roomSearchTools(x,y,w);
     if(local)return y;
     auto& page=*dest.music;
     auto category=page.query.filter;
@@ -138,13 +139,15 @@ void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
     n.caption=screen(headingBox);n.captionSize=headingText.size*pose.scale;
     headingText.draw(canvas,label,headingBox,ink);
     canvas.text(meta,{r.x+pad+1,headingBox.b()+1,tw,22},dense?13.f:14.5f,ink.alpha(.86f),535);
-    auto caption=playable?(selected&&playing?L"Pause":L"Play"):
+    bool adding=roomSearch()&&playable;
+    auto caption=adding?(together.status.can(lan::AddSongs)?L"Add to room":L"Request"):
+        playable?(selected&&playing?L"Pause":L"Play"):
         entry->kind==K::Album?L"View album":entry->kind==K::Playlist?L"View playlist":L"Open";
     float capw=canvas.text(caption,{0,0,184,h},14,{},680);
     Rect go{r.x+pad,actionTop,std::min(tw,capw+54),h};
     auto goInk=theme.onAccent;
     canvas.box(go,h*.5f-6*down,theme.accent);
-    canvas.icon(playable?(selected&&playing?ic::pause:ic::play_arrow):ic::arrow_forward,
+    canvas.icon(adding?ic::add:playable?(selected&&playing?ic::pause:ic::play_arrow):ic::arrow_forward,
         {go.x+11+2*hotness,go.y,23,h},21,goInk,true);
     canvas.text(caption,{go.x+38,go.y,go.w-41,h},14,goInk,680);
     if(playable){
@@ -165,6 +168,7 @@ void App::searchTrack(Rect r,size_t index,int rank,groups::Ends outline){
     bool selected=current==id;
     auto slot=int(index);
     auto& n=node({A::MusicRow,id,slot},r,entry.title+L" · "+Str(catalogKind(entry.kind)),selected);
+    if(roomSearch())n.status=entry.artist;
     LiftOrigin origin(*this,n);
     float hover=n.hover.unit();
     auto ink=selected?theme.onTint:theme.ink;
@@ -178,10 +182,10 @@ void App::searchTrack(Rect r,size_t index,int rank,groups::Ends outline){
     }
     Rect photo{left,r.cy()-23,entry.kind==K::Video?71.f:46.f,46};
     albumCard(n,id,entry.image,photo,12+4*hover,0,true);
-    if(hover>.01f||selected){
-        auto a=selected?1.f:hover;
+    if(hover>.01f||selected||roomSearch()){
+        auto a=selected||roomSearch()?1.f:hover;
         canvas.box(photo,12+4*hover,Color::rgb(0).alpha(.36f*a));
-        canvas.rotatingIcon(selected&&playing?ic::graphic_eq:ic::play_arrow,photo,23,Color::rgb(0xffffff).alpha(a),-17*(1-a),true);
+        canvas.rotatingIcon(roomSearch()?ic::add:selected&&playing?ic::graphic_eq:ic::play_arrow,photo,23,Color::rgb(0xffffff).alpha(a),-17*(1-a),true);
     }
     float right=r.r()-91;
     connected({right,r.cy()-20,83,40},{
@@ -400,7 +404,7 @@ void App::searchLibrary(){
         searchHero(first,0,true);
     }
     y=first.b()+15;
-    if(items.size()>1){
+    if(items.size()>1&&!roomSearch()){
         auto motionHeader=motion({x,y,w,41},arrivals[1].unit());
         connected({x,y,226,41},{
             {A::PlayAll,ic::play_arrow,L"Play all",false,Tone::Filled,true,1,false,true},

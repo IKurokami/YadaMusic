@@ -51,6 +51,7 @@ struct Latency {
     unsigned jitter{},music{},extra{};
     bool limited{};
     int correction{}; // Applied music and lyric adjustment on this endpoint, in ms.
+    unsigned audience{}; // Local presentation offset for incoming vocals only.
     bool operator==(const Latency&)const=default;
 };
 
@@ -66,11 +67,20 @@ inline unsigned frameAt(double seconds){return unsigned(uint64_t(seconds*48000))
 inline unsigned jitterBuffer(unsigned jitter){
     return std::clamp(10u+2*jitter,10u,60u);
 }
-// Both singers hear the same music time. Keep new speech close to live.
-// If the backing delay grew during transit, use spare time to line it up.
-inline unsigned voiceWait(int elapsed,unsigned backing,unsigned music,unsigned jitter,unsigned output){
-    int spare=backing?int(music)-int(backing)-std::max(0,elapsed)-int(output):0;
-    return std::clamp(unsigned(std::max(0,spare)),jitterBuffer(jitter),200u);
+// The backing stream is sent ahead of the beat. A live voice can only be
+// sent *after* that beat. Budget a separate presentation offset for listeners
+// (one network leg from a host, two when relaying a guest to another guest).
+constexpr unsigned maxAudience=600;
+inline unsigned audienceLead(unsigned rtt,unsigned jitter,unsigned output,bool relayed){
+    unsigned flight=relayed?rtt:(rtt+1)/2;
+    unsigned margin=34+jitterBuffer(jitter)+(relayed?10:0);
+    return std::min(maxAudience,((flight+output+margin+19)/20)*20);
+}
+inline unsigned voiceWait(int elapsed,unsigned backing,int localMusic,unsigned jitter,unsigned output){
+    // elapsed is relative to the captured beat on the common host clock.
+    // Local monitoring bypasses this path. A singer hears a partner live.
+    if(!backing||localMusic<=0)return jitterBuffer(jitter);
+    return unsigned(std::clamp(localMusic-elapsed-int(output),0,int(maxAudience)));
 }
 // Reserve one Opus packet, encoder lookahead, a callback and scheduling
 // margin, then allow for network travel, measured jitter and the endpoint.

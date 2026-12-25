@@ -91,10 +91,9 @@ struct GlassPipeline {
     ComPtr<ID3D11ShaderResourceView> input;
     ComPtr<ID3D11RenderTargetView> windowView,cacheView;
     UINT capacityX=0,capacityY=0;
-    bool canFilter=false,mipmapped=false;
     void init(ID3D11Device*);
     void releaseTargets();
-    void reserve(ID3D11Device*,UINT,UINT,bool filter);
+    void reserve(ID3D11Device*,UINT,UINT);
 };
 class Canvas {
 public:
@@ -145,6 +144,11 @@ private:
     struct Cover {ComPtr<ID2D1Bitmap1> bitmap;int requested=0;float subjectY=-1;};
     // Allow two full 2048px sleeves during a track change plus thumbnails.
     Cache<Cover> images{168,40*1024*1024};
+    struct VideoSurface {
+        ComPtr<ID2D1Bitmap1> bitmap;
+        UINT width{},height{};
+        uint64_t serial{};
+    } videoSurface;
     struct Upload {size_t key;Pixels pixels;int requested;};
     std::vector<Upload> transfer;
     bool temporary=false;
@@ -194,7 +198,7 @@ public:
     bool stored()const{return scene!=nullptr;}
     void clearScene(){if(!recording){scene.Reset();optics.cacheView.Reset();optics.cache.Reset();}}
     bool solidMaterials=false;
-    int glassBlur=0;
+    int glassDim=0;
     void glass(Rect,Color tint,const Lens&);
     void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0,float angle=0);
     void previewGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1);
@@ -256,8 +260,15 @@ public:
         auto size=p->bitmap->GetPixelSize();return float(size.width)/std::max(1u,size.height);
     }
     bool image(size_t key,Rect r,float radius=0,float opacity=1,float focusY=.5f);
+    void uploadVideo(UINT width,UINT height,const uint8_t* bgra,UINT stride,uint64_t serial);
+    bool drawVideo(Rect r,float radius=0,float opacity=1);
+    void clearVideo(){videoSurface={};}
+    UINT videoWidth()const{return videoSurface.width;}
+    UINT videoHeight()const{return videoSurface.height;}
+    uint64_t videoSerial()const{return videoSurface.serial;}
     void logo(Rect r,float phase);
     void clearImages(){images.clear();transfer.clear();}
     void capture(const fs::path& file);
+    void endVideoFrame(HANDLE output,ComPtr<ID3D11Texture2D>& staging);
 };
 }

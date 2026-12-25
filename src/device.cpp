@@ -173,7 +173,7 @@ void Canvas::releaseDevice(){
     if(occlusionCookie)factory->UnregisterOcclusionStatus(occlusionCookie);
     occlusionCookie=0;occluded=false;
     page={};prior={};pageX=pageY=0;
-    images.clear();scene.Reset();gradients.clear();glows.clear();optics={};brush.Reset();target.Reset();
+    images.clear();videoSurface={};scene.Reset();gradients.clear();glows.clear();optics={};brush.Reset();target.Reset();
     dc.Reset();device.Reset();latency.reset();swap.Reset();factory.Reset();
     if(d3){
         // Retire deferred references before creating a successor on this HWND.
@@ -366,6 +366,32 @@ HRESULT Canvas::end(double* presentStart){
     if(SUCCEEDED(hr))hr=swap->Present(1,0);
     occluded=hr==DXGI_STATUS_OCCLUDED;
     return hr;
+}
+// Offline rendering has its own clock. Never present, read the desktop or
+// touch the sound device. Reuse one staging texture for the entire set.
+void Canvas::endVideoFrame(HANDLE output,ComPtr<ID3D11Texture2D>& staging){
+    check(dc->EndDraw());
+    ComPtr<ID3D11Texture2D> buffer;
+    check(swap->GetBuffer(0,IID_PPV_ARGS(&buffer)));
+    D3D11_TEXTURE2D_DESC desc{};buffer->GetDesc(&desc);
+    if(!staging){
+        desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=desc.MiscFlags=0;
+        desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+        check(d3->CreateTexture2D(&desc,nullptr,&staging));
+    }
+    ComPtr<ID3D11DeviceContext> ctx;
+    d3->GetImmediateContext(&ctx);ctx->CopyResource(staging.Get(),buffer.Get());
+    D3D11_MAPPED_SUBRESOURCE map{};check(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&map));
+    auto pixels=static_cast<const BYTE*>(map.pData);
+    bool continuous=desc.Width*4==map.RowPitch;
+    DWORD count=desc.Width*4*(continuous?desc.Height:1u);
+    bool ok=true;
+    for(UINT y=0;y<(continuous?1u:desc.Height);++y){
+        DWORD written{};
+        if(!WriteFile(output,pixels+y*map.RowPitch,count,&written,nullptr)||written!=count){ok=false;break;}
+    }
+    ctx->Unmap(staging.Get(),0);
+    if(!ok)throw std::runtime_error("Video output closed");
 }
 // Validation only. Read the completed back buffer before Present discards its contents.
 void Canvas::capture(const fs::path& file){

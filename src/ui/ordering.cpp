@@ -2,13 +2,14 @@
 #include "ui/app.h"
 #include "models/ordering.h"
 #include "models/home_picks.h"
+#include "models/room_picker.h"
 
 namespace pm {
 struct App::Ordering {
     static constexpr int directory=-2,sequence=-3,suggestions=-4;
     Ids input,result,dial;
     int column;
-    bool reverse{},preview{},ready{},failed{},stale{},timed=true;
+    bool reverse{},preview{},ready{},failed{},stale{},timed=true,roomSongs{};
     Page section=Page::Library;
     Tab tab=Tab::Songs;
     Str term,firstArtist;
@@ -59,7 +60,9 @@ struct App::Ordering {
             break;
         case Page::Liked:if(!t.liked)return;break;
         case Page::History:if(!t.last)return;break;
-        case Page::Search:if(!term.empty()&&!t.folded.contains(term))return;break;
+        case Page::Search:
+            if(roomSongs?!roomMatch(t,term):!term.empty()&&!t.folded.contains(term))return;
+            break;
         case Page::Collection:
             if(!member(t))return;
             if(firstArtist.empty()&&!t.artist.empty())firstArtist=t.artist;
@@ -111,9 +114,11 @@ void App::invalidateOrder(int column){
 }
 
 const Ids& App::suggestionMatches(View key){
-    if(!localSuggestions||localSuggestions->term!=key||localSuggestions->input.size()!=all.size()){
+    if(!localSuggestions||localSuggestions->term!=key||localSuggestions->input.size()!=all.size()||
+       localSuggestions->roomSongs!=roomSearch()){
         localSuggestions=std::make_shared<Ordering>(all,Ordering::suggestions,false);
         localSuggestions->section=Page::Search;
+        localSuggestions->roomSongs=roomSearch();
         localSuggestions->term=key;
         collectOrder(localSuggestions);
     }
@@ -126,9 +131,10 @@ void App::selectLibrary(Page section,const Ids& source,PreviewPage* preview,Tab 
     int column=section==Page::History?OrderRows::history:section==Page::Stats?OrderRows::plays:
         section==Page::Home||section==Page::Collection?Ordering::sequence:sort;
     bool reverse=(section==Page::Library||section==Page::Liked||section==Page::Search)&&descending;
+    bool roomSongs=section==Page::Search&&roomSearch();
     auto same=[&](const std::shared_ptr<Ordering>& job){
         return job&&job->section==section&&job->tab==tab&&job->term==term&&
-               job->include==include&&job->input==source;
+               job->roomSongs==roomSongs&&job->include==include&&job->input==source;
     };
     auto exact=[&](const std::shared_ptr<Ordering>& job){
         return job&&job->column==column&&job->reverse==reverse&&same(job);
@@ -142,6 +148,7 @@ void App::selectLibrary(Page section,const Ids& source,PreviewPage* preview,Tab 
         job=std::make_shared<Ordering>(source,column,reverse);
         job->checkedAt=trackRevision;
         job->section=section;job->tab=tab;job->term=term;job->include=include;
+        job->roomSongs=roomSongs;
         if(section==Page::Home)job->picks=std::make_unique<HomePicks>();
         if(source.size()<backgroundOrder||cfg.preview){
             task.reset();
@@ -374,10 +381,10 @@ void App::toggleShuffle(){
         roomActivity(roomActor()+(playback.shuffled?L" turned on shuffle":L" restored the order"));
         saveQueue(true,OrderChange::Reorder);showToast(playback.shuffled?L"Shuffle on":L"Shuffle off",1.4);
     };
-    auto first=playback.cursor+1;
+    auto first=playback.sourceStart();
     if(!playback.shuffled&&first<playback.queue.size()&&playback.queue.size()-first>=backgroundOrder){
         shuffleAsync(playback.queue,first,0,[this,first,publish](Ids order,Ids original){
-            if(together.guest()||playback.shuffled||first!=playback.cursor+1||playback.queue!=original)return;
+            if(together.guest()||playback.shuffled||first!=playback.sourceStart()||playback.queue!=original)return;
             playback.original=std::move(original);playback.queue=std::move(order);
             playback.shuffled=true;
             publish();

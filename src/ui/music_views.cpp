@@ -292,6 +292,7 @@ void App::musicView(){
         auto emptyText=accountHome?L"YouTube Music has no recommendations for this account yet.":
             p==P::Likes?L"No liked songs on YouTube Music yet.":
             p==P::MyPlaylists?L"No playlists on YouTube Music yet.":
+            roomSearch()&&page.query.text.empty()?L"Search for a song, paste a YouTube Music link or choose Library.":
             search?L"No music matches. Try another search.":L"No music available on this page.";
         canvas.text(emptyText,{x+2,y,w,48},15,theme.sub,530,Left,0,true);
         y+=54;

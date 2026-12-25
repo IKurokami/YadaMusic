@@ -39,11 +39,13 @@ target/
 # Non-essential docs and auxiliary dev scripts (keep only build/test essentials)
 /docs/*
 !/docs/DDJ-FLX4.md
+!/docs/deck-export.md
 !/docs/Brand.md
 /tools/*
 !/tools/pack-icon.ps1
 !/tools/build.cmd
 !/tools/compile.cmd
+!/tools/render_decks.py
 !/tools/build-ffmpeg.sh
 
 # Logs, profiling, and temporary files

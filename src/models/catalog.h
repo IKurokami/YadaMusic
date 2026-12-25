@@ -38,6 +38,28 @@ struct RadioChip {
     RadioCommand command;
     bool selected{};
 };
+struct VideoSegment {
+    double primaryStart{},counterpartStart{},duration{};
+};
+struct VideoInfo {
+    bool hasVideo{};
+    Str videoId;
+    std::vector<VideoSegment> segments;
+    double mapTime(double audioSeconds,double videoDuration=0)const{
+        if(segments.empty())return videoDuration>0?std::clamp(audioSeconds,0.,videoDuration):std::max(0.,audioSeconds);
+        double mapped=segments.front().counterpartStart;
+        bool matched=false;
+        for(const auto& seg:segments){
+            if(audioSeconds+0.001>=seg.primaryStart&&audioSeconds<seg.primaryStart+seg.duration){
+                mapped=seg.counterpartStart+(audioSeconds-seg.primaryStart);
+                matched=true;break;
+            }
+            if(audioSeconds>=seg.primaryStart+seg.duration)mapped=seg.counterpartStart+seg.duration;
+        }
+        if(!matched&&audioSeconds<segments.front().primaryStart)mapped=segments.front().counterpartStart;
+        return videoDuration>0?std::clamp(mapped,0.,videoDuration):std::max(0.,mapped);
+    }
+};
 struct Query {
     Page page=Page::Discover;
     Str text;

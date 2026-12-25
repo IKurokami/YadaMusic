@@ -76,6 +76,7 @@ struct UnknownCatalog final:std::runtime_error {
 struct WatchTabs { Str lyrics,related; };
 WatchTabs watchTabs(Node);
 Str songCounterpart(Node,View videoId);
+VideoInfo videoTarget(Node,View videoId);
 std::string radioBody(const Query&);
 Result catalog(Node,const Query&);
 Result accountRows(Node,const Query&);
@@ -98,6 +99,7 @@ struct RecommendationService {
     Result next(const Query&,Stop);
     Result related(const Query&,Stop);
     Str lyrics(View videoId,Stop);
+    VideoInfo video(View videoId,Stop);
 };
 struct LibraryService {
     InnerTubeClient& api;
@@ -114,9 +116,10 @@ class StreamResolver : public std::enable_shared_from_this<StreamResolver> {
     double retryAfter{};
     uint64_t session{};
     bool progressiveRefused{};
+    bool video{};
 public:
-    StreamResolver(std::shared_ptr<InnerTubeClient> c,Str id,Quality q)
-        :api(std::move(c)),videoId(std::move(id)),quality(q){}
+    StreamResolver(std::shared_ptr<InnerTubeClient> c,Str id,Quality q,bool isVideo=false)
+        :api(std::move(c)),videoId(std::move(id)),quality(q),video(isVideo){}
     StreamLease get(Stop);
     void markRefused();
 };

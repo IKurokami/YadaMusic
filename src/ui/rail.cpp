@@ -220,7 +220,7 @@ void App::navigation(){
         return;
     }
     button(A::Listen,listen,ic::headphones,L"Listen together",live?theme.accent:theme.high,
-        live?theme.onAccent:theme.ink,23,23,live,live);
+        live?theme.onAccent:theme.ink,23,23,live,live).hideTooltip=live;
     if(live)roomCounter(listen,theme,1);
 }
 }

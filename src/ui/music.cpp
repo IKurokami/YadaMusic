@@ -23,7 +23,7 @@ void App::loadMusic(bool append,bool refresh){
         if(dest.page==Page::Music)dest.music->query.page=yt::Page::Explore;
         if(dest.page==Page::Search){
             dest.music->query={yt::Page::Search,dest.title};
-            if(cfg.autoplay&&cfg.page==Page::Search)dest.music->query.filter=yt::Filter::Songs;
+            if(roomSearch()||(cfg.autoplay&&cfg.page==Page::Search))dest.music->query.filter=yt::Filter::Songs;
         }
     }
     auto page=dest.music;
@@ -67,7 +67,7 @@ void App::loadMusic(bool append,bool refresh){
             if(!append){
                 page->result=std::make_shared<yt::Result>(std::move(result));page->index();
                 if(dest.page==Page::Home)libraryDirty=true;
-                if(cfg.autoplay&&cfg.page==Page::Search&&dest.page==Page::Search){
+                if(!roomSearch()&&cfg.autoplay&&cfg.page==Page::Search&&dest.page==Page::Search){
                     cfg.autoplay=false;
                     auto& rows=page->result->rows;
                     auto first=std::ranges::find_if(rows,[](const auto& item){return item.track();});
@@ -125,37 +125,54 @@ void App::suggestMusic(){
         }catch(...){/* Suggestions are optional. The user's edit and local matches stay usable. */}
     },true);
 }
-void App::lookupMusicLyrics(const Track& track){
+void App::lookupMusicLyrics(const Track& track,bool manual){
+    auto source=lyricChoice(track.id);
+    if(source==LyricSource::Auto&&!track.music()){
+        if(!manual)return;
+        source=LyricSource::Lrclib;
+    }
+    if(source==LyricSource::Files||source==LyricSource::Embedded||
+       (source==LyricSource::Custom&&lyricApi.empty())||
+       !lyricSourceAvailable(source,&track,syncSources))return;
     lyricRequest.request_stop();lyricRequest=std::stop_source{};
-    textWaiting=true;lyricsNeedLength=lookup=false;
+    textWaiting=true;lyricsNeedLength=false;lookup=manual;lyricStatus.clear();request();
     const bool cachedTimed=lyrics.refreshTiming&&lyrics.timed;
     lyrics.refreshTiming=false;
-    lyricWorker.enqueue([this,t=track,extra=syncSources,cachedTimed,limit=cacheMb-cacheMb/2,token=lyricRequest.get_token()]()mutable{
+    lyricWorker.enqueue([this,t=track,source,manual,api=lyricApi,extra=syncSources,cachedTimed,
+                         limit=cacheMb-cacheMb/2,token=lyricRequest.get_token()]()mutable{
         if(token.stop_requested())return;
-        Lyrics result;Str error;
-        // Do not start singing with a line-only response and change clocks
-        // in the middle of a word when another service finishes later.
-        if(extra){
-            if(t.duration<=0&&audio->current==t.id)t.duration=audio->duration.load();
-            result=syncedLyrics(t,token,cfg.root,size_t(std::max(0,limit)));
+        Lyrics result;
+        bool unavailable=false;
+        // Keep a single timing decision for the whole song. Only Automatic
+        // compares results across services. Each request owns its settings.
+        if(t.duration<=0&&audio->current==t.id)t.duration=audio->duration.load();
+        if(extra&&source!=LyricSource::YouTube){
+            try{result=syncedLyrics(t,token,cfg.root,size_t(std::max(0,limit)),source,api);}
+            catch(...){unavailable=true;}
         }
-        if(!result.timed&&!token.stop_requested()){
+        if(t.music()&&(source==LyricSource::YouTube||(source==LyricSource::Auto&&!result.timed))&&!token.stop_requested()){
             try{
                 auto original=parseLyrics(provider->lyrics(t.path.substr(4),token));
                 original.source=L"YouTube Music";
                 if(lyricRank(original)<lyricRank(result))result=std::move(original);
-            }catch(const std::exception& e){error=wide(e.what());}
-            catch(...){error=L"Unable to read YouTube Music lyrics";}
+            }catch(...){unavailable=true;}
         }
         if(token.stop_requested())return;
-        bool needLength=extra&&!cachedTimed&&!result.timed&&t.duration<=0;
-        post([this,id=t.id,token,needLength,cachedTimed,result=std::move(result),error=std::move(error)]()mutable{
+        bool needLength=extra&&!cachedTimed&&!result.timed&&t.duration<=0&&
+            (source==LyricSource::Auto||source==LyricSource::Lrclib||source==LyricSource::Better||
+             (source==LyricSource::Custom&&api.contains(L"{duration}")));
+        post([this,id=t.id,token,needLength,cachedTimed,source,manual,result=std::move(result),unavailable]()mutable{
             if(token.stop_requested()||current!=id)return;
-            textWaiting=false;
+            textWaiting=lookup=false;
             lyricsNeedLength=needLength;
-            if(needLength&&active()&&active()->duration>0){lookupMusicLyrics(*active());return;}
-            if(lyrics.lines.empty()||(result.timed&&(cachedTimed||!lyrics.timed||result.wordTimed())))setLyrics(std::move(result));
-            if(lyrics.lines.empty()&&!error.empty()&&(coverLyrics||dest.page==Page::Lyrics||showPanelLyrics()))messageError(std::move(error));
+            if(needLength&&active()&&active()->duration>0){lookupMusicLyrics(*active(),manual);return;}
+            if(result.lines.empty()){
+                auto name=source==LyricSource::Auto?Str(L"Online lyrics"):Str(lyricSourceName(source));
+                lyricStatus=unavailable?name+L" unavailable":source==LyricSource::Auto?Str(L"No lyrics found"):L"No match on "+name;
+                if(manual&&!needLength)showToast(lyricStatus);
+            }else if(lyrics.lines.empty()||source!=LyricSource::Auto||
+                     (result.timed&&(cachedTimed||!lyrics.timed||result.wordTimed())))setLyrics(std::move(result));
+            request();
         });
     },true);
 }
@@ -460,9 +477,9 @@ void App::offerRadio(){
            together.status.can(lan::EditQueue)&&sendRoomEdit(lan::Change::Radio))together.requestedFilters=current;
         return;
     }
-    // A restored or manually built queue has no live station token. Fetch
-    // choices only. The listener must select one before we replace any songs.
-    if(accountBusy||radio||extendingRadio||!autoplayRadio||!active()||!active()->music()||filterSeed==current)return;
+    // A station can keep its continuation while the playing track changes.
+    // Ask for the current recording's filter commands without editing the queue.
+    if(accountBusy||extendingRadio||(!radio&&!autoplayRadio)||!active()||!active()->music()||filterSeed==current)return;
     filterSeed=current;fetchingChips=true;
     yt::Query station{yt::Page::Radio,{},{yt::Kind::Song,active()->path.substr(4),active()->title,active()->artist}};
     radioRequest.request_stop();radioRequest=std::stop_source{};
@@ -473,7 +490,7 @@ void App::offerRadio(){
             for(auto& chip:chips)chip.selected=false;
             post([this,id,token,choices=std::move(chips)]()mutable{
                 if(!token.stop_requested())fetchingChips=false;
-                if(!token.stop_requested()&&filterSeed==id&&current==id&&!radio)
+                if(!token.stop_requested()&&filterSeed==id&&current==id)
                     radioChips=std::move(choices);
             });
         }catch(...){
@@ -490,7 +507,8 @@ void App::extendRadio(int chip,bool fresh){
     }
     if(playback.queue.empty())return;
     if(chip>=0){
-        if(size_t(chip)>=radioChips.size()||tuning==chip)return;
+        if(size_t(chip)>=radioChips.size()||tuning==chip||fetchingChips||!active()||!active()->music())return;
+        if(filterSeed!=current){offerRadio();return;}
         if(!radio){
             if(filterSeed!=current||!active()||!active()->music())return;
             radio=yt::Query{yt::Page::Radio,{},{yt::Kind::Song,active()->path.substr(4),active()->title,active()->artist}};
@@ -499,11 +517,11 @@ void App::extendRadio(int chip,bool fresh){
         radioRequest.request_stop();extendingRadio=false;tuning=-1;
         if(radioChips[chip].selected)return;
         tuning=chip;
-    }else if(extendingRadio||(!fresh&&playback.repeat==2)||playback.cursor+6<playback.queue.size()||
-            playback.queue.size()>=2500)return;
+    }else if(extendingRadio||(!fresh&&(playback.repeat==2||playback.cursor+6<playback.queue.size()||
+            playback.queue.size()>=playback.sourceStart()+2500)))return;
     if(!radio){
         if(!autoplayRadio||(!fresh&&playback.repeat!=0))return;
-        auto last=song(playback.queue.back());
+        auto last=fresh?active():song(playback.queue.back());
         if(!last||!last->music())return;
         yt::Entry sourceTrack{yt::Kind::Song,last->path.substr(4),last->title,last->artist};
         cancelRadio();
@@ -514,6 +532,7 @@ void App::extendRadio(int chip,bool fresh){
     if(chip<0&&!fresh&&radio->token.empty()&&!radioChips.empty())return;
     auto stationQuery=*radio;
     if(chip>=0){
+        stationQuery.source={yt::Kind::Song,active()->path.substr(4),active()->title,active()->artist};
         if(radioChips[chip].command.valid())stationQuery.tuning=radioChips[chip].command;
         else stationQuery.tuning.reset();
         stationQuery.token.clear();
@@ -542,18 +561,20 @@ void App::extendRadio(int chip,bool fresh){
         catch(const std::exception& e){error=wide(e.what());}
         catch(...){error=L"YouTube Music radio is unavailable";}
         if(token.stop_requested())return;
-        post([this,token,chip,page=std::move(next),error=std::move(error),actor,session]()mutable{
+        post([this,token,chip,page=std::move(next),error=std::move(error),actor,session,query=q]()mutable{
             if(token.stop_requested()||!radio)return;
             if(!error.empty()){extendingRadio=false;tuning=-1;showToast(error);return;}
             auto more=std::move(page.more);
             auto chips=std::move(page.chips);
             auto source=std::make_shared<yt::Result>(std::move(page));
             prepareMusic(source,0,source->rows.size(),SIZE_MAX,MusicIntent::Radio,
-                [this,token,chip,actor,session,more=std::move(more),chips=std::move(chips)](Ids ids,size_t)mutable{
+                [this,token,chip,actor,session,query=std::move(query),more=std::move(more),chips=std::move(chips)](Ids ids,size_t)mutable{
                     if(token.stop_requested()||!radio)return;
                     extendingRadio=false;tuning=-1;
-                    auto seedId=radio->source.track()?stableId(L"ytm:"+radio->source.id):0;
-                    auto count=chip>=0?playback.tuneRadio(ids,rng,seedId):playback.appendRadio(ids,rng,2500,seedId);
+                    auto seedId=query.source.track()?stableId(L"ytm:"+query.source.id):0;
+                    if(chip>=0&&(filterSeed!=current||seedId!=current||size_t(chip)>=radioChips.size()))return;
+                    auto count=chip>=0?playback.tuneRadio(ids,rng,seedId):
+                        playback.appendRadio(ids,rng,playback.sourceStart()+2500,seedId);
                     if(!count){
                         pruneMusic();
                         if(chip>=0)showToast(L"No new songs for this filter");
@@ -561,12 +582,13 @@ void App::extendRadio(int chip,bool fresh){
                         return;
                     }
                     if(chip>=0){
-                        if(radioChips[chip].command.valid())radio->tuning=radioChips[chip].command;
-                        else radio->tuning.reset();
+                        *radio=std::move(query);
                         for(size_t i=0;i<radioChips.size();++i)radioChips[i].selected=int(i)==chip;
                         upNext.recenter=true;
                         if(dest.page==Page::Queue)scroll.to(std::max(0.,double(playback.cursor)*68-70));
-                    }else if(radioChips.empty()&&!chips.empty())radioChips=std::move(chips);
+                    }else if(seedId==current&&radioChips.empty()&&!chips.empty()){
+                        filterSeed=current;radioChips=std::move(chips);
+                    }
                     radio->token=std::move(more);
                     if(together.hosting&&session==together.session&&!actor.empty()){
                         together.ledger.sync(playback.queue,actor);

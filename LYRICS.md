@@ -36,7 +36,21 @@ Tệp LRC chỉ có mốc đầu câu không ghi chính xác lúc ca sĩ ngừng
 
 ## Tệp và nguồn lời
 
-Đặt tệp cùng tên bài nhạc vào cùng thư mục, chẳng hạn `Nang.ogg` và `Nang.ttml`, hoặc dùng **Import** để chọn `.ttml`, `.lrc` hay `.txt`. Tệp nhập được ưu tiên. Ví dụ LRC dưới đây có hai câu bằng tiếng Nhật và phụ đề tiếng Việt. Giữa hai câu có sáu giây nhạc dạo.
+Trong **Settings → Library → Lyrics sources**, chọn **Default** để đặt nguồn chung. Khi đang nghe, mở **Lyrics sources** trong danh sách lời hoặc bảng công cụ trên ảnh bìa rồi chọn **This song**. Ứng dụng đổi lời ngay và lưu lựa chọn riêng cho bài đó trên máy. Bấm **Use default** để bài này theo nguồn chung trở lại. **Automatic** trong **This song** luôn tự chọn, kể cả khi nguồn chung là một dịch vụ cụ thể.
+
+| Lựa chọn | Cách lấy lời |
+|---|---|
+| **Automatic** | Đọc bản nhập trước, sau đó so sánh tệp cùng tên và lời nhúng. Ưu tiên mốc từ, rồi mốc câu và cuối cùng là văn bản. Với nhạc trên máy, bấm **Find lyrics** để chủ động tra LRCLIB. |
+| **Local files** | Chỉ đọc tệp đã nhập hoặc tệp cùng tên cạnh bài hát. |
+| **Embedded tags** | Đọc thẻ lời trong tệp âm thanh, chẳng hạn `LYRICS` hoặc `UNSYNCEDLYRICS`, nếu bộ đọc nhận ra thẻ. |
+| **LRCLIB**, **Unison**, **Better Lyrics** | Dùng với cả nhạc trên máy và YouTube Music. Với tệp trên máy, [Unison](https://github.com/better-lyrics/unison/#looking-up-lyrics) tìm bằng tên bài và nghệ sĩ. [Better Lyrics](https://docs.betterlyrics.org/reference/get-lyrics) có thể chỉ trả những bài dịch vụ đã lưu sẵn khi không có khóa API. |
+| **Lyrics.ovh** | [Tra theo nghệ sĩ và tên bài](https://github.com/NTag/lyrics.ovh), thường cho lời dạng văn bản. |
+| **YouTube Music**, **BiniLyrics**, **Legato**, **Portato** | Chỉ cho bài trên YouTube Music. BiniLyrics, Legato, Portato và Better Lyrics trên YouTube Music dùng chung dịch vụ tổng hợp của ytm-rs. |
+| **Custom API** | Gọi máy chủ do bạn cấu hình. |
+
+Khi chọn đích danh một nguồn, ứng dụng chỉ hiển thị kết quả của nguồn đó. Nếu nguồn không có bản phù hợp, bạn có thể đổi nguồn hoặc quay lại **Automatic**. Đổi nguồn giữ nguyên tệp đã nhập, thời điểm đang phát và độ lệch đồng bộ của bài. Khi nguồn mặc định không hỗ trợ loại bài đang nghe, ứng dụng vẫn đọc được tệp lời cục bộ.
+
+Đặt tệp cùng tên bài nhạc vào cùng thư mục, chẳng hạn `Nang.ogg` và `Nang.ttml`, hoặc dùng **Import** để chọn `.ttml`, `.lrc`, `.txt`, `.srt`, `.vtt` hay `.qrc` dạng văn bản. Phụ đề SRT và WebVTT có mốc bắt đầu và kết thúc theo câu. Ví dụ LRC dưới đây có hai câu bằng tiếng Nhật và phụ đề tiếng Việt. Giữa hai câu có sáu giây nhạc dạo.
 
 ```text
 [lang:ja]
@@ -46,9 +60,19 @@ Tệp LRC chỉ có mốc đầu câu không ghi chính xác lúc ca sĩ ngừng
 [00:13.00]Cơn gió nhỏ
 ```
 
-Với bài trên YouTube Music, YadaMusic ưu tiên [nguồn có thời gian từng từ như ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/src/lyrics.rs). Bản lưu cũ chỉ có mốc câu được kiểm tra lại tự động. Tệp bạn nhập thủ công vẫn được ưu tiên. Dữ liệu từ kênh Better Lyrics có mốc từ được lưu tối đa 28 ngày trong giới hạn bộ nhớ đệm.
+Với bài trên YouTube Music, **Automatic** ưu tiên [nguồn có thời gian từng từ như ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/src/lyrics.rs). Bản lưu cũ chỉ có mốc câu được kiểm tra lại tự động. Dữ liệu từ kênh Better Lyrics có mốc từ được lưu tối đa 28 ngày trong giới hạn bộ nhớ đệm.
 
-**Quyền riêng tư.** Khi **Settings → Sync with Better Lyrics, Unison and LRCLIB** đang bật (mặc định), ứng dụng gửi mã video, tên bài, nghệ sĩ, album và thời lượng nếu có tới [dịch vụ lời của ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/PRIVACY.md) và có thể tra cứu thêm trên [Unison](https://unison.betterlyrics.org/) hoặc [LRCLIB](https://lrclib.net/). Các truy vấn này không kèm cookie hay thông tin đăng nhập của bạn. Tắt mục này để ngừng tra cứu tự động ở các nguồn bổ sung. Bạn có thể xóa bản lưu với **Clear cached lyrics, pages and artwork**. Với nhạc trên máy, bấm **Find lyrics** khi muốn tìm trên LRCLIB.
+### Dùng máy chủ riêng
+
+Chọn **Custom API** khi chưa có địa chỉ, hoặc **Edit API** để sửa. Nhập mẫu HTTPS cho yêu cầu GET, ví dụ `https://example.org/lyrics/{artist}/{title}?duration={duration}`. Đây là địa chỉ minh họa. Thay bằng máy chủ của bạn. Ứng dụng cũng chấp nhận HTTP trên `127.0.0.1` cho máy chủ chạy trên cùng máy tính.
+
+Mẫu cần `{title}` hoặc `{videoId}` sau tên máy chủ. Các trường tùy chọn gồm `{artist}`, `{album}` và `{duration}` tính bằng giây. Mẫu chỉ dùng `{videoId}` dành cho YouTube Music. Kết quả tối đa 2 MiB, có thể là văn bản UTF-8, LRC, TTML, QRC dạng chữ, SRT, WebVTT hoặc JSON có một trong các trường `ttml`, `syncedLyrics`, `lyrics`, `plainLyrics` ở cấp đầu hoặc trong `data`. Để xóa địa chỉ đã lưu, xóa nội dung trong **Edit API** rồi chọn **Clear API**.
+
+### Quyền riêng tư
+
+**Settings → Library → Sync lyrics** cho phép tra cứu dịch vụ bổ sung. Khi bật, tùy nguồn đã chọn, ứng dụng có thể gửi mã video, tên bài, nghệ sĩ, album và thời lượng tới [dịch vụ lời của ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/PRIVACY.md), Unison, LRCLIB, Better Lyrics hoặc Lyrics.ovh. Với nhạc trên máy, việc tự gửi truy vấn chỉ diễn ra khi bạn đã chọn nguồn trực tuyến cụ thể. **Automatic** không tự gọi Lyrics.ovh hay Custom API. Tắt **Sync lyrics** để dừng truy vấn bổ sung. Lời gốc của YouTube Music vẫn hoạt động. Muốn chỉ đọc tệp, chọn **Local files**. Dùng **Clear cached lyrics, pages and artwork** để dọn bộ nhớ đệm.
+
+Với **Custom API**, ứng dụng chỉ điền thông tin bài theo các trường có trong mẫu, không đính kèm cookie hoặc tài khoản. Địa chỉ được lưu dạng văn bản trong hồ sơ cục bộ. Không đưa mật khẩu hoặc khóa bí mật vào địa chỉ.
 
 ## Hiệu ứng và ngôn ngữ
 

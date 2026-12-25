@@ -10,7 +10,7 @@ enum class Act {
     Select,Like,More,Shuffle,Repeat,CycleTheme,Expand,Lyrics,Queue,PlayAll,Mix,Quick,Rotate,Daily,Collection,Tab,Sort,Order,Scroll,
     ShuffleAll,QueueArtist,Jump,SaveList,CreateList,NewList,Commit,Edit,Cancel,AddTo,AddNext,Append,AddList,Remove,ConfirmRemove,Reveal,
     RemoveFromList,DeleteList,Export,RemoveQueue,Up,Down,ClearQueue,SaveQueue,OpenAlbum,OpenArtist,ChooseArtist,
-    ToggleEQ,Band,Normalize,Fade,Preset,Offset,FindLyrics,ImportLyrics,SeekLyric,Cache,ClearCache,GlassBlur,
+    ToggleEQ,Band,Normalize,Fade,Preset,Offset,FindLyrics,ImportLyrics,SeekLyric,Cache,ClearCache,GlassDim,
     Dynamic,Reduced,Timer,ResetTimer,Details,SettingsSection,Bookmarks,Bookmark,DeleteBookmark,ShowStats,Duplicate,
     StreamPlay,Suggestion,SubmitSearch,DismissSearch,ForgetSearch,IslandLyrics,ShowUpcoming,IslandPrevious,IslandPlay,IslandNext,SearchSource,
     Field,EditTitle,EditArtist,EditAlbum,SaveEdit,Continue,ClearHistory,Rescan,Service,Copy,ClearFilter,
@@ -24,7 +24,8 @@ enum class Act {
     Catalog,MusicFilter,SearchExpand,MusicRow,MusicMore,MusicContinue,MusicRefresh,MusicRadio,MusicRelated,MusicOfficial,MusicShelf,MusicScroll,MusicWeb,MusicSiteOpen,MusicSiteClear,MusicWebSignIn,MusicBrowser,MusicClearConfirm,
     MusicPlay,MusicShuffle,MusicQuality,MusicAccount,AccountCancel,MusicRate,MusicPlaylist,MusicRename,MusicCommit,
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource,
-    LyricSettings,LyricTheme,PanelLyrics
+    LyricSettings,LyricTheme,PanelLyrics,DeckLibrary,VideoMode,
+    LyricSources,LyricScope,PickLyrics,LyricApi,SaveLyricApi
 };
 using A=Act;
 struct Action {
@@ -132,7 +133,7 @@ protected:
     // A level change can reuse the last composed frame with just its
     // fader omitted. Any other invalidation requires a new background.
     struct Fader {
-        enum Kind { None,Cover,Panel } kind{};
+        enum Kind { None,Cover,Panel,Recessed } kind{};
         Rect track{};
         float opacity{},emphasis{};
         bool recording{},onlyLevel{},animating{};
