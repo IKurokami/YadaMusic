@@ -18,6 +18,51 @@ int main()try{
     auto linear=[](float c){return c<=.04045f?c/12.92f:std::pow((c+.055f)/1.055f,2.4f);};
     auto luminance=[&](Color c){return .2126f*linear(c.r)+.7152f*linear(c.g)+.0722f*linear(c.b);};
     unsigned peak=0;
+    // Use identical pixels to check the opposing exposure curves. The
+    // colour outside the panel, the highlight and the setting survive a
+    // nested menu. Zero restores the exact unmodified frame.
+    c.resize(960,580,96);
+    auto itemFrame=[&](int dim,bool solid=false){
+        c.glassDim=dim;c.solidMaterials=solid;
+        auto palette=Theme::make(0x497aba,true);
+        auto item=Color::rgb(0x5684b8);
+        c.begin(Color::rgb(0xd0d0d0),false);
+        c.panelGlass({110,36,600,460},36,palette,-500,-500);
+        {
+            Canvas::GlassItems light(c);
+            c.box({202,181,60,60},12,item);
+            {
+                Canvas::GlassItems nested(c);
+                c.box({282,181,60,60},12,item);
+            }
+            c.box({362,181,60,60},12,item);
+            c.box({442,181,60,60},12,Color::rgb(0xffffff));
+            c.box({193,278,220,74},6,Color::rgb(0));
+            c.text(L"Glass",{200,280,200,66},48,Color::rgb(0xffffff).alpha(.60f),770);
+        }
+        c.box({764,181,60,60},12,item);
+        c.capture(file);check(c.end());return Frame(file);
+    };
+    {
+        unsigned lastInk=0,lastBack=256,lastType=0;
+        for(int dim:{0,25,50,75,100}){
+            auto frame=itemFrame(dim);
+            auto rgb=[&](int x,int y){return frame.pixels[size_t(y)*frame.w+x]&0xffffffu;};
+            auto ink=rgb(224,205),back=rgb(534,288)&255;
+            if(rgb(794,205)!=0x5684b8u||(!dim&&ink!=0x5684b8u)||ink!=rgb(304,205)||
+               ink!=rgb(384,205)||rgb(464,205)!=0xffffffu||c.glassDim!=dim)
+                throw std::runtime_error("Glass item light escaped, stacked or clipped a highlight");
+            unsigned type=0;
+            for(int y=281;y<345;y++)for(int x=202;x<390;x++)type=std::max(type,rgb(x,y)&255u);
+            if(back>=lastBack||ink<=lastInk||type<=lastType)
+                throw std::runtime_error("Dimming did not separate the glass items from the backdrop");
+            lastBack=back;lastInk=ink;lastType=type;
+        }
+        auto solid=itemFrame(100,true);
+        if((solid.pixels[205*solid.w+224]&0xffffffu)!=0x5684b8u)
+            throw std::runtime_error("Solid accessibility mode changed colour");
+        c.solidMaterials=false;c.glassDim=0;
+    }
     for(float scale:{1.f,1.25f,1.5f}){
         c.resize(960,580,96*scale);
         // The portrait must fade into the exact page colour, including

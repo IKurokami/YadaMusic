@@ -255,7 +255,7 @@ InnerTubeClient::VerifiedResponse InnerTubeClient::perform(View endpointName,con
         // ytm-rs: YouTube Music intermittently refuses (403) a request and accepts the retry moments later.
         if(status==403&&attempt<3)continue;
         if(status==403)throw ServiceError("YouTube Music denied access to this operation");
-        if(status==404)throw ServiceError("This music page is unavailable");
+        if(status==404)throw detail::MissingPage{};
         if(status!=200&&status!=401)throw ServiceError(std::format("YouTube Music returned HTTP {}",status));
         auto data=status==200?parse(bytes):Json{};
         // Home can return a valid guest catalog with HTTP 200. It must never

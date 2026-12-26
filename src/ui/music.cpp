@@ -15,6 +15,7 @@ void App::openMusic(yt::Query q,Id addSong){
     open({target,Tab::Songs,page->query.source.title,{},false,std::move(page)});
 }
 void App::loadMusic(bool append,bool refresh){
+    if(!append&&!refresh)pullRefresh={};
     auto section=accountSection(dest.page);
     if(section&&!account.signedIn()&&!accountBusy){dest.music.reset();return;}
     if(!dest.music){
@@ -40,10 +41,16 @@ void App::loadMusic(bool append,bool refresh){
     if(append){q.token=page->result->more;q.filter=page->result->appliedFilter.value_or(q.filter);}
     pageRequest.request_stop();pageRequest=std::stop_source{};
     page->busy=true;page->error.clear();
+    // A manual reload or a drill-down can already have useful rows. Swap
+    // the whole result only after the replacement request has succeeded.
+    page->replacing=!append&&!page->result->rows.empty()&&(refresh||!page->received);
     if(!append){
-        page->completed.clear();page->shelves.clear();page->received=false;
-        retireMusic(std::exchange(page->result,std::make_shared<yt::Result>()));
-        page->index();scroll.reset();
+        if(!page->replacing){
+            page->completed.clear();page->shelves.clear();page->received=false;
+            retireMusic(std::exchange(page->result,std::make_shared<yt::Result>()));
+            page->index();
+        }
+        scroll.reset();
     }
     auto token=pageRequest.get_token();
     auto sent=now();
@@ -65,7 +72,14 @@ void App::loadMusic(bool append,bool refresh){
             if(page->query.page==yt::Page::Search&&!append)searchMs=1000*(now()-sent);
             if(!page->error.empty())return;
             if(!append){
-                page->result=std::make_shared<yt::Result>(std::move(result));page->index();
+                if(page->replacing&&result.rows.empty()&&
+                   (page->query.page==yt::Page::Releases||page->query.source.kind==yt::Kind::Category)){
+                    page->error=L"No results returned. Showing previously loaded items.";
+                    return;
+                }
+                page->completed.clear();page->shelves.clear();page->replacing=false;
+                retireMusic(std::exchange(page->result,std::make_shared<yt::Result>(std::move(result))));
+                page->index();
                 if(dest.page==Page::Home)libraryDirty=true;
                 if(!roomSearch()&&cfg.autoplay&&cfg.page==Page::Search&&dest.page==Page::Search){
                     cfg.autoplay=false;
@@ -189,30 +203,41 @@ void App::musicCover(Id id,View url,Rect r,float radius,bool full,bool browse){
 }
 void App::queueMusicCover(Id id,View url,int size,bool full,bool browse,bool portrait){
     auto key=full?(id|0x8000000000000000ull):id;
+    artworkBudget.seen(key,unsigned(metrics.presents));
     if(!previewScope&&!url.empty()&&!pending.contains(key)&&!noArt.contains(key)&&pending.size()<32){
         // A local page can have an already-cancelled catalog request.
         // Keep covers alive across child pages and list continuations.
         auto token=scope==Preview::viewScope?previewArtRequest.get_token():browse?pageRequest.get_token():operations.get_token();
         if(token.stop_requested())return;
+        auto job=artworkBudget.admit(key,size,unsigned(metrics.presents),id==current);
+        if(!job)return;
         pending.insert(key);
-        auto& worker=artworkWorkers[id%artworkWorkers.size()];
-        auto loadCover=[this,key,id,url=Str(url),token,size,portrait]{
-            auto pix=fetchArtwork(url,size,token,[&](View source){return provider->artwork(source,token);});
-            if(portrait&&!token.stop_requested())framePortrait(pix);
-            post([this,key,id,token,size,pix=std::move(pix)]{
-                pending.erase(key);
-                if(token.stop_requested())return;
-                if(!pix.width){if(noArt.size()>=512)noArt.clear();noArt.insert(key);return;}
+        auto loadCover=[this,key,id,url=Str(url),token,size,portrait,job]{
+            auto pix=fetchSharedArtwork(url,size,token,[&](View source){
+                if(job->obsolete.load())return std::shared_ptr<const std::string>{};
+                auto result=provider->sharedArtwork(source,token);
+                if(job->obsolete.load())result.reset();
+                return result;
+            });
+            if(portrait&&!token.stop_requested()&&!job->obsolete.load())framePortrait(pix);
+            post([this,key,id,token,size,job,pix=std::move(pix)]()mutable{
+                pending.erase(key);artworkBudget.finish(key);
+                if(token.stop_requested()||job->obsolete.load())return;
+                if(!pix.width){noArt.insert(key);return;}
                 uploadArt(key,pix,size);
-                if(seeds.size()>=1024)std::erase_if(seeds,[&](auto& p){return p.first!=current&&!song(p.first);});
                 seeds[id]=pix.seed;
                 if(current==id&&dynamic&&seed!=pix.seed)updateTheme();
             });
         };
         bool focused=scope==Preview::viewScope&&peek.pinned&&
                      (!peek.browsing()||peek.stack.back().creditTrack);
-        if(id==current||portrait||focused)worker.enqueueInteractive(std::move(loadCover),true);
-        else worker.enqueue(std::move(loadCover),full);
+        auto submit=[this,id,full,portrait,focused,load=std::move(loadCover)]()mutable{
+            auto& worker=artworkWorkers[id%artworkWorkers.size()];
+            if(id==current||portrait||focused)worker.enqueueInteractive(std::move(load),true);
+            else worker.enqueue(std::move(load),full);
+        };
+        if(collectingArtwork)initialArtwork.emplace_back(std::move(submit));
+        else submit();
     }
 }
 Id App::rememberMusic(const yt::Entry& entry){
@@ -229,19 +254,25 @@ Id App::rememberMusic(const yt::Entry& entry){
         if(!value.empty()&&field!=value){field=value;updated=true;}
     };
     assign(t.title,entry.title);assign(t.album,entry.album);
+    auto& links=t.links();
+    const Str* artistId=&links.artistId;
     // A compact radio or history row often mentions just the main artist.
     // Keep richer credits already loaded from Search or the album.
     if(!entry.credits.empty()&&(entry.credits.size()>=t.credits.size()||t.artist==entry.artist)){
         if(t.credits!=entry.credits){
-            t.credits=entry.credits;t.artistId=entry.credits.front().channel;updated=true;
+            t.credits=entry.credits;artistId=&entry.credits.front().channel;updated=true;
         }
         assign(t.artist,entry.artist);
-    }else if(t.credits.empty()||(!entry.artist.empty()&&t.artistId.empty()&&t.credits.size()<=1)){
+    }else if(t.credits.empty()||(!entry.artist.empty()&&links.artistId.empty()&&t.credits.size()<=1)){
         if(!entry.artist.empty()&&t.artist!=entry.artist)t.credits.clear();
         assign(t.artist,entry.artist);
-        if(!entry.channel.empty()&&t.artistId!=entry.channel){assign(t.artistId,entry.channel);t.credits.clear();}
+        if(!entry.channel.empty()&&links.artistId!=entry.channel){artistId=&entry.channel;t.credits.clear();}
     }
-    assign(t.albumId,entry.albumId);assign(t.image,entry.image);
+    auto& image=entry.image.empty()?links.image:entry.image;
+    auto& albumId=entry.albumId.empty()?links.albumId:entry.albumId;
+    if(image!=links.image||albumId!=links.albumId||*artistId!=links.artistId){
+        t.setLinks({image,*artistId,albumId});updated=true;
+    }
     if(!t.duration&&entry.seconds){t.duration=entry.seconds;updated=true;}
     if(updated){t.prepare();dirtyMusic.remember(t);if(!fresh)invalidateOrder();}
     return id;

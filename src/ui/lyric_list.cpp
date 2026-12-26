@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
+#include "ui/apple_frame.h"
 
 namespace pm {
 bool App::appleLyrics()const{
-    return dest.page==Page::Lyrics&&lyricTheme==LyricTheme::AppleMusic&&current&&!expanded&&
+    return dest.page==Page::Lyrics&&(islandLyricsSession||lyricTheme==LyricTheme::AppleMusic)&&current&&!expanded&&
         !searchFocus&&!pages.visible()&&!shade.visible()&&!shade.entering&&!shade.returning;
 }
 bool App::showPanelLyrics()const{
@@ -132,34 +133,19 @@ void App::appleLyricView(float reveal){
     // The existing palette follows artwork changes and Album colours.
     auto dye=Color::rgb(seed);
     auto tone=mix(Color::rgb(0x05091d),dye,.22f);
-    auto pool=mix(dye,Color::rgb(0x5eb9e8),.23f);
-    canvas.gradient(mainRect,0,tone,mix(tone,dye,.11f),true);
-    canvas.glow({-.24f*w,-.51f*h,.8f*w,1.1f*h},dye.alpha(.12f));
-    canvas.glow({.12f*w,.43f*h,.69f*w,.66f*h},pool.alpha(.27f));
-    canvas.glow({.56f*w,.51f*h,.52f*w,.94f*h},pool.alpha(.23f));
-
-    bool stacked=w<h*1.07f;
-    float panoramic=std::clamp((w/h-1.45f)/.55f,0.f,1.f);
-    float span=std::min(w*std::lerp(.89f,.763f,panoramic),h*1.53f);
-    float gap=span*std::lerp(.074f,.105f,panoramic);
-    float aspect=std::clamp(videoAspect.get(),1.f,16.f/9.f);
-    float d=stacked?std::min(w*.51f,h*.29f):std::min(span*.408f,h*.62f);
-    float artW=d,artH=d/aspect;
-    if(stacked&&aspect>1.01f){
-        artW=std::min({w*.68f,d*1.32f,h*.29f*aspect});
-        artH=artW/aspect;
-    }
     const bool canVideo=t->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
-    float meta=std::clamp(d*.039f,14.f,25.f);
-    float space=std::clamp(d*.094f,16.f,h*.066f);
-    float extraVideo=canVideo?42.f:0.f;
-    float top=stacked?h*.055f:(h-artH-space-meta*4-extraVideo)*.5f+h*.01f;
-    Rect art{(w-(stacked?artW:span))*.5f,top,artW,artH};
+    auto [stacked,span,gap,d,meta,space,art,rail]=appleFrame(w,h,videoAspect.get(),canVideo,islandLyricsSession);
+    appleSurface(canvas,mainRect,0,dye,1,1,
+        islandLyricsSession?art:Rect{},[&]{
+            if(videoShowing())drawVideoCover(art,0,1);
+            else cover(current,art,0,true);
+        });
+    float artW=art.w,artH=art.h;
     artRect=art;
     float radius=std::min(artW,artH)*.024f;
     auto& coverButton=node(A::CoverTap,art,playing?L"Pause on cover":L"Play on cover");
     coverButton.artwork=art;coverButton.hideTooltip=true;
-    if(!flying||flying!=current){
+    if(!islandLyricsSession&&(!flying||flying!=current)){
         if(videoShowing())drawVideoCover(art,radius,1);
         else cover(current,art,radius,true);
     }
@@ -173,9 +159,7 @@ void App::appleLyricView(float reveal){
         canvas.icon(playing?ic::pause:ic::play_arrow,badge,size*.57f,white.alpha(hint),true);
     }
 
-    float railWidth=stacked?std::min(w*.66f,std::max(artW,d*1.45f)):artW*.92f;
-    float railY=art.b()+space+meta*1.56f;
-    Rect rail{art.cx()-railWidth*.5f,railY-14,railWidth,28};
+    float railY=rail.cy();
     double pos=scrub>=0?scrub:position;
     auto& timeline=node(A::Seek,rail,L"Seek");
     timeline.range=true;timeline.value=pos;timeline.lo=0;timeline.hi=std::max(1.,length);

@@ -160,8 +160,8 @@ void App::controlTrigger(Control& n){
     auto b=shade.trigger.inset(1.7f*press+3*turn);
     float radius=b.h*.5f-9*press;
     auto ink=mix(theme.onTint,theme.onAccent,range(turn,.36f,.50f));
-    canvas.box(b,radius,mix(theme.tint,theme.accent,turn));
-    state(n,b,radius,ink);
+    auto ends=groups::ends(1,2,radius,groups::inner,shade.grouped?turn:1.f);
+    groupCell(b,ends,mix(theme.tint,theme.accent,turn),&n,ink,false);
     canvas.rotatingIcon(ic::tune,b.move(-7*extra,0),22,ink,8*n.hover.get()-16*press+90*turn,true);
     if(extra>0)canvas.rotatingIcon(ic::expand_more,b.move(14,0),17,ink.alpha(extra),180*turn);
 }
@@ -194,6 +194,7 @@ void App::controlCenter(){
     }
     if(trigger)controlTrigger(*trigger);
     if(t<=.12f)return;
+    Canvas::GlassItems lit(canvas,t);
     auto priorCount=visible.size();
     scope=24;
     canvas.mask(r,radius,range(t,.12f,.32f));

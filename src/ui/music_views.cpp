@@ -171,10 +171,17 @@ void App::musicView(){
         if(reconnect)pill(A::MusicWebSignIn,{x+w-108,y,108,42},ic::login,L"Sign in",theme.accent,theme.onAccent);
         y+=54;
     }
+    if(page.replacing&&!page.error.empty()){
+        canvas.text(page.error,{x+2,y,w-145,48},14,theme.sub,540,Left,0,true);
+        pill(A::MusicRefresh,{x+w-132,y+3,132,42},ic::refresh,L"Try again",theme.tint,theme.onTint);
+        y+=56;
+    }
     beginResults();
     if(search){
         y=searchResults(x,y,w);
-    }else if(p==P::MyPlaylists&&!page.addSong&&!result.rows.empty()){
+    }else if(!result.rows.empty()&&((p==P::MyPlaylists&&!page.addSong)||
+             (p==P::Details&&page.query.source.kind==K::Category&&
+              (page.query.source.id.starts_with(L"MPAD")||page.query.source.id.starts_with(L"FEmusic_new_releases_"))))){
         y=releaseGrid(x,y,w,0,result.rows.size());
     }else if((p==P::Moods||p==P::Releases)&&!result.rows.empty()){
         auto grid=[&](size_t start,size_t count){
@@ -280,9 +287,9 @@ void App::musicView(){
         }
         y=top+page.height;
     }
-    if(page.busy){
+    if(page.busy&&!page.replacing){
         y=loadingResults(x,y,w);
-    }else if(!page.error.empty()){
+    }else if(!page.error.empty()&&!page.replacing){
         canvas.text(page.error,{x+4,y,w-8,55},15,theme.sub,550,Left,0,true);y+=64;
         pill(result.rows.empty()?A::MusicRefresh:A::MusicContinue,{x,y,142,42},ic::refresh,L"Try again",theme.tint,theme.onTint);
         if(accountHome&&lower(page.error).contains(L"sign in"))
@@ -298,7 +305,7 @@ void App::musicView(){
         y+=54;
     }
     endResults();
-    if(!previewScope&&!page.busy&&page.error.empty()&&!result.more.empty()&&!expanded&&!modal&&!shade.active&&!pages.active()&&
+    if(!previewScope&&!pullRefresh.active()&&!page.busy&&page.error.empty()&&!result.more.empty()&&!expanded&&!modal&&!shade.active&&!pages.active()&&
        loading.progress>=1&&y-scroll.get()<=scroller.b()+std::min(320.f,scroller.h*.52f))loadMusic(true);
     endScroll(y+5);
 }

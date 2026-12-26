@@ -57,7 +57,6 @@ void App::selectRoomNotice(Together::Alert item){
     n.current=item;n.roles=false;n.access.reset();n.shown=item.id!=0;
     n.serial=n.serial==INT_MAX?1:n.serial+1;
     n.until=now()+14;
-    island.hover=false;island.hoverAt=0;
     request();
 }
 void App::syncRoomNotices(const lan::Status& state){
@@ -153,7 +152,6 @@ void App::roomNoticeMotion(){
     bool free=t.room&&t.status.live&&!modal&&!searchFocus&&!peek.key&&!shade.visible()&&
         !pages.visible()&&!pulse.active();
     bool show=free&&n.shown&&!n.background;
-    if(show){island.hover=false;island.hoverAt=0;}
     n.reveal.to(show?1:0);n.options.to(show&&n.roles?1:0);
     tick(n.reveal,{670,.78});tick(n.options,{750,.81});
     // A short dwell previews the live room even while music is paused.

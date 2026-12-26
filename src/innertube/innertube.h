@@ -73,6 +73,9 @@ Channel accountHeader(Node response);
 struct UnknownCatalog final:std::runtime_error {
     UnknownCatalog():std::runtime_error("YouTube Music returned an unrecognized page"){}
 };
+struct MissingPage final:std::runtime_error {
+    MissingPage():std::runtime_error("This music page is unavailable"){}
+};
 struct WatchTabs { Str lyrics,related; };
 WatchTabs watchTabs(Node);
 Str songCounterpart(Node,View videoId);

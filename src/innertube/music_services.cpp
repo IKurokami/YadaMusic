@@ -64,17 +64,57 @@ Result BrowseService::get(const Query& q,Stop stop){
     if(disk&&(q.page==Page::Discover||q.page==Page::Explore))
         request.diskUse=MetadataCache::DiskUse::OfflineFallback;
     const auto epoch=api.session.epoch();
+    const bool releases=id==Compatibility::page(Page::Releases);
+    const bool discography=id.starts_with(L"MPADUC")&&Entry{Kind::Channel,id.substr(4)}.valid();
+    const bool releaseShelf=id.starts_with(L"FEmusic_new_releases_");
+    const bool recoverable=q.token.empty()&&(releases||releaseShelf||discography);
     Result result;
     try{
         result=detail::catalog(api.call(request,stop),q);
+    }catch(const detail::MissingPage&){
+        if(!recoverable)throw;
     }catch(const detail::UnknownCatalog&){
         // A transient response may already be cached even when it contains
         // no usable shelf. Retry the same read once, bypassing that entry.
         // Preserve the current page and never retry a cancelled session.
-        if(request.refresh||q.token.empty()||stop.stop_requested()||epoch!=api.session.epoch()||
-           (q.page!=Page::Discover&&q.page!=Page::Explore))throw;
-        request.refresh=true;
-        result=detail::catalog(api.call(request,stop),q);
+        if(!recoverable){
+            if(request.refresh||q.token.empty()||stop.stop_requested()||epoch!=api.session.epoch()||
+               (q.page!=Page::Discover&&q.page!=Page::Explore))throw;
+            request.refresh=true;
+            result=detail::catalog(api.call(request,stop),q);
+        }
+    }
+    if(recoverable&&result.rows.empty()){
+        // A stale shelf link can fail even while the parent still lists the
+        // releases. Ask for fresh metadata, keeping the original session.
+        auto read=[&](const Entry& entry){
+            if(stop.stop_requested()||epoch!=api.session.epoch())throw std::runtime_error("Account request cancelled");
+            auto data=api.call({Endpoint::Browse,entry.id,entry.params,{},false,true},stop);
+            return detail::catalog(data,{Page::Details,{},entry});
+        };
+        if(releases){
+            result=read({Kind::Category,L"FEmusic_new_releases_videos",L"New music videos"});
+        }else{
+            auto parent=read(discography?Entry{Kind::Channel,id.substr(4)}:
+                                       Entry{Kind::Category,Str(Compatibility::page(Page::Releases))});
+            for(auto& shelf:parent.shelves){
+                if(shelf.more.id!=id)continue;
+                // Albums and Singles & EPs share a browse ID. Never mix
+                // their filters when an expired parameter changes.
+                if(shelf.more.params!=q.source.params){
+                    if(shelf.title!=q.source.title)continue;
+                    try{result=read(shelf.more);}
+                    catch(const detail::MissingPage&){}
+                    catch(const detail::UnknownCatalog&){}
+                }
+                if(result.rows.empty()){
+                    result=parent.section(shelf);
+                    result.notice=L"Showing available items from the original collection.";
+                }
+                break;
+            }
+        }
+        if(result.rows.empty())throw detail::MissingPage{};
     }
     if(q.page==Page::Details&&q.source.kind==Kind::Playlist&&q.source.editable)result.editable=true;
     return result;
@@ -213,6 +253,8 @@ ResolveStream YouTubeMusic::videoResolver(View id,Quality quality){
 }
 std::string YouTubeMusic::artwork(View url,Stop stop){return api->covers.get(url,stop);}
 Statistics YouTubeMusic::stats()const {return api->counters.snapshot();}
+std::shared_ptr<const std::string> YouTubeMusic::sharedArtwork(View url,Stop stop){return api->covers.shared(url,stop);}
+void YouTubeMusic::releaseMemory(){api->cache.releaseMemory();}
 void YouTubeMusic::cacheLimit(size_t mb){api->cache.limit(mb);}
 void YouTubeMusic::clearCache(){api->cache.clear();}
 std::unique_ptr<YouTubeMusic> connect(const fs::path& profile){return std::make_unique<YouTubeMusic>(profile);}

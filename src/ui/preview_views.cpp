@@ -109,6 +109,7 @@ void App::previewPageView(Control& card,Rect window,Rect original){
     }
     auto target=motion.move(p.source,layout.frame);
     auto shift=previewSurface(target,layout.frame,u,motion.alpha);
+    Canvas::GlassItems lit(canvas,motion.alpha);
     auto shell=p.hero;
     auto photo=shift.map(motion.move(original,layout.art));
     float dx=target.cx()-layout.frame.cx()+shift.dx,dy=target.cy()-layout.frame.cy()+shift.dy;
@@ -567,6 +568,7 @@ void App::previewPlayerView(Control& card,Rect window,Rect original){
     auto u=motion.reflow,show=lift::menuReveal(u);
     auto target=motion.move(p.source,layout.frame);
     auto shift=previewSurface(target,layout.frame,u,motion.alpha);
+    Canvas::GlassItems lit(canvas,motion.alpha);
     auto shell=p.hero;
     float dx=target.cx()-layout.frame.cx()+shift.dx,dy=target.cy()-layout.frame.cy()+shift.dy;
     auto head=layout.header.move(dx,dy),menu=layout.menu.move(dx,dy);
@@ -616,7 +618,7 @@ void App::previewPlayerView(Control& card,Rect window,Rect original){
         if(credits.size()>1||(t&&t->credits.size()>1))return {};
         if(remote||t->music()){
             const auto& channel=!credits.empty()&&!credits.front().channel.empty()?credits.front().channel:
-                                remote?p.entry.channel:t->artistId;
+                                remote?p.entry.channel:t->links().artistId;
             return channelPhoto(channel,name,p.creditPhotos,p.pinned&&p.shown());
         }
         auto source=p.parent&&p.parent->browsing()?&p.parent->stack.back():nullptr;

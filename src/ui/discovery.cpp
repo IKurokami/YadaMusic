@@ -153,6 +153,7 @@ float App::discoveryLinks(float x,float y,float w){
         auto bg=i==0?theme.alt:i==1?theme.tint:i==2?theme.accent:theme.high;
         float p=n.press.unit(),hover=n.hover.unit();
         auto face=b.inset(p*2);
+        n.artwork=screen(face).intersect(hitClip);
         auto corners=groups::gridCell(i/cols,i%cols,4,cols,26.f,7.f+2*hover-2*p);
         float d=stack?49.f:h*.53f;
         auto center=Rect{face.x+14,face.y+(stack?(h-d)*.5f:12),d,d}.move(-2*n.tiltX.get(),-3*n.tiltY.get());

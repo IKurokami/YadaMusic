@@ -121,6 +121,8 @@ void App::finishQueueHold(const Drag& last,bool commit){
     if(changeRoomQueue(slice.index(hold.from),slice.target(hold.from,hold.to))&&slice.room)roomTick();
 }
 void App::queueEdit(int from,int to,int oldCursor){
+    if(drag.type==Drag::Type::QueueSwipe||(drag.type==Drag::Type::Pending&&drag.swipeRow))cancelGesture();
+    queueSwipe={};
     if(drag.hold.from>=0)cancelGesture();
     noteQueueEdit(from,to);
     const int cursor=int(playback.cursor);

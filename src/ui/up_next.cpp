@@ -166,7 +166,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
             int first=std::max(0,int(list.get()/step)-1);
             int end=std::min(count,first+int(view.h/step)+3);
             if(sections.split>=first&&sections.split<end)
-                queueDivider({x,view.y+sections.split*step-list.get(),w,QueueSections::gap});
+                queueDivider({x,view.y+(sections.split+trayRows.divider.get())*step-list.get(),w,QueueSections::gap});
             if(!count){
                 Rect emptyRow{x,y,w,52};
                 canvas.text(extendingRadio?L"Finding songs…":L"End of queue",emptyRow,14,theme.sub,570,Mid);
@@ -180,6 +180,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
                 Rect row{x,queueRowTop(false,rowIndex,view,step,step-3),w,step-3};
                 if(row.b()<view.y||row.y>view.b())return;
                 auto rowMotion=motion(row,u,float(rowIndex-first+1),flow::Axis::Y,held>=0);
+                QueueReveal swipe(*this,row,id,i,true);
                 bool earlier=i<cursor;
                 auto& n=node({A::Jump,id,i},row,L"Queue, "+track->title+L" · "+track->artist);
                 LiftOrigin origin(*this,n);
@@ -192,22 +193,25 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
                 }
                 int base=sections.offset(rowIndex)?sections.split:0;
                 int limit=sections.split>=0&&rowIndex<sections.split?sections.split:count;
-                auto ends=groups::clipEnds(groups::ends(rowIndex-base,limit-base,18,5,lift),
+                auto ends=groups::clipEnds(groups::ends(rowIndex-base,limit-base,18,5,std::max(lift,swipe.lift)),
                     row.y,row.b(),view.y,view.b(),18);
                 groupCell(row,ends,fill,&n,ink);
-                Rect art{x+7,row.y+7,45,45};
+                Rect art{row.x+7,row.y+7,45,45};
                 albumCard(n,id,{},art,12,0);
                 if(earlier){
                     canvas.box(art,12,Color::rgb(0x000000).alpha(.46f));
                     canvas.icon(ic::history,art,21,Color::rgb(0xffffff));
                 }
-                titleLine(n,track->title,{x+63,row.y+7,w-124,24},14.5f,ink,650);
+                float timeSpace=flow::smooth((row.w-210)/52);
+                float captionWidth=row.w-73-51*timeSpace;
+                titleLine(n,track->title,{row.x+63,row.y+7,captionWidth,24},14.5f,ink,650);
                 auto by=roomCredit(i,track->artist);
                 if(!earlier&&size_t(i)<playback.sourceStart())
                     by=by.empty()?L"Queued":L"Queued · "+by;
                 if(together.status.live)n.status=by;
-                canvas.text(by,{x+63,row.y+30,w-124,21},13,theme.sub,510);
-                if(track->duration>0)canvas.text(timeText(track->duration),{row.r()-59,row.y,47,row.h},12.5f,theme.sub,530,Right);
+                canvas.text(by,{row.x+63,row.y+30,captionWidth,21},13,theme.sub,510);
+                if(track->duration>0&&timeSpace>0)
+                    canvas.text(timeText(track->duration),{row.r()-59,row.y,47,row.h},12.5f,theme.sub.alpha(timeSpace),530,Right);
             };
             int raised=held>=0?held:trayRows.raised;
             for(int i=first;i<end;++i)if(i!=raised)draw(i);

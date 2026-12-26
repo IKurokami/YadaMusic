@@ -18,6 +18,20 @@ std::unique_ptr<YouTubeMusic> connect(const fs::path& profile){return std::make_
 Status YouTubeMusic::status()const{return {};}
 Result YouTubeMusic::get(const Query& q,Stop stop){
     Result result;
+    if(q.page==Page::Releases){
+        static int generation=0;
+        if(q.refresh)++generation;
+        result.rows={{Kind::Album,L"MPREfirst",std::format(L"Edition {}",generation)}};
+        Entry more{Kind::Category,L"MPADUC0123456789012345678901",L"Singles & EPs"};
+        more.params=L"singles";
+        result.shelves={{more.title,0,1,more}};
+        return result;
+    }
+    if(q.page==Page::Details&&q.source.params==L"singles"){
+        if(!q.refresh)throw std::runtime_error("Missing shelf");
+        result.rows={{Kind::Album,L"MPREretry",L"Full discography"}};
+        return result;
+    }
     if(q.page==Page::Explore){
         result.rows={{Kind::Channel,L"UC0123456789012345678901",L"Fixture artist"},
                      {Kind::Playlist,L"PLtest",L"Fixture playlist"},
@@ -83,6 +97,16 @@ ResolveStream YouTubeMusic::resolver(View video,Quality){
     };
 }
 std::string YouTubeMusic::artwork(View,Stop){return {};}
+VideoInfo YouTubeMusic::videoInfo(View id,Stop){
+    return id==L"videoSwitch"?VideoInfo{true,Str(id)}:VideoInfo{};
+}
+ResolveStream YouTubeMusic::videoResolver(View,Quality){
+    return [](Stop stop)->StreamLease{
+        // Keep the fixture in the available, awaiting-first-frame state.
+        while(!stop.stop_requested())Sleep(10);
+        throw std::runtime_error("Fixture video closed");
+    };
+}
 Statistics YouTubeMusic::stats()const{return {};}
 void YouTubeMusic::cacheLimit(size_t){}
 void YouTubeMusic::clearCache(){}

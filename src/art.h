@@ -7,6 +7,7 @@ namespace pm {
 int artworkSize(float longestEdgePx,bool player);
 Str artworkVariant(View url,int size);
 Pixels fetchArtwork(View url,int size,std::stop_token,const std::function<std::string(View)>& read);
+Pixels fetchSharedArtwork(View url,int size,std::stop_token,const std::function<std::shared_ptr<const std::string>(View)>& read);
 Pixels profileArtwork(View url,int size,std::stop_token);
 Pixels artwork(const Track& track,int size);
 Pixels artworkFile(const fs::path& file,int size);

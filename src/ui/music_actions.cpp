@@ -5,8 +5,8 @@ namespace pm {
 namespace {
 yt::Entry metadata(const Track* t){
     if(!t||!t->music())return {};
-    yt::Entry e{yt::Kind::Song,t->path.substr(4),t->title,t->artist,t->image,t->artistId};
-    e.album=t->album;e.albumId=t->albumId;e.seconds=int(t->duration);e.credits=t->credits;
+    yt::Entry e{yt::Kind::Song,t->path.substr(4),t->title,t->artist,t->links().image,t->links().artistId};
+    e.album=t->album;e.albumId=t->links().albumId;e.seconds=int(t->duration);e.credits=t->credits;
     return e;
 }
 }
@@ -176,17 +176,17 @@ void App::musicAction(Action a){
     case A::MusicShelf:
         if(page&&a.arg<page->result->shelves.size()){
             auto& shelf=page->result->shelves[a.arg];
-            if(shelf.more.valid())openMusic({P::Details,{},shelf.more});
-            else if(shelf.first<page->result->rows.size()){
-                auto allRows=std::make_shared<CatalogPage>();
-                allRows->query.page=P::Details;
-                allRows->result->title=shelf.title;
-                auto first=page->result->rows.begin()+shelf.first;
-                auto count=std::min(shelf.count,page->result->rows.size()-shelf.first);
-                allRows->result->rows.assign(first,first+count);
-                allRows->received=true;allRows->index();
-                open({Page::Music,Tab::Songs,shelf.title,{},false,std::move(allRows)});
+            if(shelf.more.kind==yt::Kind::Playlist&&shelf.more.id==L"LM"&&account.signedIn()){
+                openMusic({P::Likes});break;
             }
+            if(!shelf.more.valid()&&shelf.first>=page->result->rows.size())break;
+            auto allRows=std::make_shared<CatalogPage>();
+            allRows->query={P::Details,{},shelf.more};
+            *allRows->result=page->result->section(shelf);
+            allRows->received=!shelf.more.valid();
+            allRows->index();
+            hide();
+            open({Page::Music,Tab::Songs,shelf.title,{},false,std::move(allRows)});
         }break;
     case A::MusicMore:
         if(auto row=entry();row.track()&&row.valid()){
@@ -194,7 +194,7 @@ void App::musicAction(Action a){
             if(dirtyMusic.size()>64)pruneMusic();
             if(chosen)show(Dialog::More);
         }break;
-    case A::MusicRefresh:if(page&&!page->busy)loadMusic(false,true);break;
+    case A::MusicRefresh:if(canRefresh())refreshMusic();break;
     case A::MusicContinue:if(page)loadMusic(true,true);break;
     case A::MusicRadio:case A::MusicRelated:{
         auto source=metadata(selected);

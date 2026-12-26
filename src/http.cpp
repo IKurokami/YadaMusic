@@ -126,6 +126,7 @@ bool Http::audioOrigin(View url){
 }
 Http::Http(View url,View method,View headers,std::string_view body,std::stop_token stop):p(std::make_unique<Pending>()){
     if(stop.stop_requested())throw std::runtime_error("Request cancelled");
+    if(GetEnvironmentVariableW(L"YADAMUSIC_OFFLINE",nullptr,0))throw std::runtime_error("Offline");
     Parts info(url);
     static Session session;
     p->token=stop;

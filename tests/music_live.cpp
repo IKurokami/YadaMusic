@@ -192,7 +192,7 @@ int run(int argc,wchar_t** argv){
         if(argc>2&&View(argv[2])==L"--play")playback(*profile,results.rows[0],results.rows[1]);
         return ok&&!home.rows.empty()?0:1;
     }
-    require(command==L"--search"||command==L"--catalog"||command==L"--play"||command==L"--lyrics"||command==L"--artists"||command==L"--resolve","Unknown test");
+    require(command==L"--search"||command==L"--catalog"||command==L"--play"||command==L"--lyrics"||command==L"--artists"||command==L"--resolve"||command==L"--shelves","Unknown test");
     Str term=argc>2?argv[2]:L"Daft Punk";
     Temp profile;
     auto begin=now();auto client=connect(profile.dir);
@@ -203,6 +203,29 @@ int run(int argc,wchar_t** argv){
         auto started=now();auto result=client->get(q,{});
         report(result,started);return result;
     };
+    if(command==L"--shelves"){
+        // Only public browse metadata. Exercise the actual links, including
+        // the server's artist-specific filter for singles and EPs.
+        auto checkLinks=[&](const Result& page,View prefix){
+            require(!page.rows.empty(),"Empty catalog page");
+            size_t found=0;
+            for(auto& group:page.shelves){
+                if(!group.more.valid()||!group.more.id.starts_with(prefix))continue;
+                auto full=get(utf8(group.title).c_str(),{Page::Details,{},group.more});
+                require(!full.rows.empty(),"Empty shelf destination");
+                ++found;
+            }
+            require(found>0,"Missing browse link");
+        };
+        checkLinks(get("New releases",{Page::Releases}),L"FEmusic_new_releases");
+        Query query{Page::Search,term};
+        query.filter=Filter::Artists;
+        auto artists=get("Artists",query);
+        auto artist=std::ranges::find(artists.rows,Kind::Channel,&Entry::kind);
+        require(artist!=artists.rows.end(),"Artist not found");
+        checkLinks(get("Discography",{Page::Details,{},*artist}),L"MPAD");
+        return 0;
+    }
     Query search{Page::Search,term};search.filter=Filter::Songs;
     auto songs=get("Songs",search);
     require(songs.rows.size()>=2&&songs.rows.front().track(),"Expected at least two songs");

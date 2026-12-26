@@ -166,6 +166,10 @@ void App::action(Action a){
     if(a.type==A::Listen&&a.arg==Together::Compose&&!metrics.firstComposeMs)metrics.firstComposeMs=ms;
 }
 void App::performAction(Action a){
+    if(islandPull.pinned&&islandPull.shortcuts){
+        if(a.type==A::Search){islandPull.cancel();islandPull.searching=true;request();return;}
+        if(a.type==A::Nav||a.type==A::IslandPlay)islandPull.cancel();
+    }
     if(a.type==A::Pulse&&modal)hide();
     if(!modal&&!searchFocus&&dest.page==Page::Settings&&typing&&a.type!=A::Field&&a.type!=A::ClearSearch){
         typing=false;editor.release();KillTimer(hwnd,10);
@@ -209,6 +213,10 @@ void App::performAction(Action a){
     case A::PanelSettings:openPanelSettings();break;
     case A::Drawer:toggleDrawer(!pages.menu);break;
     case A::QueueSheet:toggleUpNext(!upNext.open);break;
+    case A::QueueSwipe:
+        if(queueSwipe.motion.open()&&queueSwipe.matches(a,queueSwipe.tray))
+            commitQueueSwipe(queueSwipe.motion.offset.goal>0?1:-1);
+        break;
     case A::CoverTap:play();break;
     case A::Fullscreen:fullscreen(!immersive);break;
     case A::MotionTools:case A::MotionStyle:case A::MotionFont:case A::MotionGroup:case A::MotionPart:
@@ -252,7 +260,7 @@ void App::performAction(Action a){
     case A::Search:
         if(!searchFocus){
             if(modal)hide();searchFocus=true;typing=false;island.dirty=true;
-            island.hover=false;island.holdOff=0;island.energyUntil=now()+2.5;
+            island.energyUntil=now()+2.5;
             if(onlineSuggestions&&query.size()>=2)SetTimer(hwnd,14,260,nullptr);
         }
         focusField();break;
@@ -272,6 +280,12 @@ void App::performAction(Action a){
     case A::SaveSearches:saveSearches=!saveSearches;persist();break;
     case A::ForgetSearch:island.history.clear();island.dirty=true;persist();showToast(L"Recent searches cleared");break;
     case A::IslandLyrics:action(A::Lyrics);break;
+    case A::IslandClose:islandPull.cancel();break;
+    case A::IslandFull:
+        if(active()&&islandPull.pinned){
+            islandPull.pinned=false;islandPull.committing=true;islandPull.stage.to(1);
+        }
+        break;
     case A::ShowUpcoming:action({A::Nav,Id(Page::Queue)});break;
     case A::IslandPlay:play();break;
     case A::IslandNext:skip(1);break;
@@ -440,6 +454,7 @@ void App::performAction(Action a){
     }
     case A::LyricTheme:
         if(id>Id(LyricTheme::AppleMusic))break;
+        islandLyricsSession=false;
         if(dialog()==Dialog::LyricSettings)hide();
         if(lyricTheme!=LyricTheme(id)){
             if(immersive&&appleLyrics())fullscreen(false);
@@ -496,7 +511,7 @@ void App::performAction(Action a){
     case A::OpenAlbum:case A::OpenArtist:case A::ChooseArtist:{
         if(!t)t=selected;if(!t)break;
         bool by=a.type!=A::OpenAlbum;
-        ArtistCredit credit{t->artist,t->artistId};
+        ArtistCredit credit{t->artist,t->links().artistId};
         if(a.type==A::ChooseArtist){
             if(dialog()!=Dialog::Artists||a.arg!=chosen||a.slot<0||size_t(a.slot)>=artistChoices.size())break;
             credit=artistChoices[a.slot];
@@ -505,7 +520,7 @@ void App::performAction(Action a){
         }else if(by&&!t->credits.empty())credit=t->credits.front();
         auto name=by?credit.name:t->album;
         if(t->music()){
-            yt::Entry link{by?yt::Kind::Channel:yt::Kind::Album,by?credit.channel:t->albumId,name};
+            yt::Entry link{by?yt::Kind::Channel:yt::Kind::Album,by?credit.channel:t->links().albumId,name};
             if(link.valid())openMusic({yt::Page::Details,{},link});
             else if(by&&!name.empty()){
                 // Legacy rows can lack the guest's ID. Search just that artist.

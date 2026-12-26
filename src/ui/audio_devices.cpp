@@ -16,8 +16,10 @@ void App::restoreDevices(){
     for(int i=0;i<Count;++i)
         devicePrefs.pin[i]={settings[keys[i]],settings[Str(keys[i])+L"Name"]};
     devicePrefs.mirror=settings[L"deviceMirror"]==L"1";
+    // Saved routes are immediately usable. The endpoint monitor is
+    // scheduled after presentation unless this is a late DB restore.
     applyDevices();
-    scanDevices();
+    if(startupScanReady&&!scanningDevices)scanDevices();
 }
 void App::scanDevices(){
     if(closing)return;

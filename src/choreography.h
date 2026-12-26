@@ -38,7 +38,7 @@ struct Transfer {
         flying=live;return live;
     }
 };
-enum class IslandMode { Rest,Playback,Lyric,Upcoming,Track,Loading,Notice,Hover,Editing };
+enum class IslandMode { Rest,Playback,Lyric,Upcoming,Track,Loading,Notice,Editing };
 // Use a common set of anchors for the title controls and the live search field.
 // Contextual information can borrow the wordmark's space without hiding the
 // drawer or the window controls. A focused field owns the search overlay.
@@ -62,10 +62,9 @@ struct TitleBar {
     }
 };
 struct IslandPriority {
-    bool editing{},hover{},notice{},loading{},track{},upcoming{},lyric{},playing{};
+    bool editing{},notice{},loading{},track{},upcoming{},lyric{},playing{};
     IslandMode resolve()const{
         if(editing)return IslandMode::Editing;
-        if(hover)return IslandMode::Hover;
         if(notice)return IslandMode::Notice;
         if(track)return IslandMode::Track;
         if(upcoming)return IslandMode::Upcoming;
@@ -94,10 +93,10 @@ struct Island {
     std::vector<Str> history;
     Str submitted,lastQuery;
     uint64_t preview{},lastTrack{};
-    double hoverAt{},leaveAt{},announceUntil{},holdOff{},energyUntil{},phase{},delayedNotice{};
+    double announceUntil{},energyUntil{},phase{},delayedNotice{};
     float drawnWidth=0,inkFocus=0;
     int index=-1,choice=-1,renderedLine=-1;
-    bool hover=false,dirty=true,problem=false,rendered=false,external=false;
-    bool presenting()const{return mode==IslandMode::Hover||mode==IslandMode::Editing;}
+    bool dirty=true,problem=false,rendered=false,external=false;
+    bool presenting()const{return mode==IslandMode::Editing;}
 };
 }

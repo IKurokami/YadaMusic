@@ -17,6 +17,22 @@ namespace pm {
 namespace {
 constexpr AVRational outputTime{1,Audio::rate};
 
+// An incomplete portable installation must not turn the first decoder
+// request into an unhandled MSVC delay-load exception. Resolve the pinned
+// package from the executable directory only, on the requesting worker.
+bool bundledDecoder(){
+    static const bool ready=[]{
+        const auto folder=exeDir();
+        for(auto name:{L"avutil-61.dll",L"swresample-7.dll",L"avcodec-63.dll",L"avformat-63.dll"}){
+            // Keep a process-lifetime reference, like the delay import table.
+            if(!LoadLibraryExW((folder/name).c_str(),nullptr,
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32))return false;
+        }
+        return true;
+    }();
+    return ready;
+}
+
 template<auto Free>
 struct Release {
     template<class T> void operator()(T* object) const noexcept { Free(&object); }
@@ -494,6 +510,7 @@ public:
 // Inspect the container on a file worker. No stream analysis or PCM decoding.
 std::vector<Str> embeddedLyrics(const Str& path,std::stop_token stop)try{
     if(path.size()<4||path[1]!=L':'||path.contains(L"://")||stop.stop_requested())return {};
+    if(!bundledDecoder())return {};
     Input file(path,stop);
     auto header=readHeader(file);
     std::vector<Str> values;
@@ -527,6 +544,7 @@ std::unique_ptr<StreamDecoder> StreamDecoder::tryFile(const Str& path,AudioInfo&
     auto ext=fs::path(path).extension().wstring();
     if(_wcsicmp(ext.c_str(),L".m4a")&&_wcsicmp(ext.c_str(),L".mp3")&&_wcsicmp(ext.c_str(),L".flac"))return {};
     if(stop.stop_requested())throw MediaError{E_ABORT};
+    if(!bundledDecoder())return {};
     try{
         return std::make_unique<AVReader>(path,stop,info,cursor,from);
     }catch(const MediaError&){
@@ -539,6 +557,7 @@ std::unique_ptr<StreamDecoder> StreamDecoder::tryFile(const Str& path,AudioInfo&
 std::unique_ptr<StreamDecoder> StreamDecoder::open(Source& source,AudioInfo& info,int64_t& cursor,
                                                    double from,std::stop_token stop){
     if(stop.stop_requested())throw MediaError{E_ABORT};
+    if(!bundledDecoder())throw MediaError{HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND)};
     auto lease=source.resolve?source.resolve(stop):StreamLease{source.path};
     if(source.resolve&&lease.onRefused&&!lease.isHls()){
         try{return std::make_unique<RenewableReader>(std::move(lease),source,info,cursor,from,stop);}

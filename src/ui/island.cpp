@@ -1,9 +1,10 @@
 #include "ui/app.h"
+#include "ui/glass_ink.h"
 #include "models/room_picker.h"
 #include <numbers>
 namespace pm {
 namespace {
-constexpr UINT hoverTimer=11, releaseTimer=12, announcementTimer=13;
+constexpr UINT announcementTimer=13;
 constexpr double leadTime=8;
 constexpr float rowHeight=58;
 using Shortcut=Island::Suggestion::Shortcut;
@@ -11,32 +12,15 @@ float saturate(float x){return std::clamp(x,0.f,1.f);}
 }
 void App::islandPointer(float x,float y,bool leaving){
     auto& i=island;
-    if(together.notices.shown&&!searchFocus){i.hover=false;i.hoverAt=0;return;}
-    if(!initialized||modal||shade.visible()||pages.visible()||drag.active)return;
-    bool inside=!leaving&&(i.home.inset(-3).has(x,y)||i.shell.inset(-5).has(x,y));
-    bool eligible=i.presenting()||i.mode==IslandMode::Rest||x<i.bar.x+45;
-    if(inside&&!reduce)request();
-    if(inside&&clock>=i.holdOff&&eligible){
-        i.leaveAt=0;KillTimer(hwnd,releaseTimer);
-        if(!i.hover&&!i.hoverAt&&!searchFocus&&!touching){
-            i.hoverAt=now()+.205;SetTimer(hwnd,hoverTimer,210,nullptr);
-        }
-    }else if(!inside||!eligible){
-        i.hoverAt=0;KillTimer(hwnd,hoverTimer);
-        if(i.hover&&!i.leaveAt){
-            i.leaveAt=now()+.145;SetTimer(hwnd,releaseTimer,150,nullptr);
-        }
-        if(i.holdOff)i.holdOff=0;
-    }
+    if(!initialized||modal||shade.visible()||pages.visible()||drag.active||reduce)return;
+    if(leaving||i.home.inset(-3).has(x,y)||i.shell.inset(-5).has(x,y)||i.pointerX.x||i.pointerY.x)request();
 }
 void App::dismissSearch(){
     auto& i=island;
     localSuggestions.reset();
     KillTimer(hwnd,14);suggestionRequest.request_stop();remoteSuggestions={};
     if(searchFocus)lostFocus();
-    i.hover=false;i.hoverAt=i.leaveAt=0;i.holdOff=now()+.65;
     i.choice=-1;i.dirty=true;
-    KillTimer(hwnd,hoverTimer);KillTimer(hwnd,releaseTimer);
     if(i.delayedNotice>0){
         toastUntil=now()+i.delayedNotice;SetTimer(hwnd,2,UINT(i.delayedNotice*1000)+5,nullptr);i.delayedNotice=0;
     }
@@ -130,7 +114,7 @@ void App::submitSearch(Str value,Rect origin){
             // track belongs to this request. Never start the station here.
             link->kind=yt::Kind::Song;
             if(auto t=song(stableId(L"ytm:"+link->id));t&&t->music()){
-                link->title=t->title;link->artist=t->artist;link->image=t->image;
+                link->title=t->title;link->artist=t->artist;link->image=t->links().image;
                 link->seconds=int(t->duration);
             }
             if(link->title.empty())link->title=L"Video · "+link->id;
@@ -185,15 +169,23 @@ void App::islandMotion(){
     auto& notice=together.notices;
     i.home=toolbar.home();
     bool wasOpen=i.presenting();
-    if(modal||touching||shade.visible()||pages.visible())i.hover=false;
-    if(i.hoverAt&&clock>=i.hoverAt){
-        i.hoverAt=0;i.hover=!searchFocus&&!modal&&!touching&&i.bar.inset(-6).has(mx,my)&&
-            (i.mode==IslandMode::Rest||mx<i.bar.x+45);
-        i.dirty=true;
-    }
-    if(i.leaveAt&&clock>=i.leaveAt){i.leaveAt=0;i.hover=false;}
     auto before=i.mode;
     auto track=active();
+    // The settings slider keeps pointer capture and keyboard focus. Borrow
+    // the live surface for the duration of the press, without opening an
+    // editor, dispatching playback commands or changing the active page.
+    auto control=byKey(pressed);
+    bool sampling=control&&control->action.type==A::GlassDim&&dest.page==Page::Settings&&
+                  !modal&&!searchFocus&&!pages.visible()&&!shade.visible()&&!expanded;
+    if(sampling){
+        dimming.room=std::min(IslandMotion::miniBottom,control->track.y-10);
+        if(!dimming.sample)dimming.music=track&&dimming.room>=245;
+        if(!track)dimming.music=false;
+    }
+    dimming.sample=sampling;
+    dimming.player.to(sampling&&dimming.music?1:0);
+    tick(dimming.player,{245,.86},.0004);
+    bool showSearch=sampling&&!dimming.music;
     int line=track?lyrics.playhead(lyricPosition(),track->offset).displayed:-1;
     bool displayLyrics=playing&&!coverLyrics&&line>=0&&line<int(lyrics.lines.size())&&!lyrics.lines[line].text.empty();
     double remaining=untilCrossfade();
@@ -202,7 +194,7 @@ void App::islandMotion(){
         if(auto upcoming=playback.next())next=playback.queue[*upcoming];
     }
     bool previewing=peek.key&&peek.root().action.type==A::Suggestion;
-    i.mode=IslandPriority{searchFocus||previewing,i.hover,clock<toastUntil&&!toast.empty(),importing>0||lookup,
+    i.mode=IslandPriority{searchFocus||previewing||showSearch,clock<toastUntil&&!toast.empty(),importing>0||lookup,
           track&&clock<i.announceUntil,available(next),displayLyrics,playing&&track}.resolve();
     if((modal&&!previewing)||(dest.page==Page::Search&&!query.empty()&&!i.presenting()&&i.mode!=IslandMode::Notice))
         i.mode=IslandMode::Rest;
@@ -220,8 +212,8 @@ void App::islandMotion(){
     i.pointerX.to(!searchFocus&&!reduce?px*6:0);
     i.pointerY.to(!searchFocus&&!reduce?py*4:0);
     i.depth.to(searchFocus);i.compact.to(compact);i.open.to(i.presenting());
-    i.emphasis.to(searchFocus?1:i.hover?.66:0);
-    i.lighting.to(searchFocus?.98:i.hover?.62:compact?.28:.085);
+    i.emphasis.to(searchFocus||showSearch?1:0);
+    i.lighting.to(searchFocus?.98:compact?.28:.085);
     tick(i.pointerX,spatial,.025);tick(i.pointerY,spatial,.025);tick(i.open,spatial);
     tick(i.depth,slow);tick(i.emphasis,spatial);tick(i.lighting,slowEffect);
     tick(i.compact,spatial);tick(i.change,spatial);
@@ -233,7 +225,7 @@ void App::islandMotion(){
     // Move the two edges together as focus or playback supersedes a notice.
     // Retargeting the existing geometry spring avoids two stacked springs
     // stalling on a short hover or snapping when the window changes width.
-    auto wanted=i.mode==IslandMode::Rest?i.home:toolbar.expanded(searchFocus);
+    auto wanted=i.mode==IslandMode::Rest?i.home:toolbar.expanded(searchFocus||showSearch);
     wanted=wanted.move(i.pointerX.get(),i.pointerY.get());
     wanted.y-=3*strength+3*i.compact.unit();
     wanted.h+=9*strength+6*i.compact.unit();
@@ -242,6 +234,7 @@ void App::islandMotion(){
     const float extra=float(std::max(size_t(1),amount))*rowHeight+52;
     wanted.h+=extra*i.open.unit()+std::clamp(i.yPull.get(),-40.f,65.f);
     wanted.h=std::max(i.bar.h,wanted.h);
+    if(showSearch)wanted.h=std::clamp(dimming.room-wanted.y,i.bar.h,wanted.h);
     if(notice.reveal.goal>0){
         wanted=toolbar.expanded(true);
         wanted.w=std::min(520.f,wanted.w);
@@ -257,6 +250,18 @@ void App::islandMotion(){
     i.shell.w=std::clamp(i.shell.w,100.f,toolbar.right()-i.shell.x);
     i.bar.x=i.shell.x;i.bar.y=i.shell.y;i.bar.w=i.shell.w;
     i.bar.h=std::min(i.shell.h,i.bar.h);
+    if(pages.landing()&&!reduce){
+        const auto& landing=pages.landingMotion;
+        const float p=landing.progress;
+        float wave=std::max(0.f,p-.18f);
+        float hit=std::sin(wave*17.f)*std::exp(-wave*4.5f)*(1-flow::smooth((p-.77f)/.23f));
+        float stretch=7*hit+2.8f*landing.weight;
+        auto rebound=[&](Rect r){
+            return r.center(r.w-3.2f*stretch,r.h+stretch).move(0,stretch*.62f);
+        };
+        i.shell=rebound(i.shell);i.bar=rebound(i.bar);
+    }
+    islandAdvance();
     for(size_t j=0;j<i.rows.size();j++){
         auto& row=i.rows[j];row.to(saturate((i.open.unit()-.075f*j)*1.6f));
         tick(row,spatial,.0015);
@@ -271,11 +276,26 @@ void App::islandMotion(){
 void App::drawIsland(){
     auto& i=island;
     auto r=i.shell,top=i.bar;
+    // There is one shell throughout the pull. Its search/now-playing ink
+    // fades in place while the material and the mask follow the same edge.
+    float pull=std::max(islandPull.panel.unit(),dimming.player.unit());
+    bool stretching=pull>.001f&&(active()||islandPull.shortcuts);
+    if(stretching){
+        if(islandPull.shortcuts){islandShortcuts();return;}
+        islandPlayer();
+        if(pull>=.32f)return;
+    }
+    auto retained=visible.size();
     bool open=i.presenting();
     if(r.w<80)return;
     if(together.notices.reveal.unit()>.001f&&!open){drawRoomNotice(r);return;}
     float emphasis=i.emphasis.unit();
     float reveal=i.open.unit();
+    ThemeScope previousPalette(theme);
+    if(!open){
+        auto ink=glassInk(canvas,theme);
+        if(ink.g!=theme.ink.g){theme.ink=ink;theme.sub=ink.alpha(.80f);}
+    }
     bool previewing=peek.key&&peek.root().action.type==A::Suggestion;
     float shadow=peek.key?0.f:i.depth.unit();
     if(shadow>.001f)canvas.box({0,0,canvas.w(),canvas.h()},0,Color::rgb(0x08131d).alpha((dark?.19f:.12f)*shadow));
@@ -291,12 +311,18 @@ void App::drawIsland(){
     // Share the exact animated contour between optics and content masking.
     auto tint=mix(theme.surface,theme.low,.10f*reveal);
     Lens lens{corner,reduce?0:i.lighting.unit(),float(i.phase),rhythm.unit(),mx,my};
-    if(previewing)canvas.previewGlass(r,corner,theme,mx,my);
-    else canvas.glass(r,tint.alpha(std::lerp(.26f,.57f,reveal)),lens);
-    if(keyboard&&focus==search.key)canvas.box(r.inset(-1.5f),corner+1,theme.accent,2);
-    canvas.mask(r,corner);
+    if(!stretching){
+        if(previewing)canvas.previewGlass(r,corner,theme,mx,my);
+        else if(!open)islandGlass(r,corner);
+        else canvas.glass(r,tint.alpha(std::lerp(.26f,.57f,reveal)),lens);
+        if(keyboard&&focus==search.key)canvas.box(r.inset(-1.5f),corner+1,theme.accent,2);
+    }
+    Canvas::GlassItems lit(canvas);
+    canvas.mask(stretching?islandPanel:r,corner,1-IslandMotion::ease(pull/.32f));
     Rect icon{top.x+9+emphasis*4,top.y,32,top.h};
-    canvas.icon(ic::search,icon,23+2*emphasis,open?theme.accent:theme.sub);
+    float volumeHint=islandPull.meter.unit();
+    canvas.icon(ic::search,icon,23+2*emphasis,(open?theme.accent:theme.sub).alpha(1-volumeHint));
+    if(volumeHint>0)canvas.icon(muted?ic::volume_off:ic::volume_up,icon,22,theme.ink.alpha(volumeHint),true);
     Rect area{top.x+48+emphasis*5,top.y,top.w-100-emphasis*8,top.h};
     bool context=!open&&i.mode!=IslandMode::Rest;
     if(context){
@@ -336,7 +362,7 @@ void App::drawIsland(){
                 if(keyboard&&focus==n.key)canvas.box(r.inset(2),corner-2,theme.accent,1.6f);
                 i.indicator={left,top.cy()-11,16,22};
                 i.renderedLine=i.index;
-            }else{
+            }else if(!stretching||coming){
                 i.art={left,top.cy()-17,34,34};cover(id,i.art,10);
                 auto& n=node(coming?A::ShowUpcoming:A::IslandLyrics,{left,top.y,right-left,top.h},coming?L"Open upcoming queue":L"Show lyrics");
                 if(keyboard&&focus==n.key)canvas.box(r.inset(2),corner-2,theme.accent,1.6f);
@@ -438,12 +464,20 @@ void App::drawIsland(){
         }
         canvas.unclip();
     }
+    if(stretching){
+        // The sync line is normally painted by the cached overlay. During
+        // transfer it must leave under the very same mask as the old text.
+        islandOverlay();i.indicator={};visible.resize(retained);
+    }
+    if(dimming.sample)visible.resize(retained);
     canvas.unmask();
     hitClip={0,0,canvas.w(),canvas.h()};
+    if(!stretching)islandVolume(r,corner);
 }
 void App::islandOverlay(){
     auto& i=island;
     if(i.indicator.w<=0)return;
+    Canvas::GlassItems lit(canvas);
     auto r=i.indicator;
     if(i.mode==IslandMode::Upcoming){
         float f=1-saturate(float(untilCrossfade()/leadTime));

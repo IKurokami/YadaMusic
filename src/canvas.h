@@ -1,5 +1,6 @@
 #pragma once
 #include "platform.h"
+#include "residency.h"
 #include "lyric_fonts.h"
 #include "karaoke.h"
 #include "color.h"
@@ -67,19 +68,36 @@ public:
             it=order.erase(it);
         }
     }
+    size_t cost()const{return used;}
+    size_t size()const{return order.size();}
+    template<class Keep> void trim(size_t maxCount,size_t maxBytes,Keep keep){
+        for(auto i=order.end();i!=order.begin()&&(order.size()>maxCount||used>maxBytes);){
+            --i;
+            if(keep(i->key,i->value))continue;
+            used-=i->cost;index.erase(i->key);i=order.erase(i);
+        }
+    }
     void clear(){order.clear();index.clear();used=0;}
+};
+// Geometry only. Every contour uses the same clear panel optics and dimming.
+struct GlassContour {
+    Rect page{};
+    float head{},tail{},weight{},phase{};
+    float center{},span{},depth{};
+    bool horizon{};
 };
 struct Lens {
     float radius=24, energy=0, phase=0, audio=0;
     float pointerX=-500, pointerY=-500;
     Rect joined{};
     float softness=0;
-    enum class Material { Clear, Cover, Preview } material=Material::Clear;
+    enum class Material { Clear, Cover, Preview, Slider } material=Material::Clear;
     float rimExtension=0;
     float opacity=1;
     float angle=0;
     // A player grouped beside or below a page softens the shared edge.
     float leftRadius=radius,topRadius=radius;
+    GlassContour contour{};
 };
 struct GlassPipeline {
     ComPtr<ID3D11DeviceContext> gpu;
@@ -91,18 +109,45 @@ struct GlassPipeline {
     ComPtr<ID3D11ShaderResourceView> input;
     ComPtr<ID3D11RenderTargetView> windowView,cacheView;
     UINT capacityX=0,capacityY=0;
+    residency::Lifetime capture;
+    bool usedThisFrame{},grown{};
+    void clearCapture();
     void init(ID3D11Device*);
     void releaseTargets();
-    void reserve(ID3D11Device*,UINT,UINT);
+    bool filtered=false;
+    void reserve(ID3D11Device*,UINT,UINT,bool frost=false);
 };
+class Starship;
+class Dib;
 class Canvas {
 public:
     struct Prepared;
     using Hardware=std::shared_ptr<Prepared>;
 private:
     GlassPipeline optics;
+    struct {
+        ComPtr<ID3D11VertexShader> vs;
+        ComPtr<ID3D11PixelShader> ps;
+        ComPtr<ID3D11Buffer> constants;
+        ComPtr<ID3D11BlendState> blend;
+        std::shared_ptr<Starship> ship;
+        bool unavailable{};
+    } dust;
+    struct {
+        ComPtr<ID3D11VertexShader> vs;
+        ComPtr<ID3D11PixelShader> ps;
+        ComPtr<ID3D11Buffer> constants;
+        ComPtr<ID3D11BlendState> blend;
+        bool unavailable{};
+    } liquid;
     ComPtr<ID2D1StrokeStyle1> fixed;
     HWND window{};
+    ComPtr<ID2D1HwndRenderTarget> compatible;
+#if defined(YADA_BOOTSTRAP_EXPERIMENTS)
+    std::shared_ptr<Dib> dib;
+#else
+    static constexpr Dib* dib=nullptr;
+#endif
     ComPtr<ID3D11Device> d3;
     ComPtr<IDXGISwapChain2> swap;
     ComPtr<IDXGIFactory2> factory;
@@ -114,7 +159,26 @@ public:
     struct Pane {
         ComPtr<ID2D1Bitmap1> bitmap;
         Rect source{};
+        ComPtr<ID3D11ShaderResourceView> sample;
+        Color base;
     };
+    struct Stardust {
+        Rect view,orbit;
+        float age,time,offset;
+        float bodyY,scale,open,motion;
+        Rect origin,previousOrigin;
+        Color border;
+        std::span<const Rect> before,after;
+    };
+    Color pageColor()const{return page.base;}
+    bool stardust(const Stardust&,Pane& previous,groups::Corners);
+    // Map the moving card into the section that terminates at the Island.
+    struct PageFlight {
+        Rect card,pill;
+        Color ink;
+        float phase,head,tail,weight;
+    };
+    bool drawFlight(const PageFlight&);
     // An offscreen scene can be sampled by the glass shader too. Keep
     // its native target separate from the page history and player cache.
     struct Layer {
@@ -127,6 +191,7 @@ private:
     void swapLayer(Layer&);
     Pane page,prior;
     float pageX=0,pageY=0;
+    float letterTime=1;
     bool recording=false;
     ComPtr<ID2D1SolidColorBrush> brush;
     ComPtr<ID2D1StrokeStyle> round;
@@ -141,9 +206,12 @@ private:
     Cache<ComPtr<IDWriteTextLayout>> layouts{540};
     Cache<ComPtr<IDWriteTextFormat>> formats{90};
     Cache<ComPtr<ID2D1Geometry>> paths{190};
-    struct Cover {ComPtr<ID2D1Bitmap1> bitmap;int requested=0;float subjectY=-1;};
+    struct Cover {ComPtr<ID2D1Bitmap1> bitmap;int requested=0;float subjectY=-1;uint64_t seen{};};
+    uint64_t imageFrame{};
+    void uploadPixels(size_t,const Pixels&,int,Pixels* owned);
+    void replayTransfers();
     // Allow two full 2048px sleeves during a track change plus thumbnails.
-    Cache<Cover> images{168,40*1024*1024};
+    Cache<Cover> images{168,residency::covers};
     struct VideoSurface {
         ComPtr<ID2D1Bitmap1> bitmap;
         UINT width{},height{};
@@ -157,10 +225,12 @@ private:
     Handle latency;
     UINT width=0,height=0;
     DWORD occlusionCookie{};
-    void initFonts();
+    void initRenderer(bool quick);
     void initDevice(bool warp,Hardware ready={});
     void releaseDevice();
-    ID2D1SolidColorBrush* pen(Color c);
+    float itemLight=0;
+    Color itemColor(Color,bool glyph)const;
+    ID2D1SolidColorBrush* pen(Color c,bool glyph=false);
     ID2D1Geometry* rounded(float w,float h,float radius);
     ID2D1Geometry* rounded(float w,float h,groups::Corners corners);
     ID2D1Geometry* outline(shape::Form,float,shape::Start);
@@ -175,7 +245,15 @@ public:
     float w()const{return width*96.f/dpi;}
     float h()const{return height*96.f/dpi;}
     HANDLE waitable()const{return latency.h;}
-    void init(HWND,bool quick=false);
+    struct FontJob {
+        ComPtr<IDWriteFactory5> factory;
+        ComPtr<IDWriteFontCollection1> collection;
+        Str face=googleSansFamily;
+        int64_t started{},finished{};
+        std::atomic<bool> ready{};
+        void prepare();
+    };
+    void init(HWND,bool quick=false,FontJob* early=nullptr);
     bool starting()const{return temporary;}
     static Hardware prepareHardware(std::stop_token,const std::atomic<double>& idleAt);
     void keepSoftware();
@@ -199,14 +277,25 @@ public:
     void clearScene(){if(!recording){scene.Reset();optics.cacheView.Reset();optics.cache.Reset();}}
     bool solidMaterials=false;
     int glassDim=0;
+    // Only the controls painted inside a lens opt in. Nested menus share
+    // one exposure. A bitmap, a glass backdrop and a later page do not.
+    class GlassItems {
+        Canvas& target;
+        float prior;
+    public:
+        explicit GlassItems(Canvas&,float amount=1);
+        GlassItems(const GlassItems&)=delete;
+        GlassItems& operator=(const GlassItems&)=delete;
+        ~GlassItems(){target.itemLight=prior;}
+    };
     void glass(Rect,Color tint,const Lens&);
-    void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0,float angle=0);
+    void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0,float angle=0,
+                    const GlassContour& contour={});
     void previewGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1);
     HRESULT end(double* presentStart=nullptr);
     void recover(Hardware ready={});
-    void translate(float x,float y,float zoom=1){
-        dc->SetTransform(D2D1::Matrix3x2F(zoom,0,0,zoom,x-pageX,y-pageY));
-    }
+    void translate(float x,float y,float zoom=1);
+    bool framebuffer()const{return dib!=nullptr;}
     void beginPage(Rect r,Color background);
     // A preview keeps only its transparent foreground between page turns.
     // endPage returns to the window just like a normal page render.
@@ -234,6 +323,8 @@ public:
     void glow(Rect r,Color color);
     void line(float x1,float y1,float x2,float y2,float thickness,Color color);
     float text(View text,Rect r,float size,Color color,int weight=500,Align align=Left,int symbol=0,bool wrap=false,float spacing=0);
+    void revealPageText(float seconds){letterTime=seconds;}
+    void caption(View,Rect,Color,float age,float exit);
     void sungText(View,Rect,float size,int weight,Color base,Color sung,double progress,bool wrap,Align align=Left,int face=0);
     void sungText(View,Rect,float size,int weight,Color base,Color sung,Karaoke timing,bool wrap,Align align=Left,int face=0);
     IDWriteTextLayout* typeset(View,float width,float height,float size,int weight,Align,int symbol=0,bool wrap=false,float spacing=0);
@@ -252,8 +343,19 @@ public:
     void play(Rect r,float progress,Color c);
     void organic(Rect r,Color c,float progress=0,float angle=0);
     void wave(Rect r,float fraction,float amplitude,float phase,Color c,Color rest);
-    void upload(size_t key,const Pixels& pixels,int requested=0);
-    int imageSize(size_t key){auto p=images.find(key);return p?p->requested:0;}
+    void upload(size_t key,const Pixels& pixels,int requested=0){uploadPixels(key,pixels,requested,nullptr);}
+    void upload(size_t key,Pixels&& pixels,int requested=0){uploadPixels(key,pixels,requested,&pixels);}
+    void freeIdle(bool minimized,bool pressure,bool discardPage,size_t current,UINT retention);
+    bool needsTrim(){
+        if(std::exchange(optics.usedThisFrame,false))return std::exchange(optics.grown,false);
+        if(optics.capture.state!=residency::State::Active)return false;
+        optics.capture.idle();return true;
+    }
+    void recordMemory(const char* phase,Hardware prepared={})const;
+    int imageSize(size_t key){
+        if(framebuffer())for(auto& item:transfer)if(item.key==key)return item.requested;
+        auto p=images.find(key);return p?p->requested:0;
+    }
     float subjectY(size_t key){auto p=images.find(key);return p?p->subjectY:-1.f;}
     float imageAspect(size_t key){
         auto p=images.find(key);if(!p||!p->bitmap)return 0;

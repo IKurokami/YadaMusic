@@ -119,6 +119,7 @@ public:
     ~Store();
     void open(const fs::path&,const fs::path& previousLibrary={});
     ResumeState resume(int startTrack=-1);
+    void releaseCache(){if(sql)exec("PRAGMA shrink_memory");}
     Library read(LibraryIndex* index=nullptr,std::stop_token stop={});
     Versions versions(bool& invalid,Id pinnedFor=0);
     Version change(VersionOp,Version);

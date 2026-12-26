@@ -303,6 +303,37 @@ void personalHome(){
     REQUIRE(home.rows[2].id==L"abcdefghij3");
     REQUIRE(yt::detail::catalog(data,{Page::History}).rows.size()==4);
 }
+void releaseShelves(){
+    auto data=parse(R"({"contents":{"sectionListRenderer":{"contents":[
+        {"musicCarouselShelfRenderer":{
+          "header":{"musicCarouselShelfBasicHeaderRenderer":{
+            "title":{"runs":[{"text":"Đĩa đơn","navigationEndpoint":{"browseEndpoint":{"browseId":"UC1234567890123456789012"}}}]},
+            "moreContentButton":{"buttonRenderer":{"command":{"browseEndpoint":{
+              "browseId":"MPADUC1234567890123456789012","params":"singles%3D"}}}}}},
+          "contents":[{"musicTwoRowItemRenderer":{"title":{"simpleText":"Single"},
+            "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREtest"}}}}]}},
+        {"musicCarouselShelfRenderer":{
+          "header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"simpleText":"Nhạc mới"},
+            "moreContentButton":{"buttonViewModel":{"onTap":{"innertubeCommand":{"browseEndpoint":{
+              "browseId":"FEmusic_new_releases_albums"}}}}}}},
+          "contents":[{"musicTwoRowItemRenderer":{"title":{"simpleText":"New album"},
+            "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREtest2"}}}}]}}
+    ]}}})");
+    auto page=yt::detail::catalog(data,{Page::Explore});
+    REQUIRE(page.shelves.size()==2);
+    auto& singles=page.shelves[0];
+    REQUIRE(singles.more.kind==Kind::Category&&singles.more.id==L"MPADUC1234567890123456789012");
+    REQUIRE(singles.more.params==L"singles%3D"&&page.shelves[1].more.id==L"FEmusic_new_releases_albums");
+    page.more=L"parent";page.editable=true;
+    auto section=page.section(page.shelves[1]);
+    REQUIRE(section.title==L"Nhạc mới"&&section.rows.size()==1&&section.rows.front().title==L"New album");
+    REQUIRE(!section.editable&&section.more.empty()&&page.section({L"Bad",99,SIZE_MAX}).rows.empty());
+    auto grid=parse(R"({"header":{"musicHeaderRenderer":{"title":{"simpleText":"Artist"}}},
+        "contents":{"gridRenderer":{"items":[{"musicTwoRowItemRenderer":{"title":{"simpleText":"Single"},
+          "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREtest"}}}}]}}})");
+    auto full=yt::detail::catalog(grid,{Page::Details,{},singles.more});
+    REQUIRE(full.title==singles.title&&full.subtitle==L"Artist"&&full.rows.size()==1);
+}
 void collaborators(){
     auto data=parse(R"({
       "contents":{"sectionListRenderer":{"contents":[
@@ -590,6 +621,12 @@ void caching(){
         REQUIRE(*value=="first"&&fs::exists(file));
         REQUIRE(*c.obtain("browse",60,true,{},[]{return "err";})=="first");
         REQUIRE(counts.memoryHits==1);
+        // Releasing the RAM cache must not revoke a worker's in-flight
+        // immutable response, clear the disk copy or retain RAM-only keys.
+        c.obtain("volatile",20,false,{},[]{return "transient";});
+        c.releaseMemory();
+        REQUIRE(*value=="first");
+        REQUIRE(*c.obtain("volatile",20,false,{},[]{return "reloaded";})=="reloaded");
         REQUIRE(*c.obtain("browse",60,true,{},[]{return "fresh";},true)=="fresh");
         c.obtain("query",20,false,{},[]{return "memory only";});
         c.obtain("home",60,true,{},[]{return "old cursor";});
@@ -663,6 +700,7 @@ int main(){
         webAccounts();puts("Protected session migration, switching, stale updates and sign-out passed");
         personalHome();puts("Account identity, signed-out detection and personalized Home shelves passed");
         metadata();puts("Catalog, continuation, lyrics and metadata parsing passed");
+        releaseShelves();puts("Discography filters, release links and isolated shelf snapshots passed");
         collaborators();puts("Linked artists, guest IDs, duplicates, punctuation and legacy credits passed");
         previewShelves();puts("Artist preview sections, duplicate tracks and viewport mapping passed");
         searchGroups();puts("Search grouping, original row actions and responsive lead layout passed");

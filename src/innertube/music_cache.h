@@ -27,6 +27,7 @@ public:
     Bytes obtain(std::string key,int seconds,bool disk,Stop,Fetch,bool refresh=false,DiskUse=DiskUse::Normal);
     void limit(size_t mb);
     void clear();
+    void releaseMemory();
 private:
     struct Entry { Bytes bytes; int64_t expires; uint64_t last; };
     struct Flight {
@@ -55,6 +56,7 @@ class ArtworkCache {
     Counters& counters;
 public:
     ArtworkCache(MetadataCache& c,Counters& s):cache(c),counters(s){}
-    std::string get(View url,Stop);
+    MetadataCache::Bytes shared(View url,Stop);
+    std::string get(View url,Stop stop){auto bytes=shared(url,stop);return bytes?*bytes:std::string{};}
 };
 }

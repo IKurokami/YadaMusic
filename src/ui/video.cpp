@@ -72,13 +72,47 @@ void App::drawVideoCover(Rect crop,float radius,float opacity){
 }
 void App::videoToggleControls(Rect slot,Color ink,Color sub){
     if(slot.w<24||slot.h<18)return;
-    (void)sub;
     bool on=videoEnabled;
     if(slot.w>=50){
-        connected(slot,{
-            {{A::VideoMode,1},ic::album,L"Image",!on,Tone::Track,false,1,false,!on},
-            {{A::VideoMode,2},ic::slideshow,L"Video",on,Tone::Track,false,1,false,on}
-        },false,std::clamp(slot.h*.52f,13.f,18.f));
+        auto& n=node({A::VideoMode,0,1},slot,L"Switch between image and video",on);
+        n.status=on?L"Video":L"Image";
+        followPointer(n,slot);
+        const bool held=drag.type==Drag::Type::VideoSwitch;
+        if(held)n.select.jump(std::clamp(float(on)+(drag.lastX-drag.x)/drag.initial,0.f,1.f));
+        float t=n.select.unit(),over=n.hover.unit(),press=held?1.f:n.press.unit();
+        float wave=reduce?0.f:4*t*(1-t);
+        float half=slot.w*.5f,pad=slot.h*.086f;
+        float dx=n.tiltX.get(),dy=n.tiltY.get();
+        const auto white=Color::rgb(0xffffff),black=Color::rgb(0x0b1020);
+        bool paleInk=ink.g>.5f;
+        canvas.box(slot,slot.h*.5f,(paleInk?black:white).alpha(.46f));
+        canvas.gradient(slot,slot.h*.5f,ink.alpha(.055f),ink.alpha(.15f+.04f*over),true);
+        canvas.box(slot.inset(.5f),slot.h*.5f,ink.alpha(.15f),1);
+
+        // Draw the magnified glyphs through a single moving glass lens.
+        // The reflection follows the pointer independently of the spring.
+        auto glyphs=[&](bool lens){
+            float size=std::clamp(slot.h*.61f,14.f,21.f);
+            for(int i=0;i<2;++i){
+                auto icon=slot.center(half,slot.h).move((i-.5f)*(half-pad),0);
+                if(lens)icon=icon.move(dx,dy*.65f-1.2f*wave);
+                canvas.rotatingIcon(i?ic::slideshow:ic::album,icon,size*(lens?1.06f-.04f*press:.94f),
+                    lens?black:mix(sub,ink,.36f+.28f*over),lens?dx*5.f+(i?-10.f:10.f)*wave:0.f,lens);
+            }
+        };
+        glyphs(false);
+        float travel=(n.select.get()-.5f)*(half-pad);
+        float width=half-pad+slot.h*(.16f*wave+.055f*press);
+        float height=slot.h-2*pad-press+wave;
+        auto thumb=slot.center(width,height).move(travel+.65f*dx,.55f*dy-.6f*wave);
+        float radius=height*.5f;
+        canvas.box(thumb.move(0,1.3f).inset(-.75f),radius+.75f,black.alpha(.16f));
+        canvas.gradient(thumb,radius,white,mix(white,theme.tint,.14f),true);
+        canvas.box(thumb.inset(.45f),radius,white.alpha(.82f),.9f);
+        float shine=thumb.cx()-dx*width*.14f;
+        canvas.line(shine-width*.13f,thumb.y+1,shine+width*.13f,thumb.y+1,1,white);
+        canvas.mask(thumb,radius);glyphs(true);canvas.unmask();
+        if(keyboard&&focus==n.key)canvas.box(slot.inset(-2),slot.h*.5f+2,ink,1.5f);
         return;
     }
     button({A::VideoMode,0},slot,on?ic::slideshow:ic::album,

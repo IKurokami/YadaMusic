@@ -5,7 +5,7 @@
 namespace pm {
 namespace {
 constexpr UINT_PTR previewTimerId=15;
-constexpr UINT hoverDelay=780,switchDelay=420,holdDelay=475,leaveDelay=165;
+constexpr UINT holdDelay=475;
 bool eligible(const Control* n,bool deliberate){
     if(!n||n->disabled||n->range||n->edit||n->bounds.h<18||n->bounds.w<28)return false;
     auto a=n->action;
@@ -139,7 +139,7 @@ bool App::previewHold(UINT message,float x,float y){
 }
 void App::cancelPreviewDwell(){
     KillTimer(hwnd,previewTimerId);
-    dwell={};peek.leave=0;
+    dwell={};
 }
 void App::closePreview(bool immediate){
     if(!peek.key&&!dwell.key)return;
@@ -160,57 +160,24 @@ void App::closePreview(bool immediate){
     if(immediate||reduce)replacePreview({});
     request();
 }
-void App::previewPointer(float x,float y,bool contact){
-    if(drag.hold.from>=0&&!drag.hold.cover)return;
-    if(!loaded||modal||pages.recent||drag.active||textDragging||
-       (!contact&&pressed))return;
+void App::previewPointer(float x,float y){
+    // Only a physical press may start this timer. Keyboard previews have
+    // their own explicit command and do not depend on pointer motion.
+    if(pullRefresh.active()||islandPull.shown()||(drag.hold.from>=0&&!drag.hold.cover))return;
+    if(!loaded||modal||pages.recent||drag.active||textDragging)return;
     auto n=at(x,y);
-    if(searchFocus&&(!n||n->action.type!=A::Suggestion))return;
-    bool switching=false;
-    if(peek.shown()){
-        if(contact&&peek.browsing()&&n&&!n->disabled&&peek.owns(n->action)&&
-           Preview::rowOf(n->action)>=0&&peek.depth()<8&&
-           (n->action.slot==int(A::None)||(n->action.slot==int(A::Play)&&peek.stack.back().tracks))){
-            peek.leave=0;
-            dwell={n->key,x,y,now()+holdDelay*.001,true,true};
-            SetTimer(hwnd,previewTimerId,holdDelay,nullptr);
-            return;
-        }
-        if(peek.held||peek.pinned)return;
-        if(peek.contains(x,y,9)||peek.source.inset(-5).has(x,y)){
-            if(peek.leave){KillTimer(hwnd,previewTimerId);peek.leave=0;}
-            return;
-        }
-        if(!contact&&eligible(n,false)&&n->key!=peek.key){
-            // Start the next dwell during the previous card's return.
-            closePreview();switching=true;
-        }else{
-            if(!peek.leave){
-                peek.leave=now()+leaveDelay*.001;
-                SetTimer(hwnd,previewTimerId,leaveDelay,nullptr);
-            }
-            return;
-        }
-    }
-    // Drawers and player controls expose only their own hit targets.
-    // Require a deliberate hold there so a parked pointer stays quiet.
-    if(!eligible(n,contact)||(!contact&&(pages.menu||shade.active||(coverLyrics&&!upNext.open)))){
-        if(dwell.key)closePreview();
-        return;
-    }
-    if(dwell.key==n->key&&dwell.hold==contact&&std::hypot(dwell.x-x,dwell.y-y)<7.f)return;
-    auto delay=contact?holdDelay:switching?switchDelay:hoverDelay;
-    dwell={n->key,x,y,now()+delay*.001,contact};
-    SetTimer(hwnd,previewTimerId,delay,nullptr);
+    if(!n||n->disabled||(searchFocus&&n->action.type!=A::Suggestion))return;
+    bool inside=peek.shown();
+    if(inside){
+        if(!peek.browsing()||!peek.owns(n->action)||Preview::rowOf(n->action)<0||peek.depth()>=8)return;
+        if(n->action.slot!=int(A::None)&&!(n->action.slot==int(A::Play)&&peek.stack.back().tracks))return;
+    }else if(!eligible(n,true))return;
+    dwell={n->key,x,y,now()+holdDelay*.001,true,inside};
+    SetTimer(hwnd,previewTimerId,holdDelay,nullptr);
 }
 void App::previewTimer(){
+    if(pullRefresh.active()){cancelPreviewDwell();return;}
     auto time=now();
-    if(peek.leave){
-        if(time<peek.leave){SetTimer(hwnd,previewTimerId,UINT((peek.leave-time)*1000)+1,nullptr);return;}
-        closePreview();
-        previewPointer(mx,my);
-        return;
-    }
     if(!dwell.key)return;
     if(time<dwell.due){SetTimer(hwnd,previewTimerId,UINT((dwell.due-time)*1000)+1,nullptr);return;}
     auto candidate=std::exchange(dwell,{});
@@ -231,15 +198,12 @@ void App::previewTimer(){
         }
         return;
     }
-    if(!eligible(n,candidate.hold)||n->key!=key||modal||pages.recent||drag.active||
-       textDragging||(candidate.hold?pressed!=key:pressed!=0)||IsIconic(hwnd))return;
-    auto a=n->action;
-    bool tray=a.type==A::Jump&&upNext.open&&upNext.rows.has(mx,my);
-    if(!candidate.hold&&a.type!=A::Expand&&std::abs((tray?upNext.list:scroll).velocity())>35)return;
-    openPreview(*n,candidate.hold,candidate.hold);
+    if(!candidate.hold||!eligible(n,true)||n->key!=key||modal||pages.recent||drag.active||
+       textDragging||pressed!=key||IsIconic(hwnd))return;
+    openPreview(*n,true,true);
 }
 bool App::openPreview(Control& n,bool deliberate,bool held){
-    if(!loaded||modal||pages.recent||drag.active||textDragging||
+    if(pullRefresh.active()||islandPull.shown()||pages.landing()||!loaded||modal||pages.recent||drag.active||textDragging||
        (searchFocus&&n.action.type!=A::Suggestion)||editor.composing()||
        !eligible(&n,deliberate)||(!deliberate&&(pages.menu||shade.active||(coverLyrics&&!upNext.open))))return false;
     Preview value;
@@ -463,6 +427,7 @@ void App::previewDock(Rect window,float progress){
     peek.menu=dock;
     if(progress<=.01f)return;
     canvas.previewGlass(dock,31,theme,mx,my,progress);
+    Canvas::GlassItems lit(canvas,progress);
     if(progress<1)canvas.mask(dock.inset(-1),0,progress);
     auto ink=theme.onTint;
     auto strip=dock.inset(14);
@@ -602,6 +567,7 @@ void App::drawPreview(){
         return;
     }
 
+    Canvas::GlassItems lit(canvas,alpha*visibility);
     // Reflow the title and credit from their compact line boxes. Reserve a
     // second line with DirectWrite before placing the artist and play action.
     auto text=target.text;

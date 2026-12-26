@@ -17,6 +17,8 @@ public:
     ResolveStream resolver(View videoId,Quality);
     ResolveStream videoResolver(View videoId,Quality);
     std::string artwork(View url,Stop);
+    std::shared_ptr<const std::string> sharedArtwork(View url,Stop);
+    void releaseMemory();
     Statistics stats()const;
     void cacheLimit(size_t megabytes);
     void clearCache();

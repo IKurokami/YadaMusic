@@ -1,15 +1,23 @@
 #include "canvas.h"
+#include "startup.h"
+#include "memory_report.h"
+#if defined(YADA_GPU_DIAGNOSTICS)
+#include <d3d11sdklayers.h>
+#endif
+#include "dib.h"
 #include <condition_variable>
+#include <optional>
 #include <wincodec.h>
 namespace pm {
 using namespace D2D1;
-void Canvas::initFonts(){
+void Canvas::FontJob::prepare(){
+    started=startup::ticks();
     check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory5),
-        reinterpret_cast<IUnknown**>(dw.GetAddressOf())));
-    ComPtr<IDWriteFontSetBuilder1> builder;check(dw->CreateFontSetBuilder(&builder));
+        reinterpret_cast<IUnknown**>(factory.GetAddressOf())));
+    ComPtr<IDWriteFontSetBuilder1> builder;check(factory->CreateFontSetBuilder(&builder));
     auto add=[&](const fs::path& path){
         ComPtr<IDWriteFontFile> file;
-        return SUCCEEDED(dw->CreateFontFileReference(path.c_str(),nullptr,&file))
+        return SUCCEEDED(factory->CreateFontFileReference(path.c_str(),nullptr,&file))
             && SUCCEEDED(builder->AddFontFile(file.Get()));
     };
     wchar_t custom[32768]{};
@@ -19,14 +27,16 @@ void Canvas::initFonts(){
     add(dir/L"GoogleSansFlex.ttf");
     add(dir/L"Symbols0.ttf");add(dir/L"Symbols1.ttf");
     ComPtr<IDWriteFontSet> set;check(builder->CreateFontSet(&set));
-    check(dw->CreateFontCollectionFromFontSet(set.Get(),&fonts));
+    check(factory->CreateFontCollectionFromFontSet(set.Get(),&collection));
     if(external){
         ComPtr<IDWriteFontFamily> f;
         ComPtr<IDWriteLocalizedStrings> names;
         wchar_t name[256]{};
-        if(SUCCEEDED(fonts->GetFontFamily(0,&f))&&SUCCEEDED(f->GetFamilyNames(&names))&&
-           SUCCEEDED(names->GetString(0,name,256)))family=name;
+        if(SUCCEEDED(collection->GetFontFamily(0,&f))&&SUCCEEDED(f->GetFamilyNames(&names))&&
+           SUCCEEDED(names->GetString(0,name,256)))face=name;
     }
+    finished=startup::ticks();
+    ready.store(true,std::memory_order_release);
 }
 bool Canvas::hasLyricFont(int selection){
     if(selection<=0||selection>=lyricFontCount)return false;
@@ -60,18 +70,37 @@ namespace {
 constexpr UINT64 textureBudget=8*1024*1024;
 bool forceWarp(){return GetEnvironmentVariableW(L"YADAMUSIC_WARP",nullptr,0)!=0;}
 HRESULT createDevice(D3D_DRIVER_TYPE type,UINT flags,ID3D11Device** out){
+#if defined(YADA_GPU_DIAGNOSTICS)
+    auto debug=D3D11CreateDevice(nullptr,type,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT|flags|D3D11_CREATE_DEVICE_DEBUG,
+        nullptr,0,D3D11_SDK_VERSION,out,nullptr,nullptr);
+    if(SUCCEEDED(debug))return debug;
+    OutputDebugStringW(L"YadaMusic: D3D11 debug layer unavailable.\n");
+    fputs("D3D11 debug layer unavailable\n",stderr);
+#endif
     return D3D11CreateDevice(nullptr,type,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT|flags,
         nullptr,0,D3D11_SDK_VERSION,out,nullptr,nullptr);
 }
-// Some drivers defer expensive work until the first real Present. Submit
-// one offscreen pixel while the worker still has exclusive device access.
-// Composition is optional. Only the window thread ever binds the HWND.
-void warmPresent(ID3D11Device* device){
-    ComPtr<IDXGIDevice> gi;
-    ComPtr<IDXGIAdapter> adapter;
-    ComPtr<IDXGIFactory2> factory;
-    if(FAILED(device->QueryInterface(IID_PPV_ARGS(&gi)))||FAILED(gi->GetAdapter(&adapter))||
-       FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))return;
+void makeFactory(ComPtr<ID2D1Factory1>& factory,ComPtr<ID2D1StrokeStyle>& round){
+    check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf()));
+    auto spec=StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND);
+    check(factory->CreateStrokeStyle(spec,nullptr,0,&round));
+}
+void makeContext(ID3D11Device* gpu,ID2D1Factory1* d2,UINT64 budget,
+                 ComPtr<ID2D1Device>& device,ComPtr<ID2D1DeviceContext>& dc,
+                 ComPtr<ID2D1SolidColorBrush>& brush,ComPtr<IDXGIFactory2>& factory){
+    ComPtr<IDXGIDevice> gi;check(gpu->QueryInterface(IID_PPV_ARGS(&gi)));
+    check(d2->CreateDevice(gi.Get(),&device));
+    check(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&dc));
+    device->SetMaximumTextureMemory(budget);
+    dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    dc->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+    check(dc->CreateSolidColorBrush(ColorF(0u),&brush));
+    ComPtr<IDXGIAdapter> adapter;check(gi->GetAdapter(&adapter));
+    check(adapter->GetParent(IID_PPV_ARGS(&factory)));
+}
+// Validate interop before retiring a working surface. Only the UI thread
+// owns the HWND. No temporary chain is attached to the desktop.
+void warmPresent(ID3D11Device* device,IDXGIFactory2* factory,ID2D1DeviceContext* dc){
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Width=desc.Height=desc.SampleDesc.Count=1;
     desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -79,13 +108,35 @@ void warmPresent(ID3D11Device* device){
     desc.BufferCount=2;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;desc.Scaling=DXGI_SCALING_STRETCH;
     ComPtr<IDXGISwapChain1> chain;
-    if(SUCCEEDED(factory->CreateSwapChainForComposition(device,&desc,nullptr,&chain)))
-        chain->Present(0,0);
+    ComPtr<ID2D1Bitmap1> target;
+    auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        PixelFormat(desc.Format,D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if(SUCCEEDED(factory->CreateSwapChainForComposition(device,&desc,nullptr,&chain))){
+        ComPtr<IDXGISurface> surface;
+        check(chain->GetBuffer(0,IID_PPV_ARGS(&surface)));
+        check(dc->CreateBitmapFromDxgiSurface(surface.Get(),&prop,&target));
+    }else{
+        // Remote and older sessions can lack composition swap chains.
+        check(dc->CreateBitmap(SizeU(1,1),nullptr,0,&prop,&target));
+    }
+    dc->SetTarget(target.Get());
+    dc->BeginDraw();dc->Clear(ColorF(0u));
+    auto hr=dc->EndDraw();
+    dc->SetTarget(nullptr);
+    check(hr);
+    if(chain)chain->Present(0,0);
+    check(device->GetDeviceRemovedReason());
 }
 }
 struct Canvas::Prepared {
     ComPtr<ID3D11Device> device;
     GlassPipeline optics;
+    ComPtr<IDXGIFactory2> factory;
+    ComPtr<ID2D1Factory1> d2;
+    ComPtr<ID2D1StrokeStyle> round;
+    ComPtr<ID2D1Device> drawing;
+    ComPtr<ID2D1DeviceContext> dc;
+    ComPtr<ID2D1SolidColorBrush> brush;
 };
 Canvas::Hardware Canvas::prepareHardware(std::stop_token stop,const std::atomic<double>& idleAt){
     if(stop.stop_requested())return {};
@@ -96,6 +147,12 @@ Canvas::Hardware Canvas::prepareHardware(std::stop_token stop,const std::atomic<
         if(FAILED(createDevice(D3D_DRIVER_TYPE_HARDWARE,0,&result->device))||stop.stop_requested())return {};
         if(result->device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0)
             result->optics.init(result->device.Get());
+        if(stop.stop_requested())return {};
+        // A private factory avoids touching the active single-threaded
+        // renderer. The completion queue transfers exclusive ownership.
+        makeFactory(result->d2,result->round);
+        makeContext(result->device.Get(),result->d2.Get(),textureBudget,
+                    result->drawing,result->dc,result->brush,result->factory);
         // Even an offscreen Present can serialize window resizing in the
         // driver. Keep device creation parallel, then let input settle before
         // touching the presentation path. Only the worker waits here.
@@ -108,51 +165,187 @@ Canvas::Hardware Canvas::prepareHardware(std::stop_token stop,const std::atomic<
             delay.wait_for(lock,stop,std::chrono::duration<double>(remaining),[]{return false;});
         }
         if(stop.stop_requested())return {};
-        warmPresent(result->device.Get());
+        warmPresent(result->device.Get(),result->factory.Get(),result->dc.Get());
         return result;
     }catch(const std::exception&){return {};}
 }
-void Canvas::init(HWND hwnd,bool quick) {
+void Canvas::init(HWND hwnd,bool quick,FontJob* early) {
     window=hwnd;
-    check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2.GetAddressOf()));
-    auto spec=StrokeStyleProperties(D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_CAP_STYLE_ROUND,D2D1_LINE_JOIN_ROUND);
-    check(d2->CreateStrokeStyle(spec,nullptr,0,&round));
-    initFonts();
+    makeFactory(d2,round);
+    startup::log.factory=startup::ticks();
+    initRenderer(quick);
+    // Worker and UI own disjoint objects. Never wait on the shell STA
+    // (it may itself need the window thread to service COM messages).
+    std::optional<FontJob> local;
+    if(!early||!early->ready.load(std::memory_order_acquire)){
+        early=&local.emplace();
+        early->prepare();
+    }
+    dw=std::move(early->factory);
+    fonts=std::move(early->collection);
+    family=std::move(early->face);
+    startup::log.fontStart=early->started;
+    startup::log.fontReady=early->finished;
+    startup::log.font=startup::ticks();
+}
+void Canvas::initRenderer(bool quick){
     if(quick&&!forceWarp()){
+        wchar_t mode[32]{};
+        auto count=GetEnvironmentVariableW(L"YADAMUSIC_BOOTSTRAP",mode,32);
+        View choice=count&&count<32?View(mode,count):View{};
+        if(choice==L"hardware"){
+            startup::log.path="hardware";
+            recover();return;
+        }
         temporary=true;
-        try{initDevice(true);return;}
-        catch(const std::runtime_error&){
-            // An unavailable software flip chain must not prevent startup.
+        try{
+#if defined(YADA_BOOTSTRAP_EXPERIMENTS)
+            if(choice==L"d2d"||choice==L"dib"){
+                RECT r{};GetClientRect(window,&r);
+                software=true;
+                if(choice==L"dib"){
+                    startup::log.path="dib";
+                    dib=std::make_shared<Dib>();
+                }else{
+                    startup::log.path="d2d";
+                    auto properties=RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                        PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE));
+                    auto options=HwndRenderTargetProperties(window,SizeU(r.right,r.bottom),D2D1_PRESENT_OPTIONS_IMMEDIATELY);
+                    check(d2->CreateHwndRenderTarget(properties,options,&compatible));
+                    // Some D2D software implementations expose only the
+                    // legacy interface. Do not give up offscreen panes.
+                    check(compatible.As(&dc));
+                    dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                    check(dc->CreateSolidColorBrush(ColorF(0u),&brush));
+                }
+                startup::once(startup::log.device);
+                resize(r.right,r.bottom,float(GetDpiForWindow(window)));
+                startup::once(startup::log.surface);
+            }else
+#endif
+            initDevice(true);
+            return;
+        }catch(const std::runtime_error&){
             releaseDevice();
+            startup::log.path="fallback";
             temporary=false;
         }
-    }
+    }else startup::log.path=forceWarp()?"forced-warp":"hardware";
     recover();
 }
+void Canvas::recordMemory(const char* phase,Hardware prepared)const{
+    if(!footprint::log)return;
+    auto bytes=[](const ComPtr<ID2D1Bitmap1>& b)->size_t{
+        if(!b)return 0;
+        auto s=b->GetPixelSize();return size_t(s.width)*s.height*4;
+    };
+    footprint::Sample sample;
+    sample.art=images.cost();
+    for(auto& row:transfer)sample.transfer+=row.pixels.data.capacity()*sizeof(uint32_t);
+    sample.swap=swap?size_t(width)*height*8:0;
+    sample.pages=bytes(page.bitmap)+bytes(prior.bitmap);
+    sample.scene=bytes(scene);sample.video=bytes(videoSurface.bitmap);
+    sample.layouts=layouts.size();sample.formats=formats.size();sample.paths=paths.size();
+    if(optics.copy){
+        D3D11_TEXTURE2D_DESC d{};optics.copy->GetDesc(&d);
+        for(UINT i=0;i<d.MipLevels;++i)
+            sample.glass+=size_t(std::max(1u,d.Width>>i))*std::max(1u,d.Height>>i)*4;
+    }
+    ComPtr<IDXGIDevice> dx;
+    ComPtr<IDXGIAdapter> adapter;
+    ComPtr<IDXGIAdapter3> a;
+    auto source=prepared?prepared->device.Get():d3.Get();
+    if(source&&SUCCEEDED(source->QueryInterface(IID_PPV_ARGS(&dx)))&&SUCCEEDED(dx->GetAdapter(&adapter))&&
+       SUCCEEDED(adapter.As(&a))){
+        DXGI_QUERY_VIDEO_MEMORY_INFO v{};
+        if(SUCCEEDED(a->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&v)))sample.local=v.CurrentUsage;
+        if(SUCCEEDED(a->QueryVideoMemoryInfo(0,DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,&v)))sample.nonlocal=v.CurrentUsage;
+        DXGI_ADAPTER_DESC desc{};
+        if(SUCCEEDED(adapter->GetDesc(&desc)))sample.dedicated=desc.DedicatedVideoMemory;
+    }
+    sample.write(phase);
+}
+void Canvas::replayTransfers(){
+    // Replay once, releasing each CPU allocation immediately. The local
+    // queue also self-destructs if a driver fails halfway through upload.
+    auto batch=std::exchange(transfer,{});
+    for(auto& item:batch){
+        upload(item.key,item.pixels,item.requested);
+        item.pixels={};
+    }
+}
+void Canvas::freeIdle(bool minimized,bool pressure,bool discardPage,size_t current,UINT retention){
+    if((temporary&&!minimized)||recording||!dc)return;
+    // Keep current and recently visible covers. Cached scene replays do
+    // not advance imageFrame, so a paused list cannot age out on its own.
+    const size_t goal=(pressure?2:minimized?3:6)*residency::MiB;
+    const bool crowded=images.cost()>goal||layouts.size()>360;
+    images.trim(minimized?56:112,goal,[&](size_t key,const Cover& cover){
+        return (key&0x7fffffffffffffffull)==current||imageFrame-cover.seen<2;
+    });
+    auto none=[](size_t,const auto&){return false;};
+    if(minimized||pressure){
+        layouts.trim(96,SIZE_MAX,none);formats.trim(32,SIZE_MAX,none);
+        paths.trim(64,SIZE_MAX,none);
+        gradients.clear();glows.clear();
+    }
+    else if(crowded){
+        layouts.trim(240,SIZE_MAX,none);
+        paths.trim(128,SIZE_MAX,none);
+    }
+    const bool oversized=optics.capacityX>width+255||optics.capacityY>height+127;
+    if(minimized||pressure||oversized||optics.capture.expire(GetTickCount64(),retention))
+        optics.clearCapture();
+    if(minimized&&discardPage){page={};clearScene();}
+    if(device&&(minimized||pressure||crowded))
+        device->ClearResources(minimized||pressure?0:retention);
+    if(minimized&&d3){
+        ComPtr<IDXGIDevice3> dx;
+        if(SUCCEEDED(d3.As(&dx)))dx->Trim();
+    }
+}
 void Canvas::keepSoftware(){
+    if(framebuffer()||compatible){releaseDevice();temporary=false;initDevice(true);
+        replayTransfers();return;
+    }
     temporary=false;
-    transfer.clear();
+    std::vector<Upload>{}.swap(transfer);
     device->SetMaximumTextureMemory(textureBudget);
+    // A failed promotion leaves WARP as the permanent renderer. Restore
+    // full glass here, without replacing the swap chain or the art cache.
+    if(d3->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0&&!optics.ps){
+        // Commit only a complete pipeline. A resource-starved device
+        // can continue drawing the solid material style.
+        try{
+            GlassPipeline next;
+            next.init(d3.Get());
+            if(next.ps){
+                check(swap->GetBuffer(0,IID_PPV_ARGS(&next.back)));
+                check(d3->CreateRenderTargetView(next.back.Get(),nullptr,&next.windowView));
+                scene.Reset();
+                optics=std::move(next);
+            }
+        }catch(const std::runtime_error&){return;}
+    }
 }
 void Canvas::initDevice(bool warp,Hardware ready){
     software=warp;
     if(ready&&!warp){
         d3=std::move(ready->device);
         optics=std::move(ready->optics);
+        // Geometries and strokes belong to the old factory. DirectWrite
+        // layouts, the editor and the UI timeline remain valid.
+        paths.clear();fixed.Reset();
+        d2=std::move(ready->d2);round=std::move(ready->round);
+        device=std::move(ready->drawing);dc=std::move(ready->dc);
+        factory=std::move(ready->factory);brush=std::move(ready->brush);
     }else{
         check(createDevice(warp?D3D_DRIVER_TYPE_WARP:D3D_DRIVER_TYPE_HARDWARE,
             D3D11_CREATE_DEVICE_SINGLETHREADED,&d3));
-        if(d3->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0)optics.init(d3.Get());
+        if(!temporary&&d3->GetFeatureLevel()>=D3D_FEATURE_LEVEL_10_0)optics.init(d3.Get());
     }
-    ComPtr<IDXGIDevice> gi;check(d3.As(&gi));
-    check(d2->CreateDevice(gi.Get(),&device));
-    check(device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&dc));
-    device->SetMaximumTextureMemory(temporary?2*1024*1024:textureBudget);
-    dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    dc->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
-    check(dc->CreateSolidColorBrush(ColorF(0u),&brush));
-    ComPtr<IDXGIAdapter> adapter;check(gi->GetAdapter(&adapter));
-    check(adapter->GetParent(IID_PPV_ARGS(&factory)));
+    startup::once(startup::log.device);
+    if(!dc)makeContext(d3.Get(),d2.Get(),temporary?2*1024*1024:textureBudget,device,dc,brush,factory);
     DXGI_SWAP_CHAIN_DESC1 desc{};
     desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.SampleDesc.Count=1;desc.BufferCount=2;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
@@ -165,16 +358,22 @@ void Canvas::initDevice(bool warp,Hardware ready){
     check(chain.As(&swap));check(swap->SetMaximumFrameLatency(1));
     latency.reset(swap->GetFrameLatencyWaitableObject());
     RECT r{};GetClientRect(window,&r);resize(r.right,r.bottom,float(GetDpiForWindow(window)));
+    startup::once(startup::log.surface);
 }
 Canvas::~Canvas(){
     if(factory&&occlusionCookie)factory->UnregisterOcclusionStatus(occlusionCookie);
 }
 void Canvas::releaseDevice(){
+    if(dc&&!compatible)dc->SetTarget(nullptr);
     if(occlusionCookie)factory->UnregisterOcclusionStatus(occlusionCookie);
     occlusionCookie=0;occluded=false;
-    page={};prior={};pageX=pageY=0;
+    page={};prior={};dust={};liquid={};pageX=pageY=0;
     images.clear();videoSurface={};scene.Reset();gradients.clear();glows.clear();optics={};brush.Reset();target.Reset();
-    dc.Reset();device.Reset();latency.reset();swap.Reset();factory.Reset();
+    dc.Reset();compatible.Reset();
+#if defined(YADA_BOOTSTRAP_EXPERIMENTS)
+    dib.reset();
+#endif
+    device.Reset();latency.reset();swap.Reset();factory.Reset();
     if(d3){
         // Retire deferred references before creating a successor on this HWND.
         ComPtr<ID3D11DeviceContext> ctx;d3->GetImmediateContext(&ctx);
@@ -184,11 +383,37 @@ void Canvas::releaseDevice(){
             if(SUCCEEDED(d3.As(&dx)))dx->Trim();
         }
     }
+#if defined(YADA_GPU_DIAGNOSTICS)
+    ComPtr<ID3D11Debug> debug;
+    if(d3) d3.As(&debug);
+#endif
     d3.Reset();
+#if defined(YADA_GPU_DIAGNOSTICS)
+    if(debug){
+        ComPtr<ID3D11InfoQueue> queue;
+        debug.As(&queue);
+        auto first=queue?queue->GetNumStoredMessagesAllowedByRetrievalFilter():0;
+        auto hr=debug->ReportLiveDeviceObjects(static_cast<D3D11_RLDO_FLAGS>(D3D11_RLDO_DETAIL|D3D11_RLDO_IGNORE_INTERNAL));
+        fprintf(stderr,"D3D11 retirement report HRESULT %08lx\n",hr);
+        if(queue){
+            auto count=queue->GetNumStoredMessagesAllowedByRetrievalFilter();
+            for(auto i=first;i<count;++i){
+                SIZE_T size=0;
+                if(FAILED(queue->GetMessage(i,nullptr,&size))||!size)continue;
+                std::vector<BYTE> buf(size);
+                auto msg=reinterpret_cast<D3D11_MESSAGE*>(buf.data());
+                if(SUCCEEDED(queue->GetMessage(i,msg,&size)))fprintf(stderr,"%s\n",msg->pDescription);
+            }
+        }
+    }
+#endif
     width=height=0;
 }
 void Canvas::recover(Hardware ready){
-    if(d3)releaseDevice();
+    if(d3||compatible||framebuffer()){
+        releaseDevice();
+        if(footprint::log)recordMemory("retired",ready);
+    }
     temporary=false;
     try{initDevice(forceWarp(),std::move(ready));}
     catch(const std::runtime_error&){
@@ -198,13 +423,31 @@ void Canvas::recover(Hardware ready){
         releaseDevice();
         initDevice(true);
     }
-    for(const auto& item:transfer)upload(item.key,item.pixels,item.requested);
-    transfer.clear();
+    replayTransfers();
 }
 void Canvas::resize(UINT x,UINT y,float scale){
-    if(!swap||!x||!y||(x==width&&y==height&&scale==dpi&&target))return;
+    if(!x||!y||(width==x&&height==y&&scale==dpi&&(target||framebuffer())))return;
+    if(framebuffer()||compatible){
+        page={};prior={};scene.Reset();
+        if(framebuffer())dib->resize(x,y,scale);
+        else{
+            target.Reset();
+            check(compatible->Resize(SizeU(x,y)));
+            ComPtr<ID2D1Image> image;
+            dc->GetTarget(&image);
+            if(!image)throw std::runtime_error("No software drawing target");
+            check(image.As(&target));
+            dc->SetDpi(scale,scale);
+        }
+        width=x;height=y;dpi=scale;
+        return;
+    }
+    if(!swap)return;
     page={};prior={};pageX=pageY=0;
     dc->SetTarget(nullptr);target.Reset();scene.Reset();optics.releaseTargets();
+    // Keep the capture through a resize burst. A subsequent glass draw
+    // re-arms the normal grace timer even if the old texture still fits.
+    if(optics.capacityX>x+255||optics.capacityY>y+127)optics.grown=true;
     if(width&&(width!=x||height!=y))check(swap->ResizeBuffers(0,x,y,DXGI_FORMAT_UNKNOWN,DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT));
     width=x;height=y;dpi=scale;
     ComPtr<IDXGISurface> surface;check(swap->GetBuffer(0,IID_PPV_ARGS(&surface)));
@@ -232,7 +475,13 @@ void Canvas::selectScene(){
     }
     dc->SetTarget(scene.Get());
 }
+void Canvas::translate(float x,float y,float zoom){
+    auto transform=Matrix3x2F(zoom,0,0,zoom,x-pageX,y-pageY);
+    if(framebuffer())dib->transform(transform);else dc->SetTransform(transform);
+}
 void Canvas::begin(Color c,bool record){
+    ++imageFrame;
+    if(framebuffer()){recording=false;dib->clear(c);return;}
     recording=record;
     if(record)selectScene();
     dc->BeginDraw();dc->Clear(ColorF(c.r,c.g,c.b,1));
@@ -276,18 +525,20 @@ void Canvas::replay(bool start){
     dc->DrawBitmap(scene.Get(),RectF(0,0,w(),h()),1,D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
 }
 void Canvas::beginPage(Rect r,Color background){
+    if(framebuffer()){page.base=background;page.source=r;dib->beginPage(r,background);return;}
     // The live and previous panes persist. A rail drag temporarily lends us
     // two other targets so Back never loses its full-resolution image.
     UINT x=UINT(std::ceil(r.w*dpi/96)),y=UINT(std::ceil(r.h*dpi/96));
     auto size=page.bitmap?page.bitmap->GetPixelSize():SizeU();
     if(!page.bitmap||size.width<x||size.height<y){
+        page.sample.Reset();
         const auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
             PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),dpi,dpi);
         // Allow for resizing the player without reallocating on every frame.
         check(dc->CreateBitmap(SizeU(std::min(width,(x+255)&~255u),std::min(height,(y+127)&~127u)),
             nullptr,0,&prop,page.bitmap.ReleaseAndGetAddressOf()));
     }
-    pageX=r.x;pageY=r.y;page.source={0,0,r.w,r.h};
+    page.base=background;pageX=r.x;pageY=r.y;page.source={0,0,r.w,r.h};
     dc->SetTarget(page.bitmap.Get());translate(0,0);
     dc->Clear(ColorF(background.r,background.g,background.b,1));
 }
@@ -322,10 +573,12 @@ void Canvas::drawPreviewPane(const Pane& pane,Rect destination,float opacity){
         D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR:D2D1_INTERPOLATION_MODE_LINEAR,RectF(0,0,r.w,r.h));
 }
 void Canvas::endPage(){
+    if(framebuffer())return dib->endPage();
     pageX=pageY=0;translate(0,0);
     dc->SetTarget(recording?scene.Get():target.Get());
 }
 void Canvas::drawPage(Rect r,bool previous,float alpha){
+    if(framebuffer())return dib->page(r,alpha);
     auto& p=previous?prior:page;
     if(!p.bitmap||alpha<=0||r.w<=0||r.h<=0)return;
     bool native=std::abs(r.w-p.source.w)<.001f&&std::abs(r.h-p.source.h)<.001f&&
@@ -361,9 +614,15 @@ void Canvas::drawPreview(Rect r,ID2D1Bitmap1* bitmap){
     dc->DrawBitmap(bitmap,r.raw(),1,D2D1_INTERPOLATION_MODE_CUBIC,source.raw());
 }
 HRESULT Canvas::end(double* presentStart){
+    if(framebuffer()){
+        startup::once(startup::log.raster);
+        if(presentStart)*presentStart=now();
+        return dib->present(window);
+    }
     HRESULT hr=dc->EndDraw();
+    startup::once(startup::log.raster);
     if(presentStart)*presentStart=now();
-    if(SUCCEEDED(hr))hr=swap->Present(1,0);
+    if(SUCCEEDED(hr)&&swap)hr=swap->Present(1,0);
     occluded=hr==DXGI_STATUS_OCCLUDED;
     return hr;
 }

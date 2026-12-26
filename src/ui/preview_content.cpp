@@ -114,13 +114,13 @@ bool App::previewContent(Preview& p){
                 page.kind=K::Groups;page.tab=Tab::Artists;page.title=L"Artists";
                 page.credits=t->credits;page.creditTrack=t->id;
                 for(const auto& credit:page.credits)page.groups.push_back({credit.name,{t->id}});
-            }else if(!previewCredit(page,*t,t->credits.empty()?ArtistCredit{t->artist,t->artistId}:t->credits.front()))return false;
+            }else if(!previewCredit(page,*t,t->credits.empty()?ArtistCredit{t->artist,t->links().artistId}:t->credits.front()))return false;
             break;
         }
         auto name=t->album;
         if(name.empty())return false;
         page.title=name;page.kind=K::Album;page.tab=Tab::Albums;
-        yt::Entry source{yt::Kind::Album,t->albumId,name};
+        yt::Entry source{yt::Kind::Album,t->links().albumId,name};
         if(t->music()&&source.valid())online(details(source,account.signedIn()),name);
         else if(t->music()){
             yt::Query search{yt::Page::Search,name};
@@ -256,8 +256,7 @@ bool App::previewContent(Preview& p){
         if(shelf.more.valid())online(details(shelf.more,account.signedIn()),shelf.title);
         else if(shelf.first<source.rows.size()){
             page.online=true;page.title=shelf.title;page.query.page=yt::Page::Details;
-            auto begin=source.rows.begin()+shelf.first;
-            page.result->rows.assign(begin,begin+std::min(shelf.count,source.rows.size()-shelf.first));
+            *page.result=source.section(shelf);
         }else return false;
         break;
     }
@@ -457,6 +456,15 @@ void App::previewLoad(bool retry){
             if(stop.stop_requested()||!peek.shown()||!peek.browsing())return;
             auto& page=peek.stack.back();
             page.busy=false;page.failed=failed;
+            if((failed||result.rows.empty())&&page.result->more.empty()&&peek.stack.size()==1&&
+               peek.action.type==A::MusicShelf&&dest.music&&peek.action.arg<dest.music->result->shelves.size()){
+                auto& parent=*dest.music->result;
+                if(page.result->rows.empty()){
+                    *page.result=parent.section(parent.shelves[peek.action.arg]);
+                    previewIndex(page);
+                }
+                page.failed=true;return;
+            }
             if(failed)return;
             if(page.result->more.empty()){
                 auto fresh=std::make_shared<yt::Result>(std::move(result));

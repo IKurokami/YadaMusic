@@ -118,6 +118,7 @@ const char* message(NetworkFailure failure){
 }
 std::expected<HttpResult,NetworkFailure> sendRequest(const CurlRequest& req,Counters& counts,Stop stop){
     if(stop.stop_requested())return std::unexpected(NetworkFailure::Cancelled);
+    if(GetEnvironmentVariableW(L"YADAMUSIC_OFFLINE",nullptr,0))return std::unexpected(NetworkFailure::Failed);
     static Runtime runtime;
     if(runtime.result!=CURLE_OK)return std::unexpected(NetworkFailure::Configuration);
     static Pool shared;

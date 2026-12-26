@@ -19,7 +19,7 @@ void App::profileAvatar(Rect b,View picture,View name){
         // album cache, and never attach account information to image requests.
         artworkWorkers[id%artworkWorkers.size()].enqueue([this,id,url=Str(picture),token,resolution]{
             auto image=profileArtwork(url,resolution,token);
-            post([this,id,url,token,resolution,image=std::move(image)]{
+            post([this,id,url,token,resolution,image=std::move(image)]()mutable{
                 pending.erase(id);
                 if(token.stop_requested())return;
                 if(std::ranges::none_of(account.channels,[&](auto& p){return url==p.picture;}))return;

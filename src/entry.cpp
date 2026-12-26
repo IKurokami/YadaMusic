@@ -4,6 +4,25 @@
 #include <roapi.h>
 #include <fstream>
 #include <map>
+#include "startup.h"
+#include "memory_report.h"
+// MSVC puts compiler-generated dynamic initializers in XCU. Bracket
+// them without replacing the CRT entry point, TLS callbacks or SEH.
+extern "C" {
+#pragma comment(linker, "/include:yadaEarlyC")
+#pragma comment(linker, "/include:yadaEarlyCpp")
+#pragma comment(linker, "/include:yadaLateCpp")
+static int beforeC(){pm::startup::log.crt=pm::startup::ticks();return 0;}
+void beforeCpp(){pm::startup::log.constructors=pm::startup::ticks();}
+void afterCpp(){pm::startup::log.constructed=pm::startup::ticks();}
+#pragma section(".CRT$XIB",read)
+#pragma section(".CRT$XCT",read)
+#pragma section(".CRT$XCV",read)
+__declspec(allocate(".CRT$XIB")) int (*yadaEarlyC)()=beforeC;
+__declspec(allocate(".CRT$XCT")) void (*yadaEarlyCpp)()=beforeCpp;
+__declspec(allocate(".CRT$XCV")) void (*yadaLateCpp)()=afterCpp;
+}
+
 namespace pm {
 static Config parse(){
     Config cfg;PWSTR path=nullptr;
@@ -150,7 +169,68 @@ void Metrics::write(const fs::path& file,const Audio& audio,bool software,double
     }
     const auto& wait=slowestWait.wait;
     std::ofstream f(file);
-    f<<std::format(R"({{
+    LARGE_INTEGER hzQpc{};
+    QueryPerformanceFrequency(&hzQpc);
+    auto& t=startup::log;
+    f<<"{\"qpcHz\":"<<hzQpc.QuadPart<<",\"bootstrap\":\""<<t.path<<"\",\"warpModule\":"<<t.warpModule
+     <<",\"d3dModule\":"<<t.d3dModule<<",\"textChanges\":"<<t.textChanges<<",\"qpc\":{";
+    // Zero denotes an unobserved milestone, including failed GPU promotion.
+    auto mark=[&](const char* key,int64_t tick){f<<'\"'<<key<<"\":"<<tick<<',';};
+    mark("crt",t.crt);
+    mark("constructors",t.constructors);
+    mark("constructed",t.constructed);
+    mark("entry",t.entry);
+    mark("apartment",t.apartment);
+    mark("config",t.config);
+    mark("app",t.app);
+    mark("windowClass",t.windowClass);
+    mark("window",t.window);
+    mark("input",t.input);
+    mark("audio",t.audio);
+    mark("provider",t.provider);
+    mark("load",t.load);
+    mark("factory",t.factory);
+    mark("fontStart",t.fontStart);
+    mark("fontReady",t.fontReady);
+    mark("font",t.font);
+    mark("device",t.device);
+    mark("surface",t.surface);
+    mark("drained",t.drained);
+    mark("theme",t.theme);
+    mark("shown",t.shown);
+    mark("render",t.render);
+    mark("layout",t.layout);
+    mark("chrome",t.chrome);
+    mark("rail",t.rail);
+    mark("page",t.page);
+    mark("pane",t.pane);
+    mark("artStart",t.artStart);
+    mark("artEnd",t.artEnd);
+    mark("labels",t.labels);
+    mark("controls",t.controls);
+    mark("laidOut",t.laidOut);
+    mark("mouseDown",t.mouseDown);
+    mark("firstText",t.firstText);
+    mark("textReady",t.textReady);
+    mark("firstGlyph",t.firstGlyph);
+    mark("submit",t.submit);
+    mark("raster",t.raster);
+    mark("present",t.present);
+    mark("pump",t.pump);
+    mark("gpuStart",t.gpuStart);
+    mark("gpuPrepared",t.gpuPrepared);
+    mark("switchBegin",t.switchBegin);
+    mark("hardware",t.hardware);
+    mark("focus",t.focus);
+    mark("text",t.text);
+    mark("textFrame",t.textFrame);
+    mark("navigation",t.navigation);
+    mark("navFrame",t.navFrame);
+    mark("wheel",t.wheel);
+    mark("scrollFrame",t.scrollFrame);
+    mark("resume",t.resume);
+    f<<"\"hydrated\":"<<t.hydrated<<"},";
+    f<<std::format(R"(
 "firstPresentMs":{:.3f},"libraryPresentMs":{:.3f},"interactiveMs":{:.3f},
 "graphicsReadyMs":{:.3f},"deviceReadyMs":{:.3f},"resumeReadMs":{:.3f},"indexReadyMs":{:.3f},"playButtonMs":{:.3f},
 "hardwarePreparedMs":{:.3f},"graphicsHandoffMs":{:.3f},
@@ -200,13 +280,20 @@ void Metrics::write(const fs::path& file,const Audio& audio,bool software,double
 }
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
+    using namespace pm::startup;
+    pm::startup::log.entry=ticks();
+    pm::footprint::open();
+    if(pm::footprint::log)pm::footprint::Sample{}.write("entry");
     double start=pm::now();
     if(FAILED(RoInitialize(RO_INIT_SINGLETHREADED)))return 2;
     int result=1;
     try{
+        pm::startup::log.apartment=ticks();
         SetCurrentProcessExplicitAppUserModelID(L"YadaMusic.Windows");
         auto cfg=pm::parse();
+        pm::startup::log.config=ticks();
         auto app=std::make_unique<pm::App>(std::move(cfg),start);
+        pm::startup::log.app=ticks();
         result=app->run(instance,show);
     }catch(const std::exception& ex){
         auto msg=pm::wide(ex.what());
@@ -217,5 +304,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         }else if(!wcsstr(GetCommandLineW(),L"--snapshot"))
             MessageBoxW(nullptr,msg.c_str(),L"YadaMusic could not start",MB_OK|MB_ICONERROR);
     }
+    pm::footprint::close();
     RoUninitialize();return result;
 }

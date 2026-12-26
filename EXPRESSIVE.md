@@ -74,7 +74,7 @@ Với nhạc YouTube Music, ứng dụng dùng mã kênh của từng người �
 
 Với nhạc trên máy, ứng dụng chỉ tìm ảnh trong thư viện của bạn. Đặt `artist.jpg` trong thư mục bài nhạc hoặc thư mục mang tên nghệ sĩ ngay phía trên thư mục album. Ứng dụng cũng nhận `artist.png`, `artist.jpeg` và `artist.webp`. Khi thiếu ảnh riêng, ứng dụng tìm bìa của một bài chỉ có nghệ sĩ đó. Nếu chỉ có bài hát chung, thẻ hiện chữ cái đầu của tên. Nếu Windows hỗ trợ, ứng dụng tự căn chân dung trên máy và chỉ giữ vị trí cắt theo chiều dọc cùng ảnh trong bộ nhớ.
 
-Trong **Settings → General → Appearance**, kéo **Liquid Glass dimming** về **0%** để giữ độ sáng gốc. Tăng thanh trượt để giảm ánh sáng từ nền hắt qua kính. Độ mờ luôn ở 0%. Chữ và nút bấm giữ độ sáng, mép kính vẫn khúc xạ hình ảnh.
+Trong **Settings → General → Appearance**, nhấn giữ **Liquid Glass dimming** để xem trực tiếp trên Island. Nếu đang có bài, Island mở trình phát thu nhỏ. Nếu chưa có bài, Island hiển thị tìm kiếm. Tỉ lệ phần trăm nằm trong nút kéo. Ở **0%**, màu gốc được giữ nguyên. Tăng giá trị để giảm ánh sáng hắt từ nền và làm chữ, biểu tượng, nút trong kính sáng hơn. Chi tiết nền vẫn sắc nét.
 
 Các bảng **Add music**, **Sort**, **Sleep timer** và tùy chọn bài hát mở gần nút vừa bấm. Các bảng này và **Control center** dùng kính trong. Viền kính khúc xạ hình ảnh phía sau, còn phần phẳng giữ nguyên màu và độ nét của nền. Khi bật chế độ tương phản cao của Windows, ứng dụng có thể thay kính bằng màu đặc để dễ đọc.
 
@@ -100,6 +100,12 @@ Khi bật **Settings → Start song radio and autoplay related music**, bấm ri
 ## Khi nghe nhạc
 
 Kéo **Up next** từ dưới trình phát lên để xem hàng đợi. Bấm một bài trong hàng đợi để chuyển bài ngay trong bảng. Kéo xuống khi đã ở đầu danh sách để đóng bảng và dùng lại thanh tua. Các bộ lọc đề xuất phụ thuộc vào dữ liệu YouTube Music trả về cho bài hiện tại.
+
+Trong **Play queue** và **Up next**, kéo ngang trên ảnh hoặc tên bài. Vuốt ngắn để mở nút, kéo đến khi thấy dấu ✓ rồi thả để thực hiện ngay. Kéo về vị trí ban đầu hoặc nhấn **Esc** để hủy.
+
+- Kéo sang phải để đưa bài lên phát tiếp. Nếu bài đã đứng kế tiếp, bạn có thể đưa nó xuống cuối. Với bài đang phát hoặc bài kế tiếp đã ở cuối, thao tác này mở **Add to playlist**.
+- Kéo sang trái để gỡ đúng lượt phát đó khỏi hàng đợi. Riêng bài đang phát cần bấm **Remove**. Bài trong thư viện và những lượt phát khác của cùng bài vẫn được giữ.
+- Để sắp xếp bằng tay, kéo nút chấm ở **Play queue** hoặc nhấn giữ tên bài rồi kéo dọc trong **Up next**.
 
 Khi luồng nhạc bị gián đoạn, YadaMusic tự thử phát lại từ vị trí đang nghe, kể cả khi bạn thu nhỏ cửa sổ. Nếu bài không phát được, ứng dụng tìm bài kế tiếp trong hàng đợi. Bấm **Pause**, tua hoặc chuyển bài để hủy lần thử đang chờ. Khi mất thiết bị âm thanh hoặc máy chủ yêu cầu chờ, ứng dụng giữ nguyên bài hiện tại.
 

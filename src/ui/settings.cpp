@@ -377,14 +377,19 @@ void App::preferences(){
         groupCell(b,ends,theme.low.alpha(.85f));
         float indent=compact?49.f:58.f;
         canvas.icon(icon,{x+4,b.y,indent-4,b.h},21,theme.sub);
-        canvas.text(label,{x+indent,b.y,131,b.h},compact?14.5f:15.5f,theme.ink,620);
+        bool glass=a.type==A::GlassDim;
+        float titleWidth=glass?std::clamp(w-indent-154.f,106.f,174.f):131.f;
+        canvas.text(label,{x+indent,b.y,titleWidth,b.h},compact?14.5f:15.5f,theme.ink,620);
         Str readout=unit==L"%"?std::format(L"{}%",int(value)):value?std::format(L"{} {}",int(value),unit):Str(L"Off");
         auto chip=Rect{b.r()-84,b.cy()-15,69,30};
-        canvas.box(chip,15,theme.high);
-        canvas.text(readout,chip,14,theme.ink,650,Mid);
-        auto start=x+indent+139;
+        if(!glass){
+            canvas.box(chip,15,theme.high);
+            canvas.text(readout,chip,14,theme.ink,650,Mid);
+        }
+        auto start=x+indent+titleWidth+(glass?18.f:8.f);
+        auto end=glass?b.r()-27:chip.x-18;
         auto before=visible.size();
-        slider(a,{start,b.y,chip.x-start-18,b.h},name,value,0,maximum,theme.accent,theme.muted);
+        slider(a,{start,b.y,end-start,b.h},name,value,0,maximum,theme.accent,theme.muted);
         if(visible.size()>before)visible.back()->status=readout;
     };
     auto tiles=[&](int index,int count,Action a,wchar_t icon,View title,View detail,View name){
@@ -451,7 +456,7 @@ void App::preferences(){
         addRow(0,A::Reduced,ic::speed,L"Reduce motion",systemReduced?L"Managed by Windows":L"Limit movement and transitions",
                systemReduced?L"Reduced motion by Windows":L"Reduce motion",L"animation accessibility transition speed",reduce);
         addLevel(0,A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",
-                 L"glass blur transparency dim shader opacity",float(canvas.glassDim),100,L"%");
+                 L"glass dimming brightness preview text icons transparency opacity",float(canvas.glassDim),100,L"%");
         addRow(0,A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
                L"Compact sections on your personalised Home",L"home layout density compact sections",compactHome);
         // Playback

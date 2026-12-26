@@ -133,6 +133,7 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
     }
     // Lay out text and controls once at their final resolution.
     auto paintGroup=[&](int part,bool interactive){
+        Canvas::GlassItems lit(canvas,part<3?1.f:0.f);
         if(narrow&&part==0){
             Rect tabs{lobby.x,lobby.y,lobby.w,42*s};
             if(room.live){

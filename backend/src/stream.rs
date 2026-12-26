@@ -37,21 +37,38 @@ fn block_count(total: u64) -> usize {
     }
 }
 struct Inner {
-    blocks: Vec<Option<Bytes>>,
-    in_flight: Vec<bool>,
-    /// Block a reader most recently needed; workers prioritize from here.
-    want: usize,
-    readers: usize,
+    // A lease can address 16 GiB. Store only the few ranges a decoder
+    // actually holds, including in-flight claims shared between readers.
+    count: usize,
+    resident: Vec<(usize, Bytes)>,
+    in_flight: Vec<usize>,
     /// Each open reader's id and the block it last read (windowed files keep only
     /// what's near these).
     wants: Vec<(u64, usize)>,
-    resident: Vec<usize>,
 }
 impl Inner {
+    fn get(&self, idx: usize) -> Option<&Bytes> {
+        self.resident.iter().find(|(i, _)| *i == idx).map(|(_, b)| b)
+    }
+    fn release(&mut self, idx: usize) {
+        if let Some(at) = self.in_flight.iter().position(|&i| i == idx) {
+            self.in_flight.swap_remove(at);
+        }
+    }
+    fn prune(&mut self) {
+        let mut j = 0;
+        while j < self.resident.len() {
+            if self.in_window(self.resident[j].0) {
+                j += 1;
+            } else {
+                self.resident.swap_remove(j);
+            }
+        }
+    }
     /// Whether block `i` belongs in memory now.
     fn in_window(&self, i: usize) -> bool {
         i == 0
-            || i + 1 == self.blocks.len()
+            || i + 1 == self.count
             || self
                 .wants
                 .iter()
@@ -69,10 +86,8 @@ impl Shared {
         Arc::new(Self {
             total,
             inner: Mutex::new(Inner {
-                blocks: vec![None; n],
-                in_flight: vec![false; n],
-                want: 0,
-                readers: 0,
+                count: n,
+                in_flight: Vec::new(),
                 wants: Vec::new(),
                 resident: Vec::with_capacity(8),
             }),
@@ -80,14 +95,13 @@ impl Shared {
     }
     fn claim(&self, wanted: usize, ahead: usize) -> Option<usize> {
         let mut inner = self.inner.lock().unwrap();
-        inner.want = wanted;
-        let n = inner.blocks.len();
-        let start = inner.want.min(n.saturating_sub(1));
+        let n = inner.count;
+        let start = wanted.min(n.saturating_sub(1));
         for i in start..n.min(start + ahead) {
-            if inner.blocks[i].is_some() || inner.in_flight[i] {
+            if inner.get(i).is_some() || inner.in_flight.contains(&i) {
                 continue;
             }
-            inner.in_flight[i] = true;
+            inner.in_flight.push(i);
             return Some(i);
         }
         None
@@ -95,29 +109,13 @@ impl Shared {
 
     fn put(&self, idx: usize, data: Bytes) {
         let mut inner = self.inner.lock().unwrap();
-        inner.blocks[idx] = Some(data);
-        inner.in_flight[idx] = false;
-        inner.resident.push(idx);
-        // Scan resident indices only, independent of the track duration.
-        let mut j = 0;
-        while j < inner.resident.len() {
-            let i = inner.resident[j];
-            if !inner.in_window(i) {
-                inner.blocks[i] = None;
-                inner.resident.swap_remove(j);
-            } else {
-                j += 1;
-            }
-        }
+        inner.release(idx);
+        inner.resident.push((idx, data));
+        inner.prune();
     }
     pub fn bytes(&self) -> usize {
         let inner = self.inner.lock().unwrap();
-        inner
-            .resident
-            .iter()
-            .filter_map(|&i| inner.blocks[i].as_ref())
-            .map(|b| b.len())
-            .sum()
+        inner.resident.iter().map(|(_, b)| b.len()).sum()
     }
     fn range(&self, idx: usize) -> (u64, u64) {
         (block_start(idx), block_start(idx + 1).min(self.total) - 1)
@@ -140,8 +138,7 @@ impl StreamReader {
         let cold;
         {
             let mut inner = shared.inner.lock().unwrap();
-            inner.readers += 1;
-            cold = inner.blocks[0].is_none();
+            cold = inner.get(0).is_none();
             inner.wants.push((id, 0));
         }
         Self {
@@ -170,7 +167,7 @@ impl StreamReader {
     }
     pub fn release(&mut self) {
         if let Some(idx) = self.pending.take() {
-            self.shared.inner.lock().unwrap().in_flight[idx] = false;
+            self.shared.inner.lock().unwrap().release(idx);
         }
     }
     pub fn publish(&mut self, data: &[u8]) -> Option<usize> {
@@ -196,24 +193,25 @@ impl Drop for StreamReader {
     fn drop(&mut self) {
         self.release();
         let mut inner = self.shared.inner.lock().unwrap();
-        inner.readers -= 1;
         inner.wants.retain(|&(id, _)| id != self.id);
+        // A seek or second deck can detach while the first keeps playing.
+        // Preserve the last primed window for a decoder reopening this lease.
+        if !inner.wants.is_empty() {
+            inner.prune();
+        }
     }
 }
 impl StreamReader {
     // The host parks its decoder on a cancellable condition variable on WouldBlock.
     pub fn block_at(&mut self, idx: usize) -> io::Result<Bytes> {
         let mut inner = self.shared.inner.lock().unwrap();
-        inner.want = idx;
         if idx != self.block {
             self.block = idx;
             if let Some(w) = inner.wants.iter_mut().find(|(id, _)| *id == self.id) {
                 w.1 = idx;
             }
         }
-        inner.blocks[idx]
-            .clone()
-            .ok_or(io::ErrorKind::WouldBlock.into())
+        inner.get(idx).cloned().ok_or(io::ErrorKind::WouldBlock.into())
     }
 }
 

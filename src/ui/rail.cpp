@@ -207,6 +207,7 @@ void App::navigation(){
         float selection=following?proximity:dest.page==Page::Home?float(highlighted):n.select.get();
         float tone=following?proximity:float(highlighted);
         auto ink=mix(theme.sub,theme.onTint,tone);
+        Canvas::GlassItems lit(canvas,pages.drawer.unit()==0?influence*.85f:0);
         float room=std::clamp((track.pitch-54)/12,0.f,1.f);
         canvas.icon(icon,stateRect.move(0,(room*2-1)*influence),24+selection*2+3*influence-n.press.get()*1.4f,ink,highlighted);
         canvas.text(label,{0,r.y+36+(room*5-3)*influence,w,20},12,mix(theme.sub,theme.ink,tone),int(550+180*tone),Mid);

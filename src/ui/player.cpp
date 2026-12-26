@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "audio/read_cancellation.h"
 #include <ctime>
 namespace pm {
 Source App::playSource(const Track& track){
@@ -25,9 +26,19 @@ void App::prepareResume(){
     auto t=active();
     if(!t&&!loaded)return;
     if(t&&t->music()&&accountBusy)return;
+    // A user request bypasses speculative scheduling. On an ordinary
+    // launch admit the decoder only after the startup cache phase.
+    if(!playPending&&!startupCacheReady)return;
     resumeHandled=true;
-    if(!t||playing||readyToPlay||!cfg.paths.empty()){playPending=false;return;}
-    if(std::exchange(playPending,false)){play();return;}
+    if(!t||playing||readyToPlay||!cfg.paths.empty()){
+        // Pressing Play on an empty library normally opens the import UI.
+        const bool offerFiles=!t&&loaded&&playPending&&!cfg.autoplay&&cfg.paths.empty();
+        playPending=false;
+        if(offerFiles)show(Dialog::Add);
+        return;
+    }
+    if(std::exchange(playPending,false)){togglePlayback();return;}
+    if(!startupTransport.empty())return;
     // Only prime an actual previous listen. Don't open links, launch files,
     // search results, snapshots, or the rest of the queue speculatively.
     if(cfg.preview||cfg.listen||cfg.startTrack>=0||cfg.startPosition>0||cfg.page==Page::Search||
@@ -37,7 +48,20 @@ void App::prepareResume(){
     }else if(t->path.size()<3||t->path[1]!=L':'||t->path.contains(L"://"))return;
     if(!SetTimer(hwnd,primeTimer,30000,nullptr))return;
     auto from=length>0&&position>=length-.05?0:position;
-    audio->prime(playSource(*t),from);
+    auto source=playSource(*t);
+    // Share the saved track's expiring lease with the decoder. Home
+    // prefetch must follow account restore and stay cancellable even
+    // when the transport blocks inside its stop callback.
+    if(source.resolve&&!primeRequest.stop_requested()&&dest.page==Page::Home){
+        accountWorker.enqueue([resolve=source.resolve,stop=primeRequest.get_token()]{
+            if(stop.stop_requested())return;
+            try{
+                ReadCancellation cancel(stop);
+                if(!stop.stop_requested())resolve(cancel.token());
+            }catch(const std::exception&){/* The decoder reports errors on Play. */}
+        });
+    }
+    audio->prime(std::move(source),from);
     primedGeneration=audio->generation;
 }
 void App::releasePrime(){
@@ -251,12 +275,20 @@ void App::reportPlaybackError(){
 }
 void App::play(){
     if(finishingQueue)return;
+    if(!startupTransport.empty()){
+        startupTransport.push_back(0);
+        request();return;
+    }
+    togglePlayback();
+}
+void App::togglePlayback(){
     cancelMusicBatch();
     if(together.guest()){roomCommand(playing?lan::Command::Pause:lan::Command::Play);return;}
     if(!playing&&!metrics.playIntent)metrics.playIntent=now();
     if((!current&&!loaded)||(active()&&active()->music()&&!resumeHandled&&accountBusy)){
         playPending=!playPending;
         if(!playPending)metrics.playIntent=0;
+        if(!current)showToast(playPending?L"Loading playback…":L"Playback cancelled");
         request();
         return;
     }
@@ -298,6 +330,22 @@ void App::skip(int delta,bool natural){
         return;
     }
     if(!loaded&&natural){endedEarly=true;return;}
+    if(!natural&&(!loaded||!startupTransport.empty()||(accountBusy&&!resumeHandled))){
+        startupTransport.push_back(delta);
+        if(startupTransport.size()==1)showToast(L"Loading queue…");
+        return;
+    }
+    skipLoaded(delta,natural);
+}
+void App::applyTransport(){
+    // Replay a single request per pump. Input arriving during a backlog
+    // joins its tail. Never recursively enqueue the item being replayed.
+    auto delta=startupTransport.front();
+    startupTransport.pop_front();
+    if(delta)skipLoaded(delta,false);
+    else togglePlayback();
+}
+void App::skipLoaded(int delta,bool natural){
     if(playback.queue.empty())return;
     if(delta<0&&position>3&&!natural){seek(0);return;}
     if(natural){

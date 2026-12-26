@@ -1,6 +1,7 @@
 #pragma once
 #include "canvas.h"
 #include "ui/flow.h"
+#include "ui/dimming_motion.h"
 #include "groups.h"
 #include "audio/audio.h"
 
@@ -12,7 +13,7 @@ enum class Act {
     RemoveFromList,DeleteList,Export,RemoveQueue,Up,Down,ClearQueue,SaveQueue,OpenAlbum,OpenArtist,ChooseArtist,
     ToggleEQ,Band,Normalize,Fade,Preset,Offset,FindLyrics,ImportLyrics,SeekLyric,Cache,ClearCache,GlassDim,
     Dynamic,Reduced,Timer,ResetTimer,Details,SettingsSection,Bookmarks,Bookmark,DeleteBookmark,ShowStats,Duplicate,
-    StreamPlay,Suggestion,SubmitSearch,DismissSearch,ForgetSearch,IslandLyrics,ShowUpcoming,IslandPrevious,IslandPlay,IslandNext,SearchSource,
+    StreamPlay,Suggestion,SubmitSearch,DismissSearch,ForgetSearch,IslandLyrics,ShowUpcoming,IslandPrevious,IslandPlay,IslandNext,IslandClose,IslandFull,SearchSource,
     Field,EditTitle,EditArtist,EditAlbum,SaveEdit,Continue,ClearHistory,Rescan,Service,Copy,ClearFilter,
     Controls,CloseControls,PanelSettings,Reorder,GraphEQ,StudioScope,StudioReset,StudioUndo,StudioPreset,
     Drawer,Overview,ChooseRecent,ForgetRecent,RecentStep,GoHome,Peek,
@@ -25,7 +26,7 @@ enum class Act {
     MusicPlay,MusicShuffle,MusicQuality,MusicAccount,AccountCancel,MusicRate,MusicPlaylist,MusicRename,MusicCommit,
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource,
     LyricSettings,LyricTheme,PanelLyrics,DeckLibrary,VideoMode,
-    LyricSources,LyricScope,PickLyrics,LyricApi,SaveLyricApi
+    LyricSources,LyricScope,PickLyrics,LyricApi,SaveLyricApi,QueueSwipe
 };
 using A=Act;
 struct Action {
@@ -74,6 +75,7 @@ class UI {
     float pressInset{};
     float startX{},startY{};
 protected:
+    DimmingMotion dimming;
     HWND hwnd{};
     Canvas canvas;
     Theme theme{};

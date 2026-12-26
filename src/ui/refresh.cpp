@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Native Direct3D interpretation of the pull and cover scatter from
+// https://github.com/rit3zh/stardust-refresh
+#include "ui/app.h"
+#include "wing_flight.h"
+#include "starship.h"
+
+namespace pm {
+namespace {
+using flow::smooth;
+void photosIn(const std::vector<Control*>& controls,Rect viewport,std::vector<Rect>& out){
+    out.clear();
+    for(auto n:controls){
+        auto photo=n->artwork.intersect(viewport);
+        if(photo.w>=4&&photo.h>=4)out.push_back(photo);
+    }
+}
+}
+
+bool App::canRefresh()const{
+    if(!dest.music||dest.music->local||dest.music->busy||accountBusy||pullRefresh.running())return false;
+    if(accountSection(dest.page)&&!account.signedIn())return false;
+    auto& q=dest.music->query;
+    if(q.page==yt::Page::Search)return !q.text.empty();
+    if(q.page==yt::Page::Details)return q.source.valid();
+    return true;
+}
+
+void App::refreshMusic(){
+    if(!canRefresh())return;
+    closePreview(true);
+    // A dedicated retry is immediate. Only a real pull or an explicit
+    // page refresh starts a new flight.
+    bool animate=canScroll&&scroll.get()<=1&&!expanded&&!sidebar.active&&
+                 (pullRefresh.active()||dest.music->error.empty());
+    if(animate&&!reduce&&canvas.hasPage(mainRect)){
+        // Capture the native, unshifted pane. The sky displaces its
+        // composite only, so the last visible row is never lost to clipping.
+        photosIn(accessible,mainRect,pullRefresh.photos);
+        pullRefresh.origin=mainRect;
+        canvas.swapPage(pullRefresh.before);
+    }
+    loadMusic(false,true);
+    if(animate&&dest.music&&dest.music->busy)pullRefresh.launch(now());
+    else pullRefresh={};
+    request();
+}
+
+void App::advanceRefresh(){
+    if(peek.key||dwell.key)closePreview(true);
+    if(!dest.music||dest.music->local||expanded||sidebar.active||pages.active()||
+       modal||shade.active||searchFocus||scroll.get()>1||accountBusy){
+        pullRefresh={};return;
+    }
+    if(pullRefresh.wheelEnd&&clock>=pullRefresh.wheelEnd){
+        if(pullRefresh.armed()&&canRefresh())refreshMusic();
+        else pullRefresh.cancel();
+    }
+    bool waiting=dest.music->busy;
+    if(pullRefresh.running()&&!waiting&&!reduce){
+        if(!pullRefresh.readyAt)pullRefresh.readyAt=clock;
+        // Let fresh covers be scheduled and decoded before the handover.
+        // Slow or unavailable artwork must never stall the flight.
+        waiting=clock-pullRefresh.readyAt<.08||(!pending.empty()&&clock-pullRefresh.readyAt<1.25);
+    }
+    if(!pullRefresh.advance(clock,dt,waiting,reduce)){pullRefresh={};return;}
+    if(!reduce||pullRefresh.wheelEnd)moving=true;
+}
+
+void App::drawRefresh(){
+    auto& f=pullRefresh;
+    Rect view=mainRect;
+    float open=f.drop.unit();
+    if(view.w<70||view.h<54||(!f.running()&&open<.003f)){
+        if(!reduce)pageLayer();
+        return;
+    }
+    float t=f.phase(clock);
+    float age=f.running()?float(std::max(0.,clock-f.started)):float(std::fmod(clock,60.));
+    bool failed=f.running()&&!dest.music->error.empty();
+    View label=!f.running()?(f.armed()?L"Release to launch":L"Pull to launch"):
+               failed?L"Couldn’t refresh":L"Receiving the latest music";
+    if(reduce){
+        Rect caption{view.cx()-104,view.y+5,208,32};
+        canvas.box(caption,16,theme.tint);
+        canvas.text(label,caption,14,theme.onTint,650,Mid);
+        return;
+    }
+    float h=RefreshMotion::reach(view.h);
+    float offset=h*std::max(0.f,f.drop.get());
+    // Keep the same attitude and illumination across release, including
+    // when the pull has been held for several seconds.
+    float motion=float(std::fmod(clock,628.3185307179586));
+    float emerge=smooth((open-.08f)/.82f);
+    float lift=smooth((open-.65f)/.33f);
+    float wingScale=std::min(h/164.f,view.w/254.f)*emerge*(1+.12f*(1-smooth(t/.78f)));
+    float cx=view.cx(),cy=view.y+offset*(.493f-.09f*lift);
+    // Let the nose sink into the bulge, rise clear of the meniscus and
+    // settle above it. This track is reversible even before release.
+    cy+=h*(.054f*smooth((open-.41f)/.26f)-.105f*smooth((open-.665f)/.21f)
+           +.051f*smooth((open-.875f)/.125f));
+    cy+=1.65f*std::sin(motion*2)*lift*(1-smooth((t-1.4f)/.52f));
+    float width=std::min(view.w*.87f,(view.h-h)*1.35f);
+    auto field=view.center(width,width*.53f).move(0,h*.48f);
+    if(t<0)photosIn(visible,view,f.photos);
+    else if(t>=WingFlight::burst)photosIn(visible,view,f.targets);
+    bool drawn=canvas.stardust({view,field,age,t,offset,cy,wingScale,open,
+                               motion,mainRect,f.origin,theme.bg,
+                               f.photos,f.targets},f.before,paneCorners(mainRect));
+    if(drawn&&offset>1){
+        GlassContour sky{};
+        sky.horizon=true;
+        sky.head=open;
+        canvas.panelGlass({view.x,view.y,view.w,offset},0,theme,mx,my,smooth(offset/32),{},0,0,sky);
+    }else if(!drawn){
+        canvas.mask(mainRect,paneCorners(mainRect));
+        canvas.box(view,0,canvas.pageColor());
+        canvas.drawPage(view.move(0,offset));
+        canvas.box({view.x,view.y,view.w,offset},0,Color::rgb(0x0b1836));
+        auto route=WingFlight::at(t,view.w,offset);
+        canvas.clip({view.x,view.y,view.w,offset});
+        Starship::silhouette(canvas.context(),cx+route.x,cy+route.y,wingScale*route.zoom,route.turn);
+        canvas.unclip();
+        canvas.unmask();
+    }
+    // The pull, release and refresh messages share one baseline. Retire
+    // the current line before starting the latest requested string.
+    if(open<.72f||offset<82){f.prompt={};f.leavingAt=0;return;}
+    if(t>=1.95f)return;
+    if(f.prompt!=label&&!f.leavingAt){
+        if(clock-f.promptAt<.055)f.prompt={};
+        else if(!f.prompt.empty())f.leavingAt=clock;
+    }
+    if(f.prompt.empty()||(f.leavingAt&&clock-f.leavingAt>=.156)){
+        f.prompt=label;f.leavingAt=0;
+        f.promptAt=clock+(!f.running()&&!f.armed()?.135:.042);
+    }
+    float opacity=smooth((offset-83)/31)*smooth((open-.746f)/.13f);
+    float exit=f.leavingAt?float((clock-f.leavingAt)/.156):0;
+    exit=std::max(exit,(t-1.71f)/.234f);
+    if(opacity>0&&clock>f.promptAt){
+        canvas.clip(view);
+        // An interrupted prompt must not type more letters on its way out.
+        float typed=float((f.leavingAt?f.leavingAt:clock)-f.promptAt);
+        canvas.caption(f.prompt,{cx-110,view.y+offset*.839f-11,220,22},
+                       Color::rgb(0xeaf4ff).alpha(opacity),typed,exit);
+        canvas.unclip();
+    }
+}
+}

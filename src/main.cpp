@@ -1,6 +1,8 @@
 #include "ui/windows.h.inl"
 #include "ui/shortcut_key.h"
 #include "cadence.h"
+#include "startup.h"
+#include "memory_report.h"
 #include "ui/music_site.h"
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -19,10 +21,13 @@ App::App(Config c,double start):cfg(std::move(c)){
 App::~App(){shutdown();}
 void App::shutdown(){
     if(closing.exchange(true))return;operations.request_stop();
+    if(footprint::log&&initialized)canvas.recordMemory("beforeClose");
+    KillTimer(hwnd,memoryTimer);KillTimer(hwnd,diagnosticTimer);
     filePicker.shutdown();
     stopRoomScan();
     KillTimer(hwnd,devicesTimer);
-    if(scanningDevices||restored)deviceWorker.enqueue([this]{deviceMonitor.reset();});
+    if(scanningDevices||endpoints.ready||deviceError)
+        deviceWorker.enqueue([this]{deviceMonitor.reset();});
     if(watchUnlock){WTSUnRegisterSessionNotification(hwnd);watchUnlock=false;}
     pageRequest.request_stop();suggestionRequest.request_stop();lyricRequest.request_stop();accountRequest.request_stop();
     radioRequest.request_stop();primeRequest.request_stop();previewRequest.request_stop();previewArtRequest.request_stop();
@@ -56,15 +61,45 @@ void App::shutdown(){
     catalogWorker.finish(true);suggestionWorker.finish(true);lyricWorker.finish(true);accountWorker.finish(true);radioWorker.finish(true);
     previewWorker.finish(true);
     for(auto& worker:artworkWorkers)worker.finish(true);
-    if(audio&&!cfg.report.empty())metrics.write(cfg.report,*audio,canvas.software,searchMs,provider->stats());
+    if(audio&&provider&&!cfg.report.empty())metrics.write(cfg.report,*audio,canvas.software,searchMs,provider->stats());
+}
+void App::scheduleTrim(){
+    if(trimPending||cfg.preview||closing||!hwnd)return;
+    trimPending=SetTimer(hwnd,memoryTimer,retentionMs,nullptr)!=0;
+}
+void App::releaseIdle(bool pressure){
+    if(closing||!initialized||cfg.preview)return;
+    const bool minimized=IsIconic(hwnd)!=FALSE;
+    if(!minimized&&(pressed||touching||drag.active||scroll.active()||editor.composing()||
+            HIWORD(GetQueueStatus(QS_INPUT|QS_SENDMESSAGE)))){
+        scheduleTrim();return;
+    }
+    // Discard only reproducible surfaces. The prior page and transition
+    // snapshots can still be the source of a reverse gesture after restore.
+    const bool rebuild=minimized&&!sidebar.active&&!pages.visible()&&!shade.visible()&&!peek.key&&
+        !nav.active()&&!backPreview&&!pullRefresh.active()&&!modal&&!roomInFlight()&&!drag.active;
+    if(rebuild){
+        cachedFrame=recordFrame=peek.cached=false;
+        together.discardSurfaces();
+    }
+    if(minimized)artworkBudget.retire(unsigned(metrics.presents),current,true);
+    canvas.freeIdle(minimized,pressure,rebuild,current,retentionMs);
+    if(minimized||pressure){
+        // SQLite objects stay on their owner threads. Neither operation
+        // touches user data, active streams or the compressed disk cache.
+        if(restored)files.enqueue([this]{store.releaseCache();});
+        if(startupCacheReady)network.enqueue([this]{provider->releaseMemory();});
+    }
+    if(footprint::log)canvas.recordMemory(minimized?"minimized":pressure?"pressure":"idleTrim");
 }
 bool App::canSwitchGraphics(){
     return pendingGraphics&&!closing&&!finishingQueue&&!IsIconic(hwnd)&&!inputStamp&&!pressed&&!touching&&
-        !drag.active&&!sidebar.active&&scrub<0&&!textDragging&&GetCapture()!=hwnd&&
+        !drag.active&&!sidebar.active&&scrub<0&&!textDragging&&GetCapture()!=hwnd&&!editor.composing()&&
         !pulse.live()&&!peek.key&&!pages.inOverview()&&!nav.active()&&
         (!canScroll||!scroll.active())&&(!dialogDepth||!menuScroll().active());
 }
 void App::resetGraphics(){
+    pullRefresh={};
     for(auto& d:backstack)d.preview.Reset();
     for(auto& card:pages.order)card.preview.Reset();
     for(auto& card:sidebar.cards)card={};
@@ -91,6 +126,14 @@ int App::run(HINSTANCE instance,int show){
         cfg.report.clear();
         if(cfg.deckAudio)return renderDeckSet();
     }
+    // Reuse the shell STA for immutable DirectWrite resources. No window
+    // or device-bound object crosses the thread boundary.
+    std::shared_ptr<Canvas::FontJob> fonts;
+    if(!cfg.preview&&!GetEnvironmentVariableW(L"YADAMUSIC_SYNC_FONTS",nullptr,0)){
+        fonts=std::make_shared<Canvas::FontJob>();
+        try{shellWorker.enqueueInteractive([fonts]{fonts->prepare();});}
+        catch(const std::system_error&){fonts.reset();}
+    }
     constexpr auto cls=L"YadaMusic.Desktop";
     WNDCLASSEXW wc{sizeof(wc)};
     wc.hInstance=instance;wc.lpszClassName=cls;wc.lpfnWndProc=proc;
@@ -99,6 +142,7 @@ int App::run(HINSTANCE instance,int show){
         GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));
     wc.style=CS_DBLCLKS;
     if(!RegisterClassExW(&wc))throw std::runtime_error("Cannot register YadaMusic window");
+    startup::log.windowClass=startup::ticks();
     RECT area{};SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
     auto dpi=cfg.dpi?cfg.dpi:GetDpiForSystem();scale=dpi/96.f;
     int w=int(cfg.width*scale),h=int(cfg.height*scale);
@@ -108,6 +152,7 @@ int App::run(HINSTANCE instance,int show){
         cls,L"YadaMusic",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
         x,y,w,h,nullptr,nullptr,instance,this);
     if(!window)throw std::runtime_error("Cannot create YadaMusic window");
+    startup::log.window=startup::ticks();
     // Only the native text editor accepts composition. The player is a
     // command surface, including while Telex or Number Key-based is active.
     ImmAssociateContext(hwnd,nullptr);
@@ -116,43 +161,30 @@ int App::run(HINSTANCE instance,int show){
     DwmSetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&corner,sizeof(corner));
     COLORREF border=DWMWA_COLOR_NONE;
     DwmSetWindowAttribute(hwnd,DWMWA_BORDER_COLOR,&border,sizeof(border));
+    startup::log.input=startup::ticks();
     audio=std::make_unique<Audio>(hwnd);
+    startup::log.audio=startup::ticks();
     if(!cfg.deckProject.empty()){
         canvas.init(hwnd,false);
         canvas.resize(w,h,float(cfg.dpi));
         return renderDeckSet();
     }
     provider=yt::connect(cfg.root);
+    startup::log.provider=startup::ticks();
     automation=std::make_unique<Accessibility>(hwnd);
     DragAcceptFiles(hwnd,TRUE);
-    load();scrollSettings();canvas.init(hwnd,!cfg.preview);
-    metrics.graphics=now()-metrics.start;
-    if(!canvas.starting())metrics.accelerated=metrics.graphics;
-    if(cfg.dpi)canvas.resize(w,h,float(cfg.dpi));
-    else scale=canvas.dpi/96;
-    themeMode=cfg.dark?2:cfg.light?1:0;panel.jump(0);
-    initialized=true;
-    // Use any resume state already posted while D3D was starting. Never
-    // wait for a worker, a network response, or the complete track list.
-    drain(true);
-    if(!restored)updateTheme(true);
-    if(!cfg.hidden){
-        watchUnlock=WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION)!=FALSE;
-        ShowWindow(hwnd,show==SW_HIDE?SW_SHOWNOACTIVATE:show);
-        if(!IsWindowVisible(hwnd)&&!cfg.report.empty())ShowWindow(hwnd,SW_SHOWNOACTIVATE);
-    }
-    render();
-    // No part of driver startup gates the first interactive frame. Join
-    // only when leaving run(), after the window has been hidden on close.
     std::jthread graphics;
-    if(canvas.starting()){
+    auto startHardware=[&]{
         try{
             graphics=std::jthread([this](std::stop_token stop){
+                auto gpuStart=startup::ticks();
                 auto ready=Canvas::prepareHardware(stop,graphicsIdleAt);
                 if(stop.stop_requested())return;
-                post([this,ready=std::move(ready),stamp=now()]()mutable{
+                post([this,ready=std::move(ready),stamp=now(),gpuStart,prepared=startup::ticks()]()mutable{
+                    startup::log.gpuStart=gpuStart;startup::log.gpuPrepared=prepared;
                     if(!canvas.starting())return; // Device loss already replaced it.
                     if(ready){
+                        if(footprint::log)canvas.recordMemory("prepared",ready);
                         metrics.hardwarePrepared=stamp-metrics.start;
                         pendingGraphics=std::move(ready);
                     }else{
@@ -162,18 +194,153 @@ int App::run(HINSTANCE instance,int show){
                 });
             });
         }catch(const std::system_error&){
+            if(!canvas.starting())return;
             canvas.keepSoftware();
             metrics.accelerated=metrics.graphics;
         }
+    };
+    // Timing variants share one worker and the same sequenced handoff.
+    wchar_t timing[16]{};
+    auto timingSize=GetEnvironmentVariableW(L"YADAMUSIC_GPU_START",timing,16);
+    View gpu=timingSize&&timingSize<16?View(timing,timingSize):View{};
+    wchar_t bootstrap[16]{};
+    auto bootstrapSize=GetEnvironmentVariableW(L"YADAMUSIC_BOOTSTRAP",bootstrap,16);
+    bool direct=bootstrapSize&&bootstrapSize<16&&View(bootstrap,bootstrapSize)==L"hardware";
+    if(gpu==L"before"&&!direct&&!cfg.preview&&!GetEnvironmentVariableW(L"YADAMUSIC_WARP",nullptr,0))
+        startHardware();
+    load();scrollSettings();
+    // Resolve the input module while the window thread starts drawing.
+    // RichEdit creation, TSF activation and focus stay on the window thread.
+    if(!cfg.preview){
+        try{
+            shellWorker.enqueue([this]{
+                if(editor.preload())post([this]{prepareText=!editor.handle();});
+            });
+        }catch(const std::system_error&){/* Bind loads RichEdit on demand. */}
     }
-    // Resolve RichEdit once after first paint. While the player is idle,
-    // prepare its hidden child on the owning thread. No field gains focus.
-    if(!cfg.preview)shellWorker.enqueue([this]{
-        if(editor.preload())post([this]{prepareText=!editor.handle();});
-    });
+    startup::log.load=startup::ticks();
+    canvas.init(hwnd,!cfg.preview,fonts.get());
+    if(footprint::log)canvas.recordMemory("device");
+    fonts.reset();
+    metrics.graphics=now()-metrics.start;
+    if(!canvas.starting())metrics.accelerated=metrics.graphics;
+    if(cfg.dpi)canvas.resize(w,h,float(cfg.dpi));
+    else scale=canvas.dpi/96;
+    themeMode=cfg.dark?2:cfg.light?1:0;panel.jump(0);
+    initialized=true;
+    // Use any resume state already posted while D3D was starting. Never
+    // wait for a worker, a network response, or the complete track list.
+    drain(true);
+    startup::log.drained=startup::ticks();
+    if(!restored)updateTheme(true);
+    startup::log.theme=startup::ticks();
+    if(!cfg.hidden){
+        // Expose the actual content without a compositor entrance fade.
+        BOOL skipFade=TRUE;
+        DwmSetWindowAttribute(hwnd,DWMWA_TRANSITIONS_FORCEDISABLED,&skipFade,sizeof(skipFade));
+        ShowWindow(hwnd,show==SW_HIDE?SW_SHOWNOACTIVATE:show);
+        if(!IsWindowVisible(hwnd)&&!cfg.report.empty())ShowWindow(hwnd,SW_SHOWNOACTIVATE);
+    }
+    if(cfg.focusSearch&&!cfg.preview){
+        action(A::Search);
+        cfg.focusSearch=false; // A later library completion must not steal focus.
+    }
+    if(gpu==L"during"&&canvas.starting()&&!graphics.joinable())startHardware();
+    startup::log.shown=startup::ticks();
+    collectingArtwork=!cfg.preview;
+    render();
+    collectingArtwork=false;
+    if(footprint::log){
+        canvas.recordMemory("firstFrame");
+        SetTimer(hwnd,diagnosticTimer,1300,nullptr);
+    }
+    if(!cfg.hidden){
+        BOOL enable=FALSE;
+        DwmSetWindowAttribute(hwnd,DWMWA_TRANSITIONS_FORCEDISABLED,&enable,sizeof(enable));
+    }
+    // Each phase issues at most one worker request. The next wake is
+    // folded into the existing input/frame wait, including at rest.
+    enum class Job {Account, Graphics, Artwork, Devices, Unlock, Cache, Done};
+    auto phase=Job::Account;
+    Handle lowMemory,highMemory;
+    // Only the synchronous initial render appends to this list.
+    size_t nextCover=0;
+    double serviceAt=now();
+    auto service=[&]{
+        auto next=phase;
+        switch(phase){
+        case Job::Account:
+            accountBusy=false;
+            accountAction({yt::Action::Restore});
+            if(restored)prepareResume();
+            next=Job::Graphics;
+            break;
+        case Job::Graphics:
+            if(canvas.starting()&&!graphics.joinable())startHardware();
+            next=Job::Artwork;
+            break;
+        case Job::Artwork:
+            if(nextCover<initialArtwork.size()){
+                auto submit=std::move(initialArtwork[nextCover++]);
+                submit();
+            }
+            if(nextCover==initialArtwork.size()){
+                initialArtwork.clear();
+                next=Job::Devices;
+            }
+            break;
+        case Job::Devices:
+            startupScanReady=true;
+            if(restored&&!scanningDevices&&!endpoints.ready&&!deviceError)scanDevices();
+            next=Job::Unlock;
+            break;
+        case Job::Unlock:
+            if(!cfg.hidden)watchUnlock=WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION)!=FALSE;
+            next=Job::Cache;
+            break;
+        case Job::Cache:{
+            wchar_t delay[16]{};
+            auto length=GetEnvironmentVariableW(L"YADAMUSIC_CACHE_GRACE_MS",delay,16);
+            if(length&&length<16)retentionMs=UINT(std::clamp(_wtoi(delay),500,60000));
+            if(!cfg.preview){
+                lowMemory.reset(CreateMemoryResourceNotification(LowMemoryResourceNotification));
+                highMemory.reset(CreateMemoryResourceNotification(HighMemoryResourceNotification));
+            }
+            startupCacheReady=true;
+            if(restored){
+                prepareResume();
+                network.enqueue([this,n=cacheMb]{provider->cacheLimit(n/2);});
+            }
+            next=Job::Done;
+            break;
+        }
+        case Job::Done:return;
+        }
+        phase=next;
+        // Leave the first input response room to rasterize before the
+        // driver starts up. The deadline is preemptible by all messages.
+        const bool deferDriver=phase==Job::Graphics&&canvas.starting()&&!graphics.joinable()
+            &&gpu!=L"after";
+        serviceAt=now()+(deferDriver?.035:.002);
+    };
     if(!cfg.snapshot.empty())SetTimer(hwnd,5,120,nullptr);
     Cadence cadence;cadence.refresh(hwnd);metrics.hz=cadence.frequency();
+    // A local command never depends on account restoration. A remote
+    // skip must wait until its target can use the restored credentials.
+    auto transportReady=[&]{
+        if(!loaded||startupTransport.empty()||finishingQueue)return false;
+        if(!accountBusy||playback.queue.empty())return true;
+        if(playPending&&active()&&active()->music())return false;
+        auto step=startupTransport.front();
+        if(!step)return !active()||!active()->music();
+        auto count=playback.queue.size();
+        auto target=step<0?(position>3?playback.cursor:(playback.cursor+count-1)%count)
+                          :(playback.cursor+1)%count;
+        auto t=song(playback.queue[target]);
+        return !t||!t->music();
+    };
     MSG msg{};
+    startup::log.pump=startup::ticks();
     while(!closing){
         bool drawable=!finishingQueue&&!IsIconic(hwnd)&&!canvas.occluded&&
             ((IsWindowVisible(hwnd)||cfg.hidden)&&(moving||dirty));
@@ -183,10 +350,15 @@ int App::run(HINSTANCE instance,int show){
         HANDLE event=cadence.wait(canvas.waitable(),drawable,moving&&!dirty);
         // A shell dialog has its own STA and modal loop. Wait for its
         // thread alongside the frame clock, including when minimized.
-        HANDLE events[2];
+        HANDLE events[3];
         DWORD n=0;
         auto picked=filePicker.completion();
         if(picked)events[n++]=picked;
+        // A low-memory event remains signalled until the system recovers.
+        // Wait on the other edge next to avoid spinning under pressure.
+        auto memoryEvent=underPressure?highMemory.h:lowMemory.h;
+        const auto memoryIndex=n;
+        if(memoryEvent)events[n++]=memoryEvent;
         if(event)events[n++]=event;
         DWORD timeout=drawable&&!event?0:INFINITE;
         // A completed gesture may leave a completely static window. Wake
@@ -195,6 +367,9 @@ int App::run(HINSTANCE instance,int show){
             auto remaining=graphicsIdleAt.load()-now();
             timeout=std::min(timeout,DWORD(std::max(0.,std::ceil(remaining*1000))));
         }
+        if(transportReady())timeout=0;
+        if(phase!=Job::Done&&timeout&&!finishingQueue)
+            timeout=std::min(timeout,DWORD(std::max(0.,std::ceil((serviceAt-now())*1000))));
         if(nextOrderSlice&&timeout)
             timeout=DWORD(std::clamp(std::ceil((nextOrderSlice-now())*1000),0.,2.));
         double waiting=event&&inputStamp&&!cfg.report.empty()?now():0.;
@@ -208,11 +383,21 @@ int App::run(HINSTANCE instance,int show){
             try{
                 if(filePicker.collect()){SendMessageW(hwnd,WM_CLOSE,0,0);continue;}
             }catch(const std::exception& e){messageError(wide(e.what()));}
+        }else if(memoryEvent&&result==WAIT_OBJECT_0+memoryIndex){
+            underPressure=!underPressure;
+            if(underPressure){
+                KillTimer(hwnd,memoryTimer);
+                trimPending=SetTimer(hwnd,memoryTimer,50,nullptr)!=0;
+            }
         }else if(event&&result==WAIT_OBJECT_0+n-1)cadence.received(event);
+        bool mail=false;
         int processed=0;
         const auto inputStart=now();
         while(processed++<100&&editor.poll(msg)){
             if(msg.message==WM_QUIT){shutdown();return int(msg.wParam);}
+            // Retain TSF queue order. Only our own completion wake can
+            // move behind input, never reorder key, pointer or IME messages.
+            if(msg.hwnd==hwnd&&msg.message==dispatchMessage){mail=true;continue;}
             if(editor.keystroke(msg))continue;
             if((msg.message!=WM_KEYDOWN&&msg.message!=WM_KEYUP&&msg.message!=WM_SYSKEYUP)||
                shortcut::translate(msg,hwnd,editor.bound()||typing||searchFocus,shortcut::language()))
@@ -226,17 +411,23 @@ int App::run(HINSTANCE instance,int show){
             if(!pulse.live()&&processed%8==0&&(moving||dirty)&&now()-inputStart>.0015)break;
         }
         if(pulse.live()&&processed<=100)pulse.queueEmpty=now();
+        if(!closing&&transportReady())applyTransport();
         double handoff=0;
         if(canSwitchGraphics()&&now()>=graphicsIdleAt.load()&&
            !HIWORD(GetQueueStatus(QS_INPUT|QS_SENDMESSAGE))){
             handoff=now();
+            startup::log.switchBegin=startup::ticks();
             resetGraphics();
             cadence.reset(true);
         }
         if(!closing&&!finishingQueue&&!IsIconic(hwnd)&&!canvas.occluded&&((IsWindowVisible(hwnd)||cfg.hidden)&&(dirty||moving))&&
             (handoff||!cadence.wait(canvas.waitable(),true,moving&&!dirty))){
             auto stamp=now();render();
-            if(handoff)metrics.graphicsHandoff=now()-handoff;
+            if(handoff){
+                metrics.graphicsHandoff=now()-handoff;
+                if(footprint::log)canvas.recordMemory("firstHardware");
+                scheduleTrim();
+            }
             bool idle=stamp-lastInteraction>.5&&!pressed&&!drag.active&&!scroll.active()&&
                 !pulse.active()&&!modal&&!pages.visible()&&!shade.visible()&&
                 !peek.key&&!sidebar.active&&!searchFocus&&scrub<0;
@@ -254,12 +445,26 @@ int App::run(HINSTANCE instance,int show){
             // Avoid asking WARP to animate at 144-360 Hz during startup.
             // A new input still pre-empts this animation deadline in wait().
             double minimum=canvas.starting()&&!pulse.live()?(idle?1./30.:1./60.):
+                (pullRefresh.active()||islandPull.shown()||pages.landing())&&!reduce?(canvas.software?1./30.:1./120.):
                 roomInFlight()&&dialogs.front().animating()?0.:
                 idle&&coverLyrics&&playbackOnly?1./60.:
                 idle&&playbackOnly&&cachedFrame?1./24.:
                 ambient||listeningIdle||(idle&&playbackOnly&&dest.page!=Page::Remix)?1./30.:0.;
             cadence.submitted(stamp,moving,minimum);
         }
+        if(mail&&!closing)drain();
+        if(startupWheel&&loaded&&canScroll&&!libraryDirty&&!closing){
+            auto delta=std::exchange(startupWheel,0);
+            if(scroll.maximum()>0&&wheelLines){
+                if(dest.page==Page::Queue)startup::once(startup::log.wheel);
+                double step=wheelLines==WHEEL_PAGESCROLL?scroll.page()*.9:std::min(scroll.page()*.92,32.*wheelLines);
+                scroll.advanceTo(now());
+                scroll.wheel(-double(delta)/WHEEL_DELTA*step,delta%WHEEL_DELTA!=0);
+                request();
+            }
+        }
+        if(phase!=Job::Done&&!finishingQueue&&!closing&&now()>=serviceAt&&
+           !HIWORD(GetQueueStatus(QS_INPUT|QS_SENDMESSAGE)))service();
         // Do one bounded pass only after dispatching input and submitting
         // any ready frame. This also works when playback is paused or hidden.
         if(nextOrderSlice&&now()>=nextOrderSlice&&!closing)continueOrdering();
@@ -393,6 +598,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         float x=p.x/scale,y=p.y/scale;
         if(initialized&&!IsZoomed(hwnd)){
             bool left=x<6,right=x>canvas.w()-6,top=y<6,bottom=y>canvas.h()-6;
+            if(bottom&&pages.recent&&!left&&!right)return HTCLIENT;
             if(bottom&&pages.grip.has(x,y)){
                 if(auto target=at(x,y);target&&target->action.type==A::Overview)return HTCLIENT;
             }
@@ -442,7 +648,10 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             graphicsIdleAt=lastInteraction+graphicsQuietPeriod;
         }
         if(sidebar.active){cancelGesture();sidebar={};}
-        if(initialized&&w==SIZE_MINIMIZED){releaseDeckKeys();endDeckContact(false);pausePulse();syncVideo();resumePending=true;}
+        if(initialized&&w==SIZE_MINIMIZED){
+            releaseDeckKeys();endDeckContact(false);pausePulse();syncVideo();resumePending=true;
+            KillTimer(hwnd,memoryTimer);trimPending=false;scheduleTrim();
+        }
         if(initialized&&w!=SIZE_MINIMIZED){
             if(resumePending){resumePending=false;arriveHome();}
             canvas.occluded=false;
@@ -524,6 +733,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             }
         }
         if(msg==WM_MOUSELEAVE&&mixDrag.held&&!mixDrag.changed)cancelMixDrag();
+        if(msg==WM_LBUTTONDOWN)startup::once(startup::log.mouseDown);
         // Keep the earliest input when several events share a frame.
         // Releasing a button can trigger work after its press was painted.
         if(!inputStamp&&(msg==WM_LBUTTONDOWN||msg==WM_LBUTTONUP||msg==WM_LBUTTONDBLCLK))inputStamp=now();
@@ -547,12 +757,8 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             }
         }
         if(fieldPointer(msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale))return 0;
-        // Dismissing a child outside the preview must not also start the
-        // parent's leave timer from the same button-up.
-        bool previewRelease=msg==WM_LBUTTONUP&&!modal;
         pointer(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale);
-        if(msg==WM_LBUTTONDOWN&&pressed)previewPointer(mx,my,true);
-        if(msg==WM_MOUSEMOVE||msg==WM_MOUSELEAVE||(previewRelease&&peek.shown()))previewPointer(mx,my);
+        if(msg==WM_LBUTTONDOWN&&pressed)previewPointer(mx,my);
         return 0;
     }
     case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:{
@@ -646,9 +852,19 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     case WM_TIMER:
         switch(w){
+        case memoryTimer:
+            KillTimer(hwnd,w);trimPending=false;releaseIdle(underPressure);break;
+        case diagnosticTimer:
+            if(footprint::log){
+                footprint::Sample::tracks=tracks.size();
+                footprint::Sample::trackBytes=sizeof(Track)*tracks.size();
+                footprint::Sample::pendingArt=artworkBudget.bytes();
+                canvas.recordMemory("settled");
+            }
+            break;
         case devicesTimer:KillTimer(hwnd,w);scanDevices();break;
         case lyricControlsTimer:case panelFollowTimer:
-        case 2:case 6:case 7:case 11:case 12:case 13:KillTimer(hwnd,w);request();break;
+        case 2:case 6:case 7:case 13:KillTimer(hwnd,w);request();break;
         case 3:if(playing&&reduce&&!IsIconic(hwnd))request();else if(!playing||!reduce)KillTimer(hwnd,3);break;
         case 4:
             KillTimer(hwnd,4);

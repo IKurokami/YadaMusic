@@ -65,16 +65,23 @@ void MetadataCache::clear(){
     if(!db&&fs::exists(file,ec))open();
     if(db)execute(db,"DELETE FROM cache");
 }
+void MetadataCache::releaseMemory(){
+    // Preserve the compressed disk cache, epoch and in-flight requests.
+    // Readers already holding an immutable response remain valid.
+    std::scoped_lock lock(mutex);
+    memory.clear();used=0;
+    if(db)sqlite3_exec(db,"PRAGMA shrink_memory",nullptr,nullptr,nullptr);
+}
 void MetadataCache::remember(const std::string& key,Bytes bytes,int64_t expiry){
     constexpr size_t cap=6*MiB;
-    auto amount=bytes->size()+key.size();
+    auto amount=bytes->capacity()+key.size();
     if(amount>cap||!budget)return;
     if(auto i=memory.find(key);i!=memory.end()){
-        used-=i->second.bytes->size()+key.size();memory.erase(i);
+        used-=i->second.bytes->capacity()+key.size();memory.erase(i);
     }
     while(!memory.empty()&&(used+amount>cap||memory.size()>=96)){
         auto oldest=std::ranges::min_element(memory,{},[](auto& pair){return pair.second.last;});
-        used-=oldest->first.size()+oldest->second.bytes->size();memory.erase(oldest);
+        used-=oldest->first.size()+oldest->second.bytes->capacity();memory.erase(oldest);
     }
     memory.emplace(key,Entry{std::move(bytes),expiry,++tick});used+=amount;
 }
@@ -157,7 +164,7 @@ MetadataCache::Bytes MetadataCache::obtain(std::string key,int ttl,bool disk,Sto
     if(f->error)std::rethrow_exception(f->error);
     return f->answer;
 }
-std::string ArtworkCache::get(View url,Stop stop){
+MetadataCache::Bytes ArtworkCache::shared(View url,Stop stop){
     if(!artworkUrl(url))return {};
     auto bytes=cache.obtain("cover|"+utf8(url),86400,true,stop,[&]{
         auto reply=sendRequest({url,L"Accept: image/jpeg,image/png,image/webp\r\n",{},3*MiB},counters,stop);
@@ -165,6 +172,6 @@ std::string ArtworkCache::get(View url,Stop stop){
             throw std::runtime_error("Artwork unavailable");
         return std::move(reply->body);
     });
-    return *bytes;
+    return bytes;
 }
 }

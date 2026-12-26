@@ -198,6 +198,7 @@ void App::overlay(DialogLayer& layer,size_t level){
         canvas.box(shell.inset(1),radius-1,theme.surface.alpha(
             showing==Dialog::LyricApi||showing==Dialog::LyricSources?1.f:.965f));
     else if(level&&!layer.fromPreview)canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.72f));
+    Canvas::GlassItems lit(canvas,u);
     float x=body.x,y=body.y,wide=body.w;
     canvas.text(headline,{x+5,y,wide-49,38},w<380?20.f:23.f,theme.ink,710);
     button(A::Cancel,{body.r()-38,y-1,39,39},ic::close,L"Dismiss",theme.low,theme.sub,21);

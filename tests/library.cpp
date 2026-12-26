@@ -119,7 +119,17 @@ int wmain()try{
     }
     {
         constexpr View thumb=L"https://lh3.googleusercontent.com/album=w120-h120-l90-rj";
-        VERIFY(artworkSize(48,false)==128&&artworkSize(173,false)==384);
+        VERIFY(artworkSize(48,false)==96&&artworkSize(54,false)==96);
+        VERIFY(artworkSize(55,false)==128&&artworkSize(173,false)==384);
+        Track remote;
+        VERIFY(!remote.catalogLinks&&remote.links().image.empty());
+        remote.setLinks({L"first",L"artist",L"album"});
+        auto snapshot=remote;
+        VERIFY(snapshot.catalogLinks==remote.catalogLinks);
+        remote.setLinks({L"second",L"",L""});
+        VERIFY(snapshot.links().image==L"first"&&remote.links().image==L"second");
+        remote.setLinks({});
+        VERIFY(!remote.catalogLinks&&snapshot.links().albumId==L"album");
         VERIFY(artworkSize(96,true)==256&&artworkSize(364,true)==640);
         VERIFY(artworkSize(448,true)==640&&artworkSize(449,true)==1024);
         VERIFY(artworkSize(960,true)==1280&&artworkSize(961,true)==2048);
@@ -459,26 +469,26 @@ int wmain()try{
         VERIFY(rejected);
         auto remote=[](View video){
             Track s;s.path=L"ytm:"+Str(video);s.id=stableId(s.path);s.title=L"Bài hát";
-            s.image=L"https://i.ytimg.com/vi/"+Str(video)+L"/mqdefault.jpg";
-            s.artistId=L"UC1234567890123456789012";s.albumId=L"MPREabcdef";
+            s.setLinks({L"https://i.ytimg.com/vi/"+Str(video)+L"/mqdefault.jpg",
+                        L"UC1234567890123456789012",L"MPREabcdef"});
             s.format=L"YouTube Music";return s;
         };
         auto a=remote(L"abcdefghijk"),b=remote(L"1234567890A"),c=remote(L"1234567890B");
         auto d=remote(L"1234567890C"),e=remote(L"1234567890D");
         a.artist=L"First, Second";
-        a.credits={{L"First",a.artistId},{L"Second",L"UC2234567890123456789012"}};
-        b.artist=L"Single, Group";b.credits={{b.artist,b.artistId}};
-        b.liked=true;c.plays=1;d.image=L"https://unapproved.invalid/image";
+        a.credits={{L"First",a.links().artistId},{L"Second",L"UC2234567890123456789012"}};
+        b.artist=L"Single, Group";b.credits={{b.artist,b.links().artistId}};
+        b.liked=true;c.plays=1;d.setLinks({L"https://unapproved.invalid/image",d.links().artistId,d.links().albumId});
         db.playlist(L"",{a.id,a.id,b.id,c.id,d.id,e.id},false,{a,b,c,d,e});
         db.save({{L"cursor",L"2"},{L"position",L"91746"},{L"marks1",L"1.25 "},{L"originalOrder",L"1 2 3 "}});
         auto mix=db.change(VersionOp::Save,{0,b.id,L"Test resume",presetParams(3),0,0,true});
         auto start=db.resume();
-        VERIFY(start.track.id==b.id&&start.track.credits==b.credits&&start.track.image==b.image);
+        VERIFY(start.track.id==b.id&&start.track.credits==b.credits&&start.track.links().image==b.links().image);
         VERIFY(start.settings.at(L"position")==L"91746"&&!start.settings.contains(L"marks1")&&!start.settings.contains(L"originalOrder"));
         VERIFY(start.pinned.size()==1&&start.pinned.front().id==mix.id&&start.pinned.front().pinned);
         auto duplicate=db.resume(1);
         VERIFY(duplicate.track.id==a.id&&duplicate.track.credits==a.credits&&duplicate.pinned.empty());
-        VERIFY(db.resume(4).track.image.empty());
+        VERIFY(db.resume(4).track.links().image.empty());
         db.change(VersionOp::Delete,mix);
         auto queued=db.read();
         LibraryIndex index;
@@ -494,11 +504,11 @@ int wmain()try{
         VERIFY(queued.queue.size()==6&&queued.queue[0]==queued.queue[1]);
         auto find=[](Library& lib,Id id){return std::ranges::find(lib.tracks,id,&Track::id);};
         auto stored=find(queued,a.id);
-        VERIFY(stored!=queued.tracks.end()&&stored->music()&&stored->path==a.path&&stored->image==a.image);
-        VERIFY(stored->artistId==a.artistId&&stored->albumId==a.albumId&&stored->title==a.title);
+        VERIFY(stored!=queued.tracks.end()&&stored->music()&&stored->path==a.path&&stored->links().image==a.links().image);
+        VERIFY(stored->links().artistId==a.links().artistId&&stored->links().albumId==a.links().albumId&&stored->title==a.title);
         VERIFY(stored->credits==a.credits&&stored->hasArtist(L"Second"));
         VERIFY(find(queued,b.id)->credits==b.credits);
-        VERIFY(find(queued,d.id)!=queued.tracks.end()&&find(queued,d.id)->image.empty());
+        VERIFY(find(queued,d.id)!=queued.tracks.end()&&find(queued,d.id)->links().image.empty());
         db.playlist(L"Keep",{d.id});db.save({{L"marks"+std::to_wstring(e.id),L"6.2 "}});
         db.playlist(L"",{});
         db.save({{L"resumeTrack",std::to_wstring(c.id)}});

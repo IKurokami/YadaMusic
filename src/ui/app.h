@@ -4,10 +4,13 @@
 #include "ui/identity.h"
 #include "ui/decks.h"
 #include "ui/gesture.h"
+#include "ui/island_motion.h"
+#include "ui/refresh.h"
 #include "ui/rail.h"
 #include "ui/room_motion.h"
 #include "ui/row_motion.h"
 #include "ui/queue_slice.h"
+#include "ui/queue_swipe.h"
 #include "ui/shortcut_motion.h"
 #include "ui/native_edit.h"
 #include "ui/file_picker.h"
@@ -76,7 +79,7 @@ struct CatalogPage {
     std::shared_ptr<yt::Result> result=std::make_shared<yt::Result>();
     std::unordered_set<Str> completed;
     Str error;
-    bool busy{},received{},local{},hasTracks{};
+    bool busy{},received{},local{},hasTracks{},replacing{};
     double scroll{};
     Id addSong{};
 };
@@ -189,6 +192,12 @@ class App final:public UI,private PageContent {
     Canvas::Hardware pendingGraphics;
     static constexpr double graphicsQuietPeriod=.2;
     std::atomic<double> graphicsIdleAt{};
+    static constexpr UINT_PTR memoryTimer=56,diagnosticTimer=57;
+    residency::Artwork artworkBudget;
+    UINT retentionMs=3000;
+    bool trimPending{},underPressure{};
+    void releaseIdle(bool pressure);
+    void scheduleTrim();
     bool canSwitchGraphics();
     void resetGraphics();
     std::unique_ptr<MediaKeys> media;
@@ -274,6 +283,20 @@ class App final:public UI,private PageContent {
     yt::Command pendingCommand{};
     void openMusic(yt::Query,Id addSong=0);
     void loadMusic(bool append=false,bool refresh=false);
+    struct Refresh : RefreshMotion {
+        Canvas::Pane before;
+        Rect origin{};
+        double readyAt{};
+        // References to the static launch prompts. A replacement can arrive
+        // before its predecessor has finished entering.
+        View prompt;
+        double promptAt{},leavingAt{};
+        std::vector<Rect> photos,targets;
+    } pullRefresh;
+    bool canRefresh()const;
+    void refreshMusic();
+    void advanceRefresh();
+    void drawRefresh();
     float librarySources(float x,float y,float w);
     void musicView();
     void accounts();
@@ -334,6 +357,15 @@ class App final:public UI,private PageContent {
     std::atomic<bool> closing{};
     bool finishingQueue{};
     bool initialized=false,loaded=false,libraryDirty=true;
+    // Before hydration queue commands must keep their relative order.
+    std::deque<int> startupTransport; // 0 toggles playback, signed values skip
+    std::vector<Call> initialArtwork;
+    bool collectingArtwork{},startupScanReady{};
+    void applyTransport();
+    void togglePlayback();
+    void skipLoaded(int delta,bool natural);
+    int startupWheel{};
+    bool startupCacheReady{};
     bool restored{},playPending{},resumeHandled{},playedEarly{},endedEarly{};
     double lastInteraction{};
     unsigned primedGeneration{};
@@ -794,7 +826,6 @@ class App final:public UI,private PageContent {
         static constexpr int viewScope=37;
         int key{};
         float x{},y{};
-        double leave{};
         bool held{},coverStage{},tray{},retarget{},removed{},cached{};
         bool pinned{},player{};
         bool playlistRow{};
@@ -873,7 +904,7 @@ class App final:public UI,private PageContent {
     void cancelPreviewDwell();
     void replacePreview(Preview);
     void previewMotion();
-    void previewPointer(float x,float y,bool contact=false);
+    void previewPointer(float x,float y);
     void previewTimer();
     bool openPreview(Control&,bool deliberate,bool held=false);
     bool previewKey(UINT,bool ctrl,bool shift);
@@ -940,6 +971,18 @@ class App final:public UI,private PageContent {
     void fullscreen(bool enable);
     Str query,input,settingsQuery,toast,filter,title,artist,album;
     Island island;
+    IslandMotion islandPull;
+    Rect islandPanel{};
+    bool islandLyricsSession{};
+    bool islandStart(Control*,float,float);
+    bool islandContact(UINT,float,float,DWORD);
+    bool islandHasPlayback()const;
+    void islandAdvance();
+    void islandPlayer();
+    void islandGlass(Rect,float);
+    void islandVolume(Rect,float);
+    void islandShortcuts();
+    void openIslandLyrics();
     NativeEdit editor;
     bool prepareText{};
     void refreshSuggestions();
@@ -1071,7 +1114,7 @@ class App final:public UI,private PageContent {
     void stageText(Rect cover,Control& artwork);
     void stageOptions(Rect);
     void lyricCredit(Rect,Align);
-    LyricTheme lyricTheme=LyricTheme::Classic;
+    LyricTheme lyricTheme=LyricTheme::AppleMusic;
     bool appleLyrics()const;
     void lyricThemePicker(Rect);
     void appleLyricView(float reveal=1.f);
@@ -1113,7 +1156,7 @@ class App final:public UI,private PageContent {
     struct Shade {
         Spring open,gear,launch;
         Rect trigger{},surface{},grip{},settings{},origin{};
-        bool active=false,entering=false,returning=false;
+        bool active=false,entering=false,returning=false,grouped=false;
         int triggerKey=0;
         bool visible()const{return active||open.get()>.001f;}
     } shade;
@@ -1128,6 +1171,8 @@ class App final:public UI,private PageContent {
     };
     struct Navigation {
         Spring drawer,overview,offset,trail,panY,quick{1},home{1};
+        IslandLanding landingMotion;
+        Rect launchCard{};
         Rect sheet{},grip{};
         std::vector<RecentCard> order;
         // Pointer actions keep a stable slot until the overview is rebuilt.
@@ -1144,14 +1189,14 @@ class App final:public UI,private PageContent {
             return i>=0&&i<int(order.size())&&!order[i].closed&&order[i].index>=0;
         }
         int sign=1;
-        float stride=1;
+        float stride=1,backdrop=0;
         double snapAt=0;
         bool menu=false,recent=false,swapping=false;
         bool active()const{return menu||recent;}
         bool inOverview()const{return overview.unit()>.001f&&!order.empty();}
         static constexpr float opaqueAt=.76f;
         bool landing()const{return home.active();}
-        bool covered()const{return !landing()&&inOverview()&&overview.unit()>=opaqueAt;}
+        bool covered()const{return !landing()&&inOverview()&&backdrop>=opaqueAt;}
         bool visible()const{return active()||drawer.unit()>.001f||overview.unit()>.001f;}
     } pages;
     bool resumePending=false,watchUnlock=false;
@@ -1211,15 +1256,18 @@ class App final:public UI,private PageContent {
     float artistPage(View name);
     struct Drag {
         enum class Type {
-            None,Pending,Ignore,PageScroll,PanelLyrics,MenuScroll,PreviewList,Carousel,Reorder,Shade,Back,Tabs,Artwork,Player,
-            Rail,Drawer,Indicator,Overview,Quick,PanCards,RemoveCard,QueueSheet,QueueList,QueueChips,EffectsList,QueueOrder
+            None,Pending,Ignore,PageScroll,PanelLyrics,MenuScroll,PreviewList,Carousel,Reorder,Shade,Back,Tabs,Artwork,Player,VideoSwitch,Island,
+            Rail,Drawer,Indicator,Overview,Quick,PanCards,RemoveCard,QueueSheet,QueueList,QueueChips,EffectsList,QueueOrder,QueueSwipe
         } type=Type::None,horizontal=Type::None,vertical=Type::None;
-        bool active=false,interrupted=false,shadeWasOpen=false;
+        bool active=false,interrupted=false,shadeWasOpen=false,pull=false;
         float x{},y{},lastX{},lastY{},initial{};
         DWORD started{},timestamp{};
         double velocity{};
         overview::Swipe across,lift;
         Action previous,next;
+        Action swipeRow;
+        float swipeWidth{};
+        bool swipeTray{},orderMoved{};
         int carousel=-1,slot=-1;
         struct QueueHold {
             QueueSlice slice;
@@ -1259,6 +1307,30 @@ class App final:public UI,private PageContent {
         std::unordered_map<int,Spring> neighbors;
     } reorder;
     RowMotion pageRows,trayRows;
+    struct SwipeRow {
+        QueueSwipeMotion motion;
+        Action row;
+        A right=A::None;
+        size_t count{},cursor{};
+        unsigned session{},revision{};
+        bool tray{};
+        bool matches(Action a,bool inTray)const{
+            return row.arg==a.arg&&row.slot==a.slot&&tray==inTray;
+        }
+    } queueSwipe;
+    bool canSwipeQueue(Action row,bool tray)const;
+    bool validQueueSwipe()const;
+    bool beginQueueSwipe();
+    void finishQueueSwipe(double velocity);
+    void commitQueueSwipe(int direction,double velocity=0);
+    void advanceQueueSwipe();
+    struct QueueReveal {
+        App* owner{};
+        Rect saved;
+        float lift{};
+        QueueReveal(App&,Rect&,Id,int,bool,bool enabled=true);
+        ~QueueReveal();
+    };
     static constexpr UINT_PTR queueHoldTimer=48;
     static constexpr UINT queueHoldMs=320;
     bool armQueueHold(float x,float y,bool room);
@@ -1407,7 +1479,7 @@ class App final:public UI,private PageContent {
     void queueCover(Id,int size,bool full);
     bool drawArt(size_t,Rect,float,float focusY=.5f);
     void substituteArt(Id,Rect,float);
-    void uploadArt(size_t,const Pixels&,int requested);
+    void uploadArt(size_t,Pixels&,int requested);
     void overlay(DialogLayer&,size_t level);
     void devicePanel(DialogLayer&,Rect);
     void deckLibrary(DialogLayer&,Rect,bool);

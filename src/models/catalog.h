@@ -86,6 +86,17 @@ struct Result {
     Str correctedQuery,notice;
     bool corrected{};
     std::vector<RadioChip> chips;
+    // A shelf can outlive its browse endpoint. Keep only its visible
+    // entries, never the parent feed's continuation or editing rights.
+    Result section(const Shelf& shelf)const{
+        Result result;
+        result.title=shelf.title;
+        if(shelf.first<rows.size()){
+            auto begin=rows.begin()+shelf.first;
+            result.rows.assign(begin,begin+std::min(shelf.count,rows.size()-shelf.first));
+        }
+        return result;
+    }
 };
 struct Suggestions {
     std::vector<Str> terms;

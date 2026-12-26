@@ -1,10 +1,22 @@
 #include "ui/windows.h.inl"
 #include "ui/lift.h"
+#include "artwork_metadata.h"
+#include "startup.h"
 #include "ui/room_motion.h"
 #include <numbers>
 namespace pm {
 void App::render(){
     if(!initialized||IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd)))return;
+    auto& trace=startup::log;
+    startup::once(trace.render);
+    // This experimental target only implements the startup drawing
+    // primitives. Retire it before a feature that needs a device context.
+    if(canvas.framebuffer()&&(modal||expanded||playing||pages.visible()||peek.key||shade.visible()||
+       drag.active||fader.kind!=Fader::None||pullRefresh.active()||islandPull.shown()||
+       (dest.page!=Page::Home&&dest.page!=Page::Queue&&dest.page!=Page::Library))){
+        canvas.keepSoftware();
+        request();
+    }
     if(immersive&&dialog()!=Dialog::Together&&
        ((!expanded&&!appleLyrics())||!current||searchFocus||shade.active||pages.active()))fullscreen(false);
     if(coverLyrics&&(searchFocus||shade.active||pages.active()))toggleCoverLyrics();
@@ -16,6 +28,7 @@ void App::render(){
     auto waits=std::exchange(metrics.waiting,{});
     auto commandCount=metrics.commands.size();
     recordArea={};
+    advanceQueueSwipe();
     if(libraryDirty&&loaded)rebuild();
     if(peek.key)previewMotion();
     if(upNext.open||dest.page==Page::Queue)offerRadio();
@@ -84,6 +97,7 @@ void App::render(){
     moving|=upNext.filters.advanceTo(clock);
     if(backPreview&&drag.type!=Drag::Type::Back&&!tick(backDrag,{340,.91},.0005))backPreview=false;
     if(canScroll)moving|=scroll.advanceTo(clock);
+    if(pullRefresh.active())advanceRefresh();
     if(panelLyrics.bounds.h>0)moving|=panelLyrics.scroll.advanceTo(clock);
     if(dest.page==Page::Home)moving|=picks.advance(clock);
     if(dest.music)for(auto& row:dest.music->shelves)moving|=row.advance(clock);
@@ -138,8 +152,8 @@ void App::render(){
     }
     bool stable=!roomOverlay&&(peek.key?lifting:playing)&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
         &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
-    if(dest.page==Page::Remix&&scroll.get()<decks.sections[1]&&!expanded)stable=false;
-    if(auto n=byKey(hot);n&&(n->action.type==A::Seek||n->action.type==A::Drawer||
+    if(islandPull.shown()||(dest.page==Page::Remix&&scroll.get()<decks.sections[1]&&!expanded))stable=false;
+    if(auto n=byKey(hot);n&&(n->action.type==A::Seek||n->action.type==A::GlassDim||n->action.type==A::Drawer||
         (n->action.type==A::Expand&&n->artwork.w>=160)))stable=false;
     if(dest.page==Page::Settings&&dest.settings==SettingsTab::About&&!expanded)stable=false;
     const bool liveLyrics=(((dest.page==Page::Lyrics&&!expanded)||showPanelLyrics())&&lyrics.timed)||coverLyrics;
@@ -212,8 +226,10 @@ void App::render(){
     canvas.begin(theme.bg,recordFrame||fader.recording||capturePlayer||captureShortcuts);
     bool cursorWasIdle=stage.controls.unit()<.01f;
     shade.trigger={};
+    startup::once(trace.layout);
     layout();
-    if(!immersive&&!coverLyrics&&!appleLyrics()&&(!stage.reveal.active()||island.presenting())&&!pages.covered()){
+    startup::once(trace.laidOut);
+    if(!immersive&&!coverLyrics&&!appleLyrics()&&(!stage.reveal.active()||island.presenting())&&!pages.covered()&&!pages.landing()){
         drawIsland();
         if(!recordFrame)islandOverlay();
     }else if(together.notices.reveal.unit()>.001f)drawRoomNotice(island.shell);
@@ -228,6 +244,9 @@ void App::render(){
         canvas.text(lyrics.lines[lyricIndex].text,t.rect.get(),t.size.get(),theme.ink,int(t.weight.get()),Left,0,true,t.tracking.get());
     }
     if(pages.visible())navigationLayers();
+    if(pages.landing()&&!immersive&&!coverLyrics&&!appleLyrics()){
+        drawIsland();islandOverlay();
+    }
     if(shade.visible())controlCenter();
     if(shade.entering||shade.returning)settingsLayer();
     if(peek.key){
@@ -253,8 +272,12 @@ void App::render(){
         // Keep mutations of lists and queue entries out of the partial model.
         std::erase_if(visible,[this](auto n){
             switch(n->action.type){
-            case A::Close:case A::Minimize:case A::Maximize:return false;
-            case A::Nav:case A::Back:case A::Play:case A::IslandPlay:
+            case A::Close:case A::Minimize:case A::Maximize:
+            case A::Nav:case A::Back:case A::Search:case A::ClearSearch:
+            case A::SubmitSearch:case A::DismissSearch:case A::Suggestion:
+            case A::Play:case A::Previous:case A::Next:
+            case A::IslandPlay:case A::IslandNext:case A::IslandPrevious:
+                return false;
             case A::Volume:case A::Mute:return !restored;
             case A::Seek:return !restored||(accountBusy&&active()&&active()->music());
             default:return true;
@@ -374,12 +397,49 @@ void App::render(){
     }
     auto draw=now()-clock;
     double presentStart{};
+    startup::once(trace.submit);
     auto hr=canvas.end(firstInput&&!cfg.report.empty()?&presentStart:nullptr);
     if(FAILED(hr)){
         cancelGesture();sidebar={};
         resetGraphics();return;
     }
     auto stamp=now();
+    if(!cfg.preview){
+        artworkBudget.retire(unsigned(metrics.presents),current);
+        if(noArt.size()>residency::missingCovers||seeds.size()>residency::paletteKeys){
+            constexpr Id full=Id(1)<<63;
+            auto displayed=[&](Id key){
+                Id id=key&~full;
+                return id==current||pending.contains(key)||
+                    std::ranges::any_of(visible,[id](auto control){return control->action.arg==id;});
+            };
+            residency::pruneHints(noArt,residency::missingCovers,displayed);
+            residency::pruneHints(seeds,residency::paletteKeys,[&](const auto& item){
+                return displayed(item.first)||canvas.imageSize(item.first)||canvas.imageSize(item.first|full);
+            });
+        }
+        if(canvas.needsTrim()){
+            // The prior timer may predate the final capture. Restart the
+            // grace period on this edge, without deferring a pressure event.
+            if(trimPending&&!underPressure){
+                KillTimer(hwnd,memoryTimer);trimPending=false;
+            }
+            scheduleTrim();
+        }
+    }
+    if(hr==S_OK&&!cfg.report.empty()){
+        if(!trace.present){
+            trace.present=startup::ticks();
+            trace.warpModule=GetModuleHandleW(L"d3d10warp.dll")!=nullptr;
+            trace.d3dModule=GetModuleHandleW(L"d3d11.dll")!=nullptr;
+        }
+        if(!canvas.software)startup::once(trace.hardware);
+        if(searchFocus&&trace.text&&!query.empty())startup::once(trace.textFrame);
+        if(trace.navigation&&dest.page==Page::Queue){
+            startup::once(trace.navFrame);
+            if(trace.wheel&&scroll.get()>0)startup::once(trace.scrollFrame);
+        }
+    }
     if(!metrics.first)metrics.first=stamp-metrics.start;
     if(restored&&!metrics.interactive)metrics.interactive=stamp-metrics.start;
     if(!metrics.playable&&current&&std::ranges::any_of(accessible,[](auto n){
@@ -419,7 +479,10 @@ void App::composePage(){
     hitClip=mainRect;scope=2;canScroll=false;
     picks.bounds={};
     if(dest.music)for(auto& row:dest.music->shelves)row.bounds={};
+    auto refreshPhase=pullRefresh.phase(clock);
+    if(!reduce&&refreshPhase>=2.16f)canvas.revealPageText(refreshPhase-3.015f);
     body();
+    canvas.revealPageText(1);
     canvas.unclip();
     hitClip={0,0,canvas.w(),canvas.h()};
     if(canScroll)guideScroll(scroll,{mainRect.r()-21,scroller.y+15,20,scroller.h-30},L"Scroll",.2f);
@@ -518,6 +581,7 @@ void App::layout(){
     // first frame makes the whole client flash the window background.
     bool blending=!immersive&&stage.reveal.active()&&!island.presenting();
     if(!covered&&!immersive&&(!coverLyrics||blending))chrome();
+    startup::once(startup::log.chrome);
     auto topControls=visible.size();
     if(grown<.999f&&!immersive&&(!coverLyrics||blending)){
         if(!covered){
@@ -525,6 +589,7 @@ void App::layout(){
             if(dim<1){
                 if(dim>0)canvas.mask({0,71,rail,h-71},0,1-dim);
                 navigation();
+                startup::once(startup::log.rail);
                 if(dim>0)canvas.unmask();
             }
         }
@@ -536,11 +601,19 @@ void App::layout(){
         // Keep the origin still under the finger. Player controls and audio
         // stay live, but a long drag does not lay out a hidden feed each frame.
         if(!sidebar.active||drag.type!=Drag::Type::Rail||!canvas.hasPage(mainRect))composePage();
+        startup::once(startup::log.page);
         if(sidebar.active){
             railLayer();
             // Off-screen controls are not interactive during a scrub.
             if(drag.type==Drag::Type::Rail||sidebar.lift.unit()>.12f)visible.resize(firstControl);
-        }else pageLayer();
+        }else if(pullRefresh.active()&&!reduce){
+            drawRefresh();
+            // The entire pane travels, including the page title and filters.
+            if(pullRefresh.running())visible.resize(firstControl);
+        }else{
+            pageLayer();
+            if(pullRefresh.active())drawRefresh();
+        }
         if(pagePull.x!=0)for(size_t j=firstControl;j<visible.size();++j)
             visible[j]->bounds=visible[j]->bounds.move(pagePull.get(),0).intersect(mainRect);
         if(pages.drawer.unit()>.001f){
@@ -576,13 +649,15 @@ void App::layout(){
         if(!immersive&&!blending&&!coverLyrics)canvas.box({0,69,w,h-69},0,theme.ink.alpha(.13f*grown));
     }
     scope=5;
+    startup::once(startup::log.pane);
     if(current)player(bottom,side,full);
     else shortcutButton({w-gap-40,h-48,40,40});
     lastArtRect=artRect;
     lastMainRect=mainRect;
     hitClip={0,0,w,h};
     advanceFlight();
-    if(!expanded&&grown<.01f&&loaded)homeIndicator({0,h-gap,w,gap});
+    if(!expanded&&grown<.01f&&loaded&&!pages.inOverview()&&!pages.recent)homeIndicator({0,h-gap,w,gap});
+    else pages.grip={};
     if(importing){
         auto r=Rect{mainRect.x+32,mainRect.b()-21,mainRect.w-64,16};
         canvas.wave(r,.9f,reduce?0.f:2.6f,float(std::fmod(clock*60,32.)),theme.accent,theme.high);
@@ -654,17 +729,17 @@ void App::chrome(){
     const float extra=std::clamp((space-110)/24,0.f,1.f);
     const float controlsWidth=44+20*extra;
     Rect trigger{toolbar.right()-controlsWidth,16,controlsWidth,44};
-    float addEnd=trigger.x-9;
+    float addEnd=trigger.x-groups::gap;
     float addWidth=std::min(toolbar.addLabel()?133.f:44.f,addEnd-search.r()-7);
-    if(addWidth>=40){
+    shade.grouped=addWidth>=40;
+    if(shade.grouped){
         Rect add{addEnd-addWidth,16,addWidth,44};
         auto& n=node(A::Import,add,L"Add music");
         auto r=add.inset(n.press.unit()*1.5f);
         auto unfold=std::clamp((r.w-44)/89,0.f,1.f);
-        canvas.box(r,22-6*n.press.unit(),theme.tint);
+        groupCell(r,groups::ends(0,2,r.h*.5f,groups::inner,shade.open.unit()),theme.tint,&n,theme.onTint,false);
         canvas.icon(ic::add,{r.x+3+unfold*3,r.y,38,r.h},22,theme.onTint);
         if(unfold>.64f)canvas.text(L"Add music",{r.x+42,r.y,r.w-52,r.h},14,theme.onTint.alpha((unfold-.64f)/.36f),640,Mid);
-        state(n,r,22,theme.onTint);
     }
     if(space>=48){
         shade.trigger=trigger;
@@ -697,9 +772,10 @@ void App::windowButtons(Rect first,float progress,Color playerInk){
     }
     scope=oldScope;
 }
-void App::uploadArt(size_t key,const Pixels& pixels,int requested){
+void App::uploadArt(size_t key,Pixels& pixels,int requested){
     bool upgrade=canvas.imageSize(key)>0;
-    canvas.upload(key,pixels,requested);
+    canvas.upload(key,std::move(pixels),requested);
+    if(!canvas.starting()&&!cfg.preview)scheduleTrim();
     if(reduce||upgrade)return;
     if(artArrival.size()>96)std::erase_if(artArrival,[&](auto& v){return clock-v.second>.28;});
     artArrival[key]=now();
@@ -708,7 +784,11 @@ bool App::drawArt(size_t key,Rect r,float radius,float focusY){
     auto it=artArrival.find(key);
     if(it==artArrival.end())return canvas.image(key,r,radius,1,focusY);
     float t=std::clamp(float((clock-it->second)/.23),0.f,1.f);
-    if(t>=1||reduce){
+    // The particles already animate the reveal. Sample a newly decoded
+    // cover at full opacity while composing their hidden destination, so
+    // its normal arrival fade cannot contribute placeholder pixels.
+    bool preparing=(scope==2||scope==7)&&pullRefresh.running()&&pullRefresh.phase(clock)<3.04f;
+    if(t>=1||reduce||preparing){
         artArrival.erase(it);
         return canvas.image(key,r,radius,1,focusY);
     }
@@ -767,14 +847,24 @@ void App::cover(Id id,Rect r,float radius,bool full){
 void App::queueCover(Id id,int size,bool full){
     if(requestRoomArt(id,full))return;
     size_t key=full?(id|0x8000000000000000ull):id;
+    artworkBudget.seen(key,unsigned(metrics.presents));
     if(!pending.contains(key)&&!noArt.contains(key)&&pending.size()<32){
         if(auto t=song(id)){
-            if(t->music()){queueMusicCover(id,t->image,size,full);return;}
+            if(t->music()){queueMusicCover(id,t->links().image,size,full);return;}
+            auto job=artworkBudget.admit(key,size,unsigned(metrics.presents),id==current);
+            if(!job)return;
             pending.insert(key);
-            auto loadCover=[this,key,size,t=*t]{
-                auto result=artwork(t,size);
-                post([this,key,id=t.id,size,p=std::move(result)]{
-                    pending.erase(key);
+            // Local WIC lookup needs only the path. Never copy credits,
+            // search strings or playback metadata to the artwork queue.
+            auto loadCover=[this,key,id,size,job,path=t->path]()mutable{
+                Pixels result;
+                if(!job->obsolete.load(std::memory_order_relaxed)){
+                    Track source;source.path=std::move(path);
+                    result=artwork(source,size);
+                }
+                post([this,key,id,size,job,p=std::move(result)]()mutable{
+                    pending.erase(key);artworkBudget.finish(key);
+                    if(job->obsolete.load(std::memory_order_relaxed))return;
                     if(!p.width)noArt.insert(key);
                     else{
                         uploadArt(key,p,size);
@@ -785,8 +875,14 @@ void App::queueCover(Id id,int size,bool full){
                     }
                 });
             };
-            if(id==current)pictures.enqueueInteractive(std::move(loadCover),true);
-            else pictures.enqueue(std::move(loadCover),full);
+            auto schedule=[this,id,full,load=std::move(loadCover)]()mutable{
+                if(id==current)pictures.enqueueInteractive(std::move(load),true);
+                else pictures.enqueue(std::move(load),full);
+            };
+            // Keep the placeholder and cache key live. Starting the decoder
+            // and its I/O can wait until the first frame has been submitted.
+            if(collectingArtwork)initialArtwork.emplace_back(std::move(schedule));
+            else schedule();
         }
     }
 }

@@ -1,25 +1,25 @@
 <div align="center">
   <h1>YadaMusic</h1>
   <p>Keep the song—or its music video—in view while you browse. Mix two tracks, follow synced lyrics, or invite friends to sing and talk together.</p>
-  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.1.0/YadaMusic-Full.zip">Windows Full (2.1.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.1.0/YadaMusic-Lite.zip">Windows Lite (2.1.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
+  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.2.0/YadaMusic-Full.zip">Windows Full (2.2.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.2.0/YadaMusic-Lite.zip">Windows Lite (2.2.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
   <a href="media/v21-video-hero.jpg"><img src="media/v21-video-hero.jpg" width="100%" alt="YadaMusic 2.1.0 playing Blinding Lights official video dissolved into right-panel Now playing with a recessed volume bar and icon-only Image/Video toggle"></a>
   <a href="media/v21-video-lyrics.jpg"><img src="media/v21-video-lyrics.jpg" width="49%" alt="Apple Music lyrics view pairing live synced lyrics with the music video and icon-only Image/Video toggle"></a>
   <a href="media/v21-queue-pinned.jpg"><img src="media/v21-queue-pinned.jpg" width="49%" alt="Up next queue in right-panel Now playing shrinking the playing artwork and controls cleanly to the top"></a>
-  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-210">What’s new in 2.1.0</a> &nbsp; · &nbsp; <a href="#windows-performance">Windows performance</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-220">What’s new in 2.2.0</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ## Get YadaMusic
 
-**Windows 2.1.0 is now available (December 25, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.1.0/SHA256SUMS-Windows.txt).
+**Windows 2.2.0 is now available (December 26, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.2.0/SHA256SUMS-Windows.txt).
 
 | Platform | Download | What you get |
 | --- | --- | --- |
-| Windows x64 · **2.1.0 stable** | [Full ZIP · 60.0 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.1.0/YadaMusic-Full.zip) | The complete player with music videos, animated lyrics, dedicated lyric fonts and Furifont readings. |
-| Windows x64 · **2.1.0 stable** | [Lite ZIP · 7.3 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.1.0/YadaMusic-Lite.zip) | The same player, videos, rooms, Remix and Pulse with standard timed lyrics and word highlighting. |
+| Windows x64 · **2.2.0 stable** | [Full ZIP · 60.1 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.2.0/YadaMusic-Full.zip) | The complete player with music videos, animated lyrics, dedicated lyric fonts and Furifont readings. |
+| Windows x64 · **2.2.0 stable** | [Lite ZIP · 7.4 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.2.0/YadaMusic-Lite.zip) | The same player, videos, rooms, Remix and Pulse with standard timed lyrics and word highlighting. |
 | Android 8+ · **0.2.0 preview** | [APK · 4.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-Android-0.2.0-preview.apk) | A debug-signed test build with background playback, a local music scanner and Remix Studio. |
 | iOS & iPadOS 18+ · **0.2.0 preview** | [Simulator · 8.2 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-Simulator.zip) · [Xcode project](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-source.zip) | An unsigned Simulator app for Mac. To run it on an iPhone or iPad, build and sign the project in Xcode. |
 
-Download the SHA-256 checksums from the [Windows 2.1.0 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.1.0) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
+Download the SHA-256 checksums from the [Windows 2.2.0 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.2.0) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
 
 **On Windows**, extract the whole ZIP into a new folder and open `YadaMusic.exe`. Choose **Add music** for local files or **Home** to browse YouTube Music. Guest browsing works without an account. Sign in for your personal library.
 
@@ -27,7 +27,15 @@ Download the SHA-256 checksums from the [Windows 2.1.0 release](https://github.c
 
 **On mobile**, play your own audio, make playlists, reorder the queue and follow line-timed LRC lyrics. Android can browse the online catalog as a guest. iOS can save YouTube Music links and open them again. Online playback opens outside the app. The mobile previews do not yet include account sync, shared rooms, DJ decks or Pulse. See the [Android guide](android/README.md) and [iPhone and iPad guide](ios/README.md).
 
-## What’s new in 2.1.0
+## What’s new in 2.2.0
+
+- **Swipe songs in the queue** to play one next or remove a single occurrence. Pull down to refresh online pages or open the Island mini-player.
+- **Preview Liquid Glass** by holding the dimming slider. New profiles use the Apple Music lyrics list by default. You can switch back to Classic from the lyrics gear menu.
+- **Start browsing while the library loads.** Windows prepares hardware rendering in the background. The player also limits cached artwork and shares buffered ranges between streaming readers.
+
+[Full changelog](CHANGELOG.md) · [Download Windows 2.2.0](https://github.com/IKurokami/YadaMusic/releases/tag/v2.2.0)
+
+## Windows 2.1.0 highlights
 
 <p align="center">
   <a href="media/v21-video-expanded.jpg"><img src="media/v21-video-expanded.jpg" width="49%" alt="Expanded player playing Blinding Lights official video without a Liquid Glass frame"></a>
@@ -49,6 +57,8 @@ Download the SHA-256 checksums from the [Windows 2.1.0 release](https://github.c
 
 ## Windows performance
 
+These archived results cover Windows 2.0.0 only. They do not describe 2.2.0.
+
 Baseline audio-only comparison measured on **Windows 2.0.0 (`d0d830c`)** — time to a visible search control and responsive window fell from **550 to 199 ms** for Full and **514 to 244 ms** for Lite.
 
 | Windows player | Search visible | Idle RAM | Minimized RAM | Streaming RAM | Streaming CPU | CPU while scrolling and playing |
@@ -64,7 +74,7 @@ Baseline audio-only comparison measured on **Windows 2.0.0 (`d0d830c`)** — tim
 
 We measured five warm launches per configuration on one Windows 11 laptop with an i5-12500H and 16 GiB RAM. Search visibility is a startup proxy. Results and artwork may still be loading. RAM is the median private working set of the process tree. CPU is the mean share of all 16 logical processors. Idle and minimized each cover two 12-second runs. Streaming covers one 14-second run of the same muted track per verified player, followed by a minimized run and 32 scroll events over 16 seconds. The lists differ across players.
 
-SimpMusic used its original JAR and bundled Java runtime with an isolated launcher and first-run prompts disabled. Chrome ran in a separate app window. We excluded a blank Chrome playback window and a Pear advertisement (—). Pear's minimized RAM varied from 444 to 1,085 MiB across runs. [Explore the comparison](https://yadamusic.pages.dev/#performance) · [Offline report and 1,800 samples (ZIP)](https://github.com/IKurokami/YadaMusic/releases/download/v2.0.0/YadaMusic-Benchmark-d0d830c.zip)
+SimpMusic used its original JAR and bundled Java runtime with an isolated launcher and first-run prompts disabled. Chrome ran in a separate app window. We excluded a blank Chrome playback window and a Pear advertisement (—). Pear's minimized RAM varied from 444 to 1,085 MiB across runs. [Offline report and 1,800 samples (ZIP)](https://github.com/IKurokami/YadaMusic/releases/download/v2.0.0/YadaMusic-Benchmark-d0d830c.zip)
 
 ## Browse without losing your place
 
@@ -78,7 +88,7 @@ Open an artist on the left while the current track stays on the right. Hold a so
 - **Add to queue** puts songs below the playing track in the order you add them. **Play next** moves a selection to the front. After those songs finish, playback continues through **Autoplay** one track at a time. Hold and drag a row to change its position. Shuffle leaves queued songs in order.
 - Choose a radio filter in **Up next** to refresh Autoplay from the playing track. The current song keeps playing. Earlier songs and manual picks keep their positions even if the new suggestions take a while to load.
 - **Local artist portraits** use `artist.jpg` next to a song or in the artist folder above an album. PNG and WebP work too.
-- **Settings → General → Appearance** controls **Liquid Glass dimming** and Reduce motion. At 0% the glass is clear. Higher values darken the background while keeping its details sharp.
+- **Settings → General → Appearance** controls **Liquid Glass dimming** and Reduce motion. Hold the slider to preview the change in the Island player or search panel. The thumb shows the current percentage. At 0% the original colours are preserved. Higher values darken the sharp backdrop and brighten text, icons and buttons inside the glass.
 - **Lyrics** stay in Now playing while you browse. Select the microphone beside the timer, choose a timed line to seek, or press **Follow** to return to the current line. Under **Settings → Library → Lyrics sources**, pick a default or choose a source for one song — including local files, embedded tags, online services and a **Custom API** (SRT, WebVTT, QRC text, TTML and LRC supported). Choose **Classic** or **Apple Music** under **Lyrics list theme**. Full adds kinetic effects. [Lyrics and timing](LYRICS.md) · [Gestures and previews](EXPRESSIVE.md)
 
 ## Mix two tracks or save a sound

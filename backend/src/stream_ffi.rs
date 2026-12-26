@@ -121,6 +121,32 @@ mod tests {
         assert_eq!(data, [7; 1024]);
     }
     #[test]
+    fn sparse_windows_release_detached_readers_and_reuse_claims() {
+        let blocks = Shared::create(LIMIT);
+        let mut a = StreamReader::new(blocks.clone());
+        let mut b = StreamReader::new(blocks.clone());
+        a.request().unwrap();
+        a.publish(&vec![9; 65536]).unwrap();
+        let mut data = [0; 1];
+        let offset = LIMIT / 2;
+        assert!(b.read_at(offset, &mut data).is_err());
+        let range = b.request().unwrap();
+        b.publish(&vec![5; (range.1 - range.0 + 1) as usize]).unwrap();
+        let pending = b.request();
+        assert_eq!(blocks.bytes(), 65536 + 262144);
+        drop(b);
+        assert_eq!(blocks.bytes(), 65536);
+        assert_eq!(a.read_at(0, &mut data).unwrap(), 1);
+        assert_eq!(data, [9]);
+        assert!(a.read_at(offset, &mut data).is_err());
+        assert_eq!(a.request(), Some(range));
+        a.publish(&vec![2; 262144]).unwrap();
+        assert_eq!(a.request(), pending);
+        a.release();
+        assert!(a.read_at(LIMIT - 1, &mut data).is_err());
+        assert_eq!(a.request().unwrap().1, LIMIT - 1);
+    }
+    #[test]
     fn invalid_lengths_are_rejected() {
         assert!(pm_blocks_new(0).is_null());
         assert!(pm_blocks_new(LIMIT + 1).is_null());

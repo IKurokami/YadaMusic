@@ -1,5 +1,27 @@
 # YadaMusic changelog
 
+## Windows v2.2.0 · December 26, 2026
+
+[Download Full and Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.2.0) · [Website](https://yadamusic.pages.dev/)
+
+### Queue and browsing
+
+- Swipe a song in **Play queue** or **Up next** to reveal actions. Swipe right to play a song next or left to remove that occurrence. Drag to the checkmark to commit, or press **Esc** to cancel. Removing the playing song still requires a tap on **Remove**.
+- Pull down at the top of an online music page to refresh it. The new animated transition respects **Reduce motion**.
+- Pull down the **Island** for playback controls while a song is playing or for search shortcuts when idle.
+
+### Appearance and lyrics
+
+- Hold **Liquid Glass dimming** in **Settings → General → Appearance** for a live preview in the Island. The slider shows the percentage as you drag.
+- New profiles open the lyrics list in the **Apple Music** style. Existing choices are preserved. Select **Classic** from the lyrics gear menu or **Settings → Library → Lyrics list theme**.
+
+### Windows startup and playback
+
+- The first window accepts input while the library and account finish loading. Playback requests wait for the saved queue when necessary.
+- Hardware rendering is prepared on a worker after the first frame. The switch waits for a pause in typing, scrolling or resizing and keeps the same window.
+- Local tracks use more compact records. Artwork caches have explicit limits and streaming readers share buffered ranges.
+- The player loads the bundled FFmpeg libraries on demand and handles missing decoder files in incomplete installations.
+
 ## Windows v2.1.0 · December 25, 2026
 
 [Download Full and Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.1.0) · [Explore the gallery](https://yadamusic.pages.dev/features)

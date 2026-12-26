@@ -1,4 +1,5 @@
 #include "ui/ui.h"
+
 #include "ui/decks.h"
 #include "groups.h"
 namespace pm {
@@ -131,6 +132,21 @@ void UI::slider(Action a,Rect r,View name,float value,float low,float high,Color
         canvas.box({r.cx()-6,r.y,12,r.h},6,rest);
         canvas.box({r.cx()-6,y,12,r.b()-y},6,c);
         canvas.box({r.cx()-13,y-4,26,8},4,c);
+    }else if(a.type==A::GlassDim){
+        // This track belongs to the scrolled settings pane. Its clear
+        // thumb samples the completed pane after all D2D clips are closed.
+        moving|=dimming.update(frame,clock,dt,reduce,n.track.x,n.track.w,n.zoom,
+                               f,n.key==pressed);
+        float pull=dimming.extension/n.zoom;
+        float x=r.x+std::min(pull,0.f),w=r.w+std::abs(pull);
+        float thick=6-.13f*std::abs(pull);
+        Rect line{x,r.cy()-thick*.5f,w,thick};
+        bool night=theme.low.g<.5f;
+        auto guide=night?Color::rgb(0x787880).alpha(.36f):Color::rgb(0x787878).alpha(.20f);
+        auto blue=Color::rgb(night?0x0a84ff:0x007aff);
+        canvas.box(line,thick*.5f,guide);
+        line.w=std::clamp((dimming.center-n.track.x)/n.zoom-std::min(pull,0.f),0.f,w);
+        canvas.box(line,thick*.5f,blue);
     }else{
         auto x=std::lerp(r.x+4,r.r()-4,f);
         canvas.box({r.x,r.cy()-3,r.w,6},3,rest);
@@ -178,6 +194,30 @@ void UI::paintEnd(){
     if(focus&&!byKey(focus))focus=0;
     if(pressed&&!byKey(pressed))pressed=0;
     if((frame%30)==0||nodes.size()>1024)std::erase_if(nodes,[&](const auto& kv){return frame-kv.second.frame>2;});
+    if(dimming.lastFrame==frame){
+        auto found=std::ranges::find_if(accessible,[](Control* n){return n->action.type==A::GlassDim;});
+        if(found!=accessible.end()){
+            auto* levelControl=*found;
+            Rect thumb{dimming.center-dimming.width*.5f,levelControl->track.cy()-dimming.height*.5f,
+                       dimming.width,dimming.height};
+            float opacity=std::clamp(thumb.intersect(levelControl->bounds).h/std::max(1.f,thumb.h),0.f,1.f);
+            if(opacity>.01f){
+                Lens lens{thumb.h*.5f,dimming.lift.unit()};
+                lens.material=Lens::Material::Slider;
+                lens.opacity=opacity;
+                canvas.glass(thumb,theme.high.alpha(0),lens);
+                // The number is drawn once, after the optics. It travels
+                // with the thumb without acquiring any lens distortion.
+                float lift=dimming.lift.unit();
+                bool lightFace=theme.low.g>.5f&&canvas.glassDim<=78;
+                bool lightText=!canvas.solidMaterials&&!lightFace&&lift>.63f;
+                auto ink=canvas.solidMaterials?theme.ink:Color::rgb(lightText?0xffffff:0x11121a);
+                Canvas::GlassItems items(canvas,lift);
+                auto label=thumb.move(0,-1.3f*lift*levelControl->zoom);
+                canvas.text(levelControl->status,label,(12.f+2.35f*lift)*levelControl->zoom,ink.alpha(opacity),720,Mid);
+            }
+        }
+    }
     if(h&&!h->hideTooltip&&!h->range&&!h->edit&&pressed==0&&clock-hoverStart>.65&&(h->bounds.w<=98||h->compactCaption)&&h->bounds.h<100&&h->label.size()){
         float w=std::min(300.f,canvas.text(h->label,{0,0,350,30},13,{},550)+24);
         auto r=h->bounds;
@@ -198,7 +238,7 @@ void UI::pointer(int msg,float x,float y){
     // Pointer movement within one control doesn't change the hot key.
     if(msg==WM_MOUSEMOVE&&!reduce&&!touching&&(mx!=x||my!=y)){
         auto n=byKey(hot);
-        if((n&&n->action.type==A::Drawer)||recordArea.has(mx,my)||recordArea.has(x,y))request();
+        if((n&&(n->action.type==A::Drawer||n->action.type==A::VideoMode))||recordArea.has(mx,my)||recordArea.has(x,y))request();
     }
     mx=x;my=y;
     if(msg==WM_MOUSELEAVE){tracking=false;mx=my=-500;hot=0;request();return;}
@@ -226,6 +266,11 @@ void UI::pointer(int msg,float x,float y){
             pressBounds=target->bounds;target->rippleAge=0;
             pressTrack=target->track.w>0?target->track:target->bounds;
             pressInset=4*target->zoom;
+            if(cmd==A::GlassDim){
+                pressInset=DimmingMotion::inset(pressTrack.w,target->zoom);
+                float valueX=std::lerp(pressTrack.x+pressInset,pressTrack.r()-pressInset,canvas.glassDim*.01f);
+                dimming.begin(x,valueX,target->zoom,now());
+            }
             target->rippleX=(x-target->unclipped.x)/target->zoom;target->rippleY=(y-target->unclipped.y)/target->zoom;
         }
         request();
@@ -238,6 +283,8 @@ void UI::pointer(int msg,float x,float y){
         auto b=pressTrack;
         auto inset=pressInset;
         double t=drag->vertical?(b.b()-inset-y)/std::max(1.f,b.h-2*inset):(x-b.x-inset)/std::max(1.f,b.w-2*inset);
+        if(drag->action.type==A::GlassDim)
+            t=dimming.map(x,b.x+inset,b.w-2*inset,drag->zoom,msg==WM_LBUTTONUP);
         if(drag->dial){
             // 270 degrees, with the gap at the bottom. Ignore the centre
             // when clicking the readout so the value cannot jump by accident.

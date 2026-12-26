@@ -50,6 +50,10 @@ void App::finishRoomSearch(Together::Panel destination){
     together.finding=false;
     if(modal)hide();
     dismissSearch();
+    // The room picker shares the native field with personal search. Drop
+    // its live text before back() restores any previous Search page title.
+    query.clear();
+    island.submitted.clear();
     back();
     roomAction(A::Listen);
     if(dialog()==Dialog::Together)roomPage(destination);

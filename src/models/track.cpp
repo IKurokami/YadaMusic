@@ -45,7 +45,7 @@ void Track::prepare(bool describe){
     constexpr View spaces=L" \r\n\t\ufeff";
     if(credits.empty()&&!artist.empty()&&(music()||artist.find_first_of(L";fF")!=Str::npos||
        spaces.contains(artist.front())||spaces.contains(artist.back()))){
-        auto names=artistNames(artist,artistId,music());
+        auto names=artistNames(artist,links().artistId,music());
         if(music()||names.size()!=1||names[0].name!=artist)credits=std::move(names);
     }
     folded.clear();

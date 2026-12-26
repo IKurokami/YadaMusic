@@ -40,7 +40,11 @@ int main()try{
         canvas.init(window,true);
         if(!canvas.starting()||!canvas.software)throw std::runtime_error("First frame depends on the hardware driver");
         canvas.upload(42,first,64);
-        canvas.upload(42,latest,128);
+        auto decoded=latest;
+        decoded.seed=0x38c492;
+        canvas.upload(42,std::move(decoded),128);
+        if(!decoded.data.empty()||decoded.seed!=0x38c492)
+            throw std::runtime_error("Handoff kept two pixel buffers or discarded the theme");
         // An unsuccessful upgrade keeps the sharper pixels and the largest
         // attempted size, so a redraw will not ask for the same file again.
         canvas.upload(43,latest,128);
@@ -59,6 +63,10 @@ int main()try{
             throw std::runtime_error("Incomplete graphics handoff");
         canvas.resize(448,240,144);
         draw(canvas,file,448,240);
+        for(int i=0;i<3;++i){
+            canvas.freeIdle(true,true,true,42,500);
+            draw(canvas,file,448,240);
+        }
         printf("First frame WARP, final renderer %s, resized cover intact\n",canvas.software?"WARP":"hardware");
 
         SetEnvironmentVariableW(L"YADAMUSIC_WARP",L"1");

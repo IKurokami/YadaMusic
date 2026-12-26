@@ -24,7 +24,21 @@ struct Track {
     float gain{};
     int offset=0;
     Str folded,description;
-    Str image,artistId,albumId;
+    // Local records have no catalog links. Async snapshots can share the
+    // immutable bundle even when a later refresh replaces the UI copy.
+    struct Links {
+        Str image,artistId,albumId;
+        bool operator==(const Links&)const=default;
+    };
+    std::shared_ptr<const Links> catalogLinks;
+    const Links& links()const{
+        static const Links empty{};
+        return catalogLinks?*catalogLinks:empty;
+    }
+    void setLinks(Links next){
+        if(next.image.empty()&&next.artistId.empty()&&next.albumId.empty())catalogLinks.reset();
+        else catalogLinks=std::make_shared<const Links>(std::move(next));
+    }
     ArtistCredits credits;
     // Session-local. The store clears its columns in a single transaction,
     // while the UI resets each cached record only on its next access.

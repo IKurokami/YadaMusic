@@ -79,13 +79,15 @@ Entry browseTarget(Node browse){
     Entry e;
     auto id=str(browse,"browseId"),type=pageType(browse);
     if(id.empty()||id.size()>192)return {};
-    if(id.starts_with(L"MPRE")||type==L"MUSIC_PAGE_TYPE_ALBUM"||type==L"MUSIC_PAGE_TYPE_AUDIOBOOK")e.kind=Kind::Album;
+    if(id.starts_with(L"MPAD")||type==L"MUSIC_PAGE_TYPE_ARTIST_DISCOGRAPHY"||
+       id.starts_with(L"FEmusic_new_releases"))e.kind=Kind::Category;
+    else if(id.starts_with(L"MPRE")||type==L"MUSIC_PAGE_TYPE_ALBUM"||type==L"MUSIC_PAGE_TYPE_AUDIOBOOK")e.kind=Kind::Album;
     else if(id.starts_with(L"UC")||id.starts_with(L"MPLA")||type==L"MUSIC_PAGE_TYPE_ARTIST")e.kind=Kind::Channel;
     else if(id.starts_with(L"VL")||type==L"MUSIC_PAGE_TYPE_PLAYLIST"){
         if(id.starts_with(L"VL"))id.erase(0,2);
         e.kind=Kind::Playlist;
     }else if(id.starts_with(L"RD"))e.kind=Kind::Radio;
-    else if(id.starts_with(L"FE")||id.starts_with(L"MPAD")||id.starts_with(L"MPTR")||id.starts_with(L"VM"))e.kind=Kind::Category;
+    else if(id.starts_with(L"FE")||id.starts_with(L"MPTR")||id.starts_with(L"VM"))e.kind=Kind::Category;
     else return {};
     e.id=std::move(id);
     e.params=str(browse,"params");
@@ -374,9 +376,14 @@ struct CatalogParser {
                 if(name.empty()&&!card)name=title(node);
                 if(name.empty()&&card)name=L"Top result";
                 if(name.empty()&&query.page==Page::Details&&query.source.kind==Kind::Album)name=L"Tracks";
-                auto more=browseTarget(path(at(sub(h,"title"),"runs"),{"navigationEndpoint","browseEndpoint"}));
+                // The header can link to the artist, while the explicit
+                // "more" command carries the discography filter.
+                auto button=sub(h,"moreContentButton");
+                auto more=browseTarget(path(button,{"buttonRenderer","navigationEndpoint","browseEndpoint"}));
+                if(!more.valid())more=browseTarget(path(button,{"buttonRenderer","command","browseEndpoint"}));
+                if(!more.valid())more=browseTarget(path(button,{"buttonViewModel","onTap","innertubeCommand","browseEndpoint"}));
                 if(!more.valid())more=browseTarget(path(node,{"bottomEndpoint","browseEndpoint"}));
-                if(!more.valid())more=browseTarget(path(h,{"moreContentButton","buttonRenderer","navigationEndpoint","browseEndpoint"}));
+                if(!more.valid())more=browseTarget(path(at(sub(h,"title"),"runs"),{"navigationEndpoint","browseEndpoint"}));
                 more.title=name;
                 bool trackList=query.page==Page::Discover&&bool(sub(at(node,"contents"),"musicResponsiveListItemRenderer"));
                 if(!name.empty())out.shelves.push_back({std::move(name),start,out.rows.size()-start,std::move(more),trackList});
@@ -405,6 +412,10 @@ struct CatalogParser {
             },32);
         if(!recognized&&!out.rows.size()&&out.lyricsId.empty()&&out.relatedId.empty())
             throw UnknownCatalog{};
+        if(query.source.id.starts_with(L"MPAD")&&!query.source.title.empty()&&out.title!=query.source.title){
+            out.subtitle=std::move(out.title);
+            out.title=query.source.title;
+        }
         if(out.shelves.empty()&&!out.rows.empty()&&!out.title.empty())
             out.shelves.push_back({out.title,0,out.rows.size(),{}});
         return std::move(out);

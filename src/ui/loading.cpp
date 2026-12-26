@@ -67,7 +67,7 @@ void App::loadingArt(Rect photo,float radius,size_t key,float alpha){
 }
 void App::loadingFrame(){
     auto& page=*dest.music;
-    if(page.busy){
+    if(page.busy&&!page.replacing){
         if(!loading.waiting)loading.started=clock;
         loading.waiting=true;
         // Only guest Home shows locally ranked picks before the online shelves.

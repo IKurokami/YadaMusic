@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(YadaMusic VERSION 2.1.0 LANGUAGES C CXX RC)
+project(YadaMusic VERSION 2.2.0 LANGUAGES C CXX RC)
 if(NOT MSVC OR NOT WIN32)
     message(FATAL_ERROR "YadaMusic requires MSVC and the Windows SDK")
 endif()
@@ -18,17 +18,47 @@ add_library(material STATIC ${colors})
 target_include_directories(material PUBLIC third_party/mcu)
 find_program(FXC_COMPILER fxc HINTS "$ENV{WindowsSdkDir}/bin/$ENV{WindowsSDKVersion}/x64" REQUIRED)
 set(shader_headers "")
-foreach(stage vs ps)
-    set(header "${CMAKE_CURRENT_BINARY_DIR}/glass_${stage}.h")
+foreach(shader glass stardust starship liquid)
+  set(shader_inputs src/${shader}.hlsl)
+  if(shader STREQUAL "glass" OR shader STREQUAL "liquid")
+    list(APPEND shader_inputs src/landing.hlsli)
+  endif()
+  if(shader STREQUAL "liquid" OR shader STREQUAL "stardust" OR shader STREQUAL "glass")
+    list(APPEND shader_inputs src/diffusion.hlsli)
+  endif()
+  if(shader STREQUAL "stardust" OR shader STREQUAL "starship")
+    list(APPEND shader_inputs src/starship_pose.hlsli)
+  endif()
+  if(shader STREQUAL "stardust")
+    list(APPEND shader_inputs src/launch.hlsli)
+  endif()
+  foreach(stage vs ps)
+    set(header "${CMAKE_CURRENT_BINARY_DIR}/${shader}_${stage}.h")
     add_custom_command(OUTPUT "${header}"
         COMMAND "${FXC_COMPILER}" /nologo /O3 /Ges /WX /T ${stage}_4_0 /E ${stage}Main
-            /Qstrip_reflect /Qstrip_debug /Fh "${header}" /Vn glass_${stage} "${CMAKE_CURRENT_SOURCE_DIR}/src/glass.hlsl"
-        DEPENDS src/glass.hlsl VERBATIM)
+            /Qstrip_reflect /Qstrip_debug /Fh "${header}" /Vn ${shader}_${stage} "${CMAKE_CURRENT_SOURCE_DIR}/src/${shader}.hlsl"
+        DEPENDS ${shader_inputs} VERBATIM)
     list(APPEND shader_headers "${header}")
+  endforeach()
 endforeach()
-add_library(graphics STATIC src/shapes.cpp src/color.cpp src/canvas.cpp src/device.cpp src/glass.cpp ${shader_headers})
+add_library(graphics STATIC src/shapes.cpp src/color.cpp src/canvas.cpp src/device.cpp src/glass.cpp
+    src/stardust.cpp src/starship.cpp src/liquid.cpp ${shader_headers})
 target_include_directories(graphics PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(graphics PUBLIC src)
+option(YADA_GPU_DIAGNOSTICS "Request D3D11 debug layer and report live objects on retirement" OFF)
+if(YADA_GPU_DIAGNOSTICS)
+    target_compile_definitions(graphics PRIVATE YADA_GPU_DIAGNOSTICS=1)
+endif()
+option(YADA_BOOTSTRAP_EXPERIMENTS "Enable diagnostic DIB and D2D startup renderers" OFF)
+# With optimizations disabled the compiler can retain calls after a
+# constant-false guard. Keep definitions in a separate archive member.
+target_sources(graphics PRIVATE src/dib.cpp)
+target_link_libraries(graphics PUBLIC gdiplus gdi32)
+if(YADA_BOOTSTRAP_EXPERIMENTS)
+    target_compile_definitions(graphics PUBLIC YADA_BOOTSTRAP_EXPERIMENTS=1)
+    target_link_libraries(graphics PUBLIC delayimp)
+    target_link_options(graphics INTERFACE /DELAYLOAD:gdiplus.dll)
+endif()
 target_link_libraries(graphics PUBLIC material d3d11 dxgi dxguid d2d1 dwrite windowscodecs ole32)
 file(GLOB_RECURSE ape_sources CONFIGURE_DEPENDS third_party/ape/*.cpp)
 list(FILTER ape_sources EXCLUDE REGEX "(NNFilter(Neon|RVV|AltiVec)|StdLibFileIO)\\.cpp$")
@@ -218,8 +248,8 @@ add_library(desktop STATIC src/ui/ui.cpp src/ui/identity.cpp src/ui/connected.cp
     src/ui/together.cpp src/ui/together_player.cpp src/ui/together_profile.cpp src/ui/together_requests.cpp src/ui/together_view.cpp
     src/ui/together_lobby.cpp src/ui/together_queue.cpp src/ui/karaoke_room.cpp src/ui/room_alerts.cpp
     src/audio/devices.cpp src/ui/audio_devices.cpp src/ui/file_picker.cpp
-    src/ui/surfaces.cpp src/ui/home.cpp src/ui/home_sections.cpp src/ui/equalizer.cpp src/ui/remix.cpp src/ui/decks.cpp src/ui/deck_keys.cpp src/ui/mixer.cpp src/ui/deck_export.cpp src/ui/reorder.cpp src/ui/up_next.cpp
-    src/ui/navigation.cpp src/ui/discovery.cpp src/ui/artist.cpp src/ui/loading.cpp
+    src/ui/surfaces.cpp src/ui/home.cpp src/ui/home_sections.cpp src/ui/equalizer.cpp src/ui/remix.cpp src/ui/decks.cpp src/ui/deck_keys.cpp src/ui/mixer.cpp src/ui/deck_export.cpp src/ui/reorder.cpp src/ui/up_next.cpp src/ui/queue_swipe.cpp
+    src/ui/navigation.cpp src/ui/discovery.cpp src/ui/artist.cpp src/ui/loading.cpp src/ui/refresh.cpp src/ui/island_player.cpp
     src/ui/music.cpp src/ui/music_actions.cpp src/ui/music_views.cpp src/ui/search.cpp src/ui/accounts.cpp
     src/ui/browse.cpp src/ui/views.cpp src/ui/lyric_list.cpp src/ui/video.cpp src/ui/settings.cpp src/ui/dialogs.cpp src/ui/shortcuts.cpp src/ui/input.cpp src/ui/island.cpp src/ui/native_edit.cpp src/ui/media.cpp src/ui/accessibility.cpp)
 target_precompile_headers(desktop PRIVATE src/ui/app.h)
@@ -233,7 +263,13 @@ target_link_libraries(desktop PUBLIC library listening rhythm music_site dwmapi 
 set_property(SOURCE src/YadaMusic.rc PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/YadaMusic.ico")
 add_executable(YadaMusic WIN32 src/main.cpp src/entry.cpp src/YadaMusic.rc src/app.manifest)
 include(cmake/Notices.cmake)
-target_link_libraries(YadaMusic PRIVATE desktop wtsapi32)
+target_link_libraries(YadaMusic PRIVATE desktop wtsapi32 delayimp)
+# The FFmpeg SDK exports functions only. Match its pinned import names
+# in NativeAudio.cmake and keep delay thunks on the desktop executable.
+foreach(dll avformat-63 avcodec-63 swresample-7 avutil-61 mfplat mfreadwrite
+            winhttp secur32 propsys xmllite iphlpapi ws2_32 crypt32 d3d11 wtsapi32)
+    target_link_options(YadaMusic PRIVATE "/DELAYLOAD:${dll}.dll")
+endforeach()
 set_target_properties(YadaMusic PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${YADA_OUTPUT_DIR}")
 
 install(TARGETS YadaMusic RUNTIME DESTINATION .)
@@ -243,6 +279,21 @@ target_compile_definitions(desktop_test PRIVATE YADA_LYRIC_EFFECTS=$<BOOL:${YADA
 target_link_libraries(desktop_test PRIVATE library listening uiautomationcore oleaut32 ole32)
 option(YADA_INTERACTIVE_TESTS "Run UI Automation with an interactive desktop" OFF)
 if(YADA_INTERACTIVE_TESTS)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -c "import PIL, _winapi"
+                        RESULT_VARIABLE YADA_PROBE_IMPORT ERROR_QUIET)
+        if(YADA_PROBE_IMPORT EQUAL 0)
+            add_test(NAME startup_locked_input COMMAND "${Python3_EXECUTABLE}"
+                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/startup_probe.py"
+                     $<TARGET_FILE:YadaMusic> --count 1 --scenario locked --duration 1800 --transport)
+            set_tests_properties(startup_locked_input PROPERTIES RUN_SERIAL TRUE TIMEOUT 25)
+            add_test(NAME memory_restore COMMAND "${Python3_EXECUTABLE}"
+                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/memory_probe.py"
+                     $<TARGET_FILE:YadaMusic> --mode minimize --detail --count 1 --seconds 10)
+            set_tests_properties(memory_restore PROPERTIES RUN_SERIAL TRUE TIMEOUT 35)
+        endif()
+    endif()
     add_test(NAME listening_playback COMMAND listening_test --audio)
     set_tests_properties(listening_playback PROPERTIES TIMEOUT 35 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
     add_test(NAME karaoke_calibration COMMAND listening_test --calibration)
@@ -278,6 +329,8 @@ if(YADA_INTERACTIVE_TESTS)
     add_test(NAME desktop_prime_cancel COMMAND desktop_test $<TARGET_FILE:catalog_desktop_player> --prime-cancel)
     set_tests_properties(desktop_prime_cancel PROPERTIES TIMEOUT 50 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
     add_test(NAME desktop_catalog_actions COMMAND desktop_test $<TARGET_FILE:catalog_desktop_player> --catalog-actions)
+    add_test(NAME desktop_refresh COMMAND desktop_test $<TARGET_FILE:catalog_desktop_player> --refresh)
+    set_tests_properties(desktop_refresh PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE)
     add_test(NAME desktop_catalog_close COMMAND desktop_test $<TARGET_FILE:catalog_desktop_player> --catalog-close)
     set_tests_properties(desktop_catalog_actions desktop_catalog_close PROPERTIES TIMEOUT 90 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
     add_test(NAME desktop COMMAND desktop_test $<TARGET_FILE:YadaMusic>)
@@ -370,6 +423,9 @@ add_executable(glass_test tests/glass.cpp)
 target_link_libraries(glass_test PRIVATE graphics)
 add_test(NAME glass COMMAND glass_test)
 set_tests_properties(glass PROPERTIES TIMEOUT 30)
+add_executable(residency_test tests/residency.cpp)
+target_link_libraries(residency_test PRIVATE graphics)
+add_test(NAME memory_residency COMMAND residency_test)
 add_executable(startup_graphics_test tests/startup_graphics.cpp)
 target_link_libraries(startup_graphics_test PRIVATE graphics)
 add_test(NAME startup_graphics COMMAND startup_graphics_test)

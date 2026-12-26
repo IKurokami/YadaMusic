@@ -2,7 +2,7 @@
 
 ## Danh sách lời và giao diện Apple Music
 
-Chọn bài hát, mở **Settings → Library → Lyrics list theme** rồi chọn **Classic** (mặc định) hoặc **Apple Music**. Bấm **Open lyrics list** để xem ngay. Khi đang ở **Lyrics list**, bạn có thể đổi giao diện bằng nút bánh răng ở góc trên bên phải. Ứng dụng ghi nhớ lựa chọn cho lần sau.
+Danh sách lời mặc định dùng giao diện **Apple Music**. Để đổi sang **Classic**, mở **Settings → Library → Lyrics list theme** hoặc bấm nút bánh răng ở góc trên bên phải **Lyrics list**. Ứng dụng ghi nhớ lựa chọn của bạn.
 
 Giao diện **Apple Music** hiển thị ảnh bìa, thời gian và lời trên nền lấy màu từ bài hát. Nút quay lại và bánh răng tự ẩn sau hai giây. Di chuột để hiện lại, bấm ảnh bìa để phát hoặc tạm dừng, kéo trên thanh thời gian để tua. Nhấn **F11** để bật hoặc tắt toàn màn hình.
 

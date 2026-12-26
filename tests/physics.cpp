@@ -3,6 +3,11 @@
 #include "overview.h"
 #include "ui/flow.h"
 #include "ui/gesture.h"
+#include "ui/island_motion.h"
+#include "ui/dimming_motion.h"
+#include "ui/queue_swipe.h"
+#include "ui/refresh.h"
+#include "wing_flight.h"
 #include "ui/rail.h"
 #include "ui/lift.h"
 #include "ui/popover.h"
@@ -25,6 +30,174 @@ void run(ScrollMotion& s,int hz,double seconds){
     s.advance(seconds-frames/double(hz));
 }
 void testHz(int hz){
+    for(float w:{285.f,620.f,1560.f}){
+        float x=0;
+        auto hold=WingFlight::at(WingFlight::burst,w,154);
+        VERIFY(hold.x==0&&hold.y==0&&hold.zoom==1&&hold.turn==0);
+        for(int i=1;i<=hz;++i){
+            float elapsed=float(i)/hz;
+            auto route=WingFlight::at(WingFlight::burst+elapsed,w,154);
+            if(elapsed>=WingFlight::duration){VERIFY(route.zoom==0);continue;}
+            VERIFY(route.x>x&&route.zoom<1&&route.zoom>0&&route.turn>0);
+            x=route.x;
+        }
+    }
+    for(float step:{62.f,68.f}){
+        RowMotion rows;
+        rows.first=0;rows.end=8;
+        QueueSections before{1},after{2};
+        rows.edit(4,1,false);
+        rows.moveDivider(before,after,4,1,step);
+        VERIFY(after.split+rows.divider.get()==before.split);
+        for(int i=0;i<8;++i){
+            int previous=i==1?4:i>1&&i<=4?i-1:i;
+            VERIFY(std::abs(after.top(i,step)+rows.offset(i)*step-before.top(previous,step))<.001);
+        }
+        for(int i=0;i<hz;++i)rows.advance(1./hz,false);
+        VERIFY(rows.divider.get()==0&&rows.offsets.empty());
+    }
+    for(float span:{222.f,320.f,576.f,1140.f}){
+        QueueSwipeMotion row;
+        auto step=[&]{row.advance(1./hz,false);};
+        row.begin(span);
+        row.pull(-11,true);
+        VERIFY(!row.release(-3300));
+        for(int i=0;i<hz;++i)step();
+        VERIFY(!row.active());
+        row.begin(span);
+        row.pull(-72,true);
+        VERIFY(!row.release(-2100)&&row.open());
+        for(int i=0;i<hz;++i)step();
+        VERIFY(row.offset.get()==-row.button());
+        row.begin(span);
+        row.pull(row.button(),true);
+        VERIFY(!row.release(0));
+        step();
+        VERIFY(!row.active());
+        row.begin(span);
+        row.pull(row.threshold()+5,true);
+        VERIFY(row.armed==1);
+        row.pull(row.threshold()-6,true);
+        VERIFY(row.armed==1);
+        row.pull(row.threshold()-17,true);
+        VERIFY(!row.armed);
+        row.pull(-span*4,true);
+        VERIFY(row.offset.get()>-span&&row.release(0)==-1);
+        row.remove(-650);
+        for(int i=0;i<hz;++i)step();
+        VERIFY(row.offset.get()==-span);
+        row={};row.begin(span);
+        row.pull(-span,false);
+        VERIFY(!row.release(0)&&row.open());
+        row.advance(.01,true);
+        VERIFY(row.offset.get()==-row.button());
+        row.begin(span);row.pull(span*2,true);
+        VERIFY(row.release(0)==1);
+        row.close();row.advance(.01,true);
+        VERIFY(!row.active());
+    }
+    {
+        DimmingMotion glass;
+        double dt=1./hz;
+        unsigned frame=1;
+        auto advance=[&](float fraction,bool pressed,bool reduced=false){
+            ++frame;return glass.update(frame,frame*dt,dt,reduced,100,500,1,fraction,pressed);
+        };
+        advance(.5f,false);
+        VERIFY(glass.center==350);
+        float inset=DimmingMotion::inset(500,1),start=100+inset,travel=500-2*inset;
+        glass.begin(357,350,1,frame*dt);
+        VERIFY(glass.map(357,start,travel,1,false)==.5);
+        // A coalesced full-width pointer jump must carry momentum across
+        // the following reversal, without altering the committed value.
+        VERIFY(glass.map(796,start,travel,1,false)==1);
+        advance(1,true);
+        VERIFY(glass.center>350&&glass.center<614&&glass.position.v>0);
+        VERIFY(glass.map(-48,start,travel,1,false)==0);
+        for(int i=0;i<hz/4;++i){
+            advance(0,true);
+            VERIFY(glass.center>=86&&glass.center<=614&&std::isfinite(glass.position.v));
+        }
+        VERIFY(glass.width>48&&glass.extension<0);
+        VERIFY(glass.map(357,start,travel,1,true)==.5);
+        for(int i=0;i<hz;++i){
+            advance(.5f,false);
+        }
+        VERIFY(glass.stretch.x==0);
+        VERIFY(std::abs(glass.center-350)<.015&&std::abs(glass.width-46)<.02);
+        advance(.25f,false,true);
+        VERIFY(glass.center==start+travel*.25f&&!glass.position.active());
+        advance(0,false,true);
+        glass.begin(glass.center,start,1,frame*dt);
+        VERIFY(glass.map(start,start,travel,1,false)==0);
+        VERIFY(glass.map(start+travel,start,travel,1,false)==1);
+        advance(1,true,true);
+        VERIFY(glass.center==start+travel);
+        VERIFY(glass.map(start,start,travel,1,true)==0);
+    }
+    {
+        using Result=IslandMotion::Result;
+        IslandMotion f;
+        f.begin(1,250,30);
+        VERIFY(f.release(1.11,0,760,true)==Result::Tap);
+        f.begin(2,250,30);
+        f.move(250,116,760,true);f.move(250,34,760,true);
+        VERIFY(f.release(2.45,-185,760,true)==Result::Close);
+        f.begin(3,250,30);
+        for(int i=1;i<=hz;++i)f.step(3.+double(i)/hz,1./hz,false,true);
+        VERIFY(f.held&&f.panel.unit()>.99f&&f.stage.unit()==0);
+        VERIFY(f.release(4.,0,760,true)==Result::Player);
+        f.begin(5,260,90);f.move(262,290,760,true);
+        VERIFY(f.release(5.23,0,760,true)==Result::Lyrics);
+        f.cancel();
+        f.begin(6,260,30);f.move(260,156,760,true);
+        VERIFY(f.release(6.08,1100,760,true)==Result::Lyrics);
+        f.cancel();
+        f.begin(7,260,30);f.move(260,280,760,false);
+        VERIFY(f.release(7.36,1300,760,false)==Result::Close);
+        f={};f.begin(9,250,36,59);
+        for(float y:{47.f,63.f,92.f,202.f,418.f,424.f,430.f,540.f,710.f,276.f,150.f,69.f}){
+            f.move(251,y,740,true);f.step(9.2,1./hz,false,true);
+            float shell=std::lerp(59.f,IslandMotion::miniBottom,f.panel.unit());
+            VERIFY(std::abs(f.bottom(shell,740)-std::max(59.f,y))<.01f);
+        }
+        VERIFY(f.release(9.3,1200,740,true)==Result::Close);
+        // A hold before the first play opens shortcuts, without advancing
+        // the lyric stage or treating the release as a search click.
+        f={};f.begin(11,250,34);f.step(11.5,1./hz,false,false);
+        VERIFY(f.shortcuts&&f.held&&f.panel.goal==1&&f.stage.goal==0);
+        VERIFY(f.release(11.6,0,740,false)==Result::Shortcuts&&f.pinned);
+        f.cancel();
+        f={};f.begin(12,250,34,59,0,.5f);
+        f.move(321,33,740,true);VERIFY(std::abs(f.level-.75f)<.0001f);
+        f.move(179,213,740,true);VERIFY(std::abs(f.level-.25f)<.0001f);
+        f.move(-150,240,740,true);VERIFY(f.level==0);
+        f.move(640,240,740,true);VERIFY(f.level==1);
+        VERIFY(f.release(12.5,1450,740,true)==Result::Volume&&!f.pinned&&!f.committing);
+        VERIFY(f.panel.x==0&&f.stage.x==0);
+        f.step(12.61,1./hz,true,true);VERIFY(f.meter.x==1);
+        f.step(13.,1./hz,true,true);VERIFY(f.meter.x==0&&!f.shown());
+        f={};f.begin(14,250,34);f.move(252,8,740,false);
+        VERIFY(f.release(14.2,-101,740,false)==Result::Search&&f.searching);
+        f={};f.begin(15,250,34);f.move(250,9,740,true);f.move(250,32,740,true);
+        VERIFY(f.release(15.4,0,740,true)==Result::Close&&!f.searching);
+        f={};f.begin(16,250,34);f.step(16.4,.04,true,true);
+        f.move(215,34,740,true);VERIFY(f.panel.unit()==1);
+        VERIFY(f.release(16.8,0,740,true)==Result::Volume&&f.pinned);
+        f.begin(17,250,188,59,424);f.move(252,123,740,true);
+        VERIFY(f.release(17.2,0,740,true)==Result::Search&&!f.pinned&&f.panel.goal==0);
+        IslandLanding landing;
+        landing.launch(8,1300,760);
+        landing.advance(8+.29*landing.duration);
+        VERIFY(landing.head==1&&landing.tail>.02f&&landing.tail<.28f);
+        auto last=landing.tail;
+        for(int i=1;i<=hz;++i){
+            landing.advance(8+.29*landing.duration+double(i)/hz);
+            VERIFY(landing.tail>=last&&landing.tail<=landing.head);
+            last=landing.tail;
+        }
+        VERIFY(landing.tail==1&&landing.weight==0);
+    }
     // Opening a nested preview can interrupt any kind of list motion.
     // Time spent on its child must not be applied to the hidden list.
     for(int input=0;input<4;++input){
@@ -132,6 +305,39 @@ void viewportMotion(){
     puts("Viewport motion, no dead strips, nested hit testing and staggered reveals passed.");
 }
 void inputSurfaces(){
+    RefreshMotion pull;
+    pull.pull(18);VERIFY(!pull.release(4000));
+    pull.pull(84);VERIFY(!pull.armed()&&pull.release(1600));
+    pull.pull(240);VERIFY(pull.armed()&&pull.drop.get()<1.24f);
+    pull.pull(23);VERIFY(!pull.release(0));
+    pull.cancel();
+    for(int i=0;i<120;++i)pull.advance(1+i/60.,1./60,false,false);
+    VERIFY(!pull.active());
+    pull.wheel(3,1);pull.wheel(3.05,1);VERIFY(!pull.armed());
+    pull.wheel(3.5,1);VERIFY(!pull.armed());
+    pull.wheel(3.55,2);VERIFY(pull.armed());
+    pull.wheel(3.61,-1);VERIFY(pull.armed()&&pull.distance>100);
+    pull.wheel(3.65,-1);VERIFY(!pull.armed()&&pull.drop.goal>0);
+    pull.launch(4);pull.wheel(4.04,-1);VERIFY(pull.running()&&pull.drop.goal==1);
+    for(int i=0;i<300;++i)VERIFY(pull.advance(4+i/60.,1./60,true,false));
+    VERIFY(pull.running()&&pull.returning(9)==0&&pull.phase(9)==float(RefreshMotion::scatterTime));
+    for(int i=0;i<93;++i)VERIFY(pull.advance(9+i/60.,1./60,false,false));
+    VERIFY(pull.running()&&pull.drop.get()<.01f&&pull.phase(10.55)>3.2f);
+    for(int i=0;i<100;++i)pull.advance(10.55+i/60.,1./60,false,false);
+    VERIFY(!pull.active());
+    pull.launch(13);VERIFY(pull.advance(13,.02,true,true));
+    VERIFY(!pull.advance(13.1,.02,false,true));
+    for(int hz:{30,60,120}){
+        RefreshMotion flick;
+        flick.pull(184);VERIFY(flick.armed());flick.launch(14);
+        int submerged=0;
+        for(int tick=0;tick<hz/2;tick++){
+            VERIFY(flick.advance(14.+tick/double(hz),1./hz,false,false));
+            auto d=flick.drop.unit();
+            if(d>.42f&&d<.87f)++submerged;
+        }
+        VERIFY(submerged>=hz/8&&flick.drop.unit()>.99f);
+    }
     using namespace gesture;
     VERIFY(direction(3,4,false,true)==Axis::Pending);
     VERIFY(direction(7,0,true,false)==Axis::Pending);

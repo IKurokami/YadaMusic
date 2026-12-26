@@ -182,7 +182,7 @@ App::ArtistPhoto App::artistPhoto(const Ids& ids)const{
     for(size_t i=0;i<std::min<size_t>(ids.size(),8);++i){
         auto it=tracks.find(ids[i]);if(it==tracks.end())continue;
         auto& track=it->second;
-        if(noArt.contains(ids[i])||(track.online()&&track.image.empty()))continue;
+        if(noArt.contains(ids[i])||(track.online()&&track.links().image.empty()))continue;
         // A shared sleeve is not a portrait of each credited artist. Keep
         // those folders in members for artist.jpg, even without a solo track.
         if(track.credits.size()<=1){photo.id=ids[i];break;}
@@ -266,7 +266,7 @@ App::ArtistColors App::artistImage(Rect r,View name,ArtistPhoto photo,ArtistLayo
                 auto readPortrait=[this,portrait,folders=std::move(folders),artist=Str(name),size]{
                     auto pixels=localPortrait(folders,artist,size);
                     if(size>=512)framePortrait(pixels);
-                    post([this,portrait,size,pixels=std::move(pixels)]{
+                    post([this,portrait,size,pixels=std::move(pixels)]()mutable{
                         pending.erase(portrait);
                         if(!pixels.width){noArt.insert(portrait);return;}
                         uploadArt(portrait,pixels,size);

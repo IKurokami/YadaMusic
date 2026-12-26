@@ -113,8 +113,14 @@ void App::flickHome(double speed){
     go(Page::Home);
     nav.jump(1);arrival.jump(1);pageEntry=1;
     if(!canvas.hasPrevious()){pages.overview.jump(0);return;}
-    pages.overview.jump(from);pages.home.jump(0);pages.home.to(1);
-    pages.home.v=std::clamp(speed/canvas.h(),.5,3.6);
+    pages.overview.jump(from);
+    pages.offset.jump(pages.offset.x);
+    pages.trail.jump(pages.trail.x);
+    pages.launchCard={};
+    pages.landingMotion.launch(now(),speed,canvas.h());
+    pages.home.jump(0);pages.home.to(1);nav.jump(1);
+    pages.swapping=false;pages.quick.jump(1);
+    islandPull={};
     pressed=focus=hot=0;
     request();
 }
@@ -229,19 +235,27 @@ void App::navigationMotion(){
     auto dragging=drag.active?drag.type:T::None;
     if(dragging!=T::Drawer)tick(pages.drawer,pages.menu?Token{148,.82}:Token{237,.91},.00025);
     if(pages.landing()){
-        if(!tick(pages.home,{137,1.},.001)||!canvas.hasPrevious()){
+        pages.home.x=pages.landingMotion.advance(clock);
+        if(reduce||pages.home.x>=1||!canvas.hasPrevious()){
             pages.overview.jump(0);pages.home.jump(1);
-        }
+        }else moving=true;
     }else if(dragging!=T::Overview)tick(pages.overview,{255,.9},.001);
+    // Preserve exactly the last drawn background through lift-off. Clearing
+    // the pointer must not bring the Recents header back for a single frame.
+    if(!pages.landing()){
+        bool lifting=dragging==T::Overview&&drag.initial==0;
+        float speed=lifting?-drag.lift.speed(drag.timestamp,drag.lastY):0;
+        pages.backdrop=pages.overview.unit()*(1-overview::smooth((speed-520)/330));
+    }
     if(pages.recent&&pages.snapAt){
         if(clock>=pages.snapAt)stepRecent(0);
         else moving=true;
     }
-    if(dragging!=T::PanCards){
+    if(dragging!=T::PanCards&&!(dragging==T::Overview&&drag.initial>0)){
         tick(pages.offset,{275,.91},.0004);
         pages.panY.to(0);
     }
-    pages.trail.to(pages.offset.x);
+    if(!pages.landing())pages.trail.to(pages.offset.x);
     tick(pages.trail,{220,.91},.0005);
     tick(pages.panY,{280,.91},.02);
     if(dragging!=T::Quick&&!tick(pages.quick,{320,.93},.0007)&&pages.swapping){
@@ -286,6 +300,7 @@ void App::drawDrawer(){
     drawBrand();
     auto size=visible.size();
     scope=26;
+    Canvas::GlassItems lit(canvas,t);
     canvas.mask(surface,radius,std::min(1.f,t*1.8f));
     hitClip=surface;
     bool tiny=height<555;
@@ -391,7 +406,8 @@ void App::drawDrawer(){
 void App::drawOverview(){
     const bool landing=pages.landing();
     const float progress=landing?pages.home.unit():0.f;
-    float t=pages.overview.unit()*(1-overview::smooth(progress));
+    float t=pages.overview.unit();
+    float focusExit=overview::smooth(progress/.72f);
     if(pages.recent||t>.08f)blockBelow();
     auto saved=visible.size();scope=27;
     if(!pages.inOverview())return;
@@ -399,7 +415,6 @@ void App::drawOverview(){
     auto r=mainRect;
     float scaleFactor=std::min({.92f,full.w*.69f/r.w,(full.h-230)/r.h});
     Rect target=full.center(r.w*scaleFactor,r.h*scaleFactor).move(0,11);
-    int count=pages.count();
     float stride=pages.stride=target.w*.91f+13;
     float focusIndex=pages.offset.get(),lag=reduce?0.f:focusIndex-pages.trail.get();
     // Each slot closes its own gap. A committed removal has already shifted
@@ -410,27 +425,30 @@ void App::drawOverview(){
         if(card.follow)shift+=float(card.closed)-card.gap();
     }
     focusIndex+=shift;
-    if(!pages.recent){
+    if(!pages.recent&&!landing){
         auto live=std::ranges::find(pages.order,-1,&RecentCard::index);
         if(live!=pages.order.end())focusIndex=std::lerp(float(pages.rank(int(live-pages.order.begin()))),focusIndex,overview::smooth(t));
     }
     // Use a separate, opaque backdrop at rest. The live page is painted
     // exactly once, below, and the distant layer follows a slower spring.
-    float background=overview::smooth(t/pages.opaqueAt);
+    // Keep the Recents header and tint out of a direct flick to Home.
+    float backdrop=pages.backdrop*(1-focusExit);
+    float background=overview::smooth(backdrop/pages.opaqueAt);
     auto sky=mix(theme.bg,theme.tint,.31f);
     auto floorColor=mix(theme.bg,theme.alt,.23f);
     canvas.gradient(full,0,sky.alpha(background),floorColor.alpha(background),true);
     auto hue=theme.accent;
     float drift=pages.trail.get()+shift,skyX=std::sin(drift*.67f)*full.w*.067f;
     auto light=full.center(full.w*1.26f,full.h*1.49f);
-    canvas.glow(light.move(-full.w*.37f+skyX,-full.h*.41f+pages.panY.get()*.21f),hue.alpha((dark?.14f:.11f)*t));
-    canvas.glow(light.move(full.w*.39f+skyX*.62f,full.h*.40f+pages.panY.get()*.34f),theme.alt.alpha(.34f*t));
+    canvas.glow(light.move(-full.w*.37f+skyX,-full.h*.41f+pages.panY.get()*.21f),hue.alpha((dark?.14f:.11f)*backdrop));
+    canvas.glow(light.move(full.w*.39f+skyX*.62f,full.h*.40f+pages.panY.get()*.34f),theme.alt.alpha(.34f*backdrop));
     auto bloom=target.center(full.w*.65f,full.w*.65f);
-    canvas.form(bloom.move(-full.w*.43f+skyX,-full.h*.36f+pages.panY.get()*.19f),theme.tint.alpha(.18f*t),
+    canvas.form(bloom.move(-full.w*.43f+skyX,-full.h*.36f+pages.panY.get()*.19f),theme.tint.alpha(.18f*backdrop),
         shape::Form::Sunny,t,-35+19*t+drift*6);
-    canvas.form(bloom.move(full.w*.48f+skyX*.57f,full.h*.44f+pages.panY.get()*.31f),theme.alt.alpha(.095f*t),
+    canvas.form(bloom.move(full.w*.48f+skyX*.57f,full.h*.44f+pages.panY.get()*.31f),theme.alt.alpha(.095f*backdrop),
         shape::Form::Clover,t,34*t-8*drift);
-    auto header=overview::smooth((t-.43f)/.57f);
+    auto header=overview::smooth((backdrop-.43f)/.57f);
+    if(landing)header*=1-overview::smooth(progress/.17f);
     if(header>0){
         canvas.mask(full,0,header);
         canvas.text(L"Recent pages",{28,17-(1-header)*30,full.w-202,47},27,theme.ink,740);
@@ -440,32 +458,49 @@ void App::drawOverview(){
     // A stable stack avoids swapping two overlapping cards at the midpoint
     // of a flick. Hit testing follows this same order from front to back.
     auto edges=paneCorners(presentedPage());
+    int hero=-1;
+    if(landing){
+        auto slot=pages.slot(int(std::round(pages.offset.x)));
+        if(slot>=0){
+            int index=pages.order[slot].index;
+            if(index>=0&&index<int(backstack.size())&&backstack[index].preview)hero=index;
+        }
+    }
     auto draw=[&](int i,float position){
         auto& card=pages.order[i];
         auto index=card.index;
         float lift=card.dismiss.unit();
         if(lift>=1||(!card.closed&&index>=int(backstack.size())))return;
-        bool leaving=landing&&index<0;
+        bool leaving=landing&&index==hero&&!card.closed;
         float distance=focusIndex-position;
         auto pose=overview::pose(distance,lag,t);
         float depth=pose.depth;
         float dx=pose.x*std::lerp(full.w+64,stride,t);
         float dy=pose.y+pages.panY.get()*(1-depth*.75f)-lift*full.h*1.13f;
-        auto frame=mix(r,target,leaving?pages.overview.unit():t).move(dx,dy);
-        if(leaving){
-            float size=1-.77f*progress;
-            frame=frame.center(frame.w*size,frame.h*size).move(0,-r.h*.51f*progress);
-        }
+        auto frame=mix(r,target,t).move(dx,dy);
         float shrink=pose.scale-.11f*lift;
         frame=frame.center(frame.w*shrink,frame.h*shrink);
-        if(frame.r()<-30||frame.x>full.w+30||frame.b()<0)return;
+        if(leaving){
+            if(pages.launchCard.w<=0)pages.launchCard=frame;
+            return;
+        }
+        // Keep the actual visible face and perspective through release.
+        // Each neighbour peels towards its own edge with a small delay.
         float opacity=(index<0?1:overview::smooth(t))*(1-overview::smooth((lift-.45f)/.55f));
-        if(leaving)opacity*=1-overview::smooth((progress-.05f)/.82f);
-        if(opacity<=0)return;
+        if(landing){
+            float delay=.038f*std::min(3.f,std::abs(distance));
+            float remove=overview::smooth((progress-delay)/.76f);
+            float end=frame.cx()<full.cx()?-frame.w*.16f:full.r()+frame.w*.16f;
+            float k=1-.76f*remove;
+            float travel=(end-frame.cx())*remove;
+            frame=frame.center(frame.w*k,frame.h*k).move(travel,-42*std::sin(remove*3.14159265f));
+            opacity*=1-overview::smooth((remove-.76f)/.24f);
+        }
+        if(opacity<=0||frame.r()<-30||frame.x>full.w+30||frame.b()<0)return;
         PageLabel label{card.icon,card.title};
         auto preview=card.preview.Get();
         if(!card.closed){
-            const auto& page=index>=0?backstack[index]:leaving&&!backstack.empty()?backstack.back():dest;
+            const auto& page=index>=0?backstack[index]:landing&&!backstack.empty()?backstack.back():dest;
             label=captionFor(page);preview=page.preview.Get();
         }
         auto [icon,titleText]=label;
@@ -494,7 +529,7 @@ void App::drawOverview(){
         auto content=face.center(face.w+2*marginX,face.h+2*marginY).move(
             marginX*std::clamp(pose.drift-.65f*pointer*n.tiltX.get(),-1.f,1.f),
             marginY*std::clamp(.56f*depth-.69f*pointer*n.tiltY.get(),-1.f,1.f));
-        if(index<0)canvas.drawPage(content,leaving);
+        if(index<0)canvas.drawPage(content,landing);
         else if(preview)canvas.drawPreview(content,preview);
         else{
             Rect mark=face.center(85,85);
@@ -518,33 +553,31 @@ void App::drawOverview(){
         }
         if(card.closed)visible.resize(before);
     };
-    int closest=std::clamp(int(std::round(pages.offset.x)),0,count-1);
     for(int i=int(pages.order.size())-1;i>=0;--i){
         extent-=1-pages.order[i].gap();
         draw(i,extent);
     }
-    if(header>0){
-        canvas.mask(full,0,header);
-        auto strip=full.center(std::min(334.f,full.w-90),54).move(0,full.h*.5f-49+(1-header)*37);
-        if(count>1){
-            connected(strip,{
-                {{A::RecentStep,0,1},ic::chevron_left,L"Older page",false,Tone::Surface,false,1,closest==count-1},
-                {{A::ChooseRecent,Id(pages.slot(closest)),1},ic::open_in_full,L"Open page",false,Tone::Filled,true,2.8f},
-                {{A::RecentStep,0,-1},ic::chevron_right,L"Newer page",false,Tone::Surface,false,1,closest==0}
-            });
-            for(int i=0;i<count;i++){
-                float d=std::clamp(1-std::abs(pages.offset.get()-i),0.f,1.f);
-                float cx=full.cx()+((count-1)*.5f-i)*13;
-                canvas.box({cx-2.4f-d*2,strip.y-19,4.8f+d*4,5},3,mix(theme.muted,hue,d));
-            }
-        }else{
-            connected(strip,{
-                {{A::Nav,Id(Page::Library)},ic::library_music,L"Library",false,Tone::Surface,true},
-                {{A::Nav,Id(Page::Music)},ic::explore,L"Explore",false,Tone::Surface,true},
-                {{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Remix",false,Tone::Surface,true}
-            });
+    if(landing&&pages.launchCard.w>0){
+        auto& m=pages.landingMotion;
+        auto source=pages.launchCard;
+        auto sink=island.shell;
+        // A horizontal pan may have put an older page in the centre. Lend
+        // the shader that card for this pass and preserve the real Back page.
+        Canvas::Pane history;
+        if(hero>=0){
+            history.bitmap=backstack[hero].preview;
+            auto size=history.bitmap->GetSize();
+            history.source={0,0,size.width,size.height};
+            canvas.turnPage();canvas.swapPage(history);canvas.turnPage();
         }
-        canvas.unmask();
+        // Keep the original snapshot until the very last part of its tail
+        // has passed behind the live title-bar surface.
+        if(!canvas.drawFlight({source,sink,theme.bg,m.progress,m.head,m.tail,m.weight})){
+            auto card=mix(source,sink,overview::smooth(progress));
+            canvas.mask(card,std::min(28.f,card.h*.5f),1-overview::smooth(m.tail));
+            canvas.drawPage(card,true);canvas.unmask();
+        }
+        if(hero>=0){canvas.turnPage();canvas.swapPage(history);canvas.turnPage();}
     }
     if(!pages.recent)visible.resize(saved);
 }

@@ -236,7 +236,10 @@ void App::stageTransport(Rect dock){
     const bool canVideo=track->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
     if(canVideo){
         float avail=right-(playbackBar.r()+8);
-        if(avail>=82.f)videoToggleControls({right-82.f,controlStrip.cy()-20,82.f,40},ink,secondary);
+        if(avail>=50.f){
+            float w=std::min(82.f,avail),h=std::min(40.f,w*.5f);
+            videoToggleControls({right-w,controlStrip.cy()-h*.5f,w,h},ink,secondary);
+        }
         else if(avail>=40.f)videoToggleControls({right-40.f,controlStrip.cy()-20,40.f,40},ink,secondary);
     }
     auto rail=Rect{controlStrip.x+45,controlStrip.y-24,controlStrip.w-90,26};

@@ -10,6 +10,7 @@ cbuffer Surface : register(b0) {
     float4 tint;
     float4 animation; // backdrop dimming, copy dimensions, opacity
     float4 rotation;  // cos(angle), sin(angle), left and top edge radii
+    float4 outline,flight,indent;
 };
 float2 rotateToLocal(float2 v) {
     return float2(v.x*rotation.x+v.y*rotation.y,-v.x*rotation.y+v.y*rotation.x);
@@ -47,6 +48,52 @@ float2 foldedOffset(float2 p,float2 halfSize,float scale) {
     float fold=pow(dot(pow(u,2.55),float2(1,1)),1./2.55);
     return -sign(p)*w*rsqrt(dot(w,w)+1.e-9)*fold;
 }
+#include "landing.hlsli"
+#include "diffusion.hlsli"
+// A lifted thumb samples the actual rail. The centre is flat, and its
+// narrow curved shoulder folds the rail toward the light at either end.
+// All lengths are in physical pixels, including the subpixel edge filter.
+float4 sliderLens(float2 pos,float2 p,float distance,float2 gradient){
+    float dp=optics.z;
+    float lift=saturate(interaction.z);
+    float2 normal=gradient*rsqrt(dot(gradient,gradient)+1.e-6);
+    float aa=max(.65,abs(gradient.x)+abs(gradient.y));
+    float mask=1.-smoothstep(-.64*aa,.64*aa,distance);
+    float3 base=readAt(pos);
+    float radius=bounds.w;
+    float2 axis=float2(max(0.,bounds.z-radius),0.);
+    float2 shade=p-float2(0,(1.+2.*lift)*dp);
+    float height=length(shade-clamp(shade,-axis,axis))-radius;
+    float shadow=1.-smoothstep(-3.*dp,(8.+7.*lift)*dp,height);
+    float3 outside=base*(1.-shadow*lerp(.135,.185,lift));
+    if(mask<=0.)return float4(lerp(base,outside,animation.w),1);
+    if(lift<=.0001)return float4(lerp(base,lerp(outside,1.,mask),animation.w),1);
+    float depth=max(0.,-distance);
+    float shoulder=saturate(1.-depth/(radius*.56));
+    float curve=1.-sqrt(saturate(1.-shoulder*shoulder));
+    float2 offset=-normal*(radius*curve*lift);
+    float2 q=pos+offset;
+    // A clear band carries the value. The path bends below its baseline
+    // and joins the actual fill at each end, even during a fast reversal.
+    float bend=1.-smoothstep(.37,.97,abs(p.x)/bounds.z);
+    q.y-=dp*10.25*lift*bend*(1.-smoothstep(.63,.99,abs(p.y)/radius));
+    float2 spread=offset*(.23*curve);
+    float3 sampleColor=float3(readAt(q+spread).r,readAt(q).g,readAt(q-spread).b);
+    // Integrate a wider footprint at grazing angles than on the flat face.
+    float sigma=dp*(5.*curve*lift+3.6*(1.-lift));
+    float2 a=float2(sigma,0),b=a.yx;
+    float3 soft=(readAt(q+a)+readAt(q-a)+readAt(q+b)+readAt(q-b))*.25;
+    float3 lens=lerp(sampleColor,soft,.64*saturate(sigma/dp));
+    float light=dot(lens,float3(.2126,.7152,.0722));
+    lens=(lens+.105*(1.-light))*(1.-.6*saturate(animation.x));
+    float top=saturate(abs(normal.y));
+    float key=1.-smoothstep(.06*dp,1.96*dp,depth);
+    float glint=key*(.065+.29*top*top)+.056*exp2(-depth/(dp*3.))*top;
+    float edge=smoothstep(-.65*aa,.58*aa,distance);
+    lens=lerp(lens,1.,glint)*(1.-.39*edge);
+    float3 face=lerp(1.,lens,lift);
+    return float4(lerp(base,lerp(outside,face,mask),animation.w),1);
+}
 float4 psMain(float4 vertex:SV_Position):SV_Target {
     float2 pos=vertex.xy;
     float2 halfSize=bounds.zw;
@@ -55,7 +102,33 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float r=p.y<0.?rotation.w:optics.x;
     if(p.x<0.)r=min(r,rotation.z);
     float d=distanceAt(pos,p,r);
+    bool landing=outline.z>0.;
+    bool horizon=indent.w>0.;
+    float reach=1.;
+    if(landing){
+        float4 dst=float4(bounds.xy-bounds.zw,bounds.zw*2.)/optics.z;
+        LandingShape throat=dock(pos/optics.z,outline,dst,flight,d/optics.z);
+        // Refract only the union's outside edge. No highlight can be
+        // generated along the former seam inside the merged surface.
+        d=min(d,lerp(d,throat.d*optics.z,throat.contact));
+        reach=1.-smoothstep(0.,30.*optics.z,p.y-halfSize.y);
+    }else if(horizon){
+        // Only the exposed boundaries of the starfield. Match its exact
+        // contour, leaving the album grid and all four panel corners alone.
+        float h=2*halfSize.y;
+        float y=p.y+halfSize.y;
+        float2 lip=launchInset(h,flight.x);
+        float depth=insetDepth(p.x,lip.x,lip.y);
+        float top=depth-y,lower=y-launchHorizon(h,p.x/halfSize.x);
+        d=max(top,lower);
+        reach=smoothstep(0.,5.*optics.z,depth);
+        if(lower>top)reach=smoothstep(0.,26.*optics.z,halfSize.x-abs(p.x));
+    }else if(indent.z>0.){
+        float notch=insetDepth(pos.x/optics.z-indent.x,indent.y,indent.z);
+        d=max(d,notch*optics.z-p.y-halfSize.y);
+    }
     float2 dd=float2(ddx(d),ddy(d));
+    [branch] if(optics.w>2.5)return sliderLens(pos,p,d,dd);
     float aa=max(.45,abs(dd.x)+abs(dd.y));
     clip(.5-d);
     // A transparent cover lens shares a single silhouette with the fader.
@@ -107,12 +180,19 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         scale=min(scale,.47*optics.z);
     }
     float depth=max(-d,0.);
+    // A thin exposed edge at the launch boundary refracts the starfield
+    // without reaching through the hull or the caption below it.
+    if(horizon){
+        reach*=1.-smoothstep(1.*optics.z,6.*optics.z,depth);
+        if(reach<=0.)discard;
+        scale=min(scale,.063*optics.z);
+    }
     float2 offset=foldedOffset(p,halfSize,scale);
     float blend=smoothstep(.28,1.,r/min(halfSize.x,halfSize.y));
     // Keep the radius continuous where the end caps meet the straight sides.
     float2 axis=max(halfSize-r,0.);
     float2 cap=p-clamp(p,-axis,axis);
-    if(optics.y>0){cap=dd;blend=1;}
+    if(optics.y>0||landing||horizon||indent.z>0.){cap=dd;blend=1;}
     float falloff=pow(saturate(1.-depth/(107.*scale)),4.44);
     offset=lerp(offset,-cap/max(length(cap),.001)*falloff,blend);
     float2 delta=(interaction.xy-pos)/optics.z;
@@ -161,6 +241,6 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     c*=1.-daylight*bevel*(1.-rim)*(.10+.13*(1.-facing));
     shine+=daylight*(.38+.72*facing);
     c=lerp(c,float3(1,1,1),saturate(light*rim*shine));
-    float coverage=animation.w*(1.-smoothstep(-.69*aa,.69*aa,d));
+    float coverage=reach*animation.w*(1.-smoothstep(-.69*aa,.69*aa,d));
     return float4(lerp(base,c,coverage),1);
 }

@@ -41,6 +41,11 @@ target/
 !/docs/DDJ-FLX4.md
 !/docs/deck-export.md
 !/docs/Brand.md
+!/docs/MEMORY_ARCHITECTURE.md
+!/docs/MEMORY_BENCHMARKS.md
+!/docs/memory_samples.csv
+!/docs/memory_input.csv
+!/docs/memory_phases.csv
 /tools/*
 !/tools/pack-icon.ps1
 !/tools/build.cmd

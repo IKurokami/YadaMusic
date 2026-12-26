@@ -1,4 +1,7 @@
 #include "canvas.h"
+#include "startup.h"
+#include "dib.h"
+#include "letter_wave.h"
 #include "lyric_regions.h"
 #include <numbers>
 #include <bit>
@@ -19,9 +22,25 @@ size_t colorKey(Color c){
                   std::bit_cast<uint32_t>(c.b),std::bit_cast<uint32_t>(c.a)});
 }
 }
-ID2D1SolidColorBrush* Canvas::pen(Color c){brush->SetColor(rgba(c));return brush.Get();}
-void Canvas::clip(Rect r){dc->PushAxisAlignedClip(r.raw(),D2D1_ANTIALIAS_MODE_ALIASED);}
-void Canvas::unclip(){dc->PopAxisAlignedClip();}
+Canvas::GlassItems::GlassItems(Canvas& c,float amount):target(c),prior(c.itemLight){
+    if(!c.solidMaterials&&!c.temporary&&c.optics.ps)
+        c.itemLight=std::max(prior,std::clamp(c.glassDim*.01f*amount,0.f,1.f));
+}
+Color Canvas::itemColor(Color c,bool glyph)const{
+    if(itemLight<=0||c.a<=0)return c;
+    // Lift midtones smoothly, leaving black and peak white fixed. Protect
+    // dark ink on light buttons and retain colour in saturated accents.
+    float peak=std::max({c.r,c.g,c.b});
+    float amount=itemLight*std::min(1.f,peak*2.4f);
+    auto lift=[amount](float x){return x+amount*x*(1-x);};
+    if(glyph)c.a+=itemLight*.82f*c.a*(1-c.a);
+    return {lift(c.r),lift(c.g),lift(c.b),c.a};
+}
+ID2D1SolidColorBrush* Canvas::pen(Color c,bool glyph){
+    brush->SetColor(rgba(itemColor(c,glyph)));return brush.Get();
+}
+void Canvas::clip(Rect r){if(framebuffer())return dib->clip(r);dc->PushAxisAlignedClip(r.raw(),D2D1_ANTIALIAS_MODE_ALIASED);}
+void Canvas::unclip(){if(framebuffer())return dib->pop();dc->PopAxisAlignedClip();}
 ID2D1Geometry* Canvas::rounded(float w,float h,float radius){
     size_t id=keyOf({7,quant(w),quant(h),quant(radius)});
     if(auto p=paths.find(id))return p->Get();
@@ -55,18 +74,21 @@ ID2D1Geometry* Canvas::rounded(float w,float h,groups::Corners corners){
     return paths.add(key,g).Get();
 }
 void Canvas::mask(Rect r,float radius,float alpha){
+    if(framebuffer())return dib->push(radius>0?rounded(r.w,r.h,radius):nullptr,Matrix3x2F::Translation(r.x,r.y),alpha);
     dc->PushLayer(LayerParameters1(InfiniteRect(),radius>0?rounded(r.w,r.h,radius):nullptr,
         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,Matrix3x2F::Translation(r.x,r.y),alpha),nullptr);
 }
 void Canvas::mask(Rect r,groups::Corners corners,float alpha){
     if(corners.uniform())return mask(r,corners.top.leading,alpha);
+    if(framebuffer())return dib->push(rounded(r.w,r.h,corners),Matrix3x2F::Translation(r.x,r.y),alpha);
     dc->PushLayer(LayerParameters1(InfiniteRect(),rounded(r.w,r.h,corners),
         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,Matrix3x2F::Translation(r.x,r.y),alpha),nullptr);
 }
 // Fade the artwork itself. At the transparent end the destination (a
 // tinted page or the live scene behind a preview) survives unchanged.
 void Canvas::fadeMask(Rect fade,bool horizontal){
-    auto key=keyOf({0x66616465});
+    if(framebuffer())return dib->clip(fade);
+    auto key=keyOf({0x66616465,size_t(horizontal)});
     auto p=gradients.find(key);
     if(!p){
         D2D1_GRADIENT_STOP stops[9];
@@ -85,10 +107,11 @@ void Canvas::fadeMask(Rect fade,bool horizontal){
     dc->PushLayer(LayerParameters1(InfiniteRect(),nullptr,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
         Matrix3x2F::Identity(),1,p->Get()),nullptr);
 }
-void Canvas::unmask(){dc->PopLayer();}
+void Canvas::unmask(){if(framebuffer())return dib->pop();dc->PopLayer();}
 void Canvas::box(Rect r,float rad,Color c,float stroke){
     if(r.w<=0||r.h<=0||c.a<=0)return;
     rad=std::clamp(rad,0.f,.5f*std::min(r.w,r.h));
+    if(framebuffer())return dib->path(rounded(r.w,r.h,rad),Matrix3x2F::Translation(r.x,r.y),c,stroke);
     auto rr=RoundedRect(r.raw(),rad,rad);
     if(stroke>0)dc->DrawRoundedRectangle(rr,pen(c),stroke);
     else dc->FillRoundedRectangle(rr,pen(c));
@@ -97,6 +120,7 @@ void Canvas::box(Rect r,groups::Corners corners,Color c,float stroke){
     if(corners.uniform())return box(r,corners.top.leading,c,stroke);
     if(r.w<=0||r.h<=0||c.a<=0)return;
     auto path=rounded(r.w,r.h,corners);
+    if(framebuffer())return dib->path(path,Matrix3x2F::Translation(r.x,r.y),c,stroke);
     D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
     dc->SetTransform(Matrix3x2F::Translation(r.x,r.y)*old);
     if(stroke>0)dc->DrawGeometry(path,pen(c),stroke);
@@ -104,12 +128,17 @@ void Canvas::box(Rect r,groups::Corners corners,Color c,float stroke){
     dc->SetTransform(old);
 }
 void Canvas::circle(float x,float y,float radius,Color c){
+    if(framebuffer())return box({x-radius,y-radius,radius*2,radius*2},radius,c);
     if(radius>0&&c.a>0)dc->FillEllipse(Ellipse({x,y},radius,radius),pen(c));
 }
 void Canvas::gradient(Rect r,float radius,Color a,Color b,bool vertical){
     gradient(r,radius,a,b,vertical?r.x:r.r(),r.b());
 }
 void Canvas::gradient(Rect r,float radius,Color a,Color b,float endX,float endY){
+    if(framebuffer()){
+        D2D1_GRADIENT_STOP stops[]={{0,rgba(a)},{1,rgba(b)}};
+        return dib->gradient(rounded(r.w,r.h,radius),Matrix3x2F::Translation(r.x,r.y),{0,0},{endX-r.x,endY-r.y},stops);
+    }
     auto key=keyOf({colorKey(a),colorKey(b)});
     auto p=gradients.find(key);
     if(!p){
@@ -124,6 +153,7 @@ void Canvas::gradient(Rect r,float radius,Color a,Color b,float endX,float endY)
     dc->FillRoundedRectangle(RoundedRect(r.raw(),radius,radius),p->Get());
 }
 void Canvas::glow(Rect r,Color color){
+    if(framebuffer())return box(r,std::min(r.w,r.h)*.5f,color.alpha(color.a*.3f));
     if(r.w<=0||r.h<=0||color.a<=0)return;
     // Cache only the pigment. Animation changes the ellipse and opacity.
     float opacity=color.a;color.a=1;
@@ -144,6 +174,7 @@ void Canvas::glow(Rect r,Color color){
     dc->FillRectangle(r.raw(),p->Get());
 }
 void Canvas::line(float x1,float y1,float x2,float y2,float thickness,Color c){
+    if(framebuffer())return dib->line(x1,y1,x2,y2,thickness,c);
     dc->DrawLine({x1,y1},{x2,y2},pen(c),thickness,round.Get());
 }
 int Canvas::lyricFace(View text,View language,int selection,bool japanese){
@@ -240,9 +271,26 @@ IDWriteTextLayout* Canvas::typeset(View str,float widthDip,float heightDip,float
 }
 float Canvas::text(View str,Rect r,float size,Color c,int weight,Align align,int symbol,bool wrap,float spacing){
     if(str.empty()||r.w<=0||r.h<=0||size<=0)return 0;
+    startup::once(startup::log.firstText);
     auto p=typeset(str,r.w,r.h,size,weight,align,symbol,wrap,spacing);
-    if(c.a>0)dc->DrawTextLayout({r.x,r.y},p,pen(c),D2D1_DRAW_TEXT_OPTIONS_NO_SNAP|D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-    DWRITE_TEXT_METRICS m{};p->GetMetrics(&m);return m.widthIncludingTrailingWhitespace;
+    startup::once(startup::log.textReady);
+    if(framebuffer()){if(c.a>0)dib->glyphs(p,r.x,r.y,c);}
+    else if(c.a>0&&!symbol&&letterTime<.60f){
+        D2D1_MATRIX_3X2_F world;dc->GetTransform(&world);
+        float x=std::clamp((r.x+world._31)/std::max(1.f,page.source.w),0.f,1.f);
+        float y=std::clamp((r.y+world._32)/std::max(1.f,page.source.h),0.f,1.f);
+        float age=letterTime-.135f*y-.034f*x;
+        float step=std::min(.037f,.245f/str.size());
+        if(age>0)LetterWave(dc.Get(),pen(c,true),UINT(str.size()),age,0,step,.178f,std::min(8.f,size*.39f)).paint(p,r);
+    }else if(c.a>0)dc->DrawTextLayout({r.x,r.y},p,pen(c,true),D2D1_DRAW_TEXT_OPTIONS_NO_SNAP|D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    DWRITE_TEXT_METRICS m{};p->GetMetrics(&m);
+    startup::once(startup::log.firstGlyph);
+    return m.widthIncludingTrailingWhitespace;
+}
+void Canvas::caption(View line,Rect r,Color ink,float age,float exit){
+    if(line.empty()||age<=0||exit>=1)return;
+    auto layout=typeset(line,r.w,r.h,13.5f,560,Mid);
+    LetterWave(dc.Get(),pen(ink,true),UINT(line.size()),age,exit,.036f,.268f,6.6f).paint(layout,r);
 }
 void Canvas::sungText(View str,Rect r,float size,int weight,Color base,Color sung,double progress,bool wrap,Align align,int face){
     if(str.empty()||r.w<=0||r.h<=0)return;
@@ -310,7 +358,7 @@ void paintKaraoke(ID2D1DeviceContext* dc,IDWriteTextLayout* layout,Rect area,Col
 void Canvas::sungText(View str,Rect r,float size,int weight,Color base,Color sung,Karaoke timing,bool wrap,Align align,int face){
     if(str.empty()||r.w<=0||r.h<=0)return;
     text(str,r,size,base,weight,align,face,wrap);
-    if(!timing.tokens.empty())paintKaraoke(dc.Get(),typeset(str,r.w,r.h,size,weight,align,face,wrap),r,sung,timing);
+    if(!timing.tokens.empty())paintKaraoke(dc.Get(),typeset(str,r.w,r.h,size,weight,align,face,wrap),r,itemColor(sung,true),timing);
 }
 size_t Canvas::hitText(View str,Rect r,float x,float offset){
     if(str.empty())return 0;
@@ -336,7 +384,8 @@ float Canvas::edit(View str,Rect r,Color ink,Color selection,Color accent,size_t
             auto& q=places[i];box({q.left,q.top,q.width,q.height},2,selection);
         }
     }
-    if(!str.empty())dc->DrawTextLayout({start,r.y},p,pen(ink),D2D1_DRAW_TEXT_OPTIONS_NO_SNAP|D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    if(framebuffer()){if(!str.empty())dib->glyphs(p,start,r.y,ink);}
+    else if(!str.empty())dc->DrawTextLayout({start,r.y},p,pen(ink,true),D2D1_DRAW_TEXT_OPTIONS_NO_SNAP|D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
     if(composition)box({std::max(r.x,start+cx-std::max(6.f,h.width)),r.cy()+10,std::max(6.f,h.width),1.6f},.8f,accent);
     if(blink&&lo==hi)box({start+cx,r.cy()-10.5f,1.65f,21},.85f,accent);
     unclip();return cx-offset;
@@ -359,6 +408,10 @@ void Canvas::icon(wchar_t code,Rect r,float size,Color c,bool filled){
 }
 void Canvas::rotatingIcon(wchar_t code,Rect r,float size,Color c,float angle,bool filled){
     if(std::abs(angle)<.01f){icon(code,r,size,c,filled);return;}
+    if(framebuffer()){
+        auto b=r.center(size+8,size+8);
+        return dib->glyphs(typeset(View(&code,1),b.w,b.h,size,400,Mid,filled?2:1),b.x,b.y,c,angle);
+    }
     D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
     dc->SetTransform(Matrix3x2F::Rotation(angle,{r.cx(),r.cy()})*old);
     icon(code,r,size,c,filled);dc->SetTransform(old);
@@ -412,11 +465,13 @@ void Canvas::sceneTiles(std::span<const SceneTile> tiles,const Theme& theme){
 void Canvas::form(Rect r,Color c,shape::Form form,float amount,float angle,shape::Start origin){
     if(c.a<=0||r.w<=0||r.h<=0)return;
     auto geometry=outline(form,amount,origin);
+    if(framebuffer())return dib->path(geometry,formTransform(r,angle),c);
     D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
     dc->SetTransform(formTransform(r,angle)*old);
     dc->FillGeometry(geometry,pen(c));dc->SetTransform(old);
 }
 void Canvas::maskForm(Rect r,shape::Form form,float amount,float angle,shape::Start origin){
+    if(framebuffer())return dib->push(outline(form,amount,origin),formTransform(r,angle));
     dc->PushLayer(LayerParameters1(InfiniteRect(),outline(form,amount,origin),
         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,formTransform(r,angle)),nullptr);
 }
@@ -448,11 +503,17 @@ void Canvas::blob(Rect r,std::span<const float> radii,Color fill,Color stroke,fl
     if((fill.a<=0&&stroke.a<=0)||r.w<=0||r.h<=0)return;
     auto g=buildBlob(d2.Get(),r,radii);
     if(!g)return;
+    if(framebuffer()){
+        if(fill.a>0)dib->path(g.Get(),Matrix3x2F::Identity(),fill);
+        if(strokeWidth>0)dib->path(g.Get(),Matrix3x2F::Identity(),stroke,strokeWidth);
+        return;
+    }
     if(fill.a>0)dc->FillGeometry(g.Get(),pen(fill));
     if(strokeWidth>0&&stroke.a>0)dc->DrawGeometry(g.Get(),pen(stroke),strokeWidth,round.Get());
 }
 void Canvas::maskBlob(Rect r,std::span<const float> radii){
     auto g=buildBlob(d2.Get(),r,radii);
+    if(framebuffer())return dib->push(g.Get(),Matrix3x2F::Identity());
     if(g)dc->PushLayer(LayerParameters1(InfiniteRect(),g.Get(),D2D1_ANTIALIAS_MODE_PER_PRIMITIVE),nullptr);
     else dc->PushLayer(LayerParameters1(r.raw()),nullptr);
 }
@@ -468,11 +529,13 @@ void Canvas::maskEdge(Rect r,bool bottom){
     };
     auto geometry=path(keyOf({15,1}),curves);
     auto m=bottom?Matrix3x2F(0,r.h,r.w,0,r.x,r.y):Matrix3x2F(r.w,0,0,r.h,r.x,r.y);
+    if(framebuffer())return dib->push(geometry,m);
     dc->PushLayer(LayerParameters1(InfiniteRect(),geometry,D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,m),nullptr);
 }
 void Canvas::arc(float cx,float cy,float radius,float start,float sweep,float stroke,Color ink,float wave,float phase){
     if(radius<=0||std::abs(sweep)<.001f||stroke<=0||ink.a<=0)return;
     if(wave==0&&std::abs(std::abs(sweep)-2*std::numbers::pi_v<float>)<.00001f){
+        if(framebuffer())return box({cx-radius,cy-radius,2*radius,2*radius},radius,ink,stroke);
         dc->DrawEllipse(Ellipse({cx,cy},radius,radius),pen(ink),stroke);
         return;
     }
@@ -490,6 +553,7 @@ void Canvas::arc(float cx,float cy,float radius,float start,float sweep,float st
     int steps=std::max(2,int(std::ceil(std::abs(sweep)*(wave?32:12))));
     for(int i=1;i<=steps;++i)s->AddLine(point(float(i)/steps));
     s->EndFigure(D2D1_FIGURE_END_OPEN);check(s->Close());
+    if(framebuffer())return dib->path(g.Get(),Matrix3x2F::Identity(),ink,stroke);
     dc->DrawGeometry(g.Get(),pen(ink),stroke,round.Get());
 }
 void Canvas::quadratic(shape::P from,shape::P control,shape::P to,float stroke,Color ink){
@@ -505,6 +569,7 @@ void Canvas::quadratic(shape::P from,shape::P control,shape::P to,float stroke,C
         s->EndFigure(D2D1_FIGURE_END_OPEN);check(s->Close());
         path=std::addressof(paths.add(key,g));
     }
+    if(framebuffer())return dib->path(path->Get(),Matrix3x2F::Identity(),ink,stroke);
     dc->DrawGeometry(path->Get(),pen(ink),stroke,round.Get());
 }
 void Canvas::curve(std::span<const shape::P> points,float stroke,Color ink){
@@ -517,6 +582,7 @@ void Canvas::curve(std::span<const shape::P> points,float stroke,Color ink){
         s->AddBezier({{x,a.y},{x,b.y},{b.x,b.y}});
     }
     s->EndFigure(D2D1_FIGURE_END_OPEN);check(s->Close());
+    if(framebuffer())return dib->path(g.Get(),Matrix3x2F::Identity(),ink,stroke);
     dc->DrawGeometry(g.Get(),pen(ink),stroke,round.Get());
 }
 ID2D1Geometry* Canvas::path(size_t key,const shape::Path& path,const shape::Path* extra){
@@ -538,6 +604,7 @@ void Canvas::play(Rect r,float t,Color c){
         shape::Path a,b;shape::playLeft().sample(i/96.f,a);shape::playRight().sample(i/96.f,b);
         path(id,a,&b);p=paths.find(id);
     }
+    if(framebuffer())return dib->path(p->Get(),formTransform(r,0),c);
     D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
     dc->SetTransform(Matrix3x2F::Scale(r.w,r.h)*Matrix3x2F::Translation(r.x,r.y)*old);
     dc->FillGeometry(p->Get(),pen(c));dc->SetTransform(old);
@@ -549,6 +616,7 @@ void Canvas::organic(Rect r,Color c,float t,float angle){
     if(!p){
         shape::Path a;cookie.sample(i/64.f,a);path(id,a);p=paths.find(id);
     }
+    if(framebuffer())return dib->path(p->Get(),formTransform(r,angle),c);
     D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
     dc->SetTransform(Matrix3x2F::Scale(r.w,r.h)*Matrix3x2F::Translation(r.x,r.y)*Matrix3x2F::Rotation(angle,{r.cx(),r.cy()})*old);
     dc->FillGeometry(p->Get(),pen(c));dc->SetTransform(old);
@@ -559,7 +627,7 @@ void Canvas::wave(Rect r,float f,float amp,float phase,Color c,Color rest){
     if(x+10<r.r()-3)line(x+10,y,r.r()-3,y,5,rest);
     circle(r.r()-3,y,2,c);
     if(x>r.x+12){
-        if(amp<.05f)line(r.x+2,y,x-9,y,4,c);
+        if(amp<.05f||framebuffer())line(r.x+2,y,x-9,y,4,c);
         else{
             // One reusable strip of cubic sine approximations, translated under a clip.
             size_t id=keyOf({4,size_t(std::ceil(r.w/256))});
@@ -584,8 +652,26 @@ void Canvas::wave(Rect r,float f,float amp,float phase,Color c,Color rest){
     const float handle=std::min(24.f,r.h*.85f);
     box({x-2.5f,y-handle*.5f,5,handle},3,c);
 }
-void Canvas::upload(size_t key,const Pixels& img,int requested){
+void Canvas::uploadPixels(size_t key,const Pixels& img,int requested,Pixels* owned){
     if(!img.width||!img.height||img.data.size()!=size_t(img.width)*img.height)return;
+    const auto bytes=img.data.size()*sizeof(uint32_t);
+    auto save=[&]{
+        // Move only the backing vector. Theme and crop metadata are still
+        // read by the completion after upload.
+        if(owned)transfer.push_back({key,{img.width,img.height,std::move(owned->data),img.seed,img.subjectY},requested});
+        else transfer.push_back({key,img,requested});
+    };
+    if(framebuffer()){
+        std::erase_if(transfer,[key](const Upload& item){return item.key==key;});
+        if(transfer.size()==8)transfer.erase(transfer.begin());
+        size_t total=bytes;
+        for(auto& row:transfer)total+=row.pixels.data.size()*sizeof(uint32_t);
+        while(total>residency::handoff&&!transfer.empty()){
+            total-=transfer.front().pixels.data.size()*sizeof(uint32_t);transfer.erase(transfer.begin());
+        }
+        if(bytes<=residency::handoff)save();
+        return;
+    }
     // A failed upgrade can fall back to a thumbnail smaller than the one
     // already visible. Keep the sharper bitmap and remember the attempt.
     if(auto cached=images.find(key);cached&&requested>0){
@@ -603,7 +689,7 @@ void Canvas::upload(size_t key,const Pixels& img,int requested){
         // Reuse the latest decoded thumbnails when the window changes device.
         // Keep at most 4 MiB for the handoff, even during a long gesture.
         std::erase_if(transfer,[key](const Upload& item){return item.key==key;});
-        constexpr size_t limit=4*1024*1024/sizeof(uint32_t);
+        constexpr size_t limit=residency::handoff/sizeof(uint32_t);
         if(img.data.size()<=limit){
             size_t used=img.data.size(),keep=0;
             for(auto it=transfer.rbegin();it!=transfer.rend()&&keep<31;++it){
@@ -612,10 +698,10 @@ void Canvas::upload(size_t key,const Pixels& img,int requested){
                 ++keep;
             }
             transfer.erase(transfer.begin(),transfer.end()-keep);
-            transfer.push_back({key,img,requested});
+            save();
         }
     }
-    images.add(key,{std::move(b),requested,img.subjectY},img.data.size()*sizeof(uint32_t));
+    images.add(key,{std::move(b),requested,img.subjectY,imageFrame},bytes);
     // Reserve recent player artwork for transitions, back skips and
     // the second deck. A long queue must not displace the library's
     // small thumbnails with every cover played so far.
@@ -664,6 +750,14 @@ void Canvas::logo(Rect r,float phase){
         {{493,859},{545,823},{565,757},{554,662}},
         {{554,662},{577,824},{544,906},{456,909}},
         {{456,909},{328,920},{274,987},{147,1017}}};
+    if(framebuffer()){
+        auto m=Matrix3x2F::Scale(r.w/1254,r.h/1254)*Matrix3x2F::Translation(r.x,r.y);
+        D2D1_GRADIENT_STOP a[]={{0,ColorF(0xffbc0c)},{.28f,ColorF(0xff8122)},{.73f,ColorF(0xff3b34)},{1,ColorF(0xb8005e)}};
+        D2D1_GRADIENT_STOP b[]={{0,ColorF(0x9421f5)},{.23f,ColorF(0x6806cf)},{.53f,ColorF(0x9c07c5)},
+                              {.82f,ColorF(0xf00995)},{1,ColorF(0xb209c3)}};
+        dib->gradient(path(keyOf({17,0}),arm),m,{70,90},{600,645},a);
+        return dib->gradient(path(keyOf({17,1}),note),m,{218,1130},{1097,116},b);
+    }
     auto pigment=[&](size_t id,D2D1_POINT_2F a,D2D1_POINT_2F b,std::initializer_list<D2D1_GRADIENT_STOP> stops){
         auto key=keyOf({0x59616461,id});
         auto cached=gradients.find(key);
@@ -708,8 +802,19 @@ void Canvas::logo(Rect r,float phase){
     dc->SetTransform(old);
 }
 bool Canvas::image(size_t key,Rect r,float radius,float alpha,float focusY){
+    if(framebuffer()){
+        auto entry=std::ranges::find(transfer,key,&Upload::key);
+        if(entry==transfer.end()||r.w<=0||r.h<=0)return false;
+        auto& pix=entry->pixels;
+        float fit=std::min(pix.width/r.w,pix.height/r.h);
+        if(radius>0)mask(r,radius);
+        dib->image(pix,r,{(pix.width-r.w*fit)*.5f,(pix.height-r.h*fit)*focusY,r.w*fit,r.h*fit},alpha);
+        if(radius>0)unmask();
+        return true;
+    }
     auto p=images.find(key);
     if(!p||!p->bitmap||r.w<=0||r.h<=0)return false;
+    p->seen=imageFrame;
     auto s=p->bitmap->GetSize();float scale=std::min(s.width/r.w,s.height/r.h);
     // A wide crop can otherwise push the eyes under an artist caption.
     float top=(s.height-r.h*scale)*focusY;

@@ -56,7 +56,7 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
     if(!t.room){
         const bool leaving=c<1.f;
         const float liveTopH=68*s,liveStopH=41*s,liveRightsH=40*s,liveBottomH=liveRightsH+gap+liveStopH;
-        const float liveMidH=std::max(80*s,r.b()-liveTopH-gap-liveBottomH-9*s);
+        const float liveMidH=std::max(80*s,r.h-liveTopH-gap-liveBottomH-9*s);
         auto identity=Rect{r.x,r.y,r.w,leaving?std::lerp(liveTopH,66*s,ce):66*s};
         card(identity,0,3);
         avatar({identity.x+11*s,identity.cy()-22*s,44*s,44*s});
@@ -150,7 +150,7 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
     if(!room.live){
         // Keep the listener's identity card anchored; card 1 grows from setup's
         // network height while the bottom card shrinks cleanly into Cancel.
-        const float targetBodyH=std::max(1.f,r.b()-68*s-2*gap-41*s);
+        const float targetBodyH=std::max(1.f,r.h-68*s-2*gap-41*s);
         Rect head{r.x,r.y,r.w,std::lerp(66*s,68*s,ce)};
         card(head,0,3);
         avatar({head.x+11*s,head.cy()-22*s,44*s,44*s});
@@ -490,6 +490,7 @@ void App::avatarPanel(float s){
     canvas.box(full,0,Color::rgb(0x0b0916).alpha(.42f*u));
     canvas.panelGlass(r,radius,theme,mx,my,u);
     canvas.box(r,radius,theme.surface.alpha(.945f*u));
+    Canvas::GlassItems lit(canvas,u);
     canvas.mask(r,radius,flow::smooth((u-.36f)/.58f));
     {
         auto inside=motion(target,u,0,flow::Axis::None);

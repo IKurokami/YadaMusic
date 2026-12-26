@@ -226,6 +226,7 @@ void App::shortcutHeader(DialogLayer& layer,float s,float margin,float top,bool 
     float titleHover=layer.titleHover.unit(),searchHover=layer.searchHover.unit();
     auto titleBox=cluster(true,titleWidth,titleHover);
     auto tools=cluster(false,toolsWidth,searchHover);
+    Canvas::GlassItems lit(canvas,std::max(titleHover,searchHover)*fold*fade);
     // Glass samples the page outside of any Direct2D opacity layer.
     if(fade<1)canvas.mask({0,0,w,canvas.h()},0,fade);
     float titleOpen=1-fold*(1-titleHover),toolsOpen=1-fold*(1-searchHover);

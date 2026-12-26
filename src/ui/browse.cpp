@@ -3,7 +3,14 @@
 namespace pm {
 void App::body(){
     if(!loaded&&(dest.page!=Page::Home||!dest.music)){
-        heading(dest.page==Page::Home?L"Home":L"Loading library…");
+        // Reflect the selected destination even when SQLite is busy.
+        switch(dest.page){
+        case Page::Home:heading(L"Home");break;
+        case Page::Queue:heading(L"Play queue");break;
+        case Page::Library:heading(L"Library");break;
+        case Page::Search:heading(L"Search");break;
+        default:heading(L"Loading library…");break;
+        }
         return;
     }
     switch(dest.page){
@@ -53,6 +60,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     bool moved=pageRows.raised==int(index);
     bool lifted=moved||(sortable()&&(int(index)==reorder.from||int(index)==reorder.settling));
     auto rowMotion=motion(r,progress,0,flow::Axis::Y,lifted||reorder.from>=0);
+    QueueReveal swipe(*this,r,id,int(index),false,queueRow);
     auto& n=node({inQueue?A::Jump:A::Select,id,int(index)},r,t.label(),selected);
     LiftOrigin origin(*this,n);
     auto fill=mix(theme.low.alpha(.73f),theme.tint,n.color.unit());
@@ -60,6 +68,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
         auto amount=moved?pageRows.emphasis.unit():reorder.lift.unit();
         canvas.box(r.move(0,5*amount).inset(-3*amount),20,Color::rgb(0x080816).alpha(.18f*amount));
         fill=mix(fill,selected||moved?theme.tint:theme.high,amount);
+        if(queueRow)fill.a=std::lerp(fill.a,1.f,flow::smooth(amount*2));
     }
     // The search hero stands alone. Its list starts with the next song.
     int first=dest.page==Page::Search&&index>0?1:0;
@@ -73,6 +82,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
         }
     }
     float lift=moved?pageRows.emphasis.unit():lifted?reorder.lift.unit():0;
+    lift=std::max(lift,swipe.lift);
     auto sr=screen(r);
     auto outline=groups::clipEnds(groups::ends(slot-first,count,22,6,lift),sr.y,sr.b(),scroller.y,scroller.b(),22);
     groupCell(r,outline,fill,&n,theme.ink);
@@ -95,14 +105,19 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     }
     x+=57;
     float right=r.r()-9;
-    if(sortable()){
+    // Retire the trailing tools as the card narrows. The title and cover
+    // stay together and invisible buttons cannot intercept the next press.
+    float tools=swipe.lift>0?flow::smooth((r.w-319)/56):1.f;
+    auto controls=visible.size();
+    if(tools>0&&tools<1)canvas.mask(r,0,tools);
+    if(sortable()&&tools>0){
         right-=41;
         auto& handle=button({A::Reorder,id,int(index)},{right+2,r.cy()-21,41,42},ic::drag_indicator,
             L"Drag to reorder",lifted?theme.tint:Color{},lifted?theme.onTint:theme.sub,23);
         handle.disabled=items.size()<2;
         if(lifted&&keyboard&&reorder.id==id)focus=handle.key;
     }
-    if(queueRow&&sortable()){
+    if(queueRow&&sortable()&&tools>0){
         right-=127;
         connected({right,r.cy()-19,123,38},{
             {{A::Up,id,int(index)},ic::keyboard_arrow_up,L"Move up",false,Tone::Row,false,1,index==0},
@@ -117,10 +132,18 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
             {{A::More,id,int(index)},ic::more_vert,L"Song options",false,Tone::Row}
         });
     }
-    if(r.w>(sortable()?466:340)){
-        right-=62;
+    if(tools>0&&tools<1){
+        canvas.unmask();
+        visible.resize(controls);
+        right=std::lerp(r.r()-9,right,flow::smooth(tools*3));
+    }
+    float durationWidth=sortable()?466.f:340.f;
+    if(r.w>durationWidth){
+        float opacity=queueRow?flow::smooth((r.w-durationWidth)/42):1.f;
+        auto stamp=right-62;
+        right-=62*flow::smooth(opacity*3);
         auto info=history?std::format(L"{}×",t.plays):t.duration>0?timeText(t.duration):Str{};
-        canvas.text(info,{right,r.y,52,r.h},13,theme.sub,550,Right);
+        canvas.text(info,{stamp,r.y,52,r.h},13,theme.sub.alpha(opacity),550,Right);
     }
     if(r.w>610&&!inQueue){
         float albumWidth=(right-x)*.37f;right-=albumWidth;
@@ -144,7 +167,7 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
     int end=std::min(int(data.size()),top+int(scroller.h/stride)+4);
     bool sorting=sortable()&&reorder.from>=0&&reorder.from<int(data.size());
     if(sections.split>=top&&sections.split<end)
-        queueDivider({mainRect.x+24,y+sections.split*stride,mainRect.w-48,QueueSections::gap});
+        queueDivider({mainRect.x+24,y+(sections.split+pageRows.divider.get())*stride,mainRect.w-48,QueueSections::gap});
     if(sorting)groupCell({mainRect.x+24,y+sections.top(reorder.to,stride),mainRect.w-48,65},
         groups::ends(reorder.to,int(data.size()),22,6),theme.tint.alpha(.42f));
     if(!previewScope){pageRows.first=std::min(top,end);pageRows.end=end;}

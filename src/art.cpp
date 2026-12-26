@@ -25,6 +25,9 @@ int artworkSize(float edge,bool player){
         if(edge<=704)return 1024;
         return edge<=960?1280:2048;
     }
+    // At most 54 physical pixels per cell. Even a 16:9 source keeps
+    // a 54 px short edge. Large tiles and the player use the same sizes.
+    if(edge<=54)return 96;
     if(edge<=100)return 128;
     if(edge<=288)return 384;
     if(edge<=436)return 512;
@@ -73,20 +76,31 @@ Str artworkVariant(View url,int size){
     result+=url.substr(end);
     return result.size()<=2048?result:Str(url);
 }
-Pixels fetchArtwork(View url,int size,std::stop_token stop,const std::function<std::string(View)>& read){
+template<class Read>
+static Pixels fetchPixels(View url,int size,std::stop_token stop,const Read& read){
     if(stop.stop_requested()||size<=0||size>2048||!yt::artworkUrl(url))return {};
     auto fetch=[&](View source)->Pixels{
         if(stop.stop_requested())return {};
         try{
             auto bytes=read(source);
-            if(!stop.stop_requested())return decodeArtwork(bytes,size);
+            if(stop.stop_requested())return {};
+            if constexpr(std::is_same_v<decltype(bytes),std::string>)return decodeArtwork(bytes,size);
+            else if(bytes)return decodeArtwork(*bytes,size);
         }catch(...){}
         return {};
     };
-    auto variant=artworkVariant(url,size);
+    // Keep the same server rendition for small cells. Resizing is
+    // local, so a slightly larger cell reuses the compressed response.
+    auto variant=artworkVariant(url,std::max(size,128));
     auto result=fetch(variant);
     if(!result.width&&variant!=url)return fetch(url);
     return result;
+}
+Pixels fetchArtwork(View url,int size,std::stop_token stop,const std::function<std::string(View)>& read){
+    return fetchPixels(url,size,stop,read);
+}
+Pixels fetchSharedArtwork(View url,int size,std::stop_token stop,const std::function<std::shared_ptr<const std::string>(View)>& read){
+    return fetchPixels(url,size,stop,read);
 }
 uint32_t dominant(std::span<const uint32_t> data){
     // A small RGB histogram followed by HCT saturation and lightness scoring.
@@ -203,11 +217,9 @@ static Pixels embeddedCover(IWICImagingFactory* wic,const Str& path,int size)try
     return convert(wic,frame.Get(),size);
 }catch(...){return {};}
 Pixels artwork(const Track& track,int size) try {
-    if(size<=0||size>2048)return {};
+    if(size<=0||size>2048||track.online()||track.path.empty())return {};
     ComPtr<IWICImagingFactory> wic;check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&wic)));
-    if(track.online())return {};
     auto dir=fs::path(track.path).parent_path();
-    if(track.path.empty())return {};
     auto fromFile=[&](const fs::path& path) -> Pixels {
         try{if(auto file=open(wic.Get(),path))return convert(wic.Get(),file.Get(),size);}
         catch(...){}

@@ -597,7 +597,7 @@ void App::roomArtwork(){
             artworkWorkers[src->id%artworkWorkers.size()].enqueue([this,track=*src,epoch,key,full,token]{
                 if(token.stop_requested())return;
                 auto load=[&](int edge){
-                    return track.music()?fetchArtwork(track.image,edge,token,[&](View url){return provider->artwork(url,token);}):
+                    return track.music()?fetchSharedArtwork(track.links().image,edge,token,[&](View url){return provider->sharedArtwork(url,token);}):
                                           artwork(track,edge);
                 };
                 auto pixels=load(full?2048:192);
@@ -638,7 +638,7 @@ void App::roomArtwork(){
             if(token.stop_requested())return;
             int size=full?2048:192;
             auto pixels=decodeArtwork(*data,size);
-            post([this,id,key,epoch,size,full,p=std::move(pixels)]{
+            post([this,id,key,epoch,size,full,p=std::move(pixels)]()mutable{
                 auto& t=together;
                 if(t.session!=epoch)return;
                 t.decoding.erase(key);t.downloading.erase(key);
@@ -647,7 +647,7 @@ void App::roomArtwork(){
                 auto image=id|(full?0x8000000000000000ull:0);
                 if(!p.width){
                     if(canvas.imageSize(image))noArt.insert(image);
-                    else if(auto track=song(id);track&&track->music())queueMusicCover(id,track->image,size,full);
+                    else if(auto track=song(id);track&&track->music())queueMusicCover(id,track->links().image,size,full);
                     else noArt.insert(image);
                     request();
                     return;

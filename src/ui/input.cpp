@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "startup.h"
 #include <imm.h>
 namespace pm {
 void App::importDialog(bool folders,bool lyric){
@@ -83,6 +84,7 @@ void App::focusField(bool selectAll){
     if(!editor.bound())textOffset=0;
     editor.bind(hwnd,id,field(),selectAll);
     editor.focus();
+    if(searchFocus&&GetFocus()==editor.handle())startup::once(startup::log.focus);
     if(selectAll)editor.select(0,field().size());
     auto rate=GetCaretBlinkTime();
     if(rate&&rate!=INFINITE)SetTimer(hwnd,10,rate,nullptr);
@@ -94,13 +96,15 @@ void App::textChanged(){
     bool changed=s!=editor.contents;
     if(changed){
         s=editor.contents;
+        if(searchFocus&&canvas.starting())graphicsIdleAt=now()+graphicsQuietPeriod;
+        if(searchFocus&&!cfg.report.empty()){startup::once(startup::log.text);++startup::log.textChanges;}
         if(dialog()==Dialog::Shortcuts||dialog()==Dialog::DeckLibrary)menuScroll().jump(0);
         if(!modal&&dest.page==Page::Settings)scroll.jump(0);
         if(dialog()==Dialog::Together&&editIndex==0)together.editedName=true;
         if(searchFocus){
             island.dirty=true;island.energyUntil=now()+2.5;
             remoteSuggestions={};suggestionRequest.request_stop();KillTimer(hwnd,14);
-            if(onlineSuggestions&&query.size()>=2)SetTimer(hwnd,14,260,nullptr);
+            if(restored&&onlineSuggestions&&query.size()>=2)SetTimer(hwnd,14,260,nullptr);
         }
     }
     caret=editor.active;blink=true;
@@ -168,7 +172,13 @@ void App::key(UINT vk,bool ctrl,bool shift){
         if(previewKey(vk,ctrl,shift))return;
     }
     if(!modal)closePreview();
-    if(drag.type==Drag::Type::Rail||drag.type==Drag::Type::Shade||drag.hold.from>=0){
+    if(drag.type==Drag::Type::Island||islandPull.pinned||islandPull.committing){
+        if(vk==VK_ESCAPE){cancelGesture();islandPull.cancel();request();}
+        if(vk==VK_RETURN&&islandPull.pinned)action(islandPull.shortcuts?A::Search:A::IslandFull);
+        return;
+    }
+    if(queueSwipe.motion.open()&&vk==VK_ESCAPE){queueSwipe.motion.close();request();return;}
+    if(drag.type==Drag::Type::Rail||drag.type==Drag::Type::Shade||drag.type==Drag::Type::QueueSwipe||drag.hold.from>=0){
         if(vk==VK_ESCAPE)cancelGesture();
         return;
     }
@@ -192,8 +202,22 @@ void App::key(UINT vk,bool ctrl,bool shift){
         if(!modal&&!immersive&&!coverLyrics&&!filter.empty()&&dest.page==Page::Library&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active)action(A::ClearFilter);
         else back();return;
     }
-    if(!loaded){
-        if((vk==VK_SPACE||vk==VK_MEDIA_PLAY_PAUSE)&&loadError.empty())play();
+    // The search HWND, composition and navigation belong to the shell.
+    // Only operations that address library rows require the full index.
+    if(!loaded&&!searchFocus&&!typing){
+        if(!loadError.empty())return;
+        if(ctrl&&(vk=='K'||vk=='F')){action(A::Search);focusField(true);}
+        else if(vk==VK_TAB){
+            lostFocus();cycleFocus(shift);
+            if(auto n=byKey(focus);n&&n->edit)action(n->action);
+        }else if((vk==VK_RETURN||vk==VK_SPACE)&&keyboard&&focus){
+            if(auto n=byKey(focus);n&&std::ranges::find(accessible,n)!=accessible.end())activate(n);
+        }else if(vk=='Q'&&!ctrl)go(Page::Queue);
+        else if(ctrl&&(vk==VK_LEFT||vk==VK_RIGHT))skip(vk==VK_LEFT?-1:1);
+        else if(restored&&(vk==VK_UP||vk==VK_DOWN))setVolume(volume+(vk==VK_UP?.05f:-.05f));
+        else if(restored&&vk=='M')action(A::Mute);
+        else if(vk==VK_SPACE||vk==VK_MEDIA_PLAY_PAUSE)play();
+        else if(vk==VK_MEDIA_NEXT_TRACK||vk==VK_MEDIA_PREV_TRACK)skip(vk==VK_MEDIA_NEXT_TRACK?1:-1);
         return;
     }
     if(vk==VK_F1&&!modal&&!searchFocus&&!typing&&!drag.active&&!mixDrag.held&&!pressed){
@@ -301,6 +325,9 @@ void App::key(UINT vk,bool ctrl,bool shift){
         request();return;
     }
     if(auto n=byKey(focus);n&&keyboard){
+        if(n->action.type==A::VideoMode&&!ctrl&&(vk==VK_LEFT||vk==VK_RIGHT)){
+            action({A::VideoMode,vk==VK_LEFT?1u:2u});return;
+        }
         if(n->action.type==A::SettingsSection&&!ctrl&&(vk==VK_LEFT||vk==VK_RIGHT||vk==VK_UP||vk==VK_DOWN)){
             cycleFocus(vk==VK_LEFT||vk==VK_UP,A::SettingsSection);
             if(auto tab=byKey(focus))activate(tab);

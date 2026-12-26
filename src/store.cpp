@@ -318,8 +318,9 @@ bool readSong(Query& s,Track& t,bool forPlayer){
     }
     if(t.path.starts_with(L"ytm:")){
         if(!t.music()||!yt::Entry{yt::Kind::Song,t.path.substr(4)}.valid()||stableId(t.path)!=t.id)return false;
-        t.image=s.text(17);t.artistId=s.text(18);t.albumId=s.text(19);
-        if(!yt::artworkUrl(t.image))t.image.clear();
+        Track::Links links{s.text(17),s.text(18),s.text(19)};
+        if(!yt::artworkUrl(links.image))links.image.clear();
+        t.setLinks(std::move(links));
     }else if(forPlayer&&t.online())return false;
     t.title=s.text(2);t.artist=s.text(3);t.album=s.text(4);
     t.genre=s.text(5);t.format=s.text(6);t.duration=sqlite3_column_double(s.st,7);
@@ -451,8 +452,8 @@ void Store::writeTracks(const std::vector<Track>& tracks){
         if(t.path.starts_with(L"ytm:")&&!t.music())continue;
         if(t.music()){
             if(!yt::Entry{yt::Kind::Song,t.path.substr(4)}.valid()||stableId(t.path)!=t.id)continue;
-            meta.bind(1,t.id);meta.bind(2,yt::artworkUrl(t.image)?View(t.image):View{});
-            meta.bind(3,t.artistId);meta.bind(4,t.albumId);meta.run();
+            meta.bind(1,t.id);meta.bind(2,yt::artworkUrl(t.links().image)?View(t.links().image):View{});
+            meta.bind(3,t.links().artistId);meta.bind(4,t.links().albumId);meta.run();
             clearArtists.bind(1,t.id);clearArtists.run();
             int slot=0;
             for(auto& credit:t.credits){

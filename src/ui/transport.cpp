@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "startup.h"
 #include "ui/cover_frame.h"
 #include "ui/lift.h"
 namespace pm {
@@ -139,6 +140,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         canvas.gradient(r,0,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
     }
     if(onCover)canvas.box(r,0,Color::rgb(0x000000).alpha(lyricMix));
+    Canvas::GlassItems lit(canvas,panelBackground?1-opaque:0);
     // Derive all three resting geometries before interpolation. Changing
     // orientation while the player expands must not change its target midway.
     constexpr float helpSlot=44;
@@ -272,6 +274,7 @@ void App::player(Rect bottom,Rect side,Rect full){
     if(carrying)artworkButton.artwork=crop;
     float radius=std::lerp(std::min(28.f,crop.w*.165f)+hover*4-4*down,CoverFrame::radius(crop),lyricMix);
     float cardAlpha=heroShape>.001f?0.f:1.f;
+    if(!metrics.presents)startup::once(startup::log.artStart);
     if((!flying||flying!=current)&&cardAlpha>.005f){
         LiftOrigin origin(*this,artworkButton);
         if(cardAlpha<.999f)canvas.mask(crop,radius,cardAlpha);
@@ -322,6 +325,11 @@ void App::player(Rect bottom,Rect side,Rect full){
         if(lyricMix<.65f||stage.controls.unit()<.45f)visible.resize(count);
     }
     canvas.mask(r,corners);
+    if(lines>.82f&&!onCover){
+        // The compact sleeve leaves a 33-DIP gap before the lyric credits.
+        // Keep the volume control here when its full-height rail folds away.
+        recessedVolume({artRect.r()+3,artRect.y,26,artRect.h},enter(lines,.82f,1));
+    }
     if(!onCover&&dissolve>.001f){
         // Recessed vertical volume groove tucked inside the video frame edge.
         float vTop=r.y+66.f;
@@ -352,6 +360,7 @@ void App::player(Rect bottom,Rect side,Rect full){
     // title, transport, art and progress track move to their new positions.
     auto detail=enter(open,.64f,.97f);
     auto titleRect=path(docked.title,normal.title,big.title);
+    if(!metrics.presents)startup::once(startup::log.artEnd);
     auto artistRect=path(docked.byline,normal.byline,big.byline);
     auto buttons=path(docked.buttons,normal.buttons,big.buttons);
     auto sliderRect=path(docked.seek,normal.seek,big.seek);
@@ -412,6 +421,7 @@ void App::player(Rect bottom,Rect side,Rect full){
             {{A::More,current},ic::more_vert,L"Current song options",false,Tone::Track}
         });else button({A::More,current},{titleRect.r()-41,y,41,42},ic::more_vert,L"Current song options",theme.surface,ink);
     });
+    if(!metrics.presents)startup::once(startup::log.labels);
     float dockVisible=1-enter(open,.08f,.36f);
     layer(dockVisible,[&]{
         const float cy=r.cy()+(docked.buttons.cy()-bottom.cy());
@@ -439,7 +449,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         if(canVideo){
             float avail=std::max(0.f,sliderRect.w-96.f);
             float tagW=std::min(avail,canvas.text(formatLabel,{0,0,200,25},11,{},650)+16);
-            float toggleW=avail>=tagW+82.f?76.f:0.f;
+            float toggleW=!formatLabel.empty()&&avail>=tagW+82.f?76.f:0.f;
             if(toggleW>0){
                 float total=tagW+6+toggleW;
                 float left=sliderRect.cx()-total*.5f;
@@ -448,7 +458,7 @@ void App::player(Rect bottom,Rect side,Rect full){
                 canvas.text(formatLabel,badge,11,sub,650,Mid);
                 videoToggleControls({badge.r()+6,y-1,toggleW,23},ink,sub);
             }else{
-                float w=avail>=76.f?76.f:std::min(34.f,avail);
+                float w=avail>=50.f?std::min(76.f,avail):std::min(34.f,avail);
                 videoToggleControls({sliderRect.cx()-w*.5f,y-1,w,23},ink,sub);
             }
         }else{
@@ -459,6 +469,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         canvas.text(timeText(length),{sliderRect.r()-62,y,62,21},12.5f,sub,620,Right);
     });
     layer(enter(buttons.w,100,144),[&]{transport(buttons);});
+    if(!metrics.presents)startup::once(startup::log.controls);
     const Part shuffle{A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled,Tone::Track};
     const Part repeat{A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,
         playback.repeat==0?L"Repeat off":playback.repeat==1?L"Repeat all":L"Repeat one",playback.repeat!=0,Tone::Track};
