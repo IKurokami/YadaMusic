@@ -12,6 +12,10 @@ are enabled and the last attempt was at least 12 hours ago, it starts a
 low-priority worker. Manual checks bypass the timer. There is no service or
 scheduled task. Portable ZIP builds do not include the launcher or the worker.
 
+Early 2.3.x installers may show an SslProtocolType error before reaching GitHub.
+Run the latest Setup for your edition once to repair it. Keep YadaUpdate.exe.config
+beside YadaUpdate.exe so the .NET Framework worker uses system TLS defaults.
+
 The worker checks the signed manifest for its edition from the latest stable
 GitHub release. For a newer version, it copies matching files locally and
 downloads missing or changed files as individual gzip streams. The download

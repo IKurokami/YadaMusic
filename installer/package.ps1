@@ -35,6 +35,9 @@ try {
         "/out:$payload\YadaUpdate.exe", '/reference:System.Windows.Forms.dll', "$PSScriptRoot\Update.cs")
     & $csc @compilerArgs
     if ($LASTEXITCODE) { throw 'Updater compilation failed.' }
+    # Standalone csc does not emit a target framework attribute. Opt into
+    # modern system TLS defaults for the .NET Framework network stack.
+    Copy-Item -LiteralPath "$PSScriptRoot\YadaUpdate.exe.config" -Destination $payload
     [IO.File]::WriteAllText("$work\active.txt",$Version)
     [IO.File]::WriteAllText("$work\edition.txt",$Edition)
     $null = [IO.Directory]::CreateDirectory($out)

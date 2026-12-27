@@ -15,6 +15,7 @@
 
 ### Automatic updates
 
+- If an early 2.3.x installation reports an SslProtocolType error, run the 2.4.0 installer for your edition once. It includes the .NET runtime configuration needed to connect to GitHub.
 - Installed copies check on launch at most once every 12 hours by default. **Settings → About** lets you switch this off or check manually. The player opens before the background check.
 - An edition-specific signed file list and SHA-256 checks protect the switch to a complete update. The updater fetches only changed or missing files and keeps the previous build. Reopen via the shortcut to apply. Portable ZIPs stay manual.
 - Setup files do not carry Windows Authenticode signatures. The update manifests have a separate RSA signature.

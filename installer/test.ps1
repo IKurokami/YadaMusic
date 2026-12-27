@@ -25,6 +25,8 @@ function Exercise-Update([string]$edition) {
     & $csc @compilerArgs
     if ($LASTEXITCODE) { throw 'Test compilation failed' }
     Copy-Item $exe $payload
+    Copy-Item "$PSScriptRoot\YadaUpdate.exe.config" "$exe.config"
+    Copy-Item "$exe.config" "$payload\YadaUpdate.exe.config"
     [IO.File]::WriteAllText("$base\YadaMusic.exe",'old')
     [IO.File]::WriteAllText("$base\obsolete.dll",'retired')
     [IO.File]::WriteAllText("$payload\YadaMusic.exe",'new')
