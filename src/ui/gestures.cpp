@@ -128,10 +128,11 @@ bool App::gestureStart(float x,float y){
         if(!pages.sheet.has(x,y)&&!brandRect().has(x,y)){toggleDrawer(false);return true;}
         horizontal=T::Drawer;
     }else if(pages.recent){
+        if(!pages.count())return true;
         if(y>canvas.h()-std::clamp(canvas.h()*.115f,56.f,100.f)){
             // Keep the bottom gesture available with no painted handle.
             // A tap, a reversal or a small movement must leave Recents alone.
-            horizontal=T::Ignore;vertical=T::Overview;
+            horizontal=T::PanCards;vertical=T::Overview;
             drag.interrupted=true;
         }else if(type==A::ChooseRecent&&target.slot==0){
             pages.snapAt=0;
@@ -265,7 +266,13 @@ void App::cancelGesture(){
         case T::Overview:toggleOverview(last.initial>.5f);break;
         case T::Quick:pages.quick.to(0);break;
         case T::PanCards:stepRecent(0);break;
-        case T::RemoveCard:if(pages.canDismiss(last.slot))pages.order[last.slot].dismiss.to(0);break;
+        case T::RemoveCard:
+            if(pages.canDismiss(last.slot)){
+                pages.order[last.slot].tether.pull(0);
+                pages.order[last.slot].dismiss.to(0);
+                pages.order[last.slot].sway.to(0);
+            }
+            break;
         default:break;
         }
     }
@@ -361,10 +368,7 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         auto kind=sideways?drag.horizontal:drag.vertical;
         if(kind!=T::QueueSwipe&&queueSwipe.motion.open())queueSwipe.motion.close();
         if(kind==T::Indicator)kind=sideways?(!backstack.empty()?T::Quick:T::Ignore):T::Overview;
-        if(kind==T::RemoveCard){
-            if(dy>0)kind=T::Overview;
-            else if(!pages.canDismiss(drag.slot))kind=T::Ignore;
-        }
+        if(kind==T::RemoveCard&&!pages.canDismiss(drag.slot))kind=T::Ignore;
         if(kind==T::Player&&dy<0&&(expanded||panel.unit()>.86f)&&!upNext.open)kind=T::QueueSheet;
         if(kind==T::Back&&dx<0){
             if(drag.carousel!=-1){kind=T::Carousel;drag.horizontal=kind;}
@@ -403,9 +407,9 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         case T::PanCards:drag.initial=pages.offset.get();break;
         case T::RemoveCard:{
             auto& card=pages.order[drag.slot];
-            drag.initial=card.dismiss.unit();
-            int selected=int(std::round(pages.offset.goal));
-            card.follow=overview::remainingFocus(selected,pages.rank(drag.slot),pages.count())<selected;
+            drag.initial=card.dismiss.get();
+            // The centre sits on the top border. Its lower rim receives the drag.
+            card.tether.grab(card.face.y+drag.initial*canvas.h(),pages.holeRadius(canvas.w()),drag.y,card.face.h);
             break;
         }
         case T::Shade:
@@ -472,7 +476,9 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
     case T::QueueSheet:upNext.lift.jump(std::clamp(drag.initial-dy/upNext.travel,0.f,1.f));break;
     case T::Drawer:pages.drawer.jump(std::clamp(drag.initial+dx/324.f,0.f,1.f));break;
     case T::Overview:
-        if(drag.interrupted&&drag.initial>0){
+        if(pages.order.empty()){
+            pages.overview.jump(.36f*overview::pull(-dy,canvas.h()));
+        }else if(drag.interrupted&&drag.initial>0){
             pages.panY.jump(-std::min(32.f,std::max(0.f,-dy)*.23f));
         }else pages.overview.jump(drag.initial>0?1-overview::pull(dy,canvas.h()):overview::pull(-dy,canvas.h()));
         break;
@@ -486,8 +492,17 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         pages.panY.to(std::clamp(dy*.21f,-30.f,25.f));break;
     }
     case T::RemoveCard:
-        if(pages.canDismiss(drag.slot))
-            pages.order[drag.slot].dismiss.jump(std::clamp(drag.initial-dy/canvas.h(),0.f,1.f));
+        if(pages.canDismiss(drag.slot)){
+            auto& card=pages.order[drag.slot];
+            float travel=drag.initial-dy/canvas.h();
+            auto& tether=card.tether;
+            float up=travel*canvas.h();
+            tether.pull(reduce?0.f:up);
+            // Only resist a downward pull. Upward travel keeps feeding
+            // the page into the Island one DIP per DIP of pointer motion.
+            card.dismiss.jump(travel<0?travel/(1-1.7f*travel):travel);
+            card.sway.jump(dx/(1+std::abs(dx)/280.f));
+        }
         break;
     case T::Reorder:dragOrder(y);break;
     case T::QueueOrder:updateQueueHold(y,false);break;
@@ -535,7 +550,10 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
         toggleDrawer(pages.drawer.x+last.velocity*.00037>.48);
         pages.drawer.v=last.velocity/324;break;
     case T::Overview:
-        if(last.initial&&last.interrupted){
+        if(pages.order.empty()){
+            pages.recent=false;pages.overview.to(0);
+            pages.overview.v=std::clamp(-last.velocity/canvas.h(),-1.,1.);
+        }else if(last.initial&&last.interrupted){
             if(dy<-68||(dy<-35&&last.velocity<-670))flickHome(std::max(820.,-last.velocity));
             else{pages.panY.to(0);pages.overview.to(1);}
         }else if(!last.initial&&((last.velocity<-850&&dy<-65)||dy<-canvas.h()*.52f))
@@ -544,7 +562,7 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
             bool stay=pages.overview.x-last.velocity*.00028>.43;
             if(last.initial&&!stay)toggleOverview(false);
             else{pages.recent=stay;pages.overview.to(stay?1:0);}
-            pages.overview.v=-last.velocity/(canvas.h()*.34);
+            pages.overview.v=std::clamp(-last.velocity/(canvas.h()*.34),-3.5,3.5);
         }
         break;
     case T::Quick:
@@ -554,14 +572,21 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
         pages.quick.v=pages.sign*last.velocity/mainRect.w;
         break;
     case T::PanCards:{
+        if(!pages.count())break;
         auto projected=pages.offset.x+last.velocity*.14/pages.stride;
         pages.offset.to(std::clamp(std::round(projected),0.,double(pages.count()-1)));
-        pages.offset.v=last.velocity/pages.stride;break;
+        pages.offset.v=std::clamp(last.velocity/pages.stride,-3.5,3.5);break;
     }
     case T::RemoveCard:
         if(!pages.canDismiss(last.slot))break;
-        if(overview::dismiss(-dy,-last.velocity,canvas.h(),elapsed))forgetRecent(last.slot,-last.velocity/canvas.h());
-        else pages.order[last.slot].dismiss.to(0);
+        pages.order[last.slot].sway.to(0);
+        pages.order[last.slot].dismiss.to(0);
+        if(pages.order[last.slot].tether.commit(-dy,-last.velocity,elapsed))
+            forgetRecent(last.slot,std::max(0.,-last.velocity/canvas.h()));
+        else{
+            pages.order[last.slot].tether.pull(0);
+            if(overview::dismiss(dy,last.velocity,canvas.h(),elapsed))chooseRecent(last.slot);
+        }
         break;
     case T::Reorder:finishOrder(scroller.inset(-38).has(last.lastX,last.lastY));break;
 #if YADA_FULL
@@ -641,6 +666,7 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
     }
     if(!modal)closePreview();
     if(pages.recent){
+        if(!pages.count())return;
         if(!fine)stepRecent(delta<0?1:-1);
         else{
             pages.offset.to(std::clamp(pages.offset.goal-delta/260.,0.,double(pages.count()-1)));

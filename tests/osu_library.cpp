@@ -118,4 +118,30 @@ bad,invalid,line
     EXPECT(osu::location(slider,1500).x==10);
     std::stop_source stop;stop.request_stop();
     EXPECT(osu::readChart(map,stop.get_token()).notes.empty());
+
+    // The index is disposable. A corrupt file must never prevent a fresh
+    // scan, and cancelling a scan must preserve the previous good file.
+    auto root=temp;root+=L".fixture";
+    if(!fs::create_directory(root))return 1;
+    struct Fixture {
+        fs::path root;
+        ~Fixture(){std::error_code ec;fs::remove_all(root,ec);}
+    } fixture{root};
+    auto songs=root/L"Songs",cache=root/L"cache"/L"index.json";
+    fs::create_directories(songs);
+    std::ofstream(songs/L"audio.wav")<<"fixture";
+    std::ofstream(songs/L"song.osu")<<"[General]\nAudioFilename: audio.wav\n[Metadata]\nTitle: First\nVersion: Easy\n";
+    std::string previous;
+    EXPECT(osu::cachedIndex({},cache,previous).songs.empty());
+    auto initial=osu::refreshIndex({},root,cache,previous);
+    EXPECT(initial&&initial->songs.size()==1);
+    auto saved=osu::cachedIndex({},cache,previous);
+    EXPECT(!previous.empty()&&saved.songs.size()==1&&saved.songs.front().audio.title==L"First");
+    EXPECT(!osu::refreshIndex({},root,cache,previous));
+    EXPECT(osu::cachedIndex(stop.get_token(),cache,previous).songs.empty());
+    EXPECT(osu::cachedIndex({},cache,previous).songs.size()==1);
+    std::ofstream(cache)<<"{invalid";
+    EXPECT(osu::cachedIndex({},cache,previous).songs.empty()&&previous.empty());
+    EXPECT(osu::refreshIndex({},root,cache,previous).has_value());
+    EXPECT(osu::cachedIndex({},cache,previous).songs.size()==1);
 }

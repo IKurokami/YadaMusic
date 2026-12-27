@@ -184,7 +184,7 @@ void App::islandGlass(Rect r,float radius){
     GlassContour shape{};
     auto& f=islandPull;
     if(pages.landing()&&!reduce){
-        auto& m=pages.landingMotion;
+        const auto& m=pages.landingMotion;
         shape.page=pages.launchCard;
         shape.head=m.head;shape.tail=m.tail;shape.weight=m.weight;shape.phase=m.progress;
     }

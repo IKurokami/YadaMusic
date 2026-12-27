@@ -1,4 +1,4 @@
-#include "ui/app.h"
+#include "ui/home_motion.h"
 
 namespace pm {
 namespace {
@@ -27,29 +27,49 @@ Layout layoutFor(const yt::Result& result,size_t index){
     if(name.contains(L"trending")||name.contains(L"chart")||name.contains(L"top "))return Layout::Chart;
     return index%2?Layout::Spotlight:Layout::Mosaic;
 }
-}
-float App::homeSection(float x,float y,float w,size_t section){
-    bool local=section==SIZE_MAX;
-    auto& result=*dest.music->result;
-    auto group=local?nullptr:&result.shelves[section];
-    int total=local?int(quick.size()):int(std::min(group->count,result.rows.size()-group->first));
-    if(!total)return y;
-    bool trackList=group&&group->trackList&&account.webSignedIn()&&!compactHome;
-    auto kind=local?(total>=3?Layout::Spotlight:Layout::Chart):trackList?Layout::Chart:layoutFor(result,section);
-    if(!local&&!trackList&&section>0&&total>=3){
-        // Alternate within a run of like shelves. A run of three playlist
-        // shelves should have a pocket on each side of the record sleeves.
-        size_t run=1;
-        while(run<=section&&kind==layoutFor(result,section-run))++run;
-        if(run%2==0){
-            if(kind==Layout::Folders)kind=Layout::Albums;
-            else if(kind==Layout::Albums)kind=Layout::Folders;
-            else if(kind==Layout::Mosaic)kind=Layout::Spotlight;
-            else if(kind==Layout::Cinema)kind=Layout::Chart;
-            else if(kind==Layout::Chart)kind=Layout::Spotlight;
-            else kind=Layout::Mosaic;
+struct SectionGrid {
+    Layout kind;
+    int cols,limit;
+    float width,unit,height;
+    Rect cell(float x,float y,int i,bool trackList)const{
+        constexpr float gap=3;
+        const float w=width;
+        const bool narrow=w<570;
+        const bool hero=i==0&&(kind==Layout::Spotlight||kind==Layout::Cinema);
+        const bool row=kind==Layout::Chart||(kind==Layout::Spotlight&&!hero);
+        Rect r{x,y,w,height};
+        if(kind==Layout::Spotlight){
+            float split=w*(narrow?.414f:.455f);
+            if(hero)r.w=split-gap;
+            else r={x+split,y+(i-1)*unit,w-split,unit-3};
+        }else if(kind==Layout::Cinema){
+            float split=w*(narrow?.61f:.503f);
+            if(hero)r.w=split-gap;
+            else{
+                int sideCols=(limit<=3)?1:2;
+                float dx=(w-split+gap)/sideCols,dy=(height+gap)*.5f;
+                r={x+split+(i-1)%sideCols*dx,y+(i-1)/sideCols*dy,dx-gap,dy-gap};
+                if(limit==4&&i==3)r.w=w-split;
+            }
+        }else if(kind==Layout::Mosaic){
+            int line=i%2,at=i/2,count=(limit+1-line)/2;
+            float dy=(height+gap)/2;
+            float dx=(w+gap)/count,shift=dx*(line?-.26f:.26f);
+            r={x+at*dx+(at?shift:0),y+line*dy,dx-gap,dy-gap};
+            if(!at)r.w+=shift;
+            if(at==count-1)r.w-=shift;
+        }else if(trackList){
+            auto dx=(w+gap)/cols;
+            r={x+i/4*dx,y+i%4*unit,dx-gap,unit-3};
+        }else{
+            auto dx=(w+gap)/cols;
+            r={x+i%cols*dx,y+i/cols*unit,dx-gap,row?unit-3:height};
+            if(row&&i==limit-1&&i%cols+1<cols)r.w=x+w-r.x;
         }
+        return r;
     }
+};
+SectionGrid measureSection(Layout kind,int total,bool trackList,float w){
     float gap=3,unit=std::clamp(w*.092f,65.f,80.f);
     // A short personalized collection should use the whole row. Determine
     // the number of occupied slots before sizing the art and its hit area.
@@ -84,6 +104,39 @@ float App::homeSection(float x,float y,float w,size_t section){
         cols=(limit+1)/2;
         height=std::clamp(w*.355f,210.f,318.f);break;
     }
+    return {kind,cols,limit,w,unit,height};
+}
+}
+float App::homeSection(float x,float y,float w,size_t section){
+    bool local=section==SIZE_MAX;
+    auto& result=*dest.music->result;
+    auto group=local?nullptr:&result.shelves[section];
+    int total=local?int(quick.size()):int(std::min(group->count,result.rows.size()-group->first));
+    if(!total)return y;
+    bool trackList=group&&group->trackList&&account.webSignedIn()&&!compactHome;
+    auto kind=local?(total>=3?Layout::Spotlight:Layout::Chart):trackList?Layout::Chart:layoutFor(result,section);
+    if(!local&&!trackList&&section>0&&total>=3){
+        // Alternate within a run of like shelves. A run of three playlist
+        // shelves should have a pocket on each side of the record sleeves.
+        size_t run=1;
+        while(run<=section&&kind==layoutFor(result,section-run))++run;
+        if(run%2==0){
+            if(kind==Layout::Folders)kind=Layout::Albums;
+            else if(kind==Layout::Albums)kind=Layout::Folders;
+            else if(kind==Layout::Mosaic)kind=Layout::Spotlight;
+            else if(kind==Layout::Cinema)kind=Layout::Chart;
+            else if(kind==Layout::Chart)kind=Layout::Spotlight;
+            else kind=Layout::Mosaic;
+        }
+    }
+    const dock::Span span(w,pageBounds(0).w-48,pageBounds(1).w-48,panel.active()&&!dockOrigin.w);
+    const auto wide=measureSection(kind,total,trackList,span.wide);
+    const auto side=span.t>0?measureSection(kind,total,trackList,span.side):wide;
+    kind=wide.kind;
+    const auto& activeGrid=span.t<.5f?wide:side;
+    const int cols=activeGrid.cols,limit=activeGrid.limit;
+    const bool narrow=w<570;
+    const float height=span.blend(wide.height,side.height);
     float bottom=y+height+80;
     if(screen({x,y,w,bottom-y}).b()<scroller.y||screen({x,y,w,1}).y>scroller.b())return bottom;
     View name=local?L"Quick picks":View(group->title);
@@ -111,39 +164,34 @@ float App::homeSection(float x,float y,float w,size_t section){
         bool selected=playable&&id==current;
         bool hero=i==0&&(kind==Layout::Spotlight||kind==Layout::Cinema);
         bool row=kind==Layout::Chart||(kind==Layout::Spotlight&&!hero);
-        Rect r{x,y,w,height};
-        if(kind==Layout::Spotlight){
-            float split=w*(narrow?.414f:.455f);
-            if(hero)r.w=split-gap;
-            else r={x+split,y+(i-1)*unit,w-split,unit-3};
-        }else if(kind==Layout::Cinema){
-            float split=w*(narrow?.61f:.503f);
-            if(hero)r.w=split-gap;
-            else{
-                int sideCols=(limit<=3)?1:2;
-                float dx=(w-split+gap)/sideCols,dy=(height+gap)*.5f;
-                r={x+split+(i-1)%sideCols*dx,y+(i-1)/sideCols*dy,dx-gap,dy-gap};
-                if(limit==4&&i==3)r.w=w-split;
+        // Keep shared cells on a continuous path. Rows which wrap at the
+        // breakpoint fade through the gap rather than crossing other songs.
+        auto from=wide.cell(x,y,i,trackList),to=side.cell(x,y,i,trackList);
+        bool wrap=kind==Layout::Chart&&!trackList&&wide.cols!=side.cols&&i>=std::min(wide.cols,side.cols);
+        bool extra=i>=std::min(wide.limit,side.limit);
+        float opacity=1;
+        Rect r=mix(from,to,span.t);
+        if(extra||wrap){
+            bool leaving=span.t<.5f;
+            opacity=flow::smooth(std::abs(span.t-.5f)*2);
+            if(opacity<.01f)continue;
+            r=leaving?from:to;
+            float pitch=span.blend((wide.width+3)/wide.cols,(side.width+3)/side.cols);
+            if(kind==Layout::Chart||kind==Layout::Albums||kind==Layout::Portraits||kind==Layout::Folders){
+                r.x=x+(trackList?i/4:i%cols)*pitch;
+                r.w=std::min(pitch-3,x+w-r.x);
+                if(r.w<96)continue;
+                opacity*=flow::smooth((r.w-96)/54);
+            }else{
+                r.x=x+(r.x-x)*w/activeGrid.width;
+                r.w*=w/activeGrid.width;
             }
-        }else if(kind==Layout::Mosaic){
-            int line=i%2,at=i/2,count=(limit+1-line)/2;
-            float dy=(height+gap)/2;
-            float dx=(w+gap)/count,shift=dx*(line?-.26f:.26f);
-            r={x+at*dx+(at?shift:0),y+line*dy,dx-gap,dy-gap};
-            if(!at)r.w+=shift;
-            if(at==count-1)r.w-=shift;
-        }else if(trackList){
-            auto dx=(w+gap)/cols;
-            r={x+i/4*dx,y+i%4*unit,dx-gap,unit-3};
-        }else{
-            auto dx=(w+gap)/cols;
-            r={x+i%cols*dx,y+i/cols*unit,dx-gap,row?unit-3:height};
-            if(row&&i==limit-1&&i%cols+1<cols)r.w=x+w-r.x;
         }
         ItemScope rank(*this,local?rankedCard(r,id,slot,false):pose);
         if(screen(r).b()<scroller.y||screen(r).y>scroller.b())continue;
         float enter=reduce||!local?0.f:1-arrival.get();
         r=r.move(enter*(r.cx()-x-w*.5f)*.21f,enter*(15+7*i));
+        home::CellFade fade(canvas,r,opacity);
         auto cardMotion=motion(r);
         Action act{local?A::Quick:A::MusicRow,id,slot};
         auto& card=node(act,r,local?Str(label):Str(label)+L" · "+Str(catalogKind(e->kind)),selected);
@@ -200,7 +248,7 @@ float App::homeSection(float x,float y,float w,size_t section){
             }
             if(portrait(corners))continue;
             groupTile(b,corners,mix(theme.low,theme.tint,card.color.unit()),card,theme.ink);
-            float lead=!trackList&&kind==Layout::Chart&&b.w>272?38.f:7.f;
+            float lead=!trackList&&kind==Layout::Chart?7.f+31*flow::smooth((b.w-268)/18):7.f;
             if(lead>10)canvas.text(std::to_wstring(i+1),{b.x,b.y,lead,b.h},16,theme.accent,735,Mid);
             float d=b.h-13;
             Rect art{b.x+lead,b.cy()-d*.5f,d,d};

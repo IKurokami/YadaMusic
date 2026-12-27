@@ -64,14 +64,16 @@ std::string indexJson(std::stop_token stop,const fs::path& fixture){
     return result;
 }
 }
-Library discover(std::stop_token stop,const fs::path& fixture){
-    auto json=nlohmann::json::parse(indexJson(stop,fixture));
+static Library parseIndex(std::stop_token stop,const std::string& bytes){
+    auto json=nlohmann::json::parse(bytes);
     Library result;result.failures=json.value("failures",0);
+    result.songs.reserve(json.at("songs").size());
     for(auto& record:json.at("songs")){
         if(stop.stop_requested())return {};
         Song song;
         auto& t=song.audio;
         t.path=wide(record.at("audio").get<std::string>());
+        if(!fs::path(t.path).is_absolute()||t.path.starts_with(L"\\\\"))continue;
         t.id=stableId(L"osu-library:"+lower(t.path));
         t.title=wide(record.value("title",""));t.artist=wide(record.value("artist",""));
         auto file=fs::path(wide(record.value("name","")));
@@ -94,6 +96,47 @@ Library discover(std::stop_token stop,const fs::path& fixture){
         result.songs.push_back(std::move(song));
     }
     std::ranges::sort(result.songs,{},[](const Song& song)->const Str&{return song.audio.folded;});
+    return result;
+}
+
+Library discover(std::stop_token stop,const fs::path& fixture){
+    return parseIndex(stop,indexJson(stop,fixture));
+}
+Library cachedIndex(std::stop_token stop,const fs::path& cache,std::string& previous){
+    previous.clear();
+    if(cache.empty()||stop.stop_requested())return {};
+    try{
+        std::ifstream file(cache,std::ios::binary|std::ios::ate);
+        if(!file)return {};
+        auto bytes=std::streamoff(file.tellg());
+        if(bytes<=0||bytes>128*1024*1024)return {};
+        std::string data(size_t(bytes),'\0');
+        file.seekg(0);
+        if(!file.read(data.data(),bytes))return {};
+        auto result=parseIndex(stop,data);
+        if(!result.songs.empty()&&!result.failures)previous=std::move(data);
+        return result;
+    }catch(const std::exception&){return {};}
+}
+std::optional<Library> refreshIndex(std::stop_token stop,const fs::path& fixture,
+                                    const fs::path& cache,const std::string& previous){
+    auto bytes=indexJson(stop,fixture);
+    if(stop.stop_requested()||(!previous.empty()&&bytes==previous))return std::nullopt;
+    auto result=parseIndex(stop,bytes);
+    if(!cache.empty()&&!result.failures&&!stop.stop_requested()){
+        // An interrupted scan must leave the last complete library usable.
+        std::error_code ec;
+        fs::create_directories(cache.parent_path(),ec);
+        auto temp=cache;
+        temp+=L"."+std::to_wstring(GetCurrentProcessId())+L".tmp";
+        std::ofstream file(temp,std::ios::binary|std::ios::trunc);
+        if(file){
+            file.write(bytes.data(),bytes.size());
+            file.close();
+            if(!file||stop.stop_requested()||!MoveFileExW(temp.c_str(),cache.c_str(),MOVEFILE_REPLACE_EXISTING))
+                fs::remove(temp,ec);
+        }
+    }
     return result;
 }
 

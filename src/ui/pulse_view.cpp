@@ -154,7 +154,7 @@ void App::osuFilters(Rect r,bool popupOnly){
     else canvas.text(p.query.empty()?L"Search":p.query,inputRect,15,p.query.empty()?white.alpha(.71f):white,560);
     canvas.text(std::to_wstring(p.filtered.size())+(p.filtered.size()==1?L" song":L" songs"),{search.r()-113,y,81,39},12,white.alpha(.71f),590,Right);
     if(!p.query.empty())button(A::PulseClear,{search.r()-31,y+5,29,29},ic::close,L"Clear search",{},white,16);
-    button(A::OsuRefresh,{r.r()-46,y+2,33,34},ic::refresh,L"Refresh osu! Library",{},white,19).disabled=p.scanning||p.busy;
+    button(A::OsuRefresh,{r.r()-46,y+2,33,34},ic::refresh,L"Refresh osu! Library",{},white,19).disabled=p.refreshing||p.busy;
     Rect railArea{x+24+(previewScope?0:80*(escape.at(2)-travel)),y+43,w-171,29};
     float a=railArea.x+railArea.w*p.low/100,b=railArea.x+railArea.w*p.high/100;
     for(int i=0;i<20;i++){
@@ -216,7 +216,7 @@ void App::advanceOsuFrame(){
 
 void App::osuView(){
     auto& p=pulse;
-    if(previewScope&&!p.indexed){
+    if(previewScope&&!p.indexed&&p.order.empty()){
         canvas.box(mainRect,0,theme.surface);
         canvas.icon(ic::album,mainRect.center(64,64),48,theme.accent);
         canvas.text(L"osu! Library",mainRect.center(240,32).move(0,47),18,theme.ink,700,Mid);
@@ -366,14 +366,19 @@ void App::osuView(){
         canvas.gradient(body,0,Color::rgb(0x080915).alpha(.71f),Color::rgb(0x080915).alpha(.23f));
         canvas.unmask();
         float x=body.x+15;
-        canvas.text(track->title,{x,y+4,body.w-53,28},20,ink,720);
-        canvas.text(track->artist,{x,y+31,body.w-48,20},14,ink.alpha(.92f),620);
+        canvas.text(track->title,{x,y+4,body.w-75,28},20,ink,720);
+        canvas.text(track->artist,{x,y+31,body.w-75,20},14,ink.alpha(.92f),620);
         for(int k=0;k<int(indices.size())&&x+9<body.r()-42;++k){
             canvas.box({x,y+56,7,13},3.5f,difficultyTint(maps[indices[k]].stars));
             x+=10;
         }
         if(hover>0)canvas.box(row,10,Color::rgb(0x80cbff).alpha(.14f*hover));
         state(n,row,10,ink,false);
+        if(current&&id!=current&&!together.guest()){
+            Rect next{body.r()-53,body.cy()-18,36,36};
+            button({A::OsuNext,id},next,ic::queue_play_next,L"Play next · "+track->title,
+                   scrim.alpha(.68f),ink,20).disabled=p.scanning||p.preparing();
+        }
         if(enter<1)canvas.unmask();
     }
     // The scroll target uses the final expansion. Preserve the tail of

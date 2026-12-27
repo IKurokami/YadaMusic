@@ -289,7 +289,7 @@ bool App::deckKeyEvent(UINT vk,bool down,bool repeat){
         k.capture=k.conflict=-1;
         saveDeckKeys();request();return true;
     }
-    if(!k.enabled||!current||together.guest()||drag.active||mixDrag.held)return false;
+    if(fx.automatic.mode||!k.enabled||!current||together.guest()||drag.active||mixDrag.held)return false;
     if(!bindable(code))return false;
     auto it=std::ranges::find(k.bindings,code);
     if(it==k.bindings.end())return false;

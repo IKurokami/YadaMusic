@@ -44,7 +44,7 @@ void App::remixAction(Action a,bool final,bool){
 // Shared window lifecycle hooks have no deck, drag or singer state in Lite.
 void App::releaseDeckKeys(){}
 void App::endDeckContact(bool){}
-void App::clearDecks(){}
+void App::clearDecks(bool){}
 void App::cancelMixDrag(){}
 void App::compareMix(bool){}
 void App::publishMix(){}

@@ -7,6 +7,7 @@
 #include "startup.h"
 #include "memory_report.h"
 #include "profile_reset.h"
+#include "ui/updates.h"
 // MSVC puts compiler-generated dynamic initializers in XCU. Bracket
 // them without replacing the CRT entry point, TLS callbacks or SEH.
 extern "C" {
@@ -329,7 +330,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     int result=1;
     try{
         pm::startup::log.apartment=ticks();
-        SetCurrentProcessExplicitAppUserModelID(L"YadaMusic.Windows");
+        SetCurrentProcessExplicitAppUserModelID(pm::updates::root().empty()?L"YadaMusic.Windows":
+            YADA_LYRIC_EFFECTS?L"YadaMusic.Windows.Full":L"YadaMusic.Windows.Lite");
         auto cfg=pm::parse();
         pm::startup::log.config=ticks();
         auto profile=cfg.root.lexically_normal();

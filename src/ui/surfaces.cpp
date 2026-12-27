@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/dock_motion.h"
 #include "ui/control_center.h"
 #include "ui/popover.h"
 
@@ -14,12 +15,20 @@ float App::entryProgress(float order)const{
     float delay=std::clamp(order*.038f,0.f,.42f);
     return range(pageEntry,delay,.58f+delay);
 }
-void App::pageMotion(bool back){
+void App::pageMotion(bool back,Page next){
+    // Preserve the outgoing texture's original aspect ratio. Even a second
+    // navigation during the spring starts with a fully laid out page.
+    const bool reverseDock=back&&!backPreview&&dockOrigin.w>0&&previewReady&&nav.active();
+    dockOrigin={};
+    if(current&&!reduce&&!wasApple&&canvas.w()>=1030&&
+       (panel.active()||sidePlayer(next)!=(panel.goal>0)))dockOrigin=mainRect;
     sidebar={};
     pagePull.jump(0);
-    pageEntry=reduce||backPreview?1.f:0.f;
+    pageEntry=reduce||backPreview||reverseDock?1.f:0.f;
     returningPage=back;
-    auto from=back&&backPreview?backDrag.unit():0.f;
+    // Back during a push swaps the texture roles. Keep the same visible
+    // fraction of both pages so the seam never teleports to the left edge.
+    auto from=back&&backPreview?backDrag.unit():reverseDock?1-nav.unit():0.f;
     backPreview=false;backDrag.jump(0);
     if(loaded&&mainRect.w>0){
         canvas.turnPage();
@@ -71,6 +80,17 @@ void App::pageLayer(){
         canvas.unmask();
         return;
     }
+    if(dest.page==Page::Home&&pages.overview.unit()>0&&!reduce){
+        // Home stays beneath the stack. An empty pull stretches this
+        // surface a little and releases it back to its resting bounds.
+        float lift=pages.overview.unit();
+        float scale=1-.17f*lift;
+        auto home=r.center(r.w*scale,r.h*scale).move(0,-.075f*r.h*lift);
+        canvas.mask(home,paneCorners(home));
+        canvas.drawPage(home);
+        canvas.unmask();
+        return;
+    }
     if(pages.inOverview())return;
     auto thumbnail=backPreview&&(!previewReady||!canvas.hasPrevious())&&!backstack.empty()
         ?backstack.back().preview.Get():nullptr;
@@ -83,6 +103,42 @@ void App::pageLayer(){
         }
     }
 #endif
+    // Across a dock change, neither texture should be stretched to the
+    // other page's aspect ratio. Clip the two surfaces at a moving seam.
+    Rect other=dockOrigin;
+    if(backPreview){
+        other={};
+        if(!backstack.empty()&&sidePlayer(backstack.back().page)!=(panel.goal>0))
+            other=pageBounds(float(sidePlayer(backstack.back().page)));
+    }
+    if(other.w>0&&(canvas.hasPrevious()||thumbnail)&&!reduce&&!shade.entering&&!shade.returning&&
+       (backPreview||nav.unit()<1)&&!pages.swapping&&pages.quick.unit()>=1&&!pagePull.x){
+        const bool pop=returningPage&&!backPreview;
+        float u=backPreview?backDrag.unit():pop?nav.unit():1-nav.unit();
+        auto parent=pop?r:other,front=pop?other:r;
+        dock::Slide slide(parent.w,front.w,u);
+        if(slide.seam>.01f){
+            auto clip=parent;
+            // A wider rear page stays behind the player as it rises.
+            bool wider=parent.w>front.w;
+            clip.w=wider?parent.w:slide.seam;
+            canvas.mask(clip,paneCorners(clip),wider?range(u,0,.30f):1.f);
+            auto pane=parent.move(slide.parentOffset,0);
+            if(thumbnail)canvas.drawPreview(pane,thumbnail);
+            else canvas.drawPage(pane,!pop);
+            canvas.box(clip,0,Color::rgb(0x090a16).alpha(.18f*(1-u)));
+            canvas.unmask();
+        }
+        if(slide.frontWidth>.01f){
+            front.x+=slide.seam;
+            auto clip=front;
+            clip.w=slide.frontWidth;
+            canvas.mask(clip,paneCorners(clip),front.w>parent.w?range(1-u,0,.18f):1.f);
+            canvas.drawPage(front,pop);
+            canvas.unmask();
+        }
+        return;
+    }
     canvas.mask(r,corners);
     if((pages.swapping||pages.quick.unit()<1)&&!reduce)slidePages();
     else if(shade.entering&&canvas.hasPrevious())canvas.drawPage(r,true);

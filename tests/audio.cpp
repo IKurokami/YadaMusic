@@ -2,6 +2,9 @@
 #include "audio/console.h"
 #include "audio/dsp.h"
 #include "audio/speed.h"
+#if YADA_FULL
+#include "audio/auto_remix.h"
+#endif
 #include "models/playback_queue.h"
 #include <cstdio>
 #include <cstring>
@@ -140,9 +143,134 @@ static int testStudioCompare(){
     VERIFY(plain>.04&&plain<.045&&pad>0&&std::abs(20*std::log10(pad/plain)-9)<.15&&std::abs(back-pad)<.002);
     output.stop();return 0;
 }
+#if YADA_FULL
+static int testAutoRemix(){
+    auto clicks=exeDir()/L"test-signals-beats";
+    Source a{101,(clicks/L"120.wav").wstring()},b{102,(clicks/L"122.wav").wstring()};
+    Source c{103,(clicks/L"140.wav").wstring()};
+    // A rising phrase at 10 seconds, plus a single loud transient at 4 s.
+    automix::Features f;
+    std::vector<float> beat(Audio::rate);
+    for(int i=0;i<40;i++){
+        for(int j=0;j<Audio::rate/2;j++){
+            double t=double(j)/Audio::rate;
+            auto v=float((i>=20||i==8?.7:.12)*std::sin(345.575*t)*std::exp(-8*t));
+            beat[j*2]=beat[j*2+1]=v;
+        }
+        f.add(beat.data(),Audio::rate/2);
+    }
+    automix::Layer layer;
+    auto& map=layer.part.map;
+    map=f.analyze();
+    printf("Auto Remix tempo %.2f, drop %.3f s\n",map.view.bpm,map.view.drop);
+    VERIFY(std::abs(map.view.bpm-120)<.15&&std::abs(map.view.drop-10)<.06);
+    VERIFY(map.drops.size()==1);
+    automix::Features silence;
+    std::vector<float> zeros(2*Audio::rate);
+    for(int i=0;i<18;i++)silence.add(zeros.data(),Audio::rate);
+    VERIFY(!silence.analyze().view.bpm);
+    AutoRemix opt;opt.mode=AutoRemix::Mashup;
+    for(double bpm:{72.,78.,82.,84.,90.,120.,127.,140.,150.,160.,166.,175.,180.}){
+        automix::Features ticks;
+        ticks.bins.resize(2400);
+        for(int k=0;k*6000/bpm<2399;k++){
+            float v=k%2?(bpm<90?.63f:0.f):1.f;
+            ticks.bins[size_t(std::round(k*6000/bpm))]={v,v,v};
+        }
+        auto found=ticks.analyze().view.bpm;
+        printf("Expected %.0f BPM, measured %.2f\n",bpm,found);
+        VERIFY(std::abs(found-bpm)<.3);
+        VERIFY(automix::tempo(opt,bpm).rate==1);
+        AutoRemix dance;dance.mode=AutoRemix::Vinahouse;
+        auto rate=automix::tempo(dance,bpm).rate;
+        VERIFY(rate>=1&&rate<=1.25);
+    }
+    automix::Live live;
+    automix::Map online,estimate;
+    estimate.view.bpm=154;live.observe(online,estimate,0);
+    VERIFY(!online.view.bpm);
+    estimate.view.bpm=126.9;live.observe(online,estimate,12);
+    estimate.view.bpm=127.2;live.observe(online,estimate,24);
+    VERIFY(online.view.bpm==127);
+    estimate.view.bpm=80;live.observe(online,estimate,36);
+    VERIFY(online.view.bpm==127);
+    VERIFY(!automix::canMatch(opt,124./164,1));
+    VERIFY(automix::canMatch(opt,120./122,1));
+    opt.tempoToken=21;opt.manualBpm=130;
+    VERIFY(automix::tempo(opt,120,21).target==130);
+    VERIFY(automix::tempo(opt,120,22).target==120);
+    opt.tempoToken=0;opt.manualBpm=0;
+    PlaybackReader intro(b),original(b);
+    intro.bufferIntro(Audio::rate*16);
+    automix::Part next;next.intro(intro.preview,{});
+    VERIFY(!next.cue.empty()&&std::abs(next.map.view.bpm-122)<.1&&intro.frame()==0);
+    VERIFY(next.map.drops.empty());
+    // Decoding an intro for B must not advance the audible source cursor.
+    std::vector<float> x(8192),y(8192);
+    for(;;){
+        auto n=intro.pull(x.data(),4096,{});
+        VERIFY(n==original.pull(y.data(),4096,{}));
+        VERIFY(!std::memcmp(x.data(),y.data(),2*n*sizeof(float)));
+        if(!n)break;
+    }
+    auto dry=beat;
+    layer.render(beat.data(),Audio::rate/2,map.view.drop-2,1,opt,&next);
+    VERIFY(beat==dry);
+    layer.render(beat.data(),Audio::rate/2,map.view.drop,1,opt,&next);
+    VERIFY(beat!=dry);
+    opt.drops=false;beat=dry;
+    layer.render(beat.data(),Audio::rate/2,map.view.drop,1,opt,&next);
+    VERIFY(beat==dry);
+    opt.mode=AutoRemix::Vinahouse;
+    layer.render(beat.data(),Audio::rate/2,map.view.drop,1,opt);
+    VERIFY(beat!=dry&&std::ranges::all_of(beat,[](float v){return std::isfinite(v);}));
+    opt.drums=opt.bass=false;beat=dry;
+    layer.render(beat.data(),Audio::rate/2,map.view.drop,1,opt);
+    VERIFY(beat==dry);
+    Audio player(nullptr);player.volume=0;
+    Effects fx;fx.automatic.mode=AutoRemix::Vinahouse;
+    a.remix={a.id,11};b.remix={b.id,12};c.remix={c.id,13};
+    player.update(fx);player.load(a,b,6);
+    auto waitFor=[&](auto test,int ms){
+        for(int i=0;i<ms/10;i++){
+            if(test())return true;
+            if(FAILED(player.error))break;
+            Sleep(10);
+        }
+        return test();
+    };
+    auto has=[&](Id id){auto v=player.overview[1].load();return v&&v->id==id&&v->bpm>0;};
+    VERIFY(waitFor([&]{return has(b.id)&&std::abs(player.playbackRate.load()-132./120)<.002;},1800));
+    player.setNext(a.id,c);
+    VERIFY(waitFor([&]{return has(c.id);},1200));
+    player.setNext(a.id,b);
+    VERIFY(waitFor([&]{return has(b.id);},1200));
+    fx.automatic.mode=AutoRemix::Mashup;player.update(fx);
+    VERIFY(waitFor([&]{return player.transition==2&&std::abs(player.playbackRate.load()-1.)<.002;},4000));
+    player.update({});
+    VERIFY(waitFor([&]{return player.playbackRate==1&&player.transition!=0;},900));
+    VERIFY(waitFor([&]{return player.current==b.id;},8800));
+    printf("Auto handoff at %.3f s, %u underruns\n",player.position.load(),player.underruns.load());
+    VERIFY(player.position>6&&player.prepared==1&&player.transitions==1);
+    // A live slider edit survives the remainder of A, including a seek,
+    // then expires even when A occurs in the queue again.
+    fx.automatic.mode=AutoRemix::Vinahouse;
+    fx.automatic.tempoToken=a.remix.token;fx.automatic.manualBpm=144;
+    player.update(fx);player.load(a,b,13.5);
+    VERIFY(waitFor([&]{return player.current==a.id&&std::abs(player.playbackRate.load()-1.2)<.001;},1500));
+    VERIFY(waitFor([&]{return player.current==b.id&&std::abs(player.playbackRate.load()-134./122)<.001;},3300));
+    player.stop();player.close();
+    return 0;
+}
+#endif
 int wmain(int argc,wchar_t** argv) try {
     VERIFY(!testMasterEnhancements());
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));check(MFStartup(MF_VERSION));
+#if YADA_FULL
+    if(argc==2&&View(argv[1])==L"--auto-remix"){
+        auto status=testAutoRemix();MFShutdown();CoUninitialize();return status;
+    }
+#endif
     if(argc==2&&View(argv[1])==L"--studio"){
         auto status=testStudioCompare();MFShutdown();CoUninitialize();return status;
     }
@@ -450,7 +578,8 @@ int wmain(int argc,wchar_t** argv) try {
         VERIFY(engine.playbackRate==1.);
 #else
         // A Full profile must not change the speed or activate a second deck.
-        fx.studio.speed=150;fx.studio.eq.select(1);fx.beatMix=true;engine.update(fx);
+        fx.studio.speed=150;fx.studio.eq.select(1);fx.beatMix=true;
+        fx.automatic.mode=AutoRemix::Vinahouse;engine.update(fx);
         engine.load(a,b,dur-1.8);
         for(int i=0;i<180&&engine.current==a.id;i++)Sleep(20);
         VERIFY(engine.current==b.id&&engine.playbackRate==1.&&engine.position>.8);

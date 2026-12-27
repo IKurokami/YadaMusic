@@ -12,9 +12,11 @@ bool Canvas::drawFlight(const PageFlight& w){
         Rect card,pill;
         Color ink;
         float phase,head,tail,weight;
-        float sx,sy,px,pad;
+        float sx,sy,px,tear;
+        float tension,wave,grip,pressure;
+        float verticalScale,pad[3];
     };
-    static_assert(sizeof(Uniform)==80);
+    static_assert(sizeof(Uniform)==112);
     if(!liquid.blend){
         D3D11_BUFFER_DESC cb{};
         cb.ByteWidth=sizeof(Uniform);cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
@@ -33,13 +35,18 @@ bool Canvas::drawFlight(const PageFlight& w){
     }
     float s=dpi/96.f;
     Uniform data{w.card,w.pill,w.ink,w.phase,w.head,w.tail,w.weight,
-                 0,0,1.f/s,0};
+                 0,0,1.f/s,w.tear,w.tension,w.wave,w.grip,w.pressure,1,{}};
+    // The horizon is a separate, texture-free pass, once per frame even
+    // when several cards are in flight. A crop is always positive for a page.
+    if(w.horizon)data.sx=-1;
     ComPtr<ID3D11Texture2D> snapshot;
     D3D11_BOX source{};
-    {
+    if(!w.horizon){
         if(!prior.bitmap)return false;
         ComPtr<IDXGISurface> surface;
         if(FAILED(prior.bitmap->GetSurface(&surface))||FAILED(surface.As(&snapshot)))return false;
+        // Ratio of the stretched sheet to its undistorted capture.
+        if(w.tear>0&&w.tension>0)data.verticalScale=std::max(1.f,w.card.h/std::max(1.f,prior.source.h));
         auto pixels=prior.bitmap->GetPixelSize();
         source={0,0,0,std::min(pixels.width,UINT(std::ceil(prior.source.w*s))),
             std::min(pixels.height,UINT(std::ceil(prior.source.h*s))),1};
@@ -52,12 +59,15 @@ bool Canvas::drawFlight(const PageFlight& w){
     float left=std::min(w.card.x,w.pill.x);
     float right=std::max(w.card.r(),w.pill.r());
     Rect area{left,w.pill.y,right-left,std::max(w.card.b(),w.pill.b())-w.pill.y};
+    if(w.horizon)area=w.pill.center(w.pill.w*3.35f,w.pill.h*2.35f);
     area=area.inset(-22).intersect({0,0,this->w(),h()});
     if(area.w<1||area.h<1)return false;
     check(dc->EndDraw());
     g->OMSetRenderTargets(0,nullptr,nullptr);
-    g->CopySubresourceRegion(optics.copy.Get(),0,0,0,0,snapshot.Get(),0,&source);
-    g->GenerateMips(optics.input.Get());
+    if(snapshot){
+        g->CopySubresourceRegion(optics.copy.Get(),0,0,0,0,snapshot.Get(),0,&source);
+        g->GenerateMips(optics.input.Get());
+    }
     g->UpdateSubresource(liquid.constants.Get(),0,nullptr,&data,0,0);
     D3D11_VIEWPORT vp{area.x*s,area.y*s,area.w*s,area.h*s,0,1};
     g->RSSetViewports(1,&vp);g->RSSetState(nullptr);
@@ -68,7 +78,7 @@ bool Canvas::drawFlight(const PageFlight& w){
     g->GSSetShader(nullptr,nullptr,0);
     g->VSSetShader(liquid.vs.Get(),nullptr,0);g->PSSetShader(liquid.ps.Get(),nullptr,0);
     g->PSSetConstantBuffers(0,1,liquid.constants.GetAddressOf());
-    ID3D11ShaderResourceView* texture=optics.input.Get();
+    ID3D11ShaderResourceView* texture=snapshot?optics.input.Get():nullptr;
     g->PSSetShaderResources(0,1,&texture);
     g->PSSetSamplers(0,1,optics.linear.GetAddressOf());
     g->Draw(4,0);

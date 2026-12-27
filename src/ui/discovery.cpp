@@ -1,4 +1,4 @@
-#include "ui/app.h"
+#include "ui/home_motion.h"
 #include "models/station.h"
 
 namespace pm {
@@ -174,10 +174,15 @@ float App::discoveryLinks(float x,float y,float w){
 }
 float App::speedDialView(float x,float y,float w){
     if(speedDial.empty())return y;
-    int cols=w>=916?4:w>=635?3:2;
-    int count=std::min(int(speedDial.size()),cols*2);
-    float gap=3,slot=(w+gap)/cols;
-    if(screen({x,y,w,196}).b()<scroller.y||y-scroll.get()>scroller.b())return y+68+((count+cols-1)/cols)*67;
+    const dock::Span span(w,pageBounds(0).w-48,pageBounds(1).w-48,panel.active()&&!dockOrigin.w);
+    auto columns=[](float width){return width>=916?4:width>=635?3:2;};
+    const int wide=columns(span.wide),side=columns(span.side);
+    const int cols=span.t<.5f?wide:side;
+    const int count=std::min(int(speedDial.size()),cols*2);
+    auto rows=[&](int n){return std::min(2,(int(speedDial.size())+n-1)/n);};
+    const float gap=3,slot=span.blend((span.wide+gap)/wide,(span.side+gap)/side);
+    const float bottom=y+68+span.blend(float(rows(wide)),float(rows(side)))*67;
+    if(screen({x,y,w,202}).b()<scroller.y||y-scroll.get()>scroller.b())return bottom;
     {
         auto labelMotion=motion({x,y,w,40});
         canvas.text(L"Speed dial",{x+1,y,w-64,40},24,theme.ink,710,Left,0,false,-.36f);
@@ -188,7 +193,12 @@ float App::speedDialView(float x,float y,float w){
         auto id=speedDial[i];
         auto track=song(id);if(!track)continue;
         int rowIdx=i/cols,colIdx=i%cols;
-        auto r=Rect{x+colIdx*slot,y+rowIdx*67,slot-gap,64};
+        auto r=Rect{x+colIdx*slot,y+rowIdx*67,std::min(slot-gap,w-colIdx*slot),64};
+        if(r.w<85)continue;
+        float opacity=flow::smooth((r.w-85)/55);
+        if(wide!=side&&i>=side)opacity*=flow::smooth(std::abs(span.t-.5f)*2);
+        if(opacity<.01f)continue;
+        home::CellFade fade(canvas,r,opacity);
         ItemScope rank(*this,rankedCard(r,id,i,true));
         auto tileMotion=motion(r);
         auto& n=node({A::SpeedDial,id,i},r,track->label(),id==current);
@@ -210,7 +220,7 @@ float App::speedDialView(float x,float y,float w){
             canvas.play(photo.center(31,31),id==current?morph.unit():0,Color::rgb(0xffffff).alpha(a));
         }
     }
-    return y+18+((count+cols-1)/cols)*67;
+    return bottom;
 }
 void App::moodArt(Control& n,Rect r,View name,int variant,bool compact,float parallax){
     constexpr uint32_t day[]={0xbde9e0,0xffdda0,0xffbfaf,0xf5c3e7,0xc7d5ff,0xdaceff,0xd9edac,0xb1e8ff};

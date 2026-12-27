@@ -9,8 +9,7 @@ bool App::appleLyrics()const{
         !searchFocus&&!pages.visible()&&!shade.visible()&&!shade.entering&&!shade.returning;
 }
 bool App::showPanelLyrics()const{
-    return panelLyrics.enabled&&current&&!mini&&!expanded&&canvas.w()>=1030&&
-        dest.page!=Page::Remix&&dest.page!=Page::Osu&&dest.page!=Page::Lyrics;
+    return panelLyrics.enabled&&!expanded&&sidePlayer(dest.page)&&dest.page!=Page::Lyrics;
 }
 
 // A scroll step represents a lyric, not a visual line. Measure outwards

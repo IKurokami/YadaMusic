@@ -1,5 +1,33 @@
 # YadaMusic changelog
 
+## Windows v2.4.0 · December 27, 2026
+
+[Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.0) · [Full benchmarks](docs/MEMORY_BENCHMARKS.md)
+
+### Windows integration
+
+- Install Full or Lite for the current Windows user with Start Menu and optional desktop shortcuts. The two editions have separate installations and share your existing music profile. Uninstalling keeps that profile.
+- Under **Settings → General → Startup and closing**, all three switches start off. **Start in system tray** defers graphics until you open the player. **Close to system tray** leaves playback running when you press X. **Play on startup** resumes the last song and saved position.
+- Click the tray icon or launch the shortcut again to restore the hidden player. Right-click for Previous, Play or Pause, Next and Exit.
+- Windows media controls can now show the current cover for supported local files, online songs, osu! backgrounds and shared listening rooms. Changing tracks clears stale artwork.
+
+![Full 2.4.0 startup preferences](media/v240-startup.png)
+
+### Automatic updates
+
+- Installed copies check on launch at most once every 12 hours by default. **Settings → About** lets you switch this off or check manually. The player opens before the background check.
+- An edition-specific signed file list and SHA-256 checks protect the switch to a complete update. The updater fetches only changed or missing files and keeps the previous build. Reopen via the shortcut to apply. Portable ZIPs stay manual.
+- Setup files do not carry Windows Authenticode signatures. The update manifests have a separate RSA signature.
+
+![Installed Full 2.4.0 update controls](media/v240-updates.png)
+
+### Full playback and navigation
+
+- Use Auto Remix in the decks for Mashup or Vinahouse transitions between the current and next songs. Tempo adapts for each pair, with safeguards against large slowdowns. Hold a mode to reset its settings.
+- Resume a saved osu! song before a full scan finishes. Continue through the local queue or use Play next.
+- Recent pages now stack, respond to swipes and support clearing all entries. Home stays outside the list. Now Playing follows the window edge on layout changes, keeping Home artwork stable.
+
+
 ## Windows v2.3.0 · December 27, 2026
 
 [Full and Lite for Windows x64](https://github.com/IKurokami/YadaMusic/releases/tag/v2.3.0) · [Performance and test conditions](docs/MEMORY_BENCHMARKS.md)

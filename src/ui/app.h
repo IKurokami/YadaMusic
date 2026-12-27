@@ -44,6 +44,7 @@ namespace pm {
 inline constexpr bool fullEdition=YADA_FULL!=0;
 inline constexpr auto soundTitle=fullEdition?L"Remix":L"Equalizer";
 enum class Page { Home,Library,Liked,Playlists,History,Settings,Lyrics,Queue,Search,Collection,Daily,Stats,Bookmarks,Tuner,Duplicates,Music,Accounts,Remix,Osu };
+constexpr bool bottomPlayer(Page page){return page==Page::Remix||page==Page::Osu;}
 constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Liked)return yt::Page::Likes;
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
@@ -94,6 +95,7 @@ struct Destination {
     bool viaPanel=false;
     ComPtr<ID2D1Bitmap1> preview;
     SettingsTab settings=SettingsTab::General;
+    std::vector<Rect> items;
 };
 struct Config {
     Paths paths;
@@ -199,6 +201,14 @@ class App final:public UI,private PageContent {
     static constexpr UINT mediaMessage=WM_APP+2;
     Config cfg;
     bool resetRequested{};
+    bool startInTray{},closeToTray{},playOnStartup{};
+    bool trayActive{},trayExit{};
+    static constexpr UINT trayMessage=WM_APP+53,restoreMessage=WM_APP+54;
+    UINT taskbarCreated{};
+    Str trayProperty;
+    bool setTray(bool enable);
+    void showPlayer();
+    void trayEvent(LPARAM event);
     Metrics metrics;
     Canvas::Hardware pendingGraphics;
     static constexpr double graphicsQuietPeriod=.2;
@@ -214,6 +224,11 @@ class App final:public UI,private PageContent {
     std::unique_ptr<MediaKeys> media;
     Worker mediaWorker;
     bool mediaRequested{};
+    Id mediaArtId{};
+    Str mediaArtSource;
+    std::stop_source mediaArtRequest;
+    std::shared_ptr<const std::string> mediaCover;
+    void mediaArtwork(const Track*);
     std::unique_ptr<MusicSite> site;
     MusicSite& musicSite();
     enum class WebState {Closed,Opening,Ready,Failed} webState=WebState::Closed;
@@ -437,7 +452,7 @@ class App final:public UI,private PageContent {
     void deckTick();
     void publishDecks();
     void syncDecks();
-    void clearDecks();
+    void clearDecks(bool retiring=false);
     void toggleLocalMic(bool room);
     int micLevel()const;
     int maxMicLevel()const;
@@ -1041,8 +1056,9 @@ class App final:public UI,private PageContent {
         bool preparing()const{return busy||launching||returning;}
         bool active()const{return open;}
         bool live()const{return open;}
-        Worker worker;
+        Worker worker,indexer;
         std::stop_source request;
+        bool refreshing{},restoringQueue{};
         Id track{};
         int choice{};
         Id shown{};
@@ -1079,7 +1095,10 @@ class App final:public UI,private PageContent {
         std::shared_ptr<osu::Aria> aria;
         Id background{};
     } pulse;
-    void scanOsu();
+    void scanOsu(bool force=false);
+    void installOsu(osu::Library found,bool updating);
+    void startOsu(Id,Call);
+    void queueOsuNext(Id);
     void resumeOsu();
     void rememberDifficulty();
     void preparePulse(bool warm);
@@ -1223,14 +1242,31 @@ class App final:public UI,private PageContent {
         int triggerKey=0;
         bool visible()const{return active||open.get()>.001f;}
     } shade;
+    struct RecentItem {
+        Rect bounds;
+        Spring x,y;
+    };
     struct RecentCard {
         int index; // -1 is the live page. Closed slots keep only their outgoing artwork.
-        Spring dismiss;
+        Spring dismiss,sway,trail,badge,caption,close;
+        std::vector<RecentItem> items;
+        Rect face{};
+        IslandLanding flight;
+        overview::StackMotion stack;
+        overview::Tether tether;
+        Canvas::Pane fabric;
         bool closed=false,follow=false;
-        wchar_t icon{};
-        Str title;
+        IslandLanding shape()const{
+            auto m=flight;
+            auto absorption=overview::Absorption::at(m.progress,tether.strength());
+            m.head=absorption.head;
+            m.tail=absorption.tail;
+            m.weight=m.head*(1-overview::smooth((m.progress-.72f)/.24f));
+            m.progress=absorption.phase;
+            return m;
+        }
         ComPtr<ID2D1Bitmap1> preview;
-        float gap()const{return overview::smooth((dismiss.unit()-.21f)/.79f);}
+        float gap()const{return closed?overview::smooth((flight.progress-.08f)/.69f):0.f;}
     };
     struct Navigation {
         Spring drawer,overview,offset,trail,panY,quick{1},home{1};
@@ -1249,8 +1285,11 @@ class App final:public UI,private PageContent {
             return -1;
         }
         bool canDismiss(int i)const{
-            return i>=0&&i<int(order.size())&&!order[i].closed&&order[i].index>=0;
+            return i>=0&&i<int(order.size())&&!order[i].closed;
         }
+        Spring horizon;
+        float orbit=0;
+        float holeRadius(float width)const{return std::clamp(width*.056f,32.f,51.f);}
         int sign=1;
         float stride=1,backdrop=0;
         double snapAt=0;
@@ -1269,7 +1308,9 @@ class App final:public UI,private PageContent {
     void toggleOverview(bool);
     void flickHome(double speed);
     void chooseRecent(int);
-    void forgetRecent(int,double speed=0);
+    void forgetRecent(int,double speed=0,double delay=0);
+    void clearRecent();
+    void captureItems();
     void stepRecent(int);
     void quickSwitch(int direction,float start=0);
     void slidePages();
@@ -1512,7 +1553,10 @@ class App final:public UI,private PageContent {
     void settingsLayer();
     void toggleControls(bool open);
     void openPanelSettings();
-    void pageMotion(bool back);
+    bool sidePlayer(Page page)const{return current&&!mini&&canvas.w()>=1030&&!bottomPlayer(page);}
+    Rect pageBounds(float split)const;
+    Rect dockOrigin{};
+    void pageMotion(bool back,Page next);
     void render();
     void layout();
     Rect brandRect()const;

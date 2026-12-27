@@ -2079,6 +2079,16 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Reduce motion");
         focus(L"Reduce motion");key(VK_TAB);
         for(int percent:{100,0,37})slider(L"Liquid Glass dimming in percent",percent);
+        focus(L"General settings");key(VK_END);Sleep(380);
+        for(auto label:{L"Start in system tray",L"Close to system tray",L"Play on startup"}){
+            auto verify=[&](View expected){
+                BSTR value{};check(find(label)->get_CurrentItemStatus(&value));
+                bool correct=value&&View(value)==expected;SysFreeString(value);
+                if(!correct)throw std::runtime_error("Wrong startup toggle: "+utf8(label));
+            };
+            verify(L"Off");invoke(label);verify(L"On");
+        }
+        key(VK_HOME);Sleep(380);
         focus(L"General settings");key(VK_RIGHT);
         find(L"Normalise volume with ReplayGain");expectHidden(L"Manage accounts");
         invoke(L"Audio devices");find(L"Refresh devices");
@@ -3331,13 +3341,33 @@ int wmain(int argc,wchar_t** argv)try{
         find(L"Open History");
         mouse(WM_LBUTTONDOWN,recent);
         mouse(WM_LBUTTONUP,{recent.x,recent.y-72});
+        Sleep(430);find(L"Open History");
+        mouse(WM_LBUTTONDOWN,recent);
+        mouse(WM_LBUTTONUP,{recent.x,recent.y/5});
         mouse(WM_LBUTTONDOWN,older);
-        mouse(WM_LBUTTONUP,{older.x,older.y-248});
+        mouse(WM_LBUTTONUP,{older.x,older.y/5});
         escape();
         invoke(L"Recent pages");Sleep(485);
         find(L"Open Library");expectHidden(L"Older page");
         expectHidden(L"Open History");expectHidden(L"Open Remix");
+        expectHidden(L"Open Home");find(L"Close Library");find(L"Clear all");
         escape();find(L"Song 02 · Bình");
+        invoke(L"Home");invoke(L"Recent pages");Sleep(470);
+        expectHidden(L"Open Home");find(L"Open Library");
+        drag(L"Open Library",8,216);Sleep(450);find(L"Song 02 · Bình");
+        invoke(L"History");invoke(L"Recent pages");Sleep(500);
+        auto heldCard=point(L"Open History");
+        mouse(WM_LBUTTONDOWN,heldCard);
+        mouse(WM_MOUSEMOVE,{heldCard.x,heldCard.y-242});
+        Sleep(460);find(L"Open History");find(L"Open Library");
+        mouse(WM_MOUSEMOVE,heldCard);Sleep(235);mouse(WM_LBUTTONUP,heldCard);
+        Sleep(460);find(L"Close History");
+        invoke(L"Close History");Sleep(720);find(L"Open Library");expectHidden(L"Open History");
+        invoke(L"Clear all");Sleep(1050);expectHidden(L"Done");find(L"Recent pages");
+        invoke(L"Recent pages");Sleep(135);expectHidden(L"Done");expectHidden(L"Open Home");
+        Sleep(565);selectedRail(L"Home");find(L"Recent pages");
+        invoke(L"Library");Sleep(540);find(L"Song 02 · Bình");
+        puts("Recents excludes Home, pulls down to open, closes the foreground and clears to an empty Home.");
         puts("Rapid dismissals survived immediate exit and reopening, including duplicate pages.");
         auto source=bounds(L"Song 02 · Bình");
         auto hold=point(L"Song 02 · Bình");
@@ -3989,6 +4019,9 @@ int wmain(int argc,wchar_t** argv)try{
     if(lyricList||settingsPage){
         Store reader;reader.open(profile);
         auto settings=reader.resume().settings;
+        if(settingsPage&&(!fs::is_regular_file(profile/L"start-in-tray")||
+            settings.at(L"closeToTray")!=L"1"||settings.at(L"playOnStartup")!=L"1"))
+            throw std::runtime_error("Startup preferences did not persist");
         if(settings.at(L"lyricTheme")!=L"1"||settings.at(L"panelLyrics")!=(lyricList?L"1":L"0"))
             throw std::runtime_error("Lyrics list and panel preferences did not persist independently");
         if(settings.at(L"lyricSource")!=(lyricList?L"auto":L"files")||

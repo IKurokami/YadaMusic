@@ -2,6 +2,7 @@
 #include "startup.h"
 #include "ui/cover_frame.h"
 #include "ui/lift.h"
+#include "ui/dock_motion.h"
 namespace pm {
 void App::transport(Rect r){
     bool pause=playing||playPending;
@@ -127,8 +128,10 @@ void App::player(Rect bottom,Rect side,Rect full){
     float split=panel.unit(),grown=expand.unit();
     float lyricMix=stage.reveal.unit()*grown;
     bool onCover=lyricMix>.001f;
-    float open=std::lerp(split,1.f,grown);
-    float opaque=enter(open,.19f,.96f);
+    const dock::Path travel(split);
+    float open=std::lerp(travel.vertical,1.f,grown);
+    // Shield the controls from the moving page until the glass dock lands.
+    float opaque=std::max(enter(open,.19f,.96f),enter(split,.01f,.27f)*(1-grown));
     auto corners=paneCorners(presentedPage(),1,immersive?0.f:paneRadius*(1-lyricMix));
     // Crossfade the mini-player lens into the large player's own surface.
     // At full size the background never samples the scene behind it.
@@ -184,9 +187,13 @@ void App::player(Rect bottom,Rect side,Rect full){
         normal.buttons=mix(normal.buttons,{x+53,y+82,w-106,44},sideQueue);
     }
     const auto big=bigPlacement(full,true,aspect);
-    auto path=[&](Rect a,Rect b,Rect c){return mix(mix(a,b,split),c,grown);};
-    artRect=path(docked.album,normal.album,big.album);
-    auto arc=4*open*(1-open);
+    auto path=[&](Rect a,Rect b,Rect c){return mix(travel.place(a,b),c,grown);};
+    // The cover follows the leading edge, but scales with the available
+    // height on both axes. Keep the lift arc for full-screen expansion only.
+    auto sleeve=travel.place(docked.album,normal.album);
+    sleeve.w=std::lerp(docked.album.w,normal.album.w,travel.vertical);
+    artRect=mix(sleeve,big.album,grown);
+    auto arc=4*grown*(1-grown)*(1-split);
     artRect.y=std::max(r.y+9,artRect.y-65*arc);
     if(onCover)artRect=mix(artRect,stagePlacement(full),lyricMix);
     const bool sideVideo=videoShowing()&&split>.05f&&grown<.99f&&!onCover;
@@ -195,7 +202,7 @@ void App::player(Rect bottom,Rect side,Rect full){
     // a second rectangle inside the bleeding video.
     const float heroShape=sideVideo?enter(split,.45f,1.f)*(1.f-enter(compact,0.f,1.f))*(1.f-enter(grown,0.f,.85f)):0.f;
     const float dissolve=enter(heroShape,.35f,1.f);
-    const float heroH=heroShape>0?std::clamp(bigPlacement(side,false,aspect).byline.b()-r.y+44.f,r.w*.78f,r.h*.62f):0.f;
+    const float heroH=heroShape>0?std::min(r.h*.62f,std::max(bigPlacement(side,false,aspect).byline.b()-r.y+44.f,r.w*.78f)):0.f;
     const Rect heroFullRect{r.x,r.y,r.w,heroH};
     const Rect heroRect=mix(artRect,heroFullRect,heroShape);
     const float heroRad=std::lerp(std::min(28.f,artRect.w*.165f),0.f,heroShape);
@@ -224,11 +231,11 @@ void App::player(Rect bottom,Rect side,Rect full){
         }
     }
     bool large=expanded;
-    layer(enter(open,.4f,.92f)*(1-enter(lyricMix,0,.36f)),[&]{
+    layer(enter(open,.56f,.94f)*(1-enter(lyricMix,0,.36f)),[&]{
         float top=r.y+16-11*(1-open);
         button({A::Expand,1},{r.x+17,top,38,38},large?ic::close_fullscreen:ic::keyboard_arrow_down,
             large?L"Collapse player":L"Minimize player",theme.surface.alpha(.68f),ink,22);
-        bool switchable=!large&&panel.goal&&dest.page!=Page::Lyrics;
+        bool switchable=!large&&split>.5f&&dest.page!=Page::Lyrics;
         const Part tools[]{
             {A::PanelLyrics,ic::mic,panelLyrics.enabled?L"Show artwork in Now Playing":L"Show lyrics in Now Playing",panelLyrics.enabled,Tone::Track},
             {A::Timer,stopAt?ic::bedtime:ic::timer,L"Sleep timer",stopAt>0,Tone::Track},
@@ -378,6 +385,31 @@ void App::player(Rect bottom,Rect side,Rect full){
         sliderRect.y+=wave(8);
     }
 #endif
+    // While the caption is beside the sleeve, bound it by the live cover
+    // and transport, not the two unrelated endpoint column widths.
+    if(split>0&&split<1&&grown<1){
+        // As the sleeve rounds the corner, slide the buttons clear of its
+        // volume tab before letting the two settle on the same baseline.
+        float overlap=artRect.r()+36-buttons.x;
+        float room=std::max(0.f,r.b()-buttons.b()-10);
+        float drop=std::clamp(artRect.b()+10-buttons.y,0.f,room);
+        buttons.y+=drop*enter(overlap,-24,4)*(1-grown);
+        float avoid=enter(artRect.b()+10-buttons.y,0,10)*(1-grown);
+        float shiftRight=std::max(0.f,overlap)*avoid;
+        buttons.x+=shiftRight;
+        buttons.w=std::max(0.f,std::min(buttons.w,r.r()-buttons.x-14));
+        float beside=(1-enter(travel.vertical,.31f,.48f))*(1-grown);
+        float align=enter(split,.13f,.44f)*beside;
+        float dy=(artRect.cy()-(titleRect.y+artistRect.b())*.5f)*align;
+        titleRect.y+=dy;artistRect.y+=dy;
+        float space=enter(buttons.y-artistRect.b(),2,26);
+        float reserve=std::max(0.f,artRect.r()+154-buttons.x);
+        buttons.x+=reserve*(1-space)*beside;
+        buttons.w=std::max(0.f,std::min(buttons.w,r.r()-buttons.x-14));
+        float right=std::lerp(titleRect.r(),std::lerp(buttons.x-14,r.r()-24,space),beside);
+        titleRect.x=std::lerp(titleRect.x,artRect.r()+33,beside);
+        titleRect.w=std::max(0.f,right-titleRect.x);
+    }
     auto extra=mix(normal.actions,big.actions,grown);
     bool cross=big.landscape&&grown>0&&grown<1;
     auto roomBesideArt=[&](Rect& box){
@@ -395,7 +427,9 @@ void App::player(Rect bottom,Rect side,Rect full){
     float captionWidth=w-reserve;
     float font=std::lerp(std::lerp(docked.font,normal.font,split),big.font,grown);
     float shift=trackDirection*19*(1-nowArt.unit())+15*artSwipe.get();
-    float readability=enter(captionWidth,40,80)*(1-enter(open,.13f,.36f)+enter(open,.55f,.84f));
+    float captionFade=1-enter(open,.13f,.36f)+enter(open,.55f,.84f);
+    float dockFade=1-enter(travel.vertical,.21f,.31f)+enter(travel.vertical,.48f,.77f);
+    float readability=enter(captionWidth,40,80)*std::lerp(dockFade,captionFade,enter(grown,0,.12f));
     layer(readability,[&]{
         auto opacity=nowArt.unit();
         auto titleBox=titleRect;auto byBox=artistRect;
@@ -436,7 +470,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         });else button({A::More,current},{titleRect.r()-41,y,41,42},ic::more_vert,L"Current song options",theme.surface,ink);
     });
     if(!metrics.presents)startup::once(startup::log.labels);
-    float dockVisible=1-enter(open,.08f,.36f);
+    float dockVisible=1-enter(std::lerp(travel.horizontal,1.f,grown),.07f,.31f);
     layer(dockVisible,[&]{
         const float cy=r.cy()+(docked.buttons.cy()-bottom.cy());
         auto shiftControl=[&](int index){
@@ -461,7 +495,8 @@ void App::player(Rect bottom,Rect side,Rect full){
         shortcutButton({r.r()-50,cy-20+shiftControl(11),40,40});
     });
     if(!fullTray)layer((dockVisible+detail)*enter(sliderRect.w,46,112),[&]{seekBar(sliderRect);});
-    layer(detail*enter(sliderRect.w,147,205)*(1-enter(compact,0,.35f)),[&]{
+    float timing=enter(buttons.y-sliderRect.b(),17,30);
+    layer(detail*timing*enter(sliderRect.w,147,205)*(1-enter(compact,0,.35f)),[&]{
         float x=sliderRect.x,y=sliderRect.b();
         canvas.text(timeText(scrub>=0?scrub:position),{x,y,62,21},12.5f,sub,620);
         Str formatLabel=t->format;
@@ -506,7 +541,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         connected({buttons.r()+7,buttons.y,46,46},{repeat});
     });
     layer(detail*enter(extra.w,163,228)*(1-enter(compact,0,.22f)),[&]{
-        auto group=extra.move(0,23*(1-detail));
+        auto group=extra.move(0,std::max(23*(1-detail),buttons.b()+9-extra.y));
         canvas.box(group,25,theme.surface.alpha(.58f));
         connected(group.inset(4),{
             shuffle,repeat,

@@ -19,56 +19,132 @@ Pixels osuImage(const Str& path,int size){
 }
 }
 
-void App::scanOsu(){
+void App::scanOsu(bool force){
     auto& p=pulse;
-    if(!loaded||p.scanning||p.preparing()||p.warming||p.open)return;
-    p.scanning=true;p.status.clear();
-    p.request.request_stop();p.request=std::stop_source{};
-    p.worker.enqueue([this,token=p.request.get_token(),fixture=cfg.osuFixture]{
-        osu::Library found;
+    if(!loaded||p.refreshing||p.preparing()||p.warming||p.open)return;
+    p.refreshing=true;p.scanning=p.order.empty();p.status.clear();
+    auto cache=cfg.osuFixture.empty()?cfg.root/L"cache"/L"osu-library-v1.json":fs::path{};
+    const bool tryCache=!force&&p.order.empty();
+    const bool restoreOnly=tryCache&&dest.page!=Page::Osu;
+    const bool compareCache=!force&&!p.indexed&&!p.order.empty();
+    const Id expected=p.resumeSong?p.resumeSong:p.track;
+    // Indexing and launching a chart have independent cancellation and
+    // workers. A cached row can start immediately while the live scan runs.
+    p.indexer.enqueue([this,token=operations.get_token(),fixture=cfg.osuFixture,cache,tryCache,restoreOnly,compareCache,expected]{
+        std::string previous;
+        if(tryCache){
+            auto saved=osu::cachedIndex(token,cache,previous);
+            if(token.stop_requested())return;
+            if(expected){
+                auto it=std::ranges::find_if(saved.songs,[&](auto& s){return s.audio.id==expected;});
+                std::error_code ec;
+                if(it==saved.songs.end()||!fs::is_regular_file(it->audio.path,ec)){
+                    saved={};previous.clear();
+                }
+            }
+            if(!saved.songs.empty()){
+                post([this,restoreOnly,saved=std::move(saved)]()mutable{
+                    installOsu(std::move(saved),false);
+                    if(restoreOnly){
+                        // A warm player needs no .NET process at startup.
+                        // Ask for a fresh index on the first visit instead.
+                        pulse.refreshing=pulse.indexed=false;
+                        if(dest.page==Page::Osu)scanOsu();
+                    }
+                });
+                if(restoreOnly)return;
+            }
+        }
+        // The initial player may have already consumed the cache. Compare
+        // against that same snapshot so visiting the page won't reset a
+        // live scroll, search or selection when nothing has changed.
+        if(compareCache)osu::cachedIndex(token,cache,previous);
+        if(token.stop_requested())return;
+        std::optional<osu::Library> found;
         Str error;
-        try{found=osu::discover(token,fixture);}
+        try{found=osu::refreshIndex(token,fixture,cache,previous);}
         catch(const osu::ComponentError& e){error=wide(e.what());}
         catch(...){error=L"Could not read osu! Library. Refresh to retry.";}
-        post([this,token,found=std::move(found),error=std::move(error)]()mutable{
-            if(token.stop_requested())return;
-            auto& state=pulse;
-            state.scanning=false;state.indexed=error.empty();
-            if(!error.empty()){state.status=error;resumeOsu();request();return;}
-            state.collections.resize(1);state.collection=state.menu=0;
-            state.maps.clear();state.order.clear();state.shown=0;
-            for(auto& entry:found.songs){
-                auto id=entry.audio.id;
-                state.order.push_back(id);
-                for(auto& map:entry.maps)for(auto& name:map.collections)
-                    if(std::ranges::find(state.collections,name)==state.collections.end())state.collections.push_back(name);
-                state.maps.emplace(id,std::move(entry.maps));
-                tracks.try_emplace(id,std::move(entry.audio));
-            }
-            if(!state.collectionName.empty()){
-                auto it=std::ranges::find(state.collections,state.collectionName);
-                if(it!=state.collections.end())state.collection=int(it-state.collections.begin());
-            }
-            resumeOsu();
-            if(found.failures)state.status=L"Some beatmaps could not be read. Refresh to try again.";
-            else if(state.order.empty())state.status=L"No playable beatmaps found in osu! or osu!lazer.";
-            if(!state.maps.contains(state.track))state.track=0;
-            filterOsu();
-            if(dest.page==Page::Osu&&cfg.osuSong>0&&size_t(cfg.osuSong)<=state.order.size()){
-                auto index=std::exchange(cfg.osuSong,0)-1;
-                pulseAction({A::OsuSong,state.order[index]});
-                if(cfg.preview&&cfg.startPosition>0)seek(cfg.startPosition);
+        if(token.stop_requested())return;
+        post([this,found=std::move(found),error=std::move(error)]()mutable{
+            auto& p=pulse;
+            p.refreshing=p.scanning=false;
+            if(!error.empty()){
+                if(!p.indexed||dest.page==Page::Osu)p.status=error;
+                if(!p.indexed)resumeOsu();
+            }else if(!found)p.indexed=true;
+            else{
+                // Never replace the difficulty list under a captured chart.
+                if(p.preparing()||p.warming||p.open){p.indexed=false;}
+                else if(!found->failures||p.order.empty())installOsu(std::move(*found),!p.order.empty());
+                else p.status=L"Some beatmaps could not be read. Refresh to try again.";
             }
             request();
         });
     });
     request();
 }
+void App::installOsu(osu::Library found,bool updating){
+    auto& state=pulse;
+    auto oldScroll=scroll.get();
+    auto shown=state.shown;
+    state.scanning=false;state.indexed=true;
+    state.collections.resize(1);state.collection=state.menu=0;
+    state.maps.clear();state.order.clear();state.shown=0;
+    state.order.reserve(found.songs.size());state.maps.reserve(found.songs.size());
+    std::unordered_set<Str> names;
+    for(auto& entry:found.songs){
+        auto id=entry.audio.id;
+        if(state.maps.contains(id))continue;
+        state.order.push_back(id);
+        for(auto& map:entry.maps)for(auto& name:map.collections)
+            if(names.insert(name).second)state.collections.push_back(name);
+        state.maps.emplace(id,std::move(entry.maps));
+        auto [it,inserted]=tracks.try_emplace(id,std::move(entry.audio));
+        if(!inserted){
+            auto& t=it->second;
+            if(t.duration<=0)t.duration=entry.audio.duration;
+            t.title=std::move(entry.audio.title);t.artist=std::move(entry.audio.artist);
+            t.folded=std::move(entry.audio.folded);
+            noArt.erase(id);
+        }
+    }
+    if(!state.collectionName.empty()){
+        auto it=std::ranges::find(state.collections,state.collectionName);
+        if(it!=state.collections.end())state.collection=int(it-state.collections.begin());
+    }
+    resumeOsu();
+    if(found.failures)state.status=L"Some beatmaps could not be read. Refresh to try again.";
+    else if(state.order.empty())state.status=L"No playable beatmaps found in osu! or osu!lazer.";
+    if(!state.maps.contains(state.track))state.track=0;
+    if(current&&current==state.track&&mediaRequested)mediaUpdate();
+    filterOsu();
+    if(updating&&dest.page==Page::Osu&&state.matches.contains(shown)&&!state.matches.at(shown).empty()){
+        state.showSong(shown,false);
+        scroll.bounds(state.songHeight+state.detailsHeight(),std::max(1.f,scroller.h),reduce);
+        scroll.jump(oldScroll);
+    }
+    if(std::exchange(state.restoringQueue,false)&&current&&state.track==current&&
+       playback.queue.size()==1&&playback.queue.front()==current){
+        const auto& source=state.expandedIndex>=0&&state.shown==current?state.filtered:state.order;
+        auto at=std::ranges::find(source,current);
+        if(at!=source.end()){
+            playback.reset(source,size_t(at-source.begin()),false,rng);
+            island.dirty=libraryDirty=true;syncNext();
+        }
+    }
+    if(dest.page==Page::Osu&&cfg.osuSong>0&&size_t(cfg.osuSong)<=state.order.size()){
+        auto index=std::exchange(cfg.osuSong,0)-1;
+        pulseAction({A::OsuSong,state.order[index]});
+        if(cfg.preview&&cfg.startPosition>0)seek(cfg.startPosition);
+    }
+    request();
+}
 void App::resumeOsu(){
     auto id=std::exchange(pulse.resumeSong,Id{});
     if(!id||current||together.guest())return;
     if(pulse.maps.contains(id)){
-        pulse.track=id;
+        pulse.track=id;pulse.restoringQueue=true;
         playback.reset(Ids{id},0,false,rng);
         current=id;
         mixState=initialMix(current);
@@ -232,7 +308,7 @@ void App::leavePulse(bool animate){
         hot=pressed=focus=0;
         request();return;
     }
-    if(!p.scanning)p.request.request_stop();
+    p.request.request_stop();
     if(p.launching||p.returning){islandPull={};islandPanel={};}
     p.open=p.launching=p.busy=p.returning=p.warming=false;
     p.loadUntil=0;
@@ -244,12 +320,40 @@ void App::leavePulse(bool animate){
     hot=pressed=focus=0;
     request();
 }
+void App::startOsu(Id id,Call started){
+    auto& source=pulse.filtered;
+    auto at=std::ranges::find(source,id);
+    if(at==source.end()){start({id},0,false,std::move(started));return;}
+    // Capture the user's visible order. Subsequent searches must not edit
+    // this queue or discard songs explicitly queued with Play next.
+    start(source,size_t(at-source.begin()),false,std::move(started),trackRevision);
+}
+void App::queueOsuNext(Id id){
+    if(!pulse.maps.contains(id)||pulse.scanning||pulse.preparing()||together.guest())return;
+    if(!current||playback.queue.empty()){pulseAction({A::OsuSong,id});return;}
+    if(playback.cursor>=playback.queue.size())return;
+    cancelMusicBatch(true);resetShuffle();
+    auto& queue=playback.queue;
+    auto next=playback.cursor+1;
+    auto it=std::find(queue.begin()+next,queue.end(),id);
+    if(it!=queue.end()){
+        auto from=size_t(it-queue.begin());
+        if(from!=next&&!changeRoomQueue(from,next))return;
+        playback.manualEnd=std::max(playback.manualEnd,next+1);
+    }else{
+        auto to=playback.insert(id,true);
+        queueEdit(-1,int(to),int(playback.cursor));
+        saveQueue(true);
+    }
+    syncNext();showToast(L"Playing next");
+}
 void App::pulseAction(Action a){
     auto& p=pulse;
     switch(a.type){
     case A::OsuLibrary:
         go(Page::Osu);break;
-    case A::OsuRefresh:scanOsu();break;
+    case A::OsuRefresh:scanOsu(true);break;
+    case A::OsuNext:queueOsuNext(a.arg);break;
     case A::PulseClear:lostFocus();p.query.clear();p.menu=0;filterOsu();break;
     case A::OsuFilter:
         if(a.slot<0){
@@ -276,7 +380,7 @@ void App::pulseAction(Action a){
         p.showSong(a.arg,true);
         // Begin the visual response at input time, before artwork and audio.
         request();
-        start({a.arg},0,false,[this]{
+        startOsu(a.arg,[this]{
             if(dest.page!=Page::Osu)return;
             if(!cfg.preview)pulse.loadUntil=now()+.20;
             if(cfg.osuDifficulty>0)openPulse();
@@ -290,7 +394,7 @@ void App::pulseAction(Action a){
         if(typing)lostFocus();
         if(!canPulse()||current!=a.arg){
             p.track=a.arg;
-            start({a.arg},0,false,[this,a]{if(canPulse()&&current==a.arg)pulseAction(a);});
+            startOsu(a.arg,[this,a]{if(canPulse()&&current==a.arg)pulseAction(a);});
             return;
         }
         p.choice=a.slot;

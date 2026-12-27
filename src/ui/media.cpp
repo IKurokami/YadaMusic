@@ -1,6 +1,7 @@
 #include "ui/windows.h.inl"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Media.h>
+#include <winrt/Windows.Storage.Streams.h>
 #include <systemmediatransportcontrolsinterop.h>
 namespace pm {
 using namespace winrt::Windows::Media;
@@ -13,6 +14,7 @@ struct MediaKeys::Impl {
     } apartment;
     SystemMediaTransportControls controls{nullptr};
     winrt::event_token buttons{},seek{};
+    winrt::Windows::Storage::Streams::InMemoryRandomAccessStream sleeve{nullptr};
     Info last;
     bool playing{};
     double rate{};
@@ -45,7 +47,7 @@ MediaKeys::MediaKeys(HWND hwnd,UINT message):impl(std::make_unique<Impl>()){
 }
 void MediaKeys::update(Info info,bool play,double position,double length,double speed){
     auto& c=impl->controls;
-    if(!info.id){c.IsEnabled(false);impl->last={};return;}
+    if(!info.id){c.IsEnabled(false);impl->last={};impl->sleeve=nullptr;return;}
     if(!impl->last.id)c.IsEnabled(true);
     if(!impl->last.id||play!=impl->playing){
         c.PlaybackStatus(play?MediaPlaybackStatus::Playing:MediaPlaybackStatus::Paused);
@@ -55,6 +57,24 @@ void MediaKeys::update(Info info,bool play,double position,double length,double 
     if(info!=impl->last){
         auto display=c.DisplayUpdater();display.Type(MediaPlaybackType::Music);
         auto song=display.MusicProperties();song.Title(info.title);song.Artist(info.artist);song.AlbumTitle(info.album);
+        if(info.id!=impl->last.id||info.cover!=impl->last.cover){
+            using namespace winrt::Windows::Storage::Streams;
+            // The media worker is MTA. Keep the stream alive for the shell,
+            // including while the app is hidden or the old file is removed.
+            display.Thumbnail(nullptr);
+            impl->sleeve=nullptr;
+            if(info.cover)try{
+                InMemoryRandomAccessStream stream;
+                DataWriter writer(stream);
+                auto data=reinterpret_cast<const uint8_t*>(info.cover->data());
+                writer.WriteBytes({data,data+info.cover->size()});
+                writer.StoreAsync().get();
+                writer.DetachStream();
+                stream.Seek(0);
+                display.Thumbnail(RandomAccessStreamReference::CreateFromStream(stream));
+                impl->sleeve=std::move(stream);
+            }catch(...){/* Keep transport controls usable without artwork. */}
+        }
         display.Update();impl->last=std::move(info);
     }
     if(length>0){
@@ -66,14 +86,58 @@ void MediaKeys::update(Info info,bool play,double position,double length,double 
         c.UpdateTimelineProperties(timeline);
     }
 }
+void App::mediaArtwork(const Track* track){
+    const auto id=track?track->id:Id{};
+    const bool online=track&&track->music();
+    Str source=online?Str(track->links().image):track?track->path:Str{};
+    bool background=false;
+#if YADA_FULL
+    if(auto found=pulse.maps.find(id);found!=pulse.maps.end()){
+        for(const auto& map:found->second)if(!map.background.empty()){
+            background=true;source=map.background;break;
+        }
+    }
+#endif
+    if(mediaArtId==id&&mediaArtSource==source)return;
+    mediaArtRequest.request_stop();mediaArtRequest=std::stop_source{};
+    mediaArtId=id;mediaArtSource=source;mediaCover.reset();
+    if(!id)return;
+    if(together.guest()&&requestRoomArt(id,false))return;
+    if(source.empty())return;
+    auto lane=size_t(std::ranges::min_element(artworkLoads)-artworkLoads.begin());
+    ++artworkLoads[lane];
+    artworkWorkers[lane].enqueueInteractive([this,id,lane,online,background,source=std::move(source),
+                                            token=mediaArtRequest.get_token()]{
+        std::string jpeg;
+        try{
+            Pixels image;
+            if(!token.stop_requested()){
+                if(background)image=artworkFile(source,512);
+                else if(online)image=fetchSharedArtwork(source,512,token,[&](View url){
+                    return provider->sharedArtwork(url,token);
+                });
+                else{Track t;t.path=source;image=artwork(t,512);}
+            }
+            if(!token.stop_requested()&&image.width)jpeg=roomJpeg(image,false);
+        }catch(...){}
+        post([this,id,lane,token,jpeg=std::move(jpeg)]()mutable{
+            --artworkLoads[lane];
+            if(token.stop_requested()||id!=current||jpeg.empty())return;
+            mediaCover=std::make_shared<const std::string>(std::move(jpeg));
+            mediaUpdate();
+        });
+    },true);
+}
 void App::mediaUpdate()try{
     if(playing&&reduce)SetTimer(hwnd,3,300,nullptr);
     mediaRate=together.guest()?together.status.music.rate:playing?audio->playbackRate.load():resolveSpeed(fx,mixState).ratio();
     if(cfg.hidden)return;
     auto t=active();
     if(!t&&!mediaRequested)return;
+    mediaArtwork(t);
+    if(trayActive&&playing&&!together.guest()&&audio->current==current)position=audio->position.load();
     MediaKeys::Info info;
-    if(t)info={t->id,t->title,t->artist,t->album};
+    if(t)info={t->id,t->title,t->artist,t->album,mediaCover};
     // Full snapshots can replace one another during seeks and rate drags.
     // Never pass pointers into the UI's mutable library to the worker.
     mediaWorker.enqueueLatest([this,window=hwnd,info=std::move(info),play=playing,at=position,

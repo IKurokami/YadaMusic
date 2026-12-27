@@ -1,5 +1,6 @@
 #include "ui/windows.h.inl"
 #include "ui/lift.h"
+#include "ui/dock_motion.h"
 #if YADA_FULL
 #include "ui/osu_motion.h"
 #endif
@@ -536,17 +537,23 @@ void App::composePage(){
     if(canScroll&&surface.w==mainRect.w)guideScroll(scroll,{mainRect.r()-21,scroller.y+15,20,scroller.h-30},L"Scroll",.2f);
     canvas.endPage();
 }
+Rect App::pageBounds(float split)const{
+    const float w=canvas.w(),h=canvas.h(),rail=pm::rail::width(w);
+    const float gap=w<740?10.f:16.f,dock=h<660?80.f:96.f,top=76;
+    const float pw=std::clamp(w*.298f,328.f,440.f);
+    const float bottomSpace=current?gap+(dock+paneGap)*(1-split):56.f;
+    return {rail,top,w-rail-gap-(pw+paneGap)*split,h-top-bottomSpace};
+}
 void App::layout(){
     upNext.rows=upNext.handle=upNext.chips={};
     const bool hadPanelLyrics=panelLyrics.bounds.h>0;
     panelLyrics.bounds={};
     float w=canvas.w(),h=canvas.h();
-    bool wide=w>=1030;
     // Apple Lyrics covers the player. Keep the dock where it was until the
     // destination is known, including the direct return through the Island.
     const bool apple=appleLyrics();
     if(!apple){
-        bool side=current&&wide&&!mini&&dest.page!=Page::Remix&&dest.page!=Page::Osu;
+        bool side=sidePlayer(dest.page);
         if(wasApple)panel.jump(side);
         else panel.to(side);
     }
@@ -587,7 +594,8 @@ void App::layout(){
     if(!coverLyrics&&!stage.reveal.active())stage.renderer.clear();
 #endif
     if(!panel.goal&&!expand.goal&&upNext.open)toggleUpNext(false);
-    tick(panel,spatial);tick(expand,spatial);
+    tick(panel,dock::settle,.00025);tick(expand,spatial);
+    if(!current||reduce||apple||(!panel.active()&&!nav.active()))dockOrigin={};
     panelLyrics.reveal.to(showPanelLyrics());
     tick(panelLyrics.reveal,{305,.96});
     syncVideo();
@@ -622,12 +630,13 @@ void App::layout(){
     Rect full{gap,top,w-gap*2,h-top-gap};
     if(immersive)full={0,0,w,h};
     else full=mix(full,Rect{0,0,w,h},stage.reveal.unit());
-    // Without a player the shortcut button needs its own space below the page.
-    float bottomSpace=current?gap+(dock+paneGap)*(1-split):56.f;
-    mainRect={rail,top,w-rail-gap-(pw+paneGap)*split,h-top-bottomSpace};
+    // Keep responsive breakpoints and scrolling fixed during navigation.
+    // Manual minimize and window resize still lay out the same live page.
+    const dock::Path travel(split);
+    mainRect=pageBounds(dockOrigin.w>0?float(panel.goal):travel.vertical);
     // The glass shader samples the actual page. Keep it at native scale
     // behind overlays so text and thin rules stay on the same pixel grid.
-    playerRect=mix(mix(bottom,side,split),full,grown);
+    playerRect=mix(travel.place(bottom,side),full,grown);
     if(!coverLyrics&&!immersive)playerRect.y+=playerPull.get();
     // The opaque Recents backdrop covers the window chrome, player and
     // search lens. The card samples the page texture directly while panning.
@@ -696,9 +705,13 @@ void App::layout(){
         if(!reduce&&nav.unit()<1&&canvas.hasPrevious()&&!shade.entering&&!shade.returning){
             // During the push, controls travel with their pane. Never let a
             // click on an outgoing row activate a hidden destination.
-            float dx=(returningPage?-.26f:1.f)*mainRect.w*(1-nav.unit());
+            float priorWidth=dockOrigin.w>0?dockOrigin.w:mainRect.w;
+            dock::Slide slide(returningPage?mainRect.w:priorWidth,returningPage?priorWidth:mainRect.w,
+                              returningPage?nav.unit():1-nav.unit());
+            float dx=returningPage?slide.parentOffset:slide.seam;
             Rect exposed=mainRect;
-            if(returningPage)exposed.w*=nav.unit();
+            if(returningPage)exposed.w=slide.seam;
+            else if(dockOrigin.w>0){exposed.x+=dx;exposed.w=slide.frontWidth;}
             for(size_t j=firstControl;j<visible.size();++j)
                 visible[j]->bounds=visible[j]->bounds.move(dx,0).intersect(exposed);
         }

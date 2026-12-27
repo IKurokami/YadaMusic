@@ -27,12 +27,27 @@ struct DeckKeys {
     Str encode()const;
 };
 struct Decks {
+    static constexpr UINT_PTR resetTimer=59;
+    static constexpr UINT resetDelay=1600;
     enum Command:Id {
         Start,Cue,Tap,Sync,In,Out,Loop,Half,Twice,Pitch,Shift,Prev,Next,Listen,
         Smart,Color,Split,Neutral,Quantize,Auto,Range,Division,Mic,Route,SelectFx,FxPower,LoadA,LoadB,Browse,MasterCue,
         Mode=30,MicEq=34,MicEcho,Talkover,Pad=40,
-        Trim=60,High,Mid,Low,Filter,Level,Echo,Cross,Tempo,Seek,Phones,Blend,Master,Jog,MicLevel,Depth
+        Trim=60,High,Mid,Low,Filter,Level,Echo,Cross,Tempo,Seek,Phones,Blend,Master,Jog,MicLevel,Depth,
+        ManualMix=90,AutoMash,AutoVina,AutoDrop,AutoDrums,AutoBass,AutoTempo,AutoDepth
     };
+    static bool modeTab(Action a){return a.type==A::Deck&&a.arg>=ManualMix&&a.arg<=AutoVina;}
+    struct TabFeedback {
+        Spring selected{-1},trail{-1},automatic,vinahouse,tempo;
+        Spring wave[2];
+        std::shared_ptr<const AutoOverview> overview[2];
+        AutoRemix lastAuto;
+        bool retiring{};
+        Id tab{};
+        double ended{};
+        float progress{};
+        bool completed{};
+    } tabs;
     struct Deck {
         Id id{};
         int mode{},range{},keyBase{},jumpSize{},hotKey{},loopPad=-1,adjustEnd{},zoom{};

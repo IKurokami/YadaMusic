@@ -48,12 +48,28 @@ struct PlaybackSpeed {
     double ratio()const{return base()*tempo;}
     bool operator==(const PlaybackSpeed&)const=default;
 };
+struct AutoRemix {
+    enum Mode { Off, Mashup, Vinahouse } mode{};
+    // A manual tempo belongs to this playback occurrence, never the queue.
+    Id tempoToken{};
+    int manualBpm{},depth=80;
+    bool drops=true,drums=true,bass=true;
+    bool manual(Id token)const{return token&&tempoToken==token&&manualBpm>0;}
+    bool operator==(const AutoRemix&)const=default;
+};
+struct AutoOverview {
+    Id id{};
+    double bpm{},drop=-1,duration{};
+    bool streaming{};
+    std::array<float,144> peaks{};
+};
 struct Effects {
     bool operator==(const Effects&)const=default;
     RemixParams studio=studioPreset(0);
     bool normalize{};
     int fade{};
     bool beatMix{};
+    AutoRemix automatic;
 };
 inline PlaybackSpeed playbackSpeed(const RemixParams& p){
     if(p.speed==100)return {};
@@ -71,6 +87,7 @@ struct Audio {
     static constexpr UINT micChanged=WM_APP+15;
     static constexpr int rate=48000;
     std::atomic<int> transition{};
+    std::atomic<std::shared_ptr<const AutoOverview>> overview[2];
     std::atomic<double> deckTime{};
     std::atomic<unsigned> deckStamp{},deckEnded{},deckError{},drums{};
     std::atomic<float> meterA{},meterB{};

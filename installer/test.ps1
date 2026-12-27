@@ -1,0 +1,86 @@
+# Windows PowerShell 5.1. Uses a temporary signing identity, never the release key.
+$ErrorActionPreference = 'Stop'
+$work = Join-Path ([IO.Path]::GetTempPath()) "yada-update-$([guid]::NewGuid())"
+$null = [IO.Directory]::CreateDirectory($work)
+$pf = [Environment]::GetFolderPath('ProgramFilesX86')
+$csc = & "$pf\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -find 'MSBuild\**\Bin\Roslyn\csc.exe' | Select-Object -First 1
+$rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider(2048, (New-Object System.Security.Cryptography.CspParameters(24)))
+$rsa.PersistKeyInCsp = $false
+[IO.File]::WriteAllText("$work\public.xml",$rsa.ToXmlString($false))
+
+function Exercise-Update([string]$edition) {
+    $root = "$work\$edition"
+    $base = "$root\versions\1.0.0"
+    $next = "$root\versions\1.1.0"
+    $payload = "$root\payload"
+    $feed = "$root\fixture\download\v1.1.0"
+    $latest = "$root\fixture\latest\download"
+    $manifest = "$latest\YadaMusic-$edition.manifest"
+    foreach ($dir in $base,$payload,$latest,$feed) { $null = [IO.Directory]::CreateDirectory($dir) }
+    [IO.File]::WriteAllText("$root\active.txt",'1.0.0')
+    [IO.File]::WriteAllText("$root\edition.txt",$edition)
+    $exe = "$base\YadaUpdate.exe"
+    $compilerArgs = @('/nologo','/target:exe','/platform:x64',"/define:TEST;$($edition.ToUpperInvariant())",
+        "/resource:$work\public.xml,public.xml", "/out:$exe", '/reference:System.Windows.Forms.dll', "$PSScriptRoot\Update.cs")
+    & $csc @compilerArgs
+    if ($LASTEXITCODE) { throw 'Test compilation failed' }
+    Copy-Item $exe $payload
+    [IO.File]::WriteAllText("$base\YadaMusic.exe",'old')
+    [IO.File]::WriteAllText("$base\obsolete.dll",'retired')
+    [IO.File]::WriteAllText("$payload\YadaMusic.exe",'new')
+    [IO.File]::WriteAllText("$payload\added.dll",'added')
+
+    function Invoke-Check([int]$expected,[string]$version) {
+        & $exe --auto
+        if ($LASTEXITCODE -ne $expected -or [IO.File]::ReadAllText("$root\active.txt") -ne $version -or
+            (Test-Path "$root\versions\.stage")) { throw "Unexpected update result for $edition" }
+    }
+
+    $other = if ($edition -eq 'Lite') { 'Full' } else { 'Lite' }
+    & "$PSScriptRoot\feed.ps1" $payload $feed $other '1.1.0' $rsa
+    [IO.File]::Copy("$feed\YadaMusic-$other.manifest",$manifest)
+    Invoke-Check 1 '1.0.0'
+    & "$PSScriptRoot\feed.ps1" $payload $feed $edition '1.1.0' $rsa
+    $good = [IO.File]::ReadAllText("$feed\YadaMusic-$edition.manifest")
+    [IO.File]::WriteAllText($manifest,$good.Replace('1.1.0','1.2.0'))
+    Invoke-Check 1 '1.0.0'
+    [IO.File]::WriteAllText($manifest,$good)
+    $same = ($good.Split([char]10) | Where-Object { $_.EndsWith('YadaUpdate.exe') }).Substring(0,64)
+    [IO.File]::Delete("$feed\yada-$same.gz")
+    $changed = ($good.Split([char]10) | Where-Object { $_.EndsWith('YadaMusic.exe') }).Substring(0,64)
+    $blob = "$feed\yada-$changed.gz"
+    $bytes = [IO.File]::ReadAllBytes($blob)
+    [IO.File]::WriteAllBytes($blob, (New-Object byte[] 5))
+    Invoke-Check 1 '1.0.0'
+    # Valid compression and correct length, but the content has the wrong hash.
+    $stream = [IO.File]::Create($blob)
+    $gz = [IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionMode]::Compress)
+    try { $gz.Write([Text.Encoding]::ASCII.GetBytes('bad'),0,3) }
+    finally { $gz.Dispose(); $stream.Dispose() }
+    Invoke-Check 1 '1.0.0'
+    [IO.File]::WriteAllBytes($blob,$bytes)
+    [IO.File]::WriteAllText("$root\updates.off",'')
+    Invoke-Check 0 '1.0.0'
+    [IO.File]::Delete("$root\updates.off")
+    Invoke-Check 0 '1.1.0'
+    if ((Test-Path "$next\obsolete.dll") -or !(Test-Path "$next\added.dll") -or
+        [IO.File]::ReadAllText("$next\YadaMusic.exe") -ne 'new' -or
+        [IO.File]::ReadAllText("$base\YadaMusic.exe") -ne 'old' -or
+        [IO.File]::ReadAllText("$root\previous.txt") -ne '1.0.0') { throw 'Bad version switch' }
+    $exe = "$next\YadaUpdate.exe"
+    Invoke-Check 0 '1.1.0'
+    & "$PSScriptRoot\feed.ps1" $payload $latest $edition '1.0.0' $rsa
+    Invoke-Check 0 '1.1.0'
+    Write-Host "$edition update tests passed"
+}
+
+try {
+    Exercise-Update Full
+    Exercise-Update Lite
+} finally {
+    $rsa.Dispose()
+    $resolved = (Resolve-Path -LiteralPath $work).Path
+    if ($resolved -eq $work -and (Split-Path $resolved -Leaf) -like 'yada-update-*') {
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}

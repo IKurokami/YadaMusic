@@ -1,4 +1,4 @@
-#include "ui/app.h"
+#include "ui/home_motion.h"
 #include <numbers>
 
 namespace pm {
@@ -162,10 +162,13 @@ void App::placeholder(Placeholder item){
     loading.shapes.push_back(item);moving=true;
 }
 float App::loadingShelf(float x,float y,float w,bool quickPicks){
-    Carousel pattern;pattern.configure(w,16,true);
+    Carousel pattern;
+    const dock::Span span(w,pageBounds(0).w-48,pageBounds(1).w-48,
+                          dest.page==Page::Home&&panel.active()&&!dockOrigin.w);
     std::vector<Carousel::Slot> slots;
-    pattern.layout(0,slots);
-    float d=std::min(232.f,pattern.cardWidth);
+    float d;
+    home::slots(pattern,span,16,true,slots,d);
+    d=std::min(232.f,d);
     float cardH=d+46;
     if(quickPicks)canvas.text(L"Quick picks",{x,y,w,39},w<620?22.f:25.f,theme.ink,710);
     else placeholder({Placeholder::Heading,{},{},{x,y+10,std::min(w*.48f,215.f),19}});
@@ -187,11 +190,11 @@ float App::loadingShelf(float x,float y,float w,bool quickPicks){
     return y+cardH+22;
 }
 float App::loadingMixes(float x,float y,float w){
-    bool stack=w<558;
+    bool stack=w<home::mixStackWidth;
     constexpr float gapX=3.f;
     float width=stack?w:(w-gapX)*.5f;
     float h=stack?146.f:std::clamp(width*.39f,148.f,202.f);
-    for(int i=0;i<2;++i){
+    for(int i=0;i<2;i++){
         Rect r{x+(stack?0:i*(width+gapX)),y+(stack?i*(h+3):0),width,h};
         float d=std::min(width*.42f,h);
         Rect art{r.r()-d-15,r.cy()-d*.5f,d,d};

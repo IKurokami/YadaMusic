@@ -19,8 +19,72 @@ App::App(Config c,double start):cfg(std::move(c)){
     playback.lookup=[this](Id id){return song(id);};
 }
 App::~App(){shutdown();}
+bool App::setTray(bool enable){
+    NOTIFYICONDATAW data{};
+    data.cbSize=sizeof(data);data.hWnd=hwnd;data.uID=2;
+    if(!enable){
+        if(trayActive)Shell_NotifyIconW(NIM_DELETE,&data);
+        if(!trayProperty.empty()&&(!startInTray||closing))RemovePropW(hwnd,trayProperty.c_str());
+        trayActive=false;
+        return true;
+    }
+    data.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;
+    data.uCallbackMessage=trayMessage;
+    data.hIcon=reinterpret_cast<HICON>(GetClassLongPtrW(hwnd,GCLP_HICONSM));
+    if(!data.hIcon)data.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+    wcscpy_s(data.szTip,YADA_FULL?L"YadaMusic Full":L"YadaMusic Lite");
+    if(!Shell_NotifyIconW(NIM_ADD,&data)&&!Shell_NotifyIconW(NIM_MODIFY,&data))return false;
+    trayActive=true;
+    SetPropW(hwnd,trayProperty.c_str(),HANDLE(1));
+    return true;
+}
+void App::showPlayer(){
+    if(!initialized){
+        canvas.init(hwnd,false);
+        scale=canvas.dpi/96;
+        initialized=true;
+        metrics.accelerated=metrics.graphics=now()-metrics.start;
+        updateTheme(true);
+    }
+    setTray(false);
+    canvas.occluded=false;
+    ShowWindow(hwnd,IsIconic(hwnd)?SW_RESTORE:SW_SHOW);
+    SetForegroundWindow(hwnd);
+    if(restored&&dest.page==Page::Home&&!dest.music)loadMusic();
+    if(current&&!textWaiting&&lyrics.lines.empty())readLines();
+    request();
+}
+void App::trayEvent(LPARAM event){
+    if(!trayActive)return;
+    if(event==WM_LBUTTONUP||event==WM_LBUTTONDBLCLK){showPlayer();return;}
+    if(event!=WM_RBUTTONUP&&event!=WM_CONTEXTMENU)return;
+    auto menu=CreatePopupMenu();
+    if(!menu)return;
+    AppendMenuW(menu,MF_STRING,1,L"Open YadaMusic");
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    auto flags=MF_STRING|(current?0:MF_GRAYED);
+    AppendMenuW(menu,flags,2,L"Previous");
+    AppendMenuW(menu,flags,3,playing||playPending?L"Pause":L"Play");
+    AppendMenuW(menu,flags,4,L"Next");
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(menu,MF_STRING,5,L"Exit");
+    SetMenuDefaultItem(menu,1,FALSE);
+    POINT point{};GetCursorPos(&point);SetForegroundWindow(hwnd);
+    auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,hwnd,nullptr);
+    DestroyMenu(menu);PostMessageW(hwnd,WM_NULL,0,0);
+    switch(choice){
+    case 1:showPlayer();break;
+    case 2:skip(-1);break;
+    case 3:play();break;
+    case 4:skip(1);break;
+    case 5:trayExit=true;PostMessageW(hwnd,WM_CLOSE,0,0);break;
+    }
+}
 void App::shutdown(){
     if(closing.exchange(true))return;operations.request_stop();
+    mediaArtRequest.request_stop();
+    if(trayActive)setTray(false);
+    if(hwnd&&!trayProperty.empty())RemovePropW(hwnd,trayProperty.c_str());
     if(footprint::log&&initialized)canvas.recordMemory("beforeClose");
     KillTimer(hwnd,memoryTimer);KillTimer(hwnd,diagnosticTimer);
     filePicker.shutdown();
@@ -62,7 +126,7 @@ void App::shutdown(){
     decks.worker.finish(true);
     decks.clips.finish(true);
 #if YADA_FULL
-    pulse.worker.finish(true);
+    pulse.indexer.finish(true);pulse.worker.finish(true);
 #endif
     catalogWorker.finish(true);suggestionWorker.finish(true);lyricWorker.finish(true);accountWorker.finish(true);radioWorker.finish(true);
     previewWorker.finish(true);
@@ -75,7 +139,7 @@ void App::scheduleTrim(){
 }
 void App::releaseIdle(bool pressure){
     if(closing||!initialized||cfg.preview)return;
-    const bool minimized=IsIconic(hwnd)!=FALSE;
+    const bool minimized=trayActive||IsIconic(hwnd)!=FALSE;
     if(!minimized&&(pressed||touching||drag.active||scroll.active()||editor.composing()||
             HIWORD(GetQueueStatus(QS_INPUT|QS_SENDMESSAGE)))){
         scheduleTrim();return;
@@ -110,7 +174,7 @@ void App::releaseIdle(bool pressure){
     if(footprint::log)canvas.recordMemory(minimized?"minimized":pressure?"pressure":"idleTrim");
 }
 bool App::canSwitchGraphics(){
-    return pendingGraphics&&!closing&&!finishingQueue&&!IsIconic(hwnd)&&!inputStamp&&!pressed&&!touching&&
+    return pendingGraphics&&!trayActive&&!closing&&!finishingQueue&&!IsIconic(hwnd)&&!inputStamp&&!pressed&&!touching&&
         !drag.active&&!sidebar.active&&scrub<0&&!textDragging&&GetCapture()!=hwnd&&!editor.composing()&&
         !pulse.live()&&!peek.key&&!pages.inOverview()&&!nav.active()&&
         (!canScroll||!scroll.active())&&(!dialogDepth||!menuScroll().active());
@@ -147,10 +211,31 @@ int App::run(HINSTANCE instance,int show){
 #else
     if(!cfg.deckProject.empty())return 1;
 #endif
+    // This is a real audio session, distinct from muted automation windows.
+    startInTray=GetFileAttributesW((cfg.root/L"start-in-tray").c_str())!=INVALID_FILE_ATTRIBUTES;
+    bool ordinary=!cfg.hidden&&!cfg.preview&&cfg.paths.empty()&&cfg.page==Page::Home&&
+        !cfg.focusSearch&&!cfg.listen&&!cfg.controls&&!cfg.drawer&&!cfg.overview&&!cfg.audioDevices&&
+        cfg.startTrack<0&&cfg.seconds==0&&!cfg.exercise;
+#if YADA_FULL
+    ordinary=ordinary&&!cfg.osuLibrary&&!cfg.osuSong;
+#endif
+    if(!cfg.hidden){
+        taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
+        trayProperty=std::format(L"YadaMusic.Tray.{}.{}",YADA_FULL,stableId(lower(cfg.root.lexically_normal().native())));
+        if(ordinary){
+            HWND existingWindow=nullptr;
+            while((existingWindow=FindWindowExW(nullptr,existingWindow,L"YadaMusic.Desktop",nullptr))){
+                if(!GetPropW(existingWindow,trayProperty.c_str()))continue;
+                DWORD pid{};GetWindowThreadProcessId(existingWindow,&pid);AllowSetForegroundWindow(pid);
+                if(PostMessageW(existingWindow,restoreMessage,0,0))return 0;
+            }
+        }
+    }
+    const bool background=ordinary&&startInTray;
     // Reuse the shell STA for immutable DirectWrite resources. No window
     // or device-bound object crosses the thread boundary.
     std::shared_ptr<Canvas::FontJob> fonts;
-    if(!cfg.preview&&!GetEnvironmentVariableW(L"YADAMUSIC_SYNC_FONTS",nullptr,0)){
+    if(!background&&!cfg.preview&&!GetEnvironmentVariableW(L"YADAMUSIC_SYNC_FONTS",nullptr,0)){
         fonts=std::make_shared<Canvas::FontJob>();
         try{shellWorker.enqueueInteractive([fonts]{fonts->prepare();});}
         catch(const std::system_error&){fonts.reset();}
@@ -174,6 +259,7 @@ int App::run(HINSTANCE instance,int show){
         x,y,w,h,nullptr,nullptr,instance,this);
     if(!window)throw std::runtime_error("Cannot create YadaMusic window");
     startup::log.window=startup::ticks();
+    if(background)setTray(true); // Fall back to a visible player if Explorer is unavailable.
     // Only the native text editor accepts composition. The player is a
     // command surface, including while Telex or Number Key-based is active.
     ImmAssociateContext(hwnd,nullptr);
@@ -229,12 +315,12 @@ int App::run(HINSTANCE instance,int show){
     wchar_t bootstrap[16]{};
     auto bootstrapSize=GetEnvironmentVariableW(L"YADAMUSIC_BOOTSTRAP",bootstrap,16);
     bool direct=bootstrapSize&&bootstrapSize<16&&View(bootstrap,bootstrapSize)==L"hardware";
-    if(gpu==L"before"&&!direct&&!cfg.preview&&!GetEnvironmentVariableW(L"YADAMUSIC_WARP",nullptr,0))
+    if(!trayActive&&gpu==L"before"&&!direct&&!cfg.preview&&!GetEnvironmentVariableW(L"YADAMUSIC_WARP",nullptr,0))
         startHardware();
     load();scrollSettings();
     // Resolve the input module while the window thread starts drawing.
     // RichEdit creation, TSF activation and focus stay on the window thread.
-    if(!cfg.preview){
+    if(!trayActive&&!cfg.preview){
         try{
             shellWorker.enqueue([this]{
                 if(editor.preload())post([this]{prepareText=!editor.handle();});
@@ -242,22 +328,24 @@ int App::run(HINSTANCE instance,int show){
         }catch(const std::system_error&){/* Bind loads RichEdit on demand. */}
     }
     startup::log.load=startup::ticks();
-    canvas.init(hwnd,!cfg.preview,fonts.get());
-    if(footprint::log)canvas.recordMemory("device");
-    fonts.reset();
-    metrics.graphics=now()-metrics.start;
-    if(!canvas.starting())metrics.accelerated=metrics.graphics;
-    if(cfg.dpi)canvas.resize(w,h,float(cfg.dpi));
-    else scale=canvas.dpi/96;
     themeMode=cfg.dark?2:cfg.light?1:0;panel.jump(0);
-    initialized=true;
+    if(!trayActive){
+        canvas.init(hwnd,!cfg.preview,fonts.get());
+        if(footprint::log)canvas.recordMemory("device");
+        fonts.reset();
+        metrics.graphics=now()-metrics.start;
+        if(!canvas.starting())metrics.accelerated=metrics.graphics;
+        if(cfg.dpi)canvas.resize(w,h,float(cfg.dpi));
+        else scale=canvas.dpi/96;
+        initialized=true;
+    }
     // Use any resume state already posted while D3D was starting. Never
     // wait for a worker, a network response, or the complete track list.
     drain(true);
     startup::log.drained=startup::ticks();
     if(!restored)updateTheme(true);
     startup::log.theme=startup::ticks();
-    if(!cfg.hidden){
+    if(!cfg.hidden&&!trayActive){
         // Expose the actual content without a compositor entrance fade.
         BOOL skipFade=TRUE;
         DwmSetWindowAttribute(hwnd,DWMWA_TRANSITIONS_FORCEDISABLED,&skipFade,sizeof(skipFade));
@@ -273,11 +361,11 @@ int App::run(HINSTANCE instance,int show){
     collectingArtwork=!cfg.preview;
     render();
     collectingArtwork=false;
-    if(footprint::log){
+    if(initialized&&footprint::log){
         canvas.recordMemory("firstFrame");
         SetTimer(hwnd,diagnosticTimer,1300,nullptr);
     }
-    if(!cfg.hidden){
+    if(!cfg.hidden&&!trayActive){
         BOOL enable=FALSE;
         DwmSetWindowAttribute(hwnd,DWMWA_TRANSITIONS_FORCEDISABLED,&enable,sizeof(enable));
     }
@@ -588,7 +676,19 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(canvas.starting()&&(msg!=WM_MOUSEMOVE||pressed||lastInteraction-metrics.start<2.))
             graphicsIdleAt=lastInteraction+graphicsQuietPeriod;
     }
+    if(taskbarCreated&&msg==taskbarCreated&&trayActive){
+        if(!setTray(true))showPlayer();
+        return 0;
+    }
     switch(msg){
+    case trayMessage:trayEvent(l);return 0;
+    case restoreMessage:
+        if(trayActive)showPlayer();
+        else if(initialized){
+            if(IsIconic(hwnd))ShowWindow(hwnd,SW_RESTORE);
+            SetForegroundWindow(hwnd);
+        }
+        return 0;
     case roomNotification:roomBalloonEvent(l);return 0;
     case WM_SYSCOMMAND:
         // Bare Alt after a wheel gesture would enter the modal menu loop.
@@ -605,7 +705,9 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             return 0;
         }
         return 0;
-    case WM_SHOWWINDOW:if(!w){closePreview(true);if(initialized)syncVideo();}request();break;
+    case WM_SHOWWINDOW:
+        if(w&&trayActive&&initialized)setTray(false);
+        if(!w){closePreview(true);if(initialized)syncVideo();}request();break;
     case WM_ACTIVATE:if(LOWORD(w)==WA_INACTIVE&&initialized)dismissIsland();break;
     case WM_NCLBUTTONDOWN:case WM_NCRBUTTONDOWN:
         if(initialized)dismissIsland();
@@ -911,6 +1013,15 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             if(dest.page==Page::Osu&&!pulse.active()&&!reduce&&!modal&&!expanded&&
                !IsIconic(hwnd)&&GetForegroundWindow()==hwnd)request();
             break;
+        case Decks::resetTimer:
+            KillTimer(hwnd,w);
+            if(decks.contact.active&&Decks::modeTab(decks.contact.button)){
+                double remaining=Decks::resetDelay-(now()-decks.contact.down)*1000;
+                if(dest.page!=Page::Remix||modal||together.guest())endDeckContact(false);
+                else if(remaining>0)SetTimer(hwnd,w,UINT(std::ceil(remaining)),nullptr);
+                else endDeckContact(true);
+            }
+            break;
         case deckTimer:
             if(decks.timed&&playing&&!together.guest()&&audio->current==current&&
                (reduce||IsIconic(hwnd)||canvas.occluded||!IsWindowVisible(hwnd))){
@@ -989,6 +1100,16 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case WM_ENDSESSION:if(w)shutdown();return 0;
     case WM_CLOSE:
         if(closing||finishingQueue||filePicker.cancel())return 0;
+        if(closeToTray&&!trayExit&&!resetRequested&&!cfg.hidden&&!cfg.preview&&!cfg.seconds){
+            if(trayActive)return 0;
+            if(setTray(true)){
+                releaseDeckKeys();endDeckContact(false);
+                ShowWindow(hwnd,SW_HIDE);
+                if(audio&&playing&&audio->current==current)position=audio->position.load();
+                persist();scheduleTrim();
+                return 0;
+            }
+        }
         // The click already accepted an edit. Keep the message pump alive
         // for its in-memory slices and shuffle completion, then persist the
         // resulting cursor and order together. Never wait on a radio fetch.
@@ -1006,7 +1127,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         shutdown();DestroyWindow(hwnd);
         return 0;
-    case WM_DESTROY:roomBalloon();PostQuitMessage(0);return 0;
+    case WM_DESTROY:if(trayActive)setTray(false);roomBalloon();PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(hwnd,msg,w,l);
 }

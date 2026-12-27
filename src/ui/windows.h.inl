@@ -9,6 +9,7 @@ struct MediaKeys {
     struct Info {
         Id id{};
         Str title,artist,album;
+        std::shared_ptr<const std::string> cover;
         bool operator==(const Info&)const=default;
     };
     void update(Info,bool,double,double,double);

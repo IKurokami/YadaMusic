@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/updates.h"
 #include <shlobj.h>
 #include <shellapi.h>
 #include <cstdlib>
@@ -231,7 +232,7 @@ void App::performAction(Action a){
     case A::QueueScroll:upNext.filters.to(upNext.filters.goal()+a.slot*upNext.filters.page()*.75);break;
     case A::Overview:toggleOverview(!pages.recent);break;
     case A::ChooseRecent:chooseRecent(int(id));break;
-    case A::ForgetRecent:forgetRecent(int(id));break;
+    case A::ForgetRecent:if(a.slot)clearRecent();else forgetRecent(int(id));break;
     case A::RecentStep:stepRecent(a.slot);break;
     case A::GoHome:
         if(pages.recent)toggleOverview(false);
@@ -283,6 +284,28 @@ void App::performAction(Action a){
             for(auto& strip:prior.music->shelves)strip.bounds={};
         }
         persist();break;
+    case A::StartInTray:{
+        // This flag is read before the database worker and graphics start.
+        auto path=cfg.root/L"start-in-tray";
+        bool ok;
+        if(startInTray)ok=DeleteFileW(path.c_str())||GetLastError()==ERROR_FILE_NOT_FOUND;
+        else{
+            HANDLE flag=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+            ok=flag!=INVALID_HANDLE_VALUE||GetLastError()==ERROR_FILE_EXISTS;
+            if(flag!=INVALID_HANDLE_VALUE)CloseHandle(flag);
+        }
+        if(ok){
+            startInTray=!startInTray;
+            if(!trayProperty.empty()){
+                if(startInTray)SetPropW(hwnd,trayProperty.c_str(),HANDLE(1));
+                else RemovePropW(hwnd,trayProperty.c_str());
+            }
+        }
+        else showToast(L"Could not save startup preference");
+        break;
+    }
+    case A::CloseToTray:closeToTray=!closeToTray;persist();break;
+    case A::PlayOnStartup:playOnStartup=!playOnStartup;persist();break;
     case A::SaveSearches:saveSearches=!saveSearches;persist();break;
     case A::ForgetSearch:island.history.clear();island.dirty=true;persist();showToast(L"Recent searches cleared");break;
     case A::IslandLyrics:
@@ -416,7 +439,7 @@ void App::performAction(Action a){
         if(coverLyrics){toggleCoverLyrics(true);expanded=false;break;}
         if(expanded)expanded=false;
         else if(id==1&&panel.goal>0)mini=true;
-        else if(canvas.w()>=1030&&mini&&dest.page!=Page::Remix)mini=false;
+        else if(canvas.w()>=1030&&mini&&!bottomPlayer(dest.page))mini=false;
         else expanded=true;
         break;
     case A::Lyrics:
@@ -757,6 +780,15 @@ void App::performAction(Action a){
                 dest.settings=SettingsTab(id);
             }
             scroll.jump(0);
+        }
+        break;
+    case A::AutoUpdate:
+        if(!updates::toggle())showToast(L"Could not change automatic updates");
+        break;
+    case A::CheckUpdate:
+        if(!updates::root().empty()){
+            showToast(L"Checking for updates…");
+            openExternal((exeDir()/L"YadaUpdate.exe").native(),L"Could not start the updater");
         }
         break;
     case A::Project:

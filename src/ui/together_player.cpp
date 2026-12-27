@@ -639,7 +639,7 @@ void App::roomArtwork(){
             if(token.stop_requested())return;
             int size=full?2048:192;
             auto pixels=decodeArtwork(*data,size);
-            post([this,id,key,epoch,size,full,p=std::move(pixels)]()mutable{
+            post([this,id,key,epoch,size,full,data,p=std::move(pixels)]()mutable{
                 auto& t=together;
                 if(t.session!=epoch)return;
                 t.decoding.erase(key);t.downloading.erase(key);
@@ -652,6 +652,9 @@ void App::roomArtwork(){
                     else noArt.insert(image);
                     request();
                     return;
+                }
+                if(id==current&&mediaArtId==id&&!full&&!cfg.hidden){
+                    mediaCover=data;mediaUpdate();
                 }
                 uploadArt(image,p,size);seeds[id]=p.seed;
                 if(id==current&&dynamic&&seed!=p.seed)updateTheme();

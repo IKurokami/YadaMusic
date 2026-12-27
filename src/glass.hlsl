@@ -107,7 +107,7 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float reach=1.;
     if(landing){
         float4 dst=float4(bounds.xy-bounds.zw,bounds.zw*2.)/optics.z;
-        LandingShape throat=dock(pos/optics.z,outline,dst,flight,d/optics.z);
+        LandingShape throat=dock(pos/optics.z,outline,dst,flight,d/optics.z,0,float4(0,0,0,0));
         // Refract only the union's outside edge. No highlight can be
         // generated along the former seam inside the merged surface.
         d=min(d,lerp(d,throat.d*optics.z,throat.contact));

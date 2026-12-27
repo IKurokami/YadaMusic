@@ -176,7 +176,9 @@ public:
     struct PageFlight {
         Rect card,pill;
         Color ink;
-        float phase,head,tail,weight;
+        float phase,head,tail,weight,tear=0;
+        float tension=0,wave=0,grip=0,pressure=0;
+        bool horizon=false;
     };
     bool drawFlight(const PageFlight&);
     // An offscreen scene can be sampled by the glass shader too. Keep

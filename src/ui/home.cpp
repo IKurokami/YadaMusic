@@ -1,4 +1,4 @@
-#include "ui/app.h"
+#include "ui/home_motion.h"
 
 #include <numbers>
 namespace pm {
@@ -167,9 +167,17 @@ float App::shelf(float x,float y,float w,View titleText,int section){
     auto remote=section>=0?&dest.music->result->shelves[section]:nullptr;
     int count=remote?int(std::min(remote->count,dest.music->result->rows.size()-remote->first)):int(quick.size());
     if(!count)return y;
-    strip.configure(w,count,reduce);
+    const dock::Span span(w,pageBounds(0).w-48,pageBounds(1).w-48,
+                          dest.page==Page::Home&&panel.active()&&!dockOrigin.w);
+    static thread_local std::vector<Carousel::Slot> slots;
+    float heroW;
+    if(span.t>0)home::slots(strip,span,count,reduce,slots,heroW);
+    else{
+        strip.configure(w,count,reduce);
+        heroW=strip.cardWidth;
+    }
     auto category=remote&&dest.music->result->rows[remote->first].kind==yt::Kind::Category;
-    const float side=std::min(232.f,strip.cardWidth);
+    const float side=std::min(232.f,heroW);
     const float height=category?std::clamp(side*.65f,99.f,136.f):side;
     const float cardH=category?height:side+46;
     float bottom=y+cardH+72;
@@ -204,9 +212,7 @@ float App::shelf(float x,float y,float w,View titleText,int section){
     bool fadePicks=section==-2&&loading.home&&loading.progress<1;
     if(fadePicks)canvas.mask(local,0,clamp01((loading.progress-.06f)/.61f));
     float travel=strip.offset.get();
-    static thread_local std::vector<Carousel::Slot> slots;
-    strip.layout(travel,slots);
-    const float heroW=std::max(1.f,strip.cardWidth);
+    if(span.t==0)strip.layout(travel,slots);
     const bool atStart=travel<=1.f;
     const int lastShown=slots.empty()?0:slots.back().index;
     const int firstShown=slots.empty()?0:slots.front().index;
@@ -390,7 +396,7 @@ float App::localHome(float x,float y,float w){
     return speedDialView(x,y,w);
 }
 float App::mixTiles(float x,float y,float w){
-    bool any=!quick.empty(),stack=w<558;
+    bool any=!quick.empty(),stack=w<home::mixStackWidth;
     float gapX=3,tile=stack?w:(w-gapX)*.5f;
     float h=stack?146.f:std::clamp(tile*.39f,148.f,202.f);
     for(int i=0;i<2;i++){

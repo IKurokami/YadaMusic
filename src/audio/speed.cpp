@@ -27,9 +27,29 @@ void PlaybackReader::configure(PlaybackSpeed value){
     if(eof)processor->flush();
 }
 
+#ifndef YADA_AUDIO_ONLY
+void PlaybackReader::bufferIntro(unsigned frames){
+    preview.resize(2*frames);
+    auto n=Reader::pull(preview.data(),frames);
+    preview.resize(2*n);
+    cursor-=n;
+}
+#endif
 unsigned PlaybackReader::decoded(float* dest,unsigned frames){
     auto start=double(cursor)/Audio::rate;
-    auto n=Reader::pull(dest,frames);
+    unsigned n=0;
+#ifndef YADA_AUDIO_ONLY
+    if(!preview.empty()){
+        n=std::min(frames,unsigned((preview.size()-previewOffset)/2));
+        std::copy_n(preview.data()+previewOffset,2*n,dest);
+        previewOffset+=2*n;cursor+=n;
+        if(previewOffset==preview.size())std::vector<float>().swap(preview);
+    }
+#endif
+    n+=Reader::pull(dest+2*n,frames-n);
+#ifndef YADA_AUDIO_ONLY
+    if(monitor&&n)monitor(start,dest,n);
+#endif
     if(trace)trace->push(cursor-n,dest,n);
     if(observe&&n){
         auto collect=[&](Onsets& data){

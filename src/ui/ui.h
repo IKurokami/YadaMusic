@@ -20,14 +20,14 @@ enum class Act {
     TunerArtist,TunerMode,BuildStation,SpeedDial,QueueSheet,QueueFilter,QueueScroll,AllPicks,SyncSources,
     CoverTap,Fullscreen,MotionTools,MotionStyle,MotionFont,CaptionLanguage,MotionGroup,MotionPart,MotionPage,MotionReset,PlainLine,LyricCredit,
     VersionAction,MixEdit,MixValue,Enhance,Deck,DeckValue,DeckKeys,MixSection,MixCover,Compare,CompactHome,SaveSearches,Shortcuts,Text,Listen,FindRecording,
-    OsuLibrary,OsuRefresh,OsuSong,OsuFilter,OsuRange,Pulse,PulseStart,PulseClose,PulseClear,
+    OsuLibrary,OsuRefresh,OsuSong,OsuNext,OsuFilter,OsuRange,Pulse,PulseStart,PulseClose,PulseClear,
     Notices,Project,Devices,
     Catalog,MusicFilter,SearchExpand,MusicRow,MusicMore,MusicContinue,MusicRefresh,MusicRadio,MusicRelated,MusicOfficial,MusicShelf,MusicScroll,MusicWeb,MusicSiteOpen,MusicSiteClear,MusicWebSignIn,MusicBrowser,MusicClearConfirm,
     MusicPlay,MusicShuffle,MusicQuality,MusicAccount,AccountCancel,MusicRate,MusicPlaylist,MusicRename,MusicCommit,
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource,
     LyricSettings,LyricTheme,PanelLyrics,DeckLibrary,VideoMode,
     LyricSources,LyricScope,PickLyrics,LyricApi,SaveLyricApi,QueueSwipe,
-    ResetProfile,AcknowledgeReset,ConfirmReset
+    ResetProfile,AcknowledgeReset,ConfirmReset,AutoUpdate,CheckUpdate,StartInTray,CloseToTray,PlayOnStartup
 };
 using A=Act;
 struct Action {

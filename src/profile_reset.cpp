@@ -6,7 +6,7 @@ bool digits(View s){
     return !s.empty()&&s.find_first_not_of(L"0123456789")==View::npos;
 }
 bool ownedFile(View name){
-    for(View file:{L"library.db-wal",L"library.db-shm",L"library.db-journal",
+    for(View file:{L"start-in-tray",L"library.db-wal",L"library.db-shm",L"library.db-journal",
                    L"catalog-cache.db",L"catalog-cache.db-wal",L"catalog-cache.db-shm",
                    L"catalog-cache.db-journal",L"YadaMusic Full licences.txt",L"YadaMusic Lite licences.txt"})
         if(name==file)return true;

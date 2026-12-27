@@ -2,6 +2,7 @@
 #include "groups.h"
 #include "overview.h"
 #include "ui/flow.h"
+#include "ui/dock_motion.h"
 #include "ui/gesture.h"
 #include "ui/island_motion.h"
 #if YADA_FULL
@@ -32,7 +33,56 @@ void run(ScrollMotion& s,int hz,double seconds){
     }
     s.advance(seconds-frames/double(hz));
 }
+void testDock(int hz){
+    struct Box{float x,y,w,h;};
+    const Box bar{98,788,1326,96},side{995,76,429,808};
+    // Near each endpoint the moving corner travels along just one edge.
+    VERIFY(dock::Path(.01f).vertical<.0001f&&dock::Path(.99f).horizontal>.9999f);
+    VERIFY(dock::Path(.5f).horizontal>.8f&&dock::Path(.5f).vertical<.2f);
+    for(float width:{536.f,631.f,722.f,845.f,914.f,1100.f}){
+        const float wide=width+432;
+        const auto pitch=[](float w){return (w+3)/(w>=916?4:w>=635?3:2);};
+        for(int i=0;i<=hz;++i){
+            auto t=dock::Path(float(i)/hz).vertical;
+            float w=std::lerp(wide,width,t);
+            dock::Span span(w,wide,width,true);
+            VERIFY(std::abs(span.blend(pitch(span.wide),pitch(span.side))-
+                std::lerp(pitch(wide),pitch(width),t))<.001f);
+        }
+    }
+    Spring panel(1);
+    panel.to(0);
+    float last=1;
+    for(int i=0;i<hz;i++){
+        panel.step(1./hz,dock::settle,false,.00025);
+        float s=panel.unit();
+        VERIFY(s<=last&&panel.x>=0);
+        last=s;
+        dock::Path path(s);
+        VERIFY(0<=path.vertical&&path.vertical<=s&&s<=path.horizontal&&path.horizontal<=1);
+        auto box=path.place(bar,side);
+        VERIFY(std::abs(box.x+box.w-1424)<.001f&&std::abs(box.y+box.h-884)<.001f);
+        dock::Slide slide(893,1326,s);
+        VERIFY(std::abs(slide.seam+slide.frontWidth-1326.f)<.001f);
+        dock::Slide reverse(1326,893,s);
+        VERIFY(reverse.frontWidth<=893&&reverse.seam+reverse.frontWidth<=1326.001f);
+    }
+    VERIFY(!panel.active()&&panel.x==0);
+    panel.to(1);
+    panel.step(.07,dock::settle);
+    auto velocity=panel.v,position=panel.x;
+    panel.to(0);
+    VERIFY(panel.v==velocity&&panel.x==position);
+    for(int i=0;i<hz;i++){
+        panel.step(1./hz,dock::settle);
+        VERIFY(panel.x>=0&&panel.x<=1);
+    }
+    VERIFY(!panel.active()&&panel.x==0);
+    panel.to(1);
+    VERIFY(!panel.step(1./hz,dock::settle,true)&&panel.x==1);
+}
 void testHz(int hz){
+    testDock(hz);
     for(float w:{285.f,620.f,1560.f}){
         float x=0;
         auto hold=WingFlight::at(WingFlight::burst,w,154);
@@ -908,6 +958,62 @@ int main(){
         }
         VERIFY(overview::pull(-8,h)==0&&overview::pull(h*.34f,h)>.8f);
     }
+    for(int fps:{30,60,144}){
+        const double dt=1./fps;
+        overview::Tether grip;
+        grip.grab(196,56,420,540);
+        grip.pull(15);VERIFY(grip.strength()==0);
+        float end=0;
+        for(int i=1;i<=480;++i){
+            float next=i-grip.trailingDistance(float(i));
+            VERIFY(next>end&&next-end<=1.001f);
+            if(i>grip.onset()+50)VERIFY(next-end<.42f);
+            end=next;
+        }
+        for(float held:{0.f,.25f,.7f,1.f}){
+            auto last=overview::Absorption::at(0,held);
+            VERIFY(last.head==held&&last.tail==0);
+            for(int i=1;i<=fps;++i){
+                auto p=overview::Absorption::at(float(i)/fps,held);
+                VERIFY(p.head>=last.head&&p.tail>=last.tail&&p.phase>=last.phase);
+                VERIFY(p.head>=p.tail&&p.head<=1&&p.tail<=1);
+                last=p;
+            }
+            VERIFY(last.tail==1&&last.head==1);
+        }
+        grip.pull(104);VERIFY(grip.strength()==0);
+        grip.pull(140);VERIFY(grip.strength()<.01f);
+        grip.pull(182);VERIFY(grip.strength()>0&&grip.strength()<.10f);
+        grip.pull(270);VERIFY(grip.strength()>.35f&&grip.strength()<.6f);
+        VERIFY(!grip.commit(72,2400,12)&&!grip.commit(72,0,0));
+        VERIFY(!grip.commit(182,0,480)&&grip.commit(182,1300,92));
+        VERIFY(grip.commit(270,0,500)&&!grip.commit(270,-900,400));
+        grip.pull(364);VERIFY(grip.strength()==1);
+        for(int i=0;i<fps;++i)VERIFY(grip.step(dt,false));
+        grip.pull(364);VERIFY(grip.strength()==1&&grip.pressure==1);
+        grip.pull(0);VERIFY(grip.strength()>.9f);
+        for(int i=0;i<fps;++i)grip.step(dt,false);
+        VERIFY(grip.strength()==0&&!grip.step(dt,false));
+        std::array<overview::StackMotion,5> deck;
+        auto step=[&](double impulse){
+            for(int i=0;i<5;++i)deck[i].target(1+(i==0?impulse:0),0,
+                i?&deck[i-1]:nullptr,i<4?&deck[i+1]:nullptr);
+            for(int i=0;i<5;++i)deck[i].advance(dt,i,false);
+        };
+        step(0);VERIFY(deck[0].open.x>deck[1].open.x);
+        double peak=0;
+        for(int i=0;i<fps*2;++i){step(0);peak=std::max(peak,deck[0].open.x);}
+        // Preserve a small rebound, even at low refresh rates.
+        VERIFY(peak>1.01&&peak<1.025);
+        std::printf("Recents spring at %d Hz: %.2f%% overshoot\n",fps,(peak-1)*100);
+        for(auto& page:deck)VERIFY(std::abs(page.open.x-1)<.001);
+        for(int i=0;i<fps/6;++i)step(.2);
+        VERIFY(deck[1].open.x>1.01&&deck[1].open.x>deck[3].open.x);
+    }
+    auto older=overview::pose(-1,0,1),behind=overview::pose(-2,0,1);
+    VERIFY(older.x>-.31f&&older.x<-.24f&&behind.x<older.x&&behind.x>-.43f);
+    VERIFY(behind.scale<older.scale&&older.scale<1);
+    VERIFY(std::abs(overview::pose(-.001f,0,1).x+.001f)<.000004f);
     auto settled=overview::pose(0,0,1);
     VERIFY(settled.scale==1&&settled.x==0&&settled.zoom==0&&settled.y==0);
     VERIFY(overview::remainingFocus(3,1,6)==2&&overview::remainingFocus(5,5,6)==4);

@@ -187,8 +187,12 @@ void App::markPlayed(){
 }
 void App::switched(bool count){
 #if YADA_FULL
-    if(canPulse())pulse.lastSong=current;
     if(pulse.track&&pulse.track!=current){leavePulse(false);pulse.track=0;}
+    if(!together.guest()&&pulse.maps.contains(current)){
+        pulse.lastSong=pulse.track=current;
+        if(pulse.shown!=current&&pulse.matches.contains(current)&&!pulse.matches.at(current).empty())
+            pulse.showSong(current,true);
+    }
 #endif
     resetShuffle();
     lyricClock={};
@@ -424,6 +428,7 @@ void App::chooseLyrics(Id id,LyricSource source){
 void App::readLines(bool manual){
     lyricRequest.request_stop();lyricRequest=std::stop_source{};
     setLyrics({});textWaiting=lookup=lyricsNeedLength=false;lyricStatus.clear();
+    if(!manual&&trayActive)return;
 #if YADA_FULL
     if(!manual&&canPulse())return;
 #endif

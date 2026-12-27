@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(YadaMusic VERSION 2.3.0 LANGUAGES C CXX RC)
+project(YadaMusic VERSION 2.4.0 LANGUAGES C CXX RC)
 if(NOT MSVC OR NOT WIN32)
     message(FATAL_ERROR "YadaMusic requires MSVC and the Windows SDK")
 endif()
@@ -168,6 +168,10 @@ add_executable(audio_test tests/audio.cpp)
 target_link_libraries(audio_test PRIVATE playback)
 target_compile_definitions(audio_test PRIVATE YADA_FULL=$<BOOL:${YADA_LYRIC_EFFECTS}>)
 add_test(NAME audio COMMAND audio_test)
+if(YADA_LYRIC_EFFECTS)
+    add_test(NAME auto_remix COMMAND audio_test --auto-remix)
+    set_tests_properties(auto_remix PROPERTIES TIMEOUT 30 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
+endif()
 set_tests_properties(audio PROPERTIES TIMEOUT 75)
 add_executable(devices_test tests/devices.cpp src/audio/devices.cpp)
 target_include_directories(devices_test PRIVATE src)
@@ -565,3 +569,11 @@ add_custom_target(portable
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CPACK_PACKAGE_DIRECTORY}/${CPACK_PACKAGE_FILE_NAME}.zip" "${PROJECT_SOURCE_DIR}/dist/"
     DEPENDS YadaMusic VERBATIM)
 include(CPack)
+
+add_executable(YadaLauncher WIN32 EXCLUDE_FROM_ALL installer/launcher.cpp installer/launcher.rc)
+target_include_directories(YadaLauncher PRIVATE installer)
+add_custom_target(installer
+    COMMAND powershell.exe -NoProfile -ExecutionPolicy Bypass -File "${PROJECT_SOURCE_DIR}/installer/package.ps1"
+        -Build "${CMAKE_BINARY_DIR}" -CMake "${CMAKE_COMMAND}" -Launcher "$<TARGET_FILE:YadaLauncher>"
+        -Edition "$<IF:$<BOOL:${YADA_LYRIC_EFFECTS}>,Full,Lite>" -Version "${PROJECT_VERSION}"
+    DEPENDS YadaMusic YadaLauncher VERBATIM)

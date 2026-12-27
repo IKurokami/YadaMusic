@@ -1,60 +1,59 @@
 <div align="center">
   <h1>YadaMusic</h1>
   <p>Keep the song—or its music video—in view while you browse. Mix two tracks, follow synced lyrics, or invite friends to sing and talk together.</p>
-  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.3.0/YadaMusic-Full.zip">Windows Full (2.3.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.3.0/YadaMusic-Lite.zip">Windows Lite (2.3.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
+  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Full-2.4.0-Setup.exe">Windows Full (2.4.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Lite-2.4.0-Setup.exe">Windows Lite (2.4.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
   <a href="media/v230-full-osu.png"><img src="media/v230-full-osu.png" width="100%" alt="YadaMusic Full 2.3.0 with the local osu! library and a song expanded to show four difficulties"></a>
   <a href="media/v230-full-pulse.png"><img src="media/v230-full-pulse.png" width="49%" alt="Pulse showing the notes of a local osu! beatmap"></a>
   <a href="media/v230-lite-lyrics.png"><img src="media/v230-lite-lyrics.png" width="49%" alt="Word highlighting in YadaMusic Lite 2.3.0"></a>
-  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-230">What’s new in 2.3.0</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-240">What’s new in 2.4.0</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ## Get YadaMusic
 
-**Windows 2.3.0 is now available (December 27, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.3.0/SHA256SUMS-Windows.txt).
+**Windows 2.4.0 is now available (December 27, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/SHA256SUMS-Windows.txt).
 
 | Platform | Download | What you get |
 | --- | --- | --- |
-| Windows x64 · **2.3.0 stable** | [Full ZIP · 66.1 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.3.0/YadaMusic-Full.zip) | Video, Remix, karaoke, kinetic lyrics, Furifont and local osu! playback. The osu! scanner requires .NET Runtime x64 8 or later. |
-| Windows x64 · **2.3.0 stable** | [Lite ZIP · 7.1 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.3.0/YadaMusic-Lite.zip) | Audio playback, word highlighting, a ten-band EQ and shared listening rooms. |
+| Windows x64 · **2.4.0 stable** | [Full Setup · 61.9 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Full-2.4.0-Setup.exe) · [Full ZIP · 66.1 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Full.zip) | Video, Remix, karaoke, kinetic lyrics, Furifont and local osu! playback. The osu! scanner requires .NET Runtime x64 8 or later. |
+| Windows x64 · **2.4.0 stable** | [Lite Setup · 8.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Lite-2.4.0-Setup.exe) · [Lite ZIP · 7.1 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Lite.zip) | Audio playback, word highlighting, a ten-band EQ and shared listening rooms. |
 | Android 8+ · **0.2.0 preview** | [APK · 4.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-Android-0.2.0-preview.apk) | A debug-signed test build with background playback, a local music scanner and Remix Studio. |
 | iOS & iPadOS 18+ · **0.2.0 preview** | [Simulator · 8.2 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-Simulator.zip) · [Xcode project](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-source.zip) | An unsigned Simulator app for Mac. To run it on an iPhone or iPad, build and sign the project in Xcode. |
 
-Download the SHA-256 checksums from the [Windows 2.3.0 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.3.0) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
+Download the SHA-256 checksums from the [Windows 2.4.0 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.0) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
 
-**On Windows**, extract the whole ZIP into a new folder and open `YadaMusic.exe`. Choose **Add music** for local files or **Home** to browse YouTube Music. Guest browsing works without an account. Sign in for your personal library.
+**On Windows**, run Setup for your edition or extract the entire portable ZIP into a new folder and open `YadaMusic.exe`. Choose **Add music** for local files or **Home** to browse YouTube Music. Guest browsing works without an account. Sign in for your personal library.
+
+The [Windows installer build](installer/README.md) adds Start Menu shortcuts, Windows uninstall support and automatic updates for each edition. Installed copies can check for updates under **Settings → About**. Portable ZIP builds never run the updater.
 
 **Upgrading from Pixel Music** brings your default library, playlists, saved mixes, preferences and imported lyrics into `%LOCALAPPDATA%\YadaMusic` on first launch. The old profile stays in place. Sign in again for personalized results. A custom `--profile` keeps its data separate.
 
 **On mobile**, play your own audio, make playlists, reorder the queue and follow line-timed LRC lyrics. Android can browse the online catalog as a guest. iOS can save YouTube Music links and open them again. Online playback opens outside the app. The mobile previews do not yet include account sync, shared rooms, DJ decks or Pulse. See the [Android guide](android/README.md) and [iPhone and iPad guide](ios/README.md).
 
-## What’s new in 2.3.0
+## What’s new in 2.4.0
 
-- **Full** finds local osu!stable and osu!lazer libraries. Pick a difficulty in the list or pull down the Island while an osu! track is playing. Release at the bottom to enter [Pulse](PULSE.md). The last song, individual difficulty choices and dropdown settings are saved.
-- **Lite** keeps the ten-band equalizer, audio playback, lyrics and shared listening. Video, Remix, DJ decks, karaoke, Pulse and the animated refresh are available in Full.
-- **Both editions** highlight timed words in the Apple Music lyrics view. Settings now includes a confirmed reset for the local profile.
-
-[Full changelog](CHANGELOG.md) · [Download Windows 2.3.0](https://github.com/IKurokami/YadaMusic/releases/tag/v2.3.0)
+- **Settings → General** adds three independent switches for starting in the tray, keeping music playing after closing the window and resuming the last song at launch. All three are off by default.
+- **Settings → About** on installed copies controls automatic updates. Only changed or missing files for your edition are downloaded. Reopen the player to apply them.
+- Windows media controls now receive cover art. Full adds automatic Mashup and Vinahouse transitions, faster osu! resume and Play next. Swipe or clear the stack of recent pages.
 
 <p align="center">
-  <a href="media/v230-lite-home.png"><img src="media/v230-lite-home.png" width="49%" alt="Lite · Home and Now playing"></a>
-  <a href="media/v230-lite-eq.png"><img src="media/v230-lite-eq.png" width="49%" alt="Lite · Ten-band equalizer"></a>
+  <a href="media/v240-startup.png"><img src="media/v240-startup.png" width="49%" alt="Startup and closing preferences"></a>
+  <a href="media/v240-updates.png"><img src="media/v240-updates.png" width="49%" alt="Automatic updates in the installed edition"></a>
 </p>
+
+[Full changelog](CHANGELOG.md) · [Download Windows 2.4.0](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.0)
 
 ## Windows performance
 
-Windows 11 Home build 26300, Core i5-12500H, 16 logical processors, 16 GB RAM, 200 Hz display. December 27, 2026. All results are from this PC.
+Full 2.4.0 on Windows 11, Core i5-12500H and 16 GB RAM. Medians across five warm runs per mode with one local WAV. Lite was not benchmarked.
 
-| Windows player | Search ready | Idle MiB | Minimized MiB | Idle CPU |
-| --- | ---: | ---: | ---: | ---: |
-| YadaMusic Lite | 183 ms | 29.9 | 28.5 | 0.01% |
-| YadaMusic Full | 186 ms | 29.8 | 28.2 | <0.01% |
-| Aeri 0.5.0 | 459 ms | 54.7 | 54.5 | <0.01% |
-| SimpMusic 2.9.0 | 5209 ms | 464.2 | 446.7 | 6.34% |
-| Pear Desktop 3.12.1 | 2905 ms | 736.1 | 957.5 | 3.47% |
+| Full | Window | System tray |
+| --- | ---: | ---: |
+| Restore saved song | 69.51 ms | 58.35 ms |
+| First audio signal with autoplay | 325.59 ms | 166.87 ms |
+| Idle private working set | 34.73 MiB | 6.90 MiB |
+| Playing private working set | 43.79 MiB | 8.57 MiB |
 
-Search ready is the median of five warm launches until the search control appears and the window responds. RAM is median private working set across the process tree over two eight-second runs per state. A small CPU reading can round to zero.
-
-[Playback, CPU, GPU, scrolling, exclusions and methodology](docs/MEMORY_BENCHMARKS.md) · [Offline report and CSV samples](https://github.com/IKurokami/YadaMusic/releases/download/v2.3.0/YadaMusic-Benchmark-2.3.0.zip)
+[Interactive results](https://yadamusic.pages.dev/download#performance) · [Method and data](docs/MEMORY_BENCHMARKS.md) · [Offline report](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Benchmark-2.4.0.zip)
 
 ## Browse without losing your place
 

@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/updates.h"
 namespace pm {
 namespace {
 struct Section {
@@ -463,6 +464,12 @@ void App::preferences(){
                  L"glass dimming brightness preview text icons transparency opacity",float(canvas.glassDim),100,L"%");
         addRow(0,A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
                L"Compact sections on your personalised Home",L"home layout density compact sections",compactHome);
+        addRow(0,A::StartInTray,ic::bedtime,L"Start in system tray",L"Open without showing the player",
+               L"Start in system tray",L"startup background hidden window",startInTray);
+        addRow(0,A::CloseToTray,ic::close,L"Close to system tray",L"Keep music playing when you close the window",
+               L"Close to system tray",L"minimise minimize background exit",closeToTray);
+        addRow(0,A::PlayOnStartup,ic::play_arrow,L"Play on startup",L"Resume your last song automatically",
+               L"Play on startup",L"autoplay launch resume music",playOnStartup);
         // Playback
 #if YADA_FULL
         addRow(1,A::Devices,ic::headphones,L"Audio devices",L"Output, headphones and microphone",
@@ -549,6 +556,12 @@ void App::preferences(){
                L"Project on GitHub",L"github source code issue release");
         addRow(4,A::Notices,ic::library_books,L"Open-source licences",L"GPLv3 and third-party notices · Opens a text file",
                L"Open-source licences",L"license licence gpl credits third party");
+        if(!updates::root().empty()){
+            addRow(4,A::AutoUpdate,ic::sync,L"Automatic updates",L"Check on launch and apply on next start",
+                   L"Automatic updates",L"auto update download",updates::automatic());
+            addRow(4,A::CheckUpdate,ic::refresh,L"Check for updates",L"Download changed files only",
+                   L"Check for updates",L"latest version release");
+        }
         if(hits.empty()){
             Rect area{x,y+std::max(16.f,(scroller.h-180.f)*.32f),w,160};
             canvas.icon(ic::search,{area.cx()-24,area.y,48,48},38,theme.sub.alpha(.72f));
@@ -582,6 +595,14 @@ void App::preferences(){
         level(A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",float(canvas.glassDim),100,L"%");
         row(A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
             L"Compact sections on your personalised Home",compactHome);
+        y+=gap;
+        headingRow(L"Startup and closing",3);
+        row(A::StartInTray,ic::bedtime,L"Start in system tray",L"Open without showing the player",
+            L"Start in system tray",startInTray);
+        row(A::CloseToTray,ic::close,L"Close to system tray",L"Keep music playing when you close the window",
+            L"Close to system tray",closeToTray);
+        row(A::PlayOnStartup,ic::play_arrow,L"Play on startup",L"Resume your last song automatically",
+            L"Play on startup",playOnStartup);
     }break;
     case SettingsTab::Playback:{
         pill(A::Devices,{x+w-158,y,156,compact?29.f:36.f},ic::headphones,L"Audio devices",theme.tint,theme.onTint,false,13);
@@ -659,7 +680,16 @@ void App::preferences(){
         headingRow(L"Danger zone",1,L"Cannot be undone");
         row(A::ResetProfile,ic::error,resetTitle,resetDetail,resetTitle,{},true);
         break;
-    case SettingsTab::About:aboutPage(x,y,w,compact);break;
+    case SettingsTab::About:
+        aboutPage(x,y,w,compact);
+        if(!updates::root().empty()){
+            y+=gap;
+            headingRow(L"Updates",2,YADA_LYRIC_EFFECTS?L"Full":L"Lite");
+            row(A::AutoUpdate,ic::sync,L"Automatic updates",L"Check on launch and apply on next start",
+                L"Automatic updates",updates::automatic());
+            row(A::CheckUpdate,ic::refresh,L"Check for updates",L"Download changed files only",L"Check for updates");
+        }
+        break;
     }
     endScroll(y);
     // Scrolled-out controls are absent from the tab order. Reveal a neighbour

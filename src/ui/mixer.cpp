@@ -1,11 +1,40 @@
 #include "ui/app.h"
 #include "ui/beat_strip.h"
+#include "audio/auto_tempo.h"
 #include <numbers>
 
 namespace pm {
 namespace {
 using D=Decks;
 constexpr float pi=std::numbers::pi_v<float>;
+// The leading columns light one dot at a time. A second wave settles the
+// entire strip into solid segments after the hold has committed.
+void holdSegments(Canvas& canvas,Rect r,float progress,float finish,float opacity,bool reduce){
+    constexpr int count=18;
+    const float dx=r.w/count;
+    const float edge=progress*(count+1);
+    auto red=Color::rgb(0xd62f49),light=Color::rgb(0xffadb3);
+    canvas.mask(r,10);
+    canvas.box(r,10,Color::rgb(0x19191c).alpha(opacity));
+    for(int k=0;k<count;k++){
+        float fill=std::clamp(edge-k,0.f,1.f);
+        float flash=reduce?0.f:std::max(0.f,1-std::abs((finish>=0?finish*(count+5):edge-1.5f)-k)*.46f);
+        float solid=finish<0?0.f:std::clamp((finish*(count+5)-k-1)*.5f,0.f,1.f);
+        Rect bar{r.x+dx*k+.6f,r.y,dx-1.2f,r.h};
+        auto color=mix(red,light,flash*.86f);
+        canvas.box(bar,0,mix(Color::rgb(0x2e2e33),color,fill*(.46f+solid*.54f)).alpha(opacity));
+        if(solid>=1||!fill||reduce)continue;
+        int dots=std::max(1,int(bar.w/2.7f));
+        float step=bar.w/dots;
+        for(int j=0;j<dots;j++)for(int row=0;row<12;row++){
+            float threshold=float((j*5+row*7+k*3)%13)/13;
+            if(fill<=threshold)continue;
+            float x=bar.x+(j+.5f)*step,y=r.y+(row+.5f)*r.h/12;
+            canvas.circle(x,y,std::min(1.f,step*.39f),mix(color,light,.17f).alpha(opacity*(1-solid)));
+        }
+    }
+    canvas.unmask();
+}
 constexpr View fxNames[]{L"Off",L"Echo",L"Delay",L"Flanger",L"Phaser",L"Trans",L"Roll",L"Reverb",L"Spiral"};
 constexpr View divisions[]{L"⅛",L"¼",L"½",L"1",L"2",L"4"};
 }
@@ -84,7 +113,8 @@ void App::beatStrip(Rect r){
     auto& m=decks.mix;
     const bool compact=r.w<610;
     canvas.box(r,22,theme.low);
-    const float label=compact?34.f:87.f,tools=compact?105.f:146.f;
+    const bool shortStrip=r.h<60;
+    const float label=compact?34.f:87.f,tools=shortStrip?196.f:compact?105.f:146.f;
     Rect graph{r.x+label,r.y+6,r.w-label-tools,r.h-12};
     const double pixels=std::clamp(graph.w/5.f,68.f,250.f);
     BeatLane lanes[2]{};
@@ -142,8 +172,9 @@ void App::beatStrip(Rect r){
     }
     node({A::Text,0,217},graph,L"Beat match").status=status;
     Rect right{graph.r()+6,r.y+6,tools-12,r.h-12};
-    canvas.text(status,{right.x,right.y,right.w,right.h-37},compact?11.f:12.5f,theme.ink,640,Mid);
-    Rect action{right.x,right.b()-36,right.w,36};
+    Rect caption=shortStrip?Rect{right.x,r.y,right.w-98,r.h}:Rect{right.x,right.y,right.w,right.h-37};
+    canvas.text(status,caption,compact?11.f:12.5f,theme.ink,640,Mid);
+    Rect action=shortStrip?Rect{right.r()-96,r.cy()-17,96,34}:Rect{right.x,right.b()-36,right.w,36};
     if(cfg.deckProject.empty())
         pill(A::DeckLibrary,action,compact?0:ic::search,L"Find tracks",theme.tint,theme.onTint,false,13);
     else{
@@ -157,50 +188,256 @@ void App::deckSurface(float x,float& y,float w){
         canvas.text(L"Live mix · The host operates the decks",{x,y,w,42},17,theme.ink,650);
         y+=48;return;
     }
-    // The physical deck, mixer and deck take 34 %, 32 %, 34 % of the face.
-    // Below the minimum pad width, move whole modules, never individual keys.
-    float strip=std::clamp(scroller.h*.13f,74.f,96.f);
-    beatStrip({x,y,w,strip});y+=strip+6;
-    float h=std::clamp(scroller.h-strip-12,436.f,645.f);
-    float middle=std::clamp(w*.32f,318.f,478.f);
-    if(w>=940){
-        // Keep the pads and crossfader in view on short laptop screens.
-        float zoom=std::clamp((scroller.h-strip-12)/h,.83f,1.f);
-        ItemScope face(*this,pose.then({x,y,zoom}));
-        middle/=zoom;
-        float side=(w/zoom-middle-12)/2;
-        drawDeck({0,0,side,h},0);
-        drawMixer({side+6,0,middle,h});
-        drawDeck({w/zoom-side,0,side,h},1);
-        y+=h*zoom+9;
-    }else{
-        if(w>=638){
-            float side=(w-6)/2;
-            drawDeck({x,y,side,h},0);drawDeck({x+side+6,y,side,h},1);
-            y+=h+6;
-        }else{
-            drawDeck({x,y,w,h},0);y+=h+6;
-            drawDeck({x,y,w,h},1);y+=h+6;
-        }
-        drawMixer({x,y,w,h});y+=h+9;
+    const auto& automatic=fx.automatic;
+    const bool stackAuto=w<620;
+    const bool tight=scroller.h<400;
+    const float strip=tight?44.f:std::clamp(scroller.h*.13f,74.f,96.f);
+    const float barH=tight?34.f:42.f;
+    const float tabW=std::min(114.f,(w-128)/3);
+    const float left=x+w-3*tabW;
+    canvas.text(L"Auto Remix",{x+6,y,w-3*tabW-8,barH},tight?16.f:19.f,theme.ink,730);
+    auto& feedback=decks.tabs;
+    auto& contact=decks.contact;
+    constexpr View labels[]{L"Manual",L"Mashup",L"Vinahouse"};
+    constexpr wchar_t icons[]{ic::tune,ic::shuffle,ic::bolt};
+    // Retarget the same springs on a reversal, including during a hold.
+    // The indicator's trailing edge catches up after the leading edge.
+    bool initial=feedback.selected.x<0;
+    auto follow=[&](Spring& s,double target,Token token){
+        if(initial||previewScope)s.jump(target);
+        else{s.to(target);tick(s,token,.001);}
+    };
+    follow(feedback.selected,automatic.mode,{635,.88});
+    follow(feedback.trail,automatic.mode,{310,.93});
+    follow(feedback.automatic,automatic.mode!=AutoRemix::Off,{320,.97});
+    if(automatic.mode){
+        feedback.lastAuto=automatic;
+        follow(feedback.vinahouse,automatic.mode==AutoRemix::Vinahouse,{365,.94});
     }
-    bool narrow=w<640;
-    connected({x,y,w,42},{
-        {{A::Deck,D::Neutral},ic::refresh,L"Reset decks",false,Tone::Surface,true},
-        {{A::Deck,D::Split},ic::headphones,devicePrefs.dedicated()?L"DJ headphones":L"Split cue",
-         devicePrefs.dedicated()?!routes.aux.empty()&&!audio->auxFailed:decks.mix.split,Tone::Soft,true},
-        {{A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue",false,Tone::Soft,true}
-    },false,narrow?12.5f:14.f);
-    y+=48;
-    const unsigned micFx=audio->mic.effects.load();
-    float indent=narrow?0.f:128.f;
-    if(!narrow)canvas.text(L"Local mic",{x+12,y,112,42},14,theme.sub,650);
-    connected({x+indent,y,w-indent,42},{
-        {{A::Deck,D::MicEq},0,L"Voice EQ",bool(micFx&Microphone::VoiceEq),Tone::Soft,true},
-        {{A::Deck,D::MicEcho},0,L"Mic echo",bool(micFx&Microphone::Echo),Tone::Soft,true},
-        {{A::Deck,D::Talkover},0,L"Talkover",bool(micFx&Microphone::Talkover),Tone::Soft,true}
-    },false,narrow?12.5f:14.f);
-    y+=53;
+    float indicator=std::clamp(feedback.selected.get(),0.f,2.f);
+    float trail=std::clamp(feedback.trail.get(),0.f,2.f);
+    canvas.box({left,y+barH-1,3*tabW,1},.5f,theme.muted.alpha(.25f));
+    for(int i=0;i<3;i++){
+        Action a{A::Deck,D::ManualMix+Id(i)};
+        Rect tab{left+tabW*i,y,tabW,barH};
+        auto& n=node(a,tab,labels[i],automatic.mode==i);
+        if(n.bounds.h<=0)continue;
+        auto ink=mix(theme.sub,theme.accent,n.select.unit());
+        state(n,tab.inset(2),10,ink);
+        bool held=contact.active&&contact.button==a;
+        if(held)n.hideTooltip=true;
+        double age=held?clock-contact.down:clock-feedback.ended;
+        bool finished=!held&&feedback.tab==a.arg&&feedback.completed;
+        float progress=0,opacity=0;
+        if(held){
+            progress=std::clamp(float(age*1000/D::resetDelay),0.f,1.f);
+            opacity=std::clamp(float((age-.09)*12),0.f,1.f);
+            moving=true;
+        }else if(feedback.tab==a.arg){
+            float tail=std::clamp(float((age-(finished?.61:0))/.19),0.f,1.f);
+            opacity=(1-tail)*(finished?1.f:std::clamp((feedback.progress*.001f*D::resetDelay-.09f)*12,0.f,1.f));
+            progress=finished?1.f:feedback.progress*(1-tail);
+            moving|=tail<1;
+        }
+        if(opacity<1){
+            float lift=flow::smooth(n.select.unit());
+            float size=22+2*lift-1.4f*n.press.unit();
+            auto icon=tab.move(0,-.5f-1.5f*lift);
+            if(lift<1)canvas.icon(icons[i],icon,size,ink.alpha((1-opacity)*(1-lift)));
+            if(lift>0)canvas.icon(icons[i],icon,size,ink.alpha((1-opacity)*lift),true);
+        }
+        if(opacity>0){
+            Rect fill=tab.inset(2);
+            holdSegments(canvas,fill,progress,finished?float(age/.49):-1.f,opacity,reduce);
+            auto white=Color::rgb(0xffffff).alpha(opacity);
+            if(finished)canvas.rotatingIcon(ic::check,fill,22,white,reduce?0:float(-26*std::max(0.,1-age*7)),true);
+            else canvas.rotatingIcon(ic::refresh,fill,21,white,reduce?0:progress*360);
+        }
+    }
+    float leading=std::min(indicator,trail),stretch=std::abs(indicator-trail);
+    canvas.box({left+(leading+.5f)*tabW-17,y+barH-3,34+stretch*tabW,3},1.5f,theme.accent);
+    y+=barH+(tight?2:6);
+    const float top=y;
+    float automaticAmount=feedback.automatic.unit();
+    float vinaAmount=feedback.vinahouse.unit();
+    float deckHeight=std::clamp(scroller.h-strip-barH-18,436.f,645.f);
+    float zoom=std::clamp((scroller.h-strip-barH-18)/deckHeight,.83f,1.f);
+    float manualHeight=strip+6+(w>=940?deckHeight*zoom:w>=638?deckHeight*2+6:deckHeight*3+12)+9+48+53;
+    float autoHeight=(stackAuto?368.f:184.f)+78+55+(stackAuto?50*flow::smooth(vinaAmount):0);
+    float panelHeight=std::lerp(manualHeight,autoHeight,automaticAmount);
+    if(feedback.automatic.active()||feedback.vinahouse.active())panelHeight=std::round(panelHeight*2)*.5f;
+
+    // The two faces share a viewport and a single animated layout height.
+    // Keep outgoing controls out of hit testing and accessibility.
+    auto deckPanel=[&](bool isAuto,auto draw){
+        // Fade through the page surface. At most one deck face is painted
+        // per frame, including on rapid reversals. Text stays at native scale.
+        constexpr float crossover=.41f;
+        if(isAuto!=(automaticAmount>=crossover))return;
+        float amount=isAuto?(automaticAmount-crossover)/(1-crossover):1-automaticAmount/crossover;
+        float alpha=flow::smooth(amount*1.65f);
+        if(alpha<=0)return;
+        float shift=(isAuto?1.f:-1.f)*std::min(45.f,w*.06f)*(1-amount)*(1-amount);
+        Rect clip{x-2,top-1,w+4,panelHeight+1};
+        auto oldClip=hitClip;
+        auto first=visible.size();
+        if(amount<1){
+            hitClip=hitClip.intersect(screen(clip));
+            canvas.clip(clip);
+        }
+        {
+            ItemScope slide(*this,pose.then({shift,0}));
+            draw(top);
+        }
+        if(amount<1){
+            if(alpha<1)canvas.box(clip,0,theme.surface.alpha(1-alpha));
+            canvas.unclip();hitClip=oldClip;
+        }
+        if(isAuto!=bool(automatic.mode)||alpha<.5f)visible.resize(first);
+    };
+    deckPanel(true,[&](float y){
+        const auto& options=feedback.lastAuto;
+        const auto next=playback.next();
+        const bool vina=options.mode==AutoRemix::Vinahouse;
+        float cardW=stackAuto?w:(w-8)*.5f;
+        for(int i=0;i<2;i++){
+            auto t=i?(next&&playback.repeat!=2?song(playback.queue[*next]):nullptr):active();
+            auto color=i?theme.alt:theme.accent;
+            Rect card{x+(stackAuto?0:i*(cardW+8)),y,cardW,176};
+            canvas.box(card,24,mix(theme.low,color,.055f));
+            Rect r{card.x+16,y+16,cardW-32,144};
+            if(t)cover(t->id,{r.x,r.y,54,54},15,true);
+            else canvas.icon(ic::queue_music,{r.x,r.y,54,54},26,color);
+            canvas.text(i?L"B   /   UP NEXT":L"A   /   NOW PLAYING",{r.x+67,r.y,r.w-67,16},11,color,740);
+            canvas.text(t?t->title:L"No next song",{r.x+67,r.y+16,r.w-67,23},17,theme.ink,740);
+            canvas.text(t?t->artist:L"Add a song to the queue",{r.x+67,r.y+39,r.w-67,18},13,theme.sub,510);
+            auto& info=feedback.overview[i];
+            if(automatic.mode){
+                auto latest=audio->overview[i].load();
+                if(latest&&t&&latest->id==t->id)info=std::move(latest);
+            }
+            if(info&&(!t||info->id!=t->id)){info.reset();feedback.wave[i].jump(0);}
+            Rect wave{r.x,r.y+68,r.w,44};
+            auto pos=i?0.:audio->position.load();
+            bool graph=info&&!info->streaming&&info->duration>0;
+            follow(feedback.wave[i],graph,{285,.88});
+            if(graph){
+                float dx=wave.w/float(info->peaks.size());
+                for(size_t k=0;k<info->peaks.size();k++){
+                    float open=feedback.wave[i].active()?flow::reveal(feedback.wave[i].unit(),float(k)*.033f):1.f;
+                    float halfHeight=std::max(1.f,wave.h*.5f*info->peaks[k]*open);
+                    float x0=(float(k)+.34f)*dx;
+                    canvas.line(wave.x+x0,wave.cy()-halfHeight,wave.x+x0,wave.cy()+halfHeight,
+                                dx*.68f,color.alpha(x0<wave.w*pos/info->duration?.95f:.44f));
+                }
+                if(options.drops&&info->drop>=0){
+                    float mark=wave.x+wave.w*float(info->drop/info->duration);
+                    canvas.line(mark,wave.y,mark,wave.b(),2,theme.ink);
+                    canvas.box({mark-3,wave.y-2,6,6},3,theme.ink);
+                }
+            }else if(t){
+                canvas.text(info&&info->streaming?L"Live analysis":L"Listening for the beat…",wave,14,color,580);
+            }
+            if(t&&info){
+                auto bpm=info->bpm?std::format(L"{:.1f} BPM",info->bpm):Str(L"Free tempo");
+                canvas.text(bpm,{r.x,r.b()-23,100,23},14,color,690);
+                Str status=options.drops&&info->drop>=0?L"Drop  "+timeText(info->drop):
+                    info->streaming?L"Live":L"Queue blend";
+                canvas.text(status,{r.x+106,r.b()-23,r.w-106,23},13,theme.sub,590,Right);
+            }
+            if(stackAuto||i)y+=card.h+8;
+        }
+        float half=(w-6)*.5f;
+        auto info=feedback.overview[0];
+        double bpm=info&&info->id==current?info->bpm:0.;
+        if(bpm>0){
+            auto plan=automix::tempo(options,bpm,mixState.token);
+            if(!feedback.tempo.x||options.manual(mixState.token))feedback.tempo.jump(plan.target);
+            follow(feedback.tempo,plan.target,{410,.96});
+            int displayed=std::clamp(int(std::round(feedback.tempo.x)),plan.minimum,plan.maximum);
+            studioFader({x,y,half,70},{A::DeckValue,D::AutoTempo},
+                options.manual(mixState.token)?L"Tempo":half<220?L"Auto":L"Auto tempo",
+                displayed,plan.minimum,plan.maximum,
+                std::format(L"{} BPM",displayed),groups::grid(0,0,1,2,22,7),true);
+        }else{
+            canvas.box({x,y,half,70},22,theme.tint);
+            canvas.text(L"Auto tempo",{x,y,half,70},14,theme.onTint,670,Mid);
+        }
+        studioFader({x+half+6,y,half,70},{A::DeckValue,D::AutoDepth},L"Intensity",automatic.depth,0,100,
+            std::format(L"{}%",automatic.depth),groups::grid(0,1,1,2,22,7));
+        y+=78;
+        // Morph the shared drop control in place. Drums and bass unfold
+        // to its right without moving the queue button on wide screens.
+        float full=stackAuto?w:w-164;
+        float firstWidth=std::lerp(std::min(w*.5f,220.f),full/3-2,vinaAmount);
+        pill({A::Deck,D::AutoDrop},{x,y,firstWidth,42},firstWidth>132?ic::auto_awesome:0,L"Auto drop",
+            options.drops?theme.tint:theme.low,options.drops?theme.onTint:theme.ink);
+        float show=stackAuto?flow::smooth((vinaAmount-.65f)/.35f):flow::smooth((vinaAmount-.06f)/.94f);
+        if(show>0){
+            auto before=visible.size();
+            float start=firstWidth+4;
+            Rect row{x+start,y,full-start,42};
+            if(show<1)canvas.clip(row);
+            {
+                ItemScope slide(*this,pose.then({-26*(1-show),0}));
+                connected(row,{
+                    {{A::Deck,D::AutoDrums},0,L"Drums",options.drums,Tone::Soft,true},
+                    {{A::Deck,D::AutoBass},0,L"Bass",options.bass,Tone::Soft,true}
+                });
+            }
+            if(show<1){
+                canvas.box(row,0,theme.surface.alpha(1-show));
+                canvas.unclip();
+            }
+            if(!vina||show<.5f)visible.resize(before);
+        }
+        if(stackAuto)y+=50*flow::smooth(vinaAmount);
+        pill({A::Nav,Id(Page::Queue)},{x+w-156,y,156,42},ic::queue_music,L"Play queue",theme.high,theme.ink);
+    });
+    deckPanel(false,[&](float y){
+        float h=deckHeight;
+        // The physical deck, mixer and deck take 34 %, 32 %, 34 % of the face.
+        // Below the minimum pad width, move whole modules, never individual keys.
+        beatStrip({x,y,w,strip});y+=strip+6;
+        float middle=std::clamp(w*.32f,318.f,478.f);
+        if(w>=940){
+            // Keep the pads and crossfader in view on short laptop screens.
+            ItemScope face(*this,pose.then({x,y,zoom}));
+            middle/=zoom;
+            float side=(w/zoom-middle-12)/2;
+            drawDeck({0,0,side,h},0);
+            drawMixer({side+6,0,middle,h});
+            drawDeck({w/zoom-side,0,side,h},1);
+            y+=h*zoom+9;
+        }else{
+            if(w>=638){
+                float side=(w-6)/2;
+                drawDeck({x,y,side,h},0);drawDeck({x+side+6,y,side,h},1);
+                y+=h+6;
+            }else{
+                drawDeck({x,y,w,h},0);y+=h+6;
+                drawDeck({x,y,w,h},1);y+=h+6;
+            }
+            drawMixer({x,y,w,h});y+=h+9;
+        }
+        bool narrow=w<640;
+        connected({x,y,w,42},{
+            {{A::Deck,D::Neutral},ic::refresh,L"Reset decks",false,Tone::Surface,true},
+            {{A::Deck,D::Split},ic::headphones,devicePrefs.dedicated()?L"DJ headphones":L"Split cue",
+             devicePrefs.dedicated()?!routes.aux.empty()&&!audio->auxFailed:decks.mix.split,Tone::Soft,true},
+            {{A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue",false,Tone::Soft,true}
+        },false,narrow?12.5f:14.f);
+        y+=48;
+        const unsigned micFx=audio->mic.effects.load();
+        float indent=narrow?0.f:128.f;
+        if(!narrow)canvas.text(L"Local mic",{x+12,y,112,42},14,theme.sub,650);
+        connected({x+indent,y,w-indent,42},{
+            {{A::Deck,D::MicEq},0,L"Voice EQ",bool(micFx&Microphone::VoiceEq),Tone::Soft,true},
+            {{A::Deck,D::MicEcho},0,L"Mic echo",bool(micFx&Microphone::Echo),Tone::Soft,true},
+            {{A::Deck,D::Talkover},0,L"Talkover",bool(micFx&Microphone::Talkover),Tone::Soft,true}
+        },false,narrow?12.5f:14.f);
+    });
+    y=top+panelHeight;
 }
 
 void App::drawDeck(Rect r,int i){

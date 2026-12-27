@@ -3,6 +3,9 @@
 #include "audio/console.h"
 #include "audio/beat_fx.h"
 #include "audio/dsp.h"
+#ifndef YADA_AUDIO_ONLY
+#include "audio/auto_remix.h"
+#endif
 #include <condition_variable>
 #include <immintrin.h>
 #include <optional>
@@ -67,6 +70,13 @@ struct PreparedReader {
         return eq.active();
     }
 #endif
+#ifndef YADA_AUDIO_ONLY
+    std::unique_ptr<automix::Layer> layer;
+    void analyze(int side,Audio& owner){
+        if(!layer)layer=std::make_unique<automix::Layer>();
+        layer->update(*reader,remoteSource(reader->source),side,owner.overview[side]);
+    }
+#endif
     std::unique_ptr<Analysis> ending,opening;
     BeatPlan plan;
     PlaybackSpeed lockedA,lockedB;
@@ -75,14 +85,21 @@ struct PreparedReader {
     double fadeFrames{}; // incoming overlap in source frames, owned by the decoder
     std::atomic<bool> done{};
     std::thread thread;
-    PreparedReader(Source src,double from,std::stop_token parent,HANDLE readyEvent=nullptr)
+    PreparedReader(Source src,double from,std::stop_token parent,HANDLE readyEvent=nullptr,bool preview=false)
         :cancel(parent,[this]{child.request_stop();}){
-        auto open=[this,src=std::move(src),from,prefetch=readyEvent!=nullptr]()mutable{
+        auto open=[this,src=std::move(src),from,preview,prefetch=readyEvent!=nullptr]()mutable{
             auto stop=child.get_token();
             for(unsigned attempt=0;;++attempt){
                 try{
                     auto next=std::make_unique<PlaybackReader>(src,from,stop);
                     if(!next->prime())throw MediaError{MF_E_INVALID_FILE_FORMAT};
+#ifndef YADA_AUDIO_ONLY
+                    if(preview&&remoteSource(src)){
+                        next->bufferIntro(16*Audio::rate);
+                        layer=std::make_unique<automix::Layer>();
+                        layer->part.intro(next->preview,stop);
+                    }
+#endif
                     reader=std::move(next);return;
                 }catch(const MediaError& e){
                     // An intermittent failure while preparing the next song
@@ -253,6 +270,8 @@ void Audio::decode(){
             Platter platter[2];
             std::unique_ptr<BeatFx> fxUnit[2];
             DrumBank kit;
+            bool wasAuto=false,earlyPreview=false;
+            overview[0].store(nullptr);overview[1].store(nullptr);
             unsigned revision=0;
 #endif
             bool attempted=false;
@@ -276,6 +295,9 @@ void Audio::decode(){
                         active->ending.reset();
                     if(candidate.id!=upcoming.id||candidate.path!=upcoming.path||candidate.repeatOne!=upcoming.repeatOne){
                         warm.reset();attempted=false;candidate=std::move(upcoming);
+#ifndef YADA_AUDIO_ONLY
+                        earlyPreview=false;overview[1].store(nullptr);
+#endif
                     }else if(!warm||!warm->fadeFrames){
                         // Keep the already opened decoder (and its network lease).
                         // The opener owns the reader until done is published.
@@ -339,7 +361,36 @@ void Audio::decode(){
 #else
                 PlaybackSpeed speed;
 #endif
+                double fade=fx.fade;
                 out.transition=0;
+#ifndef YADA_AUDIO_ONLY
+                const auto& opt=fx.automatic;
+                const bool automatic=opt.mode&&!live&&!compare;
+                const bool pair=automatic&&!candidate.repeatOne&&candidate.id&&candidate.id!=a->source.id;
+                if(automatic){
+                    active->analyze(0,*this);
+                    speed=active->layer->speed(opt,speed,a->source.remix.token);
+                    active->releaseLeft=0;
+                    auto bpm=active->layer->part.map.view.bpm;
+                    double master=bpm*automix::tempo(opt,bpm).grid*speed.ratio();
+                    fade=pair?(master>0?16*60./master:5.):0;
+                }
+                if(wasAuto&&!automatic){
+                    a->monitor={};active->layer.reset();
+                    overview[0].store(nullptr);overview[1].store(nullptr);
+                    if(warm&&!warm->fadeFrames){warm.reset();attempted=false;}
+                    else if(warm&&warm->reader){
+                        warm->reader->monitor={};
+                        warm->layer.reset();
+                    }
+                    earlyPreview=false;
+                }
+                wasAuto=automatic;
+                // Let an audible blend finish even when Auto Remix was toggled off.
+                if(warm&&warm->fadeFrames)fade=std::max(fade,1.);
+#else
+                constexpr bool pair=false;
+#endif
                 if(active->releaseLeft>0){
                     speed.tempo=1+(active->plan.factor-1)*active->releaseLeft/active->plan.release;
                     active->releaseLeft=std::max(0.,active->releaseLeft-blockSize/double(rate));
@@ -349,7 +400,7 @@ void Audio::decode(){
                 auto left=(endFrame-a->frame())/out.speed;
                 bool remote=remoteSource(candidate);
 #if !defined(YADA_AUDIO_ONLY)
-                bool beat=fx.beatMix&&fx.fade>0&&!candidate.repeatOne;
+                bool beat=!automatic&&fx.beatMix&&fx.fade>0&&!candidate.repeatOne;
 #else
                 constexpr bool beat=false;
 #endif
@@ -359,16 +410,30 @@ void Audio::decode(){
                 if(beat&&candidate.id&&endFrame>0&&!active->ending&&left<=(fx.fade+35)*rate&&
                    (!a->observe||left<(fx.fade+1)*rate))
                     active->ending=std::make_unique<Analysis>(a->source,true,a->info.duration,a->tailBeats);
-                if(candidate.id&&!attempted&&left<=(fx.fade+(remote?12:2))*rate){
+                const bool prefetchDue=left<=(fade+(remote?12:2))*rate;
+#ifndef YADA_AUDIO_ONLY
+                // A speculative remote preview may fail minutes before the
+                // transition. Retry once at the ordinary prefetch deadline.
+                if(earlyPreview&&prefetchDue&&(!warm||(warm->done&&!warm->reader))){
+                    warm.reset();attempted=false;earlyPreview=false;
+                }
+#endif
+                if(candidate.id&&!attempted&&((pair&&playing)||prefetchDue)){
+#ifndef YADA_AUDIO_ONLY
+                    earlyPreview=pair&&remote&&!prefetchDue;
+#endif
                     attempted=true;
                     try{
                         prepareLocal(candidate);
-                        warm=std::make_unique<PreparedReader>(candidate,0,cancel,HANDLE(space));
+                        warm=std::make_unique<PreparedReader>(candidate,0,cancel,HANDLE(space),pair);
                     }
                     catch(...){warm.reset();}
                 }
                 auto b=warm&&warm->done.load(std::memory_order_acquire)?warm->reader.get():nullptr;
                 if(b&&!warm->fadeFrames)b->source.remix.choice=candidate.remix.choice;
+#ifndef YADA_AUDIO_ONLY
+                if(pair&&b)warm->analyze(1,*this);
+#endif
                 if(beat&&warm&&!warm->opening)warm->opening=std::make_unique<Analysis>(candidate,false,0);
                 out.serial=serial;out.occurrence=occurrence;out.id=a->source.id;out.start=a->frame()/rate;
                 out.length=a->info.duration;
@@ -402,12 +467,16 @@ void Audio::decode(){
                 if(gain!=1)for(unsigned i=0;i<2*out.count;++i)out.samples[i]*=gain;
 #if !defined(YADA_AUDIO_ONLY)
                 out.processed|=a->remix.process(out.samples.data(),out.count,pa,a->info.channels==1);
+                if(automatic){
+                    auto layer=pair&&b&&warm->layer->ready?&warm->layer->part:nullptr;
+                    out.processed|=active->layer->render(out.samples.data(),out.count,out.start,out.speed,opt,layer);
+                }
                 out.mono=a->info.channels==1||a->remix.needsStereo();out.pan=a->remix.pan();
 #else
                 out.processed|=active->filter(out.samples.data(),out.count,fx.studio.eq);
                 out.mono=a->info.channels==1;out.pan=0;
 #endif
-                if(!manual&&b&&fx.fade>0&&endFrame>0&&out.count){
+                if(!manual&&b&&fade>0&&endFrame>0&&out.count){
                     // Once the fade starts, keep its position in the music
                     // fixed. A speed change must not jump the mix forward or
                     // momentarily cut the incoming track out.
@@ -416,10 +485,23 @@ void Audio::decode(){
 #if !defined(YADA_AUDIO_ONLY)
                     auto pb=roomBacking(compare?RemixParams{}:b->source.remix.resolve(fx.studio),backing);
                     auto second=playbackSpeed(pb);
+                    double matchedBpm=0;
+                    if(pair){
+                        second=warm->layer->speed(opt,second,b->source.remix.token);
+                        double ba=active->layer->part.map.view.bpm,bb=warm->layer->part.map.view.bpm;
+                        if(ba>0&&bb>0){
+                            double master=ba*automix::tempo(opt,ba).grid*out.speed;
+                            double follow=master/(bb*automix::tempo(opt,bb).grid);
+                            if(automix::canMatch(opt,follow,second.ratio())){
+                                matchedBpm=master;
+                                second.tempo=follow;
+                            }
+                        }
+                    }
 #else
                     PlaybackSpeed second;
 #endif
-                    auto classic=std::min({fx.fade*rate*out.speed,endFrame/2,b->info.duration*rate*out.speed/(2*second.ratio())});
+                    auto classic=std::min({fade*rate*out.speed,endFrame/2,b->info.duration*rate*out.speed/(2*second.ratio())});
                     if(!warm->planned&&left<classic/out.speed+out.count){
                         warm->planned=true;
                         warm->lockedA=speed;warm->lockedB=second;
@@ -429,15 +511,28 @@ void Audio::decode(){
                     }
 #ifndef YADA_AUDIO_ONLY
                     if(!beat||speed!=warm->lockedA||second!=warm->lockedB)warm->plan={};
+                    if(pair&&warm->planned){
+                        auto& ma=active->layer->part.map;
+                        auto& mb=warm->layer->part.map;
+                        if(matchedBpm>0){
+                            double spanSeconds=classic/(rate*out.speed),period=60./matchedBpm;
+                            double offset=(a->info.duration-ma.phase)/out.speed-spanSeconds+mb.phase/second.ratio();
+                            double delay=std::ceil(offset/period-1.e-8)*period-offset;
+                            if(spanSeconds-delay>=4*period)warm->plan.seconds=spanSeconds-delay;
+                        }
+                    }
 #endif
                     auto& plan=warm->plan;
-                    second.tempo=plan.factor;
+                    second.tempo*=plan.factor;
                     auto span=warm->fadeFrames>0?warm->fadeFrames:plan.seconds?plan.seconds*rate*out.speed:classic;
                     auto overlap=span/out.speed;
                     if(overlap>0&&left<overlap+out.count){
                         warm->fadeFrames=span;
                         unsigned start=unsigned(std::max(0.,left-overlap));
                         unsigned count=0;
+#ifndef YADA_AUDIO_ONLY
+                        double bStart=b->frame()/rate;
+#endif
                         try{count=b->pull(extra.data(),out.count-start,second);}
                         catch(...){warm.reset();b=nullptr;}
                         if(b){
@@ -446,6 +541,7 @@ void Audio::decode(){
                             if(gain2!=1)for(unsigned i=0;i<2*count;i++)extra[i]*=gain2;
 #if !defined(YADA_AUDIO_ONLY)
                             b->remix.process(extra.data(),count,pb,b->info.channels==1);
+                            if(pair)warm->layer->render(extra.data(),count,bStart,second.ratio(),opt);
 #else
                             warm->filter(extra.data(),count,fx.studio.eq);
 #endif
@@ -481,6 +577,9 @@ void Audio::decode(){
                 // the next song was already prepared, or there was none.
                 if(!out.count&&(quit||serial!=generation||next!=nextVersion))continue;
                 if(!out.count&&b){
+#ifndef YADA_AUDIO_ONLY
+                    earlyPreview=false;overview[1].store(nullptr);
+#endif
                     warm->releaseLeft=warm->plan.release;
                     warm->opening.reset();
                     active=std::move(warm);a=active->reader.get();candidate={};attempted=false;
