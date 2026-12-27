@@ -11,6 +11,7 @@ struct Request {
     bool publicDisk=false;
     bool refresh=false;
     MetadataCache::DiskUse diskUse=MetadataCache::DiskUse::Normal;
+    MetadataCache::Preview preview;
     Request(Endpoint,View key,View params={},View continuation={},bool disk=false,bool refresh=false);
 };
 struct Compatibility {
@@ -94,7 +95,7 @@ struct SearchService {
 };
 struct BrowseService {
     InnerTubeClient& api;
-    Result get(const Query&,Stop);
+    Result get(const Query&,Stop,const YouTubeMusic::FeedPreview& preview={});
 };
 struct RecommendationService {
     InnerTubeClient& api;

@@ -31,7 +31,6 @@ struct Audio::Endpoint {
     lan::AudienceDelay audience;
     unsigned pauseFrames{};
     lan::timing::FrameClock clock;
-    HitSounds hits;
     explicit Endpoint(Audio& owner):audio(owner),level(owner.volume){}
     ~Endpoint(){close();}
     void closeAux(bool lost=false){
@@ -206,7 +205,6 @@ struct Audio::Endpoint {
             if(wait==count)return;
         }
         unsigned signal=a.firstSignal.load(std::memory_order_relaxed)?0:count;
-        if(a.pendingHits.load(std::memory_order_relaxed))hits.trigger(a.pendingHits.exchange(0));
         unsigned done=wait;
         double sourceEnd=0;
         float energy=0;
@@ -252,8 +250,12 @@ struct Audio::Endpoint {
                 }
             }
             float target=a.volume.load(std::memory_order_relaxed);
+#if !defined(YADA_AUDIO_ONLY)
             if(route.stream&&route.cue)fifo.push(route,b.cue.data()+offset,n);
             split=b.splitCue&&!route.cue;
+#else
+            split=false;
+#endif
             for(unsigned i=0;i<n;++i){
                 float left=b.samples[2*(offset+i)],right=b.samples[2*(offset+i)+1];
                 if(split){
@@ -270,14 +272,19 @@ struct Audio::Endpoint {
                 data[2*(done+i)]*=level;
                 data[2*(done+i)+1]*=level;
             }
+#if !defined(YADA_AUDIO_ONLY)
             const bool monitor=a.mic.active();
             if(monitor)a.mic.mix(data+2*done,n,target*a.micGain.load(std::memory_order_relaxed));
-            hits.mix(data+2*done,n,target);
             limiter.process(data+2*done,n,b.processed||monitor);
+#else
+            limiter.process(data+2*done,n,b.processed);
+#endif
             offset+=n;done+=n;
             if(serial==a.generation){
+#if !defined(YADA_AUDIO_ONLY)
                 if(b.deckStamp){a.deckTime=b.deckTime;a.deckStamp=b.deckStamp;}
                 a.meterA=b.meterA;a.meterB=b.meterB;
+#endif
                 a.transition=b.transition;a.monoMix=b.mono;a.orbitPan=b.pan;
                 a.playbackRate.store(b.speed,std::memory_order_relaxed);
                 a.position=std::max(0.,b.start+(double(offset)-done)*b.speed/rate);
@@ -359,8 +366,6 @@ void Audio::render(){
                 device.drained=false;
                 device.level=volume;
                 device.limiter={};
-                device.hits.reset();
-                pendingHits=0;
             }
             if(device.drained.exchange(false)){
                 device.stop();
@@ -377,8 +382,6 @@ void Audio::render(){
                 if(device.running&&broadcast.appliedMs&&!device.pauseDrained)continue;
                 if(device.running&&broadcast.targetMs)visualizer.clear();
                 device.stop();
-                device.hits.reset();
-                pendingHits=0;
                 retryMain=retryAux=0;
             }
             if(!device.running){

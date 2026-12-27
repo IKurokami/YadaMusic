@@ -143,7 +143,9 @@ int wmain()try{
             L"https://yt3.ggpht.com/artist=s512-c-k?foo=1");
         VERIFY(artworkVariant(L"https://yt3.googleusercontent.com/p=w320-h180-rj",768)==
             L"https://yt3.googleusercontent.com/p=w768-h432-rj");
-        VERIFY(artworkVariant(L"https://i.ytimg.com/vi/1234567890a/hqdefault.jpg?x=3",512)==
+        constexpr View videoThumb=L"https://i.ytimg.com/vi/1234567890a/hqdefault.jpg?x=3";
+        VERIFY(artworkVariant(videoThumb,384)==videoThumb);
+        VERIFY(artworkVariant(videoThumb,512)==
             L"https://i.ytimg.com/vi/1234567890a/maxresdefault.jpg");
         for(View unchanged:{L"https://example.org/album=w120-h120",L"https://yt3.ggpht.com/a?w=w120-h120",
             L"https://lh3.googleusercontent.com/p=w99999999999999999-h10",L"https://yt3.ggpht.com/a=w2048-h2048",

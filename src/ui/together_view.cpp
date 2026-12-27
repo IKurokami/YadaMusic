@@ -27,13 +27,15 @@ void App::roomCounter(Rect box,const Theme& colors,float opacity){
 void App::roomBadge(Rect box,RoomEntry entry){
     auto& room=together.status;
     if(!room.live||box.w<28)return;
-    auto singer=room.member(room.music.karaoke.singer);
+    auto singer=fullEdition?room.member(room.music.karaoke.singer):nullptr;
     auto& n=node({A::Listen,Together::Open,int(entry)},box,singer?L"Return to karaoke room":L"Return to listening room",true);
     n.hideTooltip=true;
     n.status=singer?L"Current singer · "+singerNames(room.music.onStage()):
         std::format(L"{} listening · {} requests",room.people.size(),room.requests.size());
+#if YADA_FULL
     if(together.startingMic)n.status+=L" · Starting mic · Ctrl + Shift + M to cancel";
     else if(together.sharingMic)n.status+=L" · Mic live · Ctrl + Shift + M to mute";
+#endif
     if(launchingFrom(entry))return;
     auto b=box.inset(1.6f*n.press.unit());
     canvas.box(b,b.h/2,theme.tint);
@@ -43,13 +45,13 @@ void App::roomBadge(Rect box,RoomEntry entry){
 void App::roomMark(Rect b,Color ink,float opacity){
     auto& room=together.status;
     float x=b.x+std::min(22.f,b.w*.5f);
-    if(room.music.karaoke.singer)canvas.icon(together.sharingMic?ic::mic:ic::mic_off,{x-12,b.y,24,b.h},20,
+    if(fullEdition&&room.music.karaoke.singer)canvas.icon(together.sharingMic?ic::mic:ic::mic_off,{x-12,b.y,24,b.h},20,
         (together.sharingMic?theme.red:ink).alpha(opacity),true);
     else for(int i=0;i<4;++i){
         float h=playing&&!reduce?float(11+6*std::sin(clock*7+i*2.1)):6+3.f*(i%3);
         canvas.box({x-8+4.5f*i,b.cy()-h*.5f,2.8f,h},1.4f,ink.alpha(opacity));
     }
-    auto label=b.w>128?std::format(L"{} · {}",room.music.karaoke.singer?L"Karaoke":L"Together",room.people.size()):
+    auto label=b.w>128?std::format(L"{} · {}",fullEdition&&room.music.karaoke.singer?L"Karaoke":L"Together",room.people.size()):
         std::to_wstring(room.people.size());
     if(b.w>54)canvas.text(label,{x+16,b.y,b.r()-x-24,b.h},13.5f,ink.alpha(opacity),690);
     if(!room.knocks.empty()||!room.requests.empty())canvas.circle(b.r()-4,b.y+5,5,theme.accent.alpha(opacity));
@@ -94,7 +96,7 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
     const auto origin=layer.source.w>0?layer.source:Rect{20,full.h-66,46,46};
     const auto transition=roomMotion::at(origin,board,40*s,u);
     const bool badge=layer.subject.slot!=int(RoomEntry::Rail);
-    const bool karaoke=room.live&&room.music.karaoke.singer;
+    const bool karaoke=fullEdition&&room.live&&room.music.karaoke.singer;
     const auto coverBox=playerArt(player,s,karaoke).box;
     const float headerY=std::min(20*s,(board.y-39*s)*.5f);
     const float trailing=full.w-(immersive?59:205)*s;
@@ -167,9 +169,9 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
             auto chrome=theme.surface.alpha(.77f);
             button({A::Listen,T::Return},{18*s,y,40*s,40*s},ic::arrow_back,L"Back to player",chrome,theme.ink,21*s);
             Rect heading{69*s,y,177*s,40*s};
-            if(karaoke)node({A::Text,0,203},heading,L"Karaoke room");
+            if(fullEdition&&karaoke)node({A::Text,0,203},heading,L"Karaoke room");
             canvas.icon(karaoke?ic::mic:ic::headphones,{heading.x,y,23*s,heading.h},21*s,theme.accent,true);
-            canvas.text(karaoke?L"Karaoke room":L"Listen together",
+            canvas.text(fullEdition&&karaoke?L"Karaoke room":L"Listen together",
                         {heading.x+29*s,y,heading.w-29*s,heading.h},19*s,theme.ink,730);
             float liveU=t.livePill.unit();
             if(liveU>.01f&&full.w>884*s){
@@ -188,25 +190,30 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
             }
             const float remixWidth=104*s;
             connected({trailing-remixWidth-12*s,y,remixWidth,40*s},{
-                {{A::Listen,T::Remix},ic::graphic_eq,L"Remix",false,Tone::Track,true}
+                {{A::Listen,T::Remix},ic::graphic_eq,soundTitle,false,Tone::Track,true}
             },false,13.5f*s);
             auto& screenMode=node(A::Fullscreen,screenButton,immersive?L"Exit full screen":L"Full screen");
             groupCell(screenButton,groups::ends(0,immersive?1:4,20*s,6*s),
                 theme.surface.alpha(.64f),&screenMode,theme.onTint,false);
             canvas.icon(immersive?ic::close_fullscreen:ic::open_in_full,
                 screenButton.move(0,screenMode.press.unit()-screenMode.hover.unit()),21*s,theme.onTint);
+#if YADA_FULL
             if(karaoke&&room.music.karaoke.interactive){
                 bool error=!t.error.empty();
                 View notice=error?View(t.error):clock<t.feedbackUntil?View(t.feedback):View{};
                 roomVoice({0,board.b()+6*s,full.w,36*s},s,notice,error);
-            }else if(!t.error.empty()||(!t.feedback.empty()&&clock<t.feedbackUntil)){
+            }else
+#endif
+            if(!t.error.empty()||(!t.feedback.empty()&&clock<t.feedbackUntil)){
                 bool error=!t.error.empty();
                 auto text=error?View(t.error):View(t.feedback);
                 float w=std::min(full.w-25*s,canvas.text(text,{0,0,700*s,40*s},13.5f*s,{},610)+43*s);
                 Rect notice{full.cx()-w/2,board.b()+8*s,w,33*s};
                 canvas.box(notice,17*s,error?theme.red:theme.tint);
                 canvas.text(text,notice,13.5f*s,error?theme.surface:theme.onTint,610,Mid);
-            }else if(karaoke){
+            }
+#if YADA_FULL
+            else if(karaoke){
                 auto notice=Rect{0,board.b()+6*s,full.w,36*s};
                 if(t.hosting){
                     auto input=audio->mic.status();
@@ -220,6 +227,7 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
                 canvas.text(L"Only music is shared. Your microphone stays local.",
                     notice,13*s,theme.ink,580,Mid);
             }
+#endif
         }
     };
     // The empty player uses the same glyph as the launcher. Keep it out
@@ -356,7 +364,7 @@ void App::roomPlayer(Rect area,float s,float open){
     auto& t=together;auto& room=t.status;auto& m=room.music;
     auto entry=m.current();
     auto group=motion(area,open,1,flow::Axis::None);
-    auto singer=room.live?room.member(m.karaoke.singer):nullptr;
+    auto singer=fullEdition&&room.live?room.member(m.karaoke.singer):nullptr;
     auto [a,space,art]=playerArt(area,s,singer!=nullptr);
     auto line=[&](float top,float h){return Rect{area.x,top,area.w,h*a};};
     const float edge=art.w;

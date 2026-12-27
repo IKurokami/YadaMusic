@@ -89,7 +89,7 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
     QueueSlice local{playback.queue.size(),playback.cursor,true,playback.repeat};
     const bool loadingQueue=t.receiving&&music.order&&music.order->size()==1;
     auto upcoming=loadingQueue?0:t.room&&!t.hosting?music.remaining():local.displayed();
-    bool karaoke=room.live&&music.karaoke.interactive;
+    bool karaoke=fullEdition&&room.live&&music.karaoke.interactive;
     auto group=motion(r,open,2,flow::Axis::None);
     auto ink=theme.ink,sub=theme.sub,blue=theme.accent,soft=ink.alpha(.078f);
     auto surface=theme.surface.alpha(.62f);
@@ -118,10 +118,12 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
         canvas.text(upcoming>999?L"999+":std::to_wstring(upcoming),tag,13*s,blue,680,Mid);
         list.y+=53*s;list.h-=53*s;
     }
+#if YADA_FULL
     if(t.panel==Panel::Singers){
         if(activePanel)menuList={};
         roomSingers(layer,list,s,activePanel);return;
     }
+#endif
     if(requests){
         if(t.requestDetail){
             auto selected=std::ranges::find(room.requests,t.requestDetail,&lan::Suggestion::id);

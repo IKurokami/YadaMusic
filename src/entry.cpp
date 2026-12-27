@@ -6,6 +6,7 @@
 #include <map>
 #include "startup.h"
 #include "memory_report.h"
+#include "profile_reset.h"
 // MSVC puts compiler-generated dynamic initializers in XCU. Bracket
 // them without replacing the CRT entry point, TLS callbacks or SEH.
 extern "C" {
@@ -44,6 +45,11 @@ static Config parse(){
         else if(flag==L"--expanded")cfg.fullPlayer=true;
         else if(flag==L"--cover-lyrics")cfg.fullPlayer=cfg.coverLyrics=true;
 #if YADA_LYRIC_EFFECTS
+        else if(flag==L"--osu-library")cfg.osuLibrary=true;
+        else if(flag==L"--osu-song"){cfg.osuLibrary=true;cfg.osuSong=_wtoi(next().c_str());}
+        else if(flag==L"--osu-reveal")cfg.osuPreviewStage=std::clamp(float(_wtof(next().c_str())),0.f,1.f);
+        else if(flag==L"--osu-difficulty")cfg.osuDifficulty=_wtoi(next().c_str());
+        else if(flag==L"--osu-fixture")cfg.osuFixture=fs::absolute(next());
         else if(flag==L"--lyric-style")cfg.motionStyle=std::clamp(_wtoi(next().c_str()),0,int(kinetic::styles)-1);
         else if(flag==L"--lyric-tools")cfg.motionGroup=std::clamp(_wtoi(next().c_str()),0,int(kinetic::groups)-1);
 #endif
@@ -252,7 +258,7 @@ void Metrics::write(const fs::path& file,const Audio& audio,bool software,double
 "micDisableSamples":{},"micDisableMax":{:.4f},
 "micDisableFrames":{},"micDisableInputToPresentMax":{:.3f},
 "audioFrames":{},"underruns":{},"software":{},"firstAudioMs":{:.3f},"prepared":{},"transitions":{},
-"searchMs":{:.3f},"serviceRequests":{},"bodyBytes":{},"decodedBytes":{},"connectionsReused":{},
+"firstCatalogMs":{:.3f},"searchMs":{:.3f},"serviceRequests":{},"bodyBytes":{},"decodedBytes":{},"connectionsReused":{},
 "memoryHits":{},"diskHits":{},"coalesced":{},"retries":{},
 "playerReplies":{},"adTimelines":{},"audioFormats":{},"directFormats":{},"cipheredFormats":{}
 }})",first*1000,meaningful*1000,interactive*1000,
@@ -273,11 +279,45 @@ void Metrics::write(const fs::path& file,const Audio& audio,bool software,double
         int(worst.type),worst.operation,worst.ms,breakdown,micDisables.size(),value(micDisables,1),
         micFrames.size(),value(micFrames,1),
         audio.frames.load(),audio.underruns.load(),software,
-        audio.firstAudioMs.load(),audio.prepared.load(),audio.transitions.load(),search,
+        audio.firstAudioMs.load(),audio.prepared.load(),audio.transitions.load(),firstCatalog*1000,search,
         service.requests,service.transferred,service.bytes,service.reused,service.memoryHits,service.diskHits,
         service.coalesced,service.retries,service.playerReplies,service.adTimelines,service.audioFormats,service.directFormats,
         service.cipheredFormats);
 }
+}
+static int finishReset(const pm::fs::path& root,bool custom,bool hidden){
+    using namespace pm;
+    auto fail=[hidden](const wchar_t* message){
+        if(!hidden)MessageBoxW(nullptr,message,L"YadaMusic reset",MB_OK|MB_ICONWARNING);
+        return 1;
+    };
+    auto status=resetProfile(root);
+    for(int i=0;i<30&&status==ResetResult::Busy;++i){
+        Sleep(100);
+        status=resetProfile(root);
+    }
+    if(status==ResetResult::Busy)
+        return fail(L"YadaMusic could not access this profile. Close other copies of the player and try again.");
+    if(status==ResetResult::Unsafe)
+        return fail(L"YadaMusic found an unexpected file or linked folder. No data was deleted.");
+    if(status!=ResetResult::Done)
+        return fail(L"The reset was interrupted. Some data may remain. Reopen YadaMusic and try again.");
+    if(hidden)return 0;
+
+    // Never replay the old launch arguments (files, --play, or test options).
+    wchar_t exe[32768];
+    auto size=GetModuleFileNameW(nullptr,exe,DWORD(std::size(exe)));
+    if(size&&size<std::size(exe)){
+        Str command=std::format(L"\"{}\"",exe);
+        if(custom)command+=std::format(L" --profile \"{}\"",root.native());
+        STARTUPINFOW startup{sizeof(startup)};
+        PROCESS_INFORMATION process{};
+        if(CreateProcessW(exe,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process)){
+            CloseHandle(process.hThread);CloseHandle(process.hProcess);
+            return 0;
+        }
+    }
+    return fail(L"Your app data was deleted. Open YadaMusic again to finish restarting.");
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
     using namespace pm::startup;
@@ -292,9 +332,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         SetCurrentProcessExplicitAppUserModelID(L"YadaMusic.Windows");
         auto cfg=pm::parse();
         pm::startup::log.config=ticks();
+        auto profile=cfg.root.lexically_normal();
+        if(!profile.has_filename())profile=profile.parent_path();
+        const bool custom=cfg.previousLibrary.empty(),hidden=cfg.hidden;
         auto app=std::make_unique<pm::App>(std::move(cfg),start);
         pm::startup::log.app=ticks();
         result=app->run(instance,show);
+        if(!result&&app->resettingProfile()){
+            app.reset();
+            result=finishReset(profile,custom,hidden);
+        }
     }catch(const std::exception& ex){
         auto msg=pm::wide(ex.what());
         OutputDebugStringW(msg.c_str());

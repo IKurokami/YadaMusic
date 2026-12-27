@@ -175,7 +175,7 @@ void App::drawRoomPreview(){
     n.card={x,y,288,129};
     auto b=n.card.move(0,(n.anchor.y>155?10.f:-10.f)*(1-alpha));
     scope=117;hitClip={0,0,canvas.w(),canvas.h()};
-    auto caption=t.karaoke()?L"Karaoke room":L"Listening room";
+    auto caption=fullEdition&&t.karaoke()?L"Karaoke room":L"Listening room";
     auto count=std::format(L"{} listening",room.people.size());
     auto songs=std::ranges::count_if(room.requests,[](auto& r){return !r.direct;});
     auto detail=std::format(L"{} waiting to join  ·  {} song requests",room.knocks.size(),songs);

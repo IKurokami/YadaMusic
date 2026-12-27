@@ -28,6 +28,10 @@ void App::pageMotion(bool back){
     }else{nav.jump(1);previewReady=false;}
 }
 Rect App::presentedPage()const{
+#if YADA_FULL
+    if(dest.page==Page::Osu&&pulse.frame>0)
+        return mix(mainRect,Rect{0,0,canvas.w(),canvas.h()},pulse.frame);
+#endif
     // Pin the right edge next to the player. Transform the composed page
     // as a unit so opening the drawer never reflows the content.
     auto slide=std::min(mainRect.w*.096f,94.f)*pages.drawer.unit();
@@ -70,7 +74,16 @@ void App::pageLayer(){
     if(pages.inOverview())return;
     auto thumbnail=backPreview&&(!previewReady||!canvas.hasPrevious())&&!backstack.empty()
         ?backstack.back().preview.Get():nullptr;
-    canvas.mask(r,paneCorners(r));
+    auto corners=paneCorners(r);
+#if YADA_FULL
+    if(dest.page==Page::Osu&&pulse.frame>0){
+        float scaleCorner=1-pulse.frame;
+        for(auto pair:{&corners.top,&corners.bottom}){
+            pair->leading*=scaleCorner;pair->trailing*=scaleCorner;
+        }
+    }
+#endif
+    canvas.mask(r,corners);
     if((pages.swapping||pages.quick.unit()<1)&&!reduce)slidePages();
     else if(shade.entering&&canvas.hasPrevious())canvas.drawPage(r,true);
     else if(pagePull.x!=0&&!reduce){
@@ -256,7 +269,7 @@ void App::controlContent(Rect target,float t){
     };
     tile(0,A::CycleTheme,dark?ic::dark_mode:ic::light_mode,L"Dark theme",dark?L"On":L"Off",dark);
     tile(1,A::Dynamic,ic::palette,L"Album colours",dynamic?L"Dynamic":L"Default",dynamic);
-    tile(2,{A::Nav,Id(Page::Remix)},ic::equalizer,L"Remix",L"EQ & effects",dest.page==Page::Remix);
+    tile(2,{A::Nav,Id(Page::Remix)},ic::equalizer,soundTitle,fullEdition?L"EQ & effects":L"10 bands",dest.page==Page::Remix);
     tile(3,A::Normalize,ic::graphic_eq,L"ReplayGain",fx.normalize?L"On":L"Off",fx.normalize);
     tile(4,A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled?L"On":L"Off",playback.shuffled,!current);
     tile(5,A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,L"Repeat",

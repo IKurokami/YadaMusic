@@ -337,7 +337,7 @@ void readCredit(Query& q,ArtistCredits& group){
     group.push_back({std::move(name),std::move(channel)});
 }
 }
-ResumeState Store::resume(int startTrack){
+ResumeState Store::resume(int startTrack,bool includeMixes){
     ResumeState state;
     // Bookmarks and the serialized shuffle order may be as large as the
     // library. Defer both until the complete queue is available.
@@ -364,12 +364,12 @@ ResumeState Store::resume(int startTrack){
         while(credits.step())readCredit(credits,t.credits);
     }
     bool invalid=false; // Report any damaged versions once, during the full read.
-    state.pinned=versions(invalid,t.id);
+    if(includeMixes)state.pinned=versions(invalid,t.id);
     t.prepare();
     state.track=std::move(t);
     return state;
 }
-Library Store::read(LibraryIndex* index,std::stop_token stop){
+Library Store::read(LibraryIndex* index,std::stop_token stop,bool includeMixes){
     if(index){index->tracks.clear();index->music.clear();index->all.clear();index->queueSlots.clear();}
     struct Interrupt {
         sqlite3* db;
@@ -378,7 +378,8 @@ Library Store::read(LibraryIndex* index,std::stop_token stop){
     if(stop.stop_possible())sqlite3_progress_handler(sql,2048,[](void* token)->int{
         return static_cast<std::stop_token*>(token)->stop_requested();
     },&stop);
-    Library result;result.versions=versions(result.invalidMix);
+    Library result;
+    if(includeMixes)result.versions=versions(result.invalidMix);
     // Build the live map in place, without retaining a second array of songs
     // or doing one allocation per song on the UI thread.
     Query count(sql,"SELECT count(*) FROM songs");

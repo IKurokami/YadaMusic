@@ -9,6 +9,7 @@
 namespace pm::lan {
 namespace {
 constexpr unsigned rate=48000,frames=rate*timing::voiceFrame/1000;
+#ifndef YADA_LISTEN_ONLY
 // Zero lookahead for live monitoring. Catch peaks immediately, then ease
 // back over 80 ms instead of clipping each loud syllable at full scale.
 struct VoiceLimiter {
@@ -71,6 +72,7 @@ struct Stream {
         return heard;
     }
 };
+#endif
 }
 // Only the render thread can turn Pending into Opening, after the old
 // callbacks have drained. A late start or stop cannot consume a new route.
@@ -197,6 +199,7 @@ void RoomOutput::setDevice(std::wstring id){
 bool RoomOutput::start(){return impl->start();}
 unsigned RoomOutput::outputMs()const{return impl->outputDelay;}
 
+#ifndef YADA_LISTEN_ONLY
 struct VoiceChat::Impl {
     VoiceIO io;
     Microphone mic;
@@ -404,4 +407,5 @@ void VoiceChat::pump(){
         v.lastPump+=double(frames)/rate;
     }
 }
+#endif
 }

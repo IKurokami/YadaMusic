@@ -1,89 +1,33 @@
-# Pulse
+# Pulse in YadaMusic Full
 
-Chọn bài trong YadaMusic, bấm **Ctrl + G** hoặc mở **Current song options (⋮) → Pulse** ở bài đang phát. Khi phân tích xong, bấm **Start round** hoặc **Space**. Bài nhạc phát từ đầu sau ba nhịp đếm. Nếu đang tắt tiếng, nhấn **M**.
+Open **osu!** in the sidebar. Full scans the local osu!lazer and osu!stable libraries on first visit or when resuming an osu! song at startup. Use Refresh after adding or removing beatmaps. No sign-in or online search is needed.
 
-## Cách chơi
+1. Select a song to play it. The same scrolling list expands to show its difficulties. Click a difficulty to launch Pulse through the Island.
+2. Search by song, artist, difficulty or mapper. The star range and mode and collection selectors filter individual difficulties. Sort and group act on the remaining songs. Selecting the last star value removes the upper bound. Stable charts without ratings appear when the lower bound is zero.
+3. Use Up and Down to choose a difficulty and Enter to start. Space toggles playback, Left and Right seek five seconds and F11 toggles fullscreen. Click the viewer or press Esc to return. Ctrl + G returns to the current osu! track in the library.
+4. While an osu! song is playing, pull the Island down from any page where it is available. The library opens and begins preparing the selected chart as you drag. Release near the bottom edge to enter Pulse. Release earlier to stay in the library and cancel preparation.
 
-- Rê chuột vào mục tiêu theo số thứ tự. Bấm **Z** hoặc **X** khi vòng ngoài vừa chạm viền. Số quay về 1 khi sang cụm mới.
-- **Xanh ngọc** là nốt đơn. **Tím** là hai nốt nối gần nhau. Bấm hai lần theo nhịp, mỗi lần ở một mục tiêu. Có thể luân phiên Z rồi X hoặc X rồi Z.
-- **Vàng gạch chân** là nốt giữ tại chỗ. Giữ Z hoặc X trong vòng sáng đến khi thanh tròn chạy hết.
-- **Đường vàng** là nốt trượt. Giữ phím và rê theo vòng sáng. Nếu đầu kia có mũi tên, hãy quay về theo đường vừa đi. Mũi tên nhỏ trên vòng đang giữ cho biết hướng rê tiếp theo.
-- **S** hoặc **Hit sounds** bật và tắt tiếng gõ khi bấm trúng. Z và X có hai âm khác nhau. Thiết lập này được lưu riêng với nút tắt tiếng **M**.
-- **Space** tạm dừng hoặc tiếp tục. **Esc** tạm dừng, bấm thêm lần nữa để thoát. **F11** bật hoặc tắt toàn màn hình. Khi thoát, trình phát trở lại vị trí và trạng thái phát trước ván chơi.
+Full remembers the last osu! song and the difficulty chosen for each song. If the last track was from osu!, the player restores its position paused on a normal launch. Sort, Group, mode and collection are saved between sessions. Search text and the star range reset. If the saved difficulty is missing or filtered out, the first visible difficulty is highlighted until you choose another or the saved one becomes available again.
 
-## Bấm lại và giữ nhịp
+The single list adapts osu!lazer’s [beatmap panel](https://github.com/ppy/osu/blob/master/osu.Game/Screens/Select/PanelBeatmap.cs), [carousel](https://github.com/ppy/osu/blob/master/osu.Game/Graphics/Carousel/Carousel.cs) and [filters](https://github.com/ppy/osu/blob/master/osu.Game/Screens/Select/FilterControl.cs) for Direct2D. The mode selector filters local charts. Lazer collections and existing grades come from the local database. Grades use the best stored result per chart and ruleset across local profiles because YadaMusic does not sign in to osu!. No scores are written.
 
-- Khi thấy **Early**, nhả phím rồi bấm lại lúc vòng khép. Khi thấy **Aim**, rê vào nốt và thử lại. Hai trường hợp này vẫn giữ nguyên nốt cho đến khi hết thời gian.
-- Nếu đã được **Good** hoặc **Great** vì bấm sớm, dấu **Retry** cho biết bạn còn cơ hội bấm chính xác hơn. Bấm lại cùng mục tiêu bằng Z hoặc X. **Better!** thay điểm cũ bằng điểm cao hơn, combo chỉ tăng một lần. Có thể gõ phím còn lại để sửa cả đầu nốt ngân.
-- Bấm hơi muộn vẫn được tính điểm. Vòng ngắn dần cho biết thời gian còn lại. Nếu bấm trễ sát mép ngoài nốt đơn hoặc đôi và thấy **Retry**, bạn có thêm tối đa 50 ms để rê vào và bấm lại lấy **Good**. Cơ hội này kết thúc chậm nhất ở phách của nốt kế tiếp. **Late** nghĩa là đã hết hạn.
-- Nếu lỡ nhả phím hoặc lệch đường, quay vào vòng và giữ lại Z hay X trong vòng **125 ms**. Tổng thời gian rời đường cho phép là **240 ms** mỗi nốt. Bạn có thể đổi tay bằng cách giữ phím thứ hai trước khi thả phím thứ nhất. Nếu tạm dừng giữa nốt, đặt lại con trỏ và giữ một trong hai phím trong lúc đếm ngược.
+Pulse draws the local background and timed notes over the existing audio clock. It has no player judgement, score display, hit sounds, video or storyboard layers. For osu!standard, Full uses the [same renderer](https://github.com/Ohdmire/osu-replay-render/tree/a5bbe038e0659420c067765c205cb5320dff6436) as [Aria](https://github.com/Ohdmire/Aria/blob/72c8f0cdb1294f8db5d76e45b168e4b662c11a49/src/wall/mod.rs#L3332-L3353). Pulse uses the bundled skin, beatmap colours, normal speed, 70% background brightness and no HUD or cursor. The library generates autoplay data internally. The app does not collect player input for scoring or save results. Taiko, catch and mania retain simplified visuals.
 
-## Ảnh bìa và độ tối
+Keep pulse_aria.dll next to YadaMusic.exe. The player loads the DLL when it first prepares a standard difficulty. A compatible GPU backend is required. Leaving Pulse releases the active scene and rendering resources. Missing render support leaves the library open with an error. After extracting a missing component, refresh the library or click the difficulty again.
 
-Pulse tự dùng bìa của bài đang chơi, kể cả bìa vuông. Ảnh giữ nguyên tỷ lệ và được cắt ở giữa để phủ màn hình. Khi chưa tải được bìa hoặc bài không có bìa, nền là màu đen. Các lựa chọn ảnh nền từ phiên bản cũ được bỏ qua.
+## Local discovery
 
-Trong **Display**, bạn có thể xem thử độ tương phản giữa nốt và bìa. Dùng **Background dim** từ 0 đến 100% hoặc chọn nhanh **Bright** (20%), **Balanced** (58%, mặc định) hay **Dark** (92%). Bạn cũng có thể nhấn **Space** và chỉnh độ tối trong lúc tạm dừng. Độ tối áp dụng cho mọi bài.
+Keep OsuIndex.exe next to YadaMusic.exe. The indexer uses the x64 .NET runtime 8 or newer. It checks common installation directories, file associations, configured stable beatmap folders and lazer storage. An installation in an unregistered custom directory may be missed. It uses a temporary copy of client.realm, removes that copy after scanning, and resolves the existing files by hash. Music is grouped by local audio file and each distinct chart is retained. The index lives in memory. Original game files remain untouched.
 
-Các nhóm nút, hình khối và chuyển động dựa trên [Material 3 Expressive của Google](https://design.google/library/expressive-material-design-google-research) và [hướng dẫn về nhóm nút](https://m3.material.io/components/button-groups/overview). Cách làm tối tranh khi chơi tham khảo [tùy chọn gameplay của osu!](https://osu.ppy.sh/wiki/en/Client/Options#gameplay).
+The Windows Full build uses the .NET SDK and restores Realm 20.1.0 from NuGet. Tests cover grouping, cancellation, mode timing, the Island and viewer navigation. Run osu_library_test.exe --installed from the build's bin directory for an optional local scan. It prints aggregate counts only.
 
-## Đọc kết quả
+## Pixel comparison on Windows
 
-Chấm trắng trên thanh màu ở dưới màn hình là lần bấm trúng mới nhất. Lệch trái là sớm, lệch phải là muộn. Các vạch mờ lưu những lần bấm trước để bạn thấy xu hướng. Với nốt ngân, Pulse đo lúc bấm đầu nốt và chỉ cộng điểm sau khi giữ thành công.
+Full builds require Rust with Cargo and the MSVC x64 toolchain. CMake builds the renderer with the exact dependencies in src/osu/aria/Cargo.lock. The standalone reference runs the original library separately from YadaMusic. The comparison requires Python and Pillow. From a developer shell at the project root, use the directory of your Full build in place of out/startup-Full if needed.
 
-Ở **Difficulty 40** mặc định, sai số khoảng ±54 ms được **Perfect**, đến ±108 ms được **Great**, đến ±159 ms được **Good**. Giới hạn thu hẹp khi tăng độ khó. Các khoảng này tính theo thời gian thực ngay cả khi đổi tốc độ nhạc. Kết quả sau ván có độ lệch trung bình của những nốt trúng, dùng lần bấm tốt nhất cho nốt đã sửa.
+~~~powershell
+cargo build --locked --release --manifest-path src/osu/aria/Cargo.toml --example reference --target-dir out/startup-Full/aria-target
+py tests/aria_pixels.py out/startup-Full/bin/YadaMusic.exe out/startup-Full/aria-target/release/examples/reference.exe out/pulse/comparison
+~~~
 
-Sau ván chơi, vòng ngoài thể hiện **Accuracy**. Vòng trong chia theo tỷ lệ **Perfect**, **Great**, **Good** và **Miss**. Pulse xếp hạng riêng theo độ chính xác, từ 95% đạt **S**, từ 90% đạt **A**, từ 80% đạt **B**, từ 70% đạt **C**, dưới 70% là **D**.
-
-## Tạo map theo ý thích
-
-**Difficulty** từ 0 đến 100 điều chỉnh mật độ, kích thước mục tiêu, tốc độ di chuyển, thời gian báo trước và khoảng sai số. Người mới có thể bắt đầu ở 10–20. Giữ nguyên một bài và một bộ thông số để tập lại cùng một map.
-
-**Singles**, **Doubles** và **Holds** là trọng số tương đối. Để tập nốt đơn, đặt hai thanh còn lại về 0. Để tập rê chuột, thử 30 / 10 / 90. Bên trái là số lượng thực tế và hình xem trước một số nốt ở đoạn khó nhất. Một cặp cần hai âm khởi phát đủ gần nhau. Nốt ngân cần âm thanh duy trì đủ lâu. Nếu thiếu điều kiện, một nốt đơn có thể thay thế. Khi cả ba thanh bằng 0, Pulse chỉ xếp nốt đơn.
-
-**Timing offset** từ −200 đến +200 ms dịch thời điểm chấm và vòng báo nhịp. Bắt đầu ở 0 ms. Nếu bấm theo nhạc mà nhiều nốt liên tiếp báo **late**, tăng từng 5–10 ms. Nếu liên tục báo **early**, giảm dần. Thử lại cùng đoạn nhạc sau mỗi lần chỉnh. Thiết lập được lưu cho lần sau.
-
-## Chọn kỹ năng trong Skills
-
-Pulse tham khảo [danh mục tag cộng đồng của osu!](https://osu.ppy.sh/wiki/en/Beatmap/Beatmap_tags#user-tags). Tag do tác giả gắn thường mô tả nguồn gốc bài hát. Tag người chơi bình chọn mô tả đặc điểm của từng map. Pulse dùng nhóm thứ hai để chọn các động tác mà người chơi có thể luyện. Điểm trong Pulse do ứng dụng tự ước lượng theo thang 0–100 và độc lập với xếp hạng sao của osu!.
-
-Số đầu mỗi dòng là **trọng số** bạn chọn. Mốc 50 là trung tính, kéo sang phải để ưu tiên kỹ năng đó. **Map** là kết quả đo trên bản đồ sau khi tạo. Hai số này thường khác nhau. Chẳng hạn, nếu đặt Holds về 0 thì Slider tech vẫn có thể là 0 dù bạn ưu tiên kỹ năng này.
-
-| Kỹ năng | Khi tăng trọng số | Cách đọc kết quả |
-| --- | --- | --- |
-| Jumps | Rê xa hơn khi có đủ thời gian | Quãng đường ngoài hai bán kính và tốc độ di chuột |
-| Flow aim | Nối các nốt nhanh theo cung mượt hơn | Tần suất rê nhanh và giữ hướng qua các nốt |
-| Bursts | Ưu tiên cụm âm dày, nghỉ ở nhịp yếu giữa các cụm | Tỷ lệ nốt trong cụm bấm nhanh 5–9 nốt |
-| Stamina | Tăng số lần bấm có thể duy trì, bớt khoảng nghỉ ở đoạn dày | Mật độ bấm duy trì trong các khoảng 4 giây |
-| Finger control | Xen kẽ nhịp nhanh và chậm, ưu tiên âm nằm giữa các phách | Độ thay đổi giữa hai khoảng thời gian bấm liên tiếp |
-| Slider tech | Tăng độ cong và tốc độ trượt, ưu tiên đường quay về khi âm ngân đủ lâu | Tần suất, tốc độ, độ cong và lượt đổi chiều |
-
-**Effort** kết hợp mức gắng sức trung bình và cao nhất theo tỷ lệ 72/28. **Peak** ghi điểm và thời điểm bắt đầu đoạn 4 giây có tải cao nhất. Ước lượng xét cả nhịp bấm, quãng rê, độ chính xác do kích thước mục tiêu, thời gian bám đường và số nốt cùng hiển thị. Dùng các số này để so sánh các phiên bản của cùng bài. Chúng không dự đoán điểm cá nhân.
-
-Trong [nhóm Streams](https://osu.ppy.sh/wiki/en/Beatmap/Beatmap_tags#streams), Doubles là cặp nốt, Bursts là cụm 5–9 nốt. Pulse tính chuỗi dài hơn vào tải duy trì. Mốc cách nhau tối đa 290 ms giữa các lần bấm là quy ước của Pulse. Các yếu tố Precision và Reading tác động đến Effort thông qua kích thước và số mục tiêu trên màn hình. Pulse tránh cố tình xếp chồng nốt để tăng độ khó.
-
-## Đối chiếu với một bài thật
-
-Với [Tear Rain của cYsmix feat. Emmy, map của jonathanlfj](https://osu.ppy.sh/beatmapsets/140662), Pulse nhận được 128 BPM từ âm thanh. Bảng dưới ghi điểm **Map** ở **Difficulty 50** khi thay đổi riêng từng trọng số và giữ các thanh còn lại ở mặc định. Đây là số liệu của phiên bản trước khi thêm nốt giữ tại chỗ và trượt quay về.
-
-| Kỹ năng | Trọng số 0 | Trọng số 50 | Trọng số 100 |
-| --- | ---: | ---: | ---: |
-| Jumps | 11 | 53 | 78 |
-| Flow aim | 36 | 41 | 43 |
-| Bursts | 1 | 4 | 33 |
-| Stamina | 18 | 26 | 40 |
-| Finger control | 39 | 59 | 68 |
-| Slider tech | 26 | 52 | 75 |
-
-Kết quả trên dùng âm thanh giải mã bằng FFmpeg ở 48 kHz, stereo. Bộ giải mã khác có thể cho mốc hơi khác. Map tham chiếu chỉ dùng sau khi tạo để đo độ gần về thời gian. Điểm từng kỹ năng có thể giữ nguyên qua vài nấc kéo nếu không đủ âm phù hợp. Chẳng hạn, nếu muốn tập bấm nhanh liên tục, hãy tăng Stamina và giảm Holds. Muốn tập từng cụm ngắn, hãy tăng Bursts và giảm Stamina.
-
-## Phân tích âm thanh
-
-Pulse đọc âm thanh qua bộ giải mã của ứng dụng và phân tích trên máy. Bài trực tuyến cần tải được toàn bộ luồng âm thanh để tạo map và có thể phải tải lại khi chơi. Chỉ số BPM là ước lượng của nhịp chủ đạo, có thể bị gấp đôi hoặc chia đôi. Với nhạc đổi nhịp, Pulse ưu tiên mốc âm thanh thực tế. Nếu không tìm được nhịp ổn định, **Free rhythm** vẫn cho phép chơi theo các âm rõ. Đoạn im lặng không sinh nốt.
-
-Bộ phân tích theo dõi mức tăng năng lượng theo dải tần, tự tương quan để tìm chu kỳ và dùng quy hoạch động để chọn chuỗi phách. Xem [nghiên cứu của Daniel P. W. Ellis](https://www.ee.columbia.edu/~dpwe/pubs/Ellis07-beattrack.pdf). Việc tách chọn mốc bấm khỏi xếp động tác tham khảo [Dance Dance Convolution](https://arxiv.org/abs/1703.06891). Pulse dùng quy tắc và tối ưu khoảng cách trên máy, không cần mô hình tải ngoài.
-
-## Đồng bộ hình và tiếng
-
-Pulse ước lượng thời điểm mẫu nhạc ra loa từ hàng đợi âm thanh và độ trễ của bộ giới hạn đỉnh. Giữa các lần thiết bị nhận mẫu, vòng nhịp di chuyển theo đồng hồ độ phân giải cao. Khi thiết bị thiếu dữ liệu, vòng dừng ở mẫu cuối đã gửi. Thời điểm nhấn phím lấy theo [dấu thời gian của sự kiện Windows](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-msg) và quy về cùng trục thời gian. Tai nghe, đặc biệt là Bluetooth, vẫn có thể thêm độ trễ riêng.
-
-Thiết kế tham khảo [đồng hồ nội suy của osu!framework](https://raw.githubusercontent.com/ppy/osu-framework/master/osu.Framework/Timing/InterpolatingFramedClock.cs), [cách chia khoảng chấm điểm của osu!](https://raw.githubusercontent.com/ppy/osu/master/osu.Game.Rulesets.Osu/Scoring/OsuHitWindows.cs) và [cách báo đổi hướng trên đường trượt](https://osu.ppy.sh/wiki/en/Gameplay/Hit_object/Slider). Các ngưỡng thời gian, cơ chế sửa điểm và cách phối âm được thiết kế riêng cho Pulse.
+The script creates a synthetic local song, compares the captured PNG to the unpadded BGRA output at eight fixed times, and writes report.json. Any channel mismatch fails the test. Compare on the same GPU at the same render resolution. The test covers settled frames at 96 DPI, excluding the Island transition, audio latency and customised Aria settings.

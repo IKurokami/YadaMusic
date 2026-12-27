@@ -4,8 +4,13 @@
 namespace pm {
 namespace {
 using namespace devices;
+#if YADA_FULL
 constexpr View ports[]={L"Main output",L"Second output",L"Karaoke voices",L"Remix microphone",L"Room microphone"};
 constexpr const wchar_t* keys[]={L"deviceMain",L"deviceAux",L"deviceVoice",L"deviceLocalMic",L"deviceRoomMic"};
+#else
+constexpr View ports[]={L"Main output",L"Second output"};
+constexpr const wchar_t* keys[]={L"deviceMain",L"deviceAux"};
+#endif
 constexpr wchar_t icons[]={ic::volume_up,ic::headphones,ic::graphic_eq,ic::mic,ic::mic};
 constexpr int perPage=5;
 View automatic(Port p){
@@ -13,9 +18,9 @@ View automatic(Port p){
 }
 }
 void App::restoreDevices(){
-    for(int i=0;i<Count;++i)
+    for(int i=0;i<int(std::size(keys));++i)
         devicePrefs.pin[i]={settings[keys[i]],settings[Str(keys[i])+L"Name"]};
-    devicePrefs.mirror=settings[L"deviceMirror"]==L"1";
+    devicePrefs.mirror=!fullEdition||settings[L"deviceMirror"]==L"1";
     // Saved routes are immediately usable. The endpoint monitor is
     // scheduled after presentation unless this is a late DB restore.
     applyDevices();
@@ -59,11 +64,14 @@ bool App::missingInput(devices::Port p)const{
 }
 void App::applyDevices(){
     auto next=devicePrefs.resolve(endpoints);
+#if YADA_FULL
     if(!routes.aux.empty()&&next.aux.empty()&&next.cue)
         showToast(L"DJ headphones unavailable · Cue muted");
+#endif
     if(!routes.main.empty()&&routes.main!=next.main&&!devicePrefs.pin[Main].id.empty()&&
        !endpoints.outputs.find(devicePrefs.pin[Main].id))
         showToast(L"Main output disconnected · Using Windows default");
+#if YADA_FULL
     // A removed, pinned mic is disarmed. Reconnecting it never starts capture.
     if(missingInput(LocalMic)&&audio->mic.status().enabled()){
         audio->mic.enable(false);
@@ -75,16 +83,20 @@ void App::applyDevices(){
         together.sharingMic=together.startingMic=together.monitorOnStart=false;
         roomNotice(L"Room microphone disconnected · Mic muted");
     }
+#endif
     if(routes==next)return;
+#if YADA_FULL
     if(next.cue&&!routes.cue&&decks.mix.split){
         decks.mix.split=false;
         if(decks.engaged)publishDecks();
     }
+#endif
     routes=std::move(next);
     audio->setOutputs(routes.main,routes.aux,routes.cue);
     audio->mic.setDevice(routes.localMic);
     if(together.room)together.room->setDevices(routes.main,routes.voice,routes.roomMic);
 }
+#if YADA_FULL
 void App::adjustVoice(Action a,int v){
     auto& t=together;
     if(dialog()!=Dialog::VoiceLevels||!t.karaoke())return;
@@ -111,8 +123,10 @@ void App::adjustVoice(Action a,int v){
     t.room->setVoiceBoost(t.boost);
     request();
 }
+#endif
 void App::deviceAction(Action a){
     switch(a.arg){
+#if YADA_FULL
     case OpenVoiceLevels:
         if(together.karaoke())show(Dialog::VoiceLevels);
         return;
@@ -133,13 +147,14 @@ void App::deviceAction(Action a){
             setMicLevel(100);
         }
         return;
+#endif
     case OpenDevices:
         if(!scanningDevices)scanDevices();
         show(Dialog::AudioDevices);return;
     case RefreshDevices:
         scanDevices();request();return;
     case ChoosePort:{
-        if(dialog()!=Dialog::AudioDevices||unsigned(a.slot)>=Count)return;
+        if(dialog()!=Dialog::AudioDevices||unsigned(a.slot)>=std::size(ports))return;
         auto p=Port(a.slot);
         show(Dialog::Endpoint);
         auto& layer=dialogs[dialogDepth-1];
@@ -171,8 +186,10 @@ void App::deviceAction(Action a){
         devicePrefs.pin[p]=std::move(choice);
         hide(true);break;
     }
+#if YADA_FULL
     case AuxMode:
         devicePrefs.mirror=a.slot!=0;break;
+#endif
     case MusicTiming:{
         auto& t=together;
         if(dialog()!=Dialog::AudioDevices||!t.guest()||!t.room)return;
@@ -182,11 +199,13 @@ void App::deviceAction(Action a){
     default:return;
     }
     Settings patch;
-    for(int i=0;i<Count;++i){
+    for(int i=0;i<int(std::size(keys));++i){
         patch[keys[i]]=devicePrefs.pin[i].id;
         patch[Str(keys[i])+L"Name"]=devicePrefs.pin[i].name;
     }
+#if YADA_FULL
     patch[L"deviceMirror"]=devicePrefs.mirror?L"1":L"0";
+#endif
     for(auto& [key,value]:patch)settings[key]=value;
     if(!cfg.preview)files.enqueue([this,patch=std::move(patch)]{store.save(patch);});
     applyDevices();request();
@@ -195,6 +214,7 @@ void App::deviceAction(Action a){
 View App::deviceTitle(const DialogLayer& layer)const{
     return layer.kind==Dialog::AudioDevices?L"Audio devices":ports[layer.subject.slot];
 }
+#if YADA_FULL
 void App::singerLevelsPanel(DialogLayer& layer,Rect body){
     auto& t=together;
     auto turn=t.status.music.onStage();
@@ -316,6 +336,7 @@ void App::voiceLevelsPanel(DialogLayer& layer,Rect body){
     canvas.text(L"Use headphones", {x+6,body.b()-38,w-164,38},13,theme.sub,550);
     pill({A::Devices,ResetVoiceLevels},{body.r()-145,body.b()-38,145,38},ic::restore,L"Reset levels",theme.tint,theme.onTint,false,13);
 }
+#endif
 void App::devicePanel(DialogLayer& layer,Rect body){
     float x=body.x,y=body.y,w=body.w;
     if(layer.kind==Dialog::Endpoint){
@@ -354,7 +375,7 @@ void App::devicePanel(DialogLayer& layer,Rect body){
             canvas.text(std::format(L"{} / {}",layer.devicePage+1,(total+perPage-1)/perPage),
                         {x+44,bottom,w-88,38},14,theme.sub,620,Mid);
             if(first+perPage<total)button({A::Devices,DevicePage,1},{body.r()-38,bottom,38,38},ic::chevron_right,L"Next devices",theme.low,theme.ink,20);
-        }else canvas.text(p>=LocalMic?L"Selecting a microphone keeps a muted mic off.":
+        }else canvas.text(fullEdition&&p>=LocalMic?L"Selecting a microphone keeps a muted mic off.":
             p==Aux?L"Choose a device different from the main output.":L"Changes apply on this PC only.",
             {x+5,body.b()-36,w-10,36},13,theme.sub,510);
         return;
@@ -368,7 +389,7 @@ void App::devicePanel(DialogLayer& layer,Rect body){
         y+=30;
     };
     bool calibrate=together.guest()&&together.room&&together.status.live&&together.status.music.karaoke.interactive;
-    float pitch=(body.h-114-(calibrate?45:0))/5;
+    float pitch=fullEdition?(body.h-114-(calibrate?45:0))/5:63.f;
     auto row=[&](Port p,float top,float bottom){
         auto& pin=devicePrefs.pin[p];
         auto& list=endpoints.list(p);
@@ -425,6 +446,7 @@ void App::devicePanel(DialogLayer& layer,Rect body){
         },false,13);
         y+=45;
     }
+#if YADA_FULL
     row(Aux,6,6);
     connected({x,y+1,w,39},{
         {{A::Devices,AuxMode,0},ic::headphones,L"DJ cue",!devicePrefs.mirror,Tone::Soft,true},
@@ -434,6 +456,10 @@ void App::devicePanel(DialogLayer& layer,Rect body){
     row(Voice,6,21);y+=9;
     heading(L"Inputs",std::format(L"{} available",endpoints.inputs.items.size()));
     row(LocalMic,21,6);row(RoomMic,6,21);
+#else
+    row(Aux,6,21);
+    canvas.text(L"The second output mirrors the main output.",{x+6,y+8,w-12,36},13,theme.sub,520);
+#endif
 }
 }
 

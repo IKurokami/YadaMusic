@@ -274,7 +274,7 @@ void Canvas::replayTransfers(){
         item.pixels={};
     }
 }
-void Canvas::freeIdle(bool minimized,bool pressure,bool discardPage,size_t current,UINT retention){
+void Canvas::freeIdle(bool minimized,bool pressure,bool discardPage,size_t current,UINT retention,bool quiet){
     if((temporary&&!minimized)||recording||!dc)return;
     // Keep current and recently visible covers. Cached scene replays do
     // not advance imageFrame, so a paused list cannot age out on its own.
@@ -297,9 +297,13 @@ void Canvas::freeIdle(bool minimized,bool pressure,bool discardPage,size_t curre
     if(minimized||pressure||oversized||optics.capture.expire(GetTickCount64(),retention))
         optics.clearCapture();
     if(minimized&&discardPage){page={};clearScene();}
-    if(device&&(minimized||pressure||crowded))
-        device->ClearResources(minimized||pressure?0:retention);
-    if(minimized&&d3){
+    // After a quiet launch, release scratch allocations left by the first
+    // artwork uploads and compositing passes. Keep the live swap chain,
+    // page, images and device for the next input.
+    const bool releaseScratch=minimized||pressure||quiet;
+    if(device&&(releaseScratch||crowded))
+        device->ClearResources(releaseScratch?0:retention);
+    if(releaseScratch&&d3){
         ComPtr<IDXGIDevice3> dx;
         if(SUCCEEDED(d3.As(&dx)))dx->Trim();
     }

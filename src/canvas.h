@@ -345,7 +345,7 @@ public:
     void wave(Rect r,float fraction,float amplitude,float phase,Color c,Color rest);
     void upload(size_t key,const Pixels& pixels,int requested=0){uploadPixels(key,pixels,requested,nullptr);}
     void upload(size_t key,Pixels&& pixels,int requested=0){uploadPixels(key,pixels,requested,&pixels);}
-    void freeIdle(bool minimized,bool pressure,bool discardPage,size_t current,UINT retention);
+    void freeIdle(bool minimized,bool pressure,bool discardPage,size_t current,UINT retention,bool quiet);
     bool needsTrim(){
         if(std::exchange(optics.usedThisFrame,false))return std::exchange(optics.grown,false);
         if(optics.capture.state!=residency::State::Active)return false;

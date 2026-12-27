@@ -26,8 +26,10 @@
 #if YADA_LYRIC_EFFECTS
 #include "kinetic/renderer.h"
 #endif
-#include "rhythm/session.h"
-#include "rhythm/clock.h"
+#if YADA_FULL
+#include "osu/library.h"
+#include "ui/pulse_motion.h"
+#endif
 #include "models/playback_queue.h"
 #include "models/bookmarks.h"
 #include "models/music_references.h"
@@ -39,13 +41,15 @@
 #include <random>
 
 namespace pm {
-enum class Page { Home,Library,Liked,Playlists,History,Settings,Lyrics,Queue,Search,Collection,Daily,Stats,Bookmarks,Tuner,Duplicates,Music,Accounts,Remix };
+inline constexpr bool fullEdition=YADA_FULL!=0;
+inline constexpr auto soundTitle=fullEdition?L"Remix":L"Equalizer";
+enum class Page { Home,Library,Liked,Playlists,History,Settings,Lyrics,Queue,Search,Collection,Daily,Stats,Bookmarks,Tuner,Duplicates,Music,Accounts,Remix,Osu };
 constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Liked)return yt::Page::Likes;
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
     return {};
 }
-enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,VoiceLevels,LyricSettings,DeckLibrary,LyricSources,LyricApi};
+enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,VoiceLevels,LyricSettings,DeckLibrary,LyricSources,LyricApi,ResetProfile};
 enum class SettingsTab {General,Playback,Library,Privacy,About};
 enum class LyricTheme {Classic,AppleMusic};
 struct Carousel {
@@ -93,6 +97,12 @@ struct Destination {
 };
 struct Config {
     Paths paths;
+#if YADA_FULL
+    bool osuLibrary{};
+    int osuSong{},osuDifficulty{};
+    float osuPreviewStage=-1;
+    fs::path osuFixture;
+#endif
     fs::path deckProject;
     bool deckAudio{};
     fs::path root,previousLibrary,snapshot,report;
@@ -114,7 +124,7 @@ struct Config {
 struct Metrics {
     double hz=0,start=now(),interactive{},first{},meaningful{};
     double playable{},playIntent{},graphics{},accelerated{},resume{},indexed{};
-    double hardwarePrepared{},graphicsHandoff{};
+    double hardwarePrepared{},graphicsHandoff{},firstCatalog{};
     struct Message {
         unsigned number{},timer{};
         double ms{};
@@ -188,6 +198,7 @@ class App final:public UI,private PageContent {
     static constexpr UINT dispatchMessage=WM_APP+1;
     static constexpr UINT mediaMessage=WM_APP+2;
     Config cfg;
+    bool resetRequested{};
     Metrics metrics;
     Canvas::Hardware pendingGraphics;
     static constexpr double graphicsQuietPeriod=.2;
@@ -195,7 +206,7 @@ class App final:public UI,private PageContent {
     static constexpr UINT_PTR memoryTimer=56,diagnosticTimer=57;
     residency::Artwork artworkBudget;
     UINT retentionMs=3000;
-    bool trimPending{},underPressure{};
+    bool trimPending{},underPressure{},startupHeapReleased{};
     void releaseIdle(bool pressure);
     void scheduleTrim();
     bool canSwitchGraphics();
@@ -237,6 +248,7 @@ class App final:public UI,private PageContent {
     std::unique_ptr<yt::YouTubeMusic> provider;
     Worker catalogWorker,suggestionWorker,lyricWorker,accountWorker,radioWorker,previewWorker;
     std::array<Worker,3> artworkWorkers;
+    std::array<unsigned,3> artworkLoads{};
     std::stop_source pageRequest,suggestionRequest,lyricRequest,accountRequest;
     std::stop_source radioRequest,primeRequest,previewRequest,previewArtRequest;
     std::optional<yt::Query> radio;
@@ -503,6 +515,7 @@ class App final:public UI,private PageContent {
         Spring titleHover,searchHover;
         shortcutMotion::Transition shortcuts;
         bool fromPreview{};
+        bool resetAcknowledged{};
         // The playlist behind a preview may be unrelated to the visible
         // destination. Keep the exact source occurrence for a removal.
         Str sourcePlaylist;
@@ -973,7 +986,11 @@ class App final:public UI,private PageContent {
     Island island;
     IslandMotion islandPull;
     Rect islandPanel{};
+    float islandPanelRadius{};
     bool islandLyricsSession{};
+    bool islandAvailable()const;
+    bool islandContains(float,float)const;
+    void dismissIsland();
     bool islandStart(Control*,float,float);
     bool islandContact(UINT,float,float,DWORD);
     bool islandHasPlayback()const;
@@ -1007,53 +1024,91 @@ class App final:public UI,private PageContent {
     Spring artArc;
     std::array<Spring,10> arrivals{};
     Spring rhythm;
-    enum class Phase {Off,Setup,CountIn,Running,Paused,Results};
+#if YADA_FULL
+    struct OsuMotion;
+    static constexpr UINT_PTR osuAmbientTimer=58;
     struct Pulse {
-        Phase phase=Phase::Off;
-        bool active()const{return phase!=Phase::Off;}
-        bool live()const{return phase==Phase::CountIn||phase==Phase::Running;}
+        std::shared_ptr<OsuMotion> motion;
+        osu::PulseMotion flight;
+        unsigned revision{};
+        bool open{},busy{},launching{},returning{},scanning{},indexed{},warming{};
+        float frame{};
+        Id lastSong{},resumeSong{};
+        Str collectionName;
+        std::unordered_map<Id,Id> preferredMaps;
+        double loadUntil{};
+        Rect filters{};
+        bool preparing()const{return busy||launching||returning;}
+        bool active()const{return open;}
+        bool live()const{return open;}
         Worker worker;
         std::stop_source request;
-        Id track{},recording{};
-        bool resumeMusic{},analyzing{},prepared{};
-        bool updating{},startPending{};
-        unsigned chartRevision{};
-        int progress{},offset{},tab{},dim=58;
-        size_t coverKey{};
-        uint32_t paletteSeed{};
-        bool night{};
-        Theme colors;
-        Spring reveal,page,shade,art;
-        Str error;
-        double countdown{},resumeAfter{},queueEmpty{};
-        bool synced{},backdrop{},sounds=true;
-        pm::rhythm::PlayClock timeline;
-        struct Trace {pm::rhythm::Point p;double time;};
-        std::array<Trace,16> trace{};
-        size_t traces{};
-        std::shared_ptr<const pm::rhythm::Analysis> analysis;
-        pm::rhythm::Options options;
-        pm::rhythm::Chart chart;
-        pm::rhythm::Session session;
+        Id track{};
+        int choice{};
+        Id shown{};
+        int expandedIndex=-1;
+        bool revealSong{};
+        int sort{},group{},mode{},collection{},menu{},menuStart{};
+        int low{},high=100;
+        std::vector<Str> collections{L"All collections"};
+        std::unordered_map<Id,std::vector<int>> matches;
+        std::vector<float> tops;
+        std::vector<Str> headings;
+        float songHeight{};
+        float detailsHeight()const{
+            return expandedIndex<0?0.f:mapStride*matches.at(shown).size()+4;
+        }
+        static constexpr float songStride=81, mapStride=52;
+        void showSong(Id id,bool reveal){
+            shown=id;
+            expandedIndex=int(std::ranges::find(filtered,id)-filtered.begin());
+            if(expandedIndex==int(filtered.size()))expandedIndex=-1;
+            choice=0;revealSong=reveal;
+            auto saved=preferredMaps.find(id);
+            if(expandedIndex<0||saved==preferredMaps.end())return;
+            const auto& visible=matches.at(id);
+            const auto& charts=maps.at(id);
+            for(int i=0;i<int(visible.size());++i)
+                if(stableId(charts[visible[i]].chart)==saved->second){choice=i;break;}
+        }
+        Spring parallaxX,parallaxY;
+        Str query,status;
+        std::unordered_map<Id,std::vector<osu::Difficulty>> maps;
+        Ids order,filtered;
+        osu::Chart chart;
+        std::shared_ptr<osu::Aria> aria;
+        Id background{};
     } pulse;
-    void openPulse(Id recording=0);
-    void updatePulseChart();
+    void scanOsu();
+    void resumeOsu();
+    void rememberDifficulty();
+    void preparePulse(bool warm);
+    void advanceOsuFrame();
+    void osuView();
+    void filterOsu();
+    bool canPulse()const;
+    void openPulse(bool launch=false);
+    void pulsePull(float open);
+    bool osuGlassReady()const;
+    void osuGlassFilters();
     void leavePulse(bool restore=true);
     void pulseAction(Action);
     void pulseKey(UINT,bool,bool);
-    void pausePulse();
-    void endPulse(bool failed);
     void drawPulse();
-    void pulseBackground(Rect);
-    void pulseSlider(Action,Rect,View,int,Color,bool wide=false);
-    void pulseDisplay(Rect);
-    void pulseSummary(Rect);
-    void pulseSetup(Rect);
-    void pulseField(Rect,double time);
-    double pulseTime(double eventWall=0);
-    double pulseEventWall()const;
-    Rect pulseBounds()const;
-    pm::rhythm::Point pulsePointer()const;
+    void osuDifficulties(Rect,Id,float reveal,bool closing);
+    void osuFilters(Rect,bool);
+    void drawNotes(Rect);
+    void ariaFrame(Rect,double);
+    void osuCover(Id,Rect,float);
+
+#else
+    struct {
+        static constexpr bool active(){return false;}
+        static constexpr bool live(){return false;}
+    } pulse;
+    void leavePulse(bool=true){}
+    void pulseKey(UINT,bool,bool){}
+#endif
     bool inSearch=false;
     int oldLine=-1;
     
@@ -1131,7 +1186,9 @@ class App final:public UI,private PageContent {
     } panelLyrics;
     bool showPanelLyrics()const;
     void panelLyricView(Rect);
+#if YADA_FULL
     bool videoEnabled=true;
+    Id videoRequested{};
     std::unique_ptr<VideoPlayer> videoPlayer;
     VideoPlayer::Snapshot videoStatus{};
     std::atomic<bool> videoWakePending{};
@@ -1141,6 +1198,12 @@ class App final:public UI,private PageContent {
     void syncVideo();
     void drawVideoCover(Rect crop,float radius,float opacity=1);
     void videoToggleControls(Rect slot,Color ink,Color sub);
+#else
+    Spring videoAspect{1};
+    static constexpr bool videoShowing(){return false;}
+    void syncVideo(){}
+    void drawVideoCover(Rect crop,float radius,float=1){cover(current,crop,radius,true);}
+#endif
     static constexpr UINT_PTR lyricControlsTimer=50,panelFollowTimer=51;
     int lyricIndex=-1;
     double freeScrollUntil=0;
@@ -1278,6 +1341,7 @@ class App final:public UI,private PageContent {
             bool cover{};
         } hold;
     } drag;
+    std::array<rail::Splash,rail::count> railSplashes{};
     struct RailMotion {
         struct Card { int slot=-1; Canvas::Pane pane; std::shared_ptr<Ordering> ordering; };
         std::array<Card,2> cards{};
@@ -1505,5 +1569,6 @@ public:
     App(Config,double);
     ~App();
     int run(HINSTANCE,int);
+    bool resettingProfile()const{return resetRequested;}
 };
 }

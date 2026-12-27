@@ -15,6 +15,9 @@ void App::body(){
     }
     switch(dest.page){
     case Page::Home:musicView();break;
+#if YADA_FULL
+    case Page::Osu:osuView();break;
+#endif
     case Page::Remix:remixPanel();break;
     case Page::Settings:preferences();break;
     case Page::Lyrics:lyricView();break;

@@ -44,6 +44,9 @@ Str artworkVariant(View url,int size){
         if(size<=128)return Str(url);
         if(!tail.starts_with(L"/vi/")||tail.size()<16||tail[15]!=L'/')return Str(url);
         auto file=tail.substr(16);
+        // Browse tiles are at most 288 physical pixels in the 384 bucket.
+        // Keep the service's cropped thumbnail and its resize parameters.
+        if(size<=384&&file!=L"default.jpg")return Str(url);
         if(file!=L"default.jpg"&&file!=L"mqdefault.jpg"&&file!=L"hqdefault.jpg"&&
            file!=L"sddefault.jpg"&&file!=L"hq720.jpg")return Str(url);
         return Str(path.substr(0,path.size()-file.size()))+L"maxresdefault.jpg";

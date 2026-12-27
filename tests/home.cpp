@@ -73,6 +73,21 @@ int main()try{
     require(!guestRequests,"Anonymous request during signed-in use");
     music->apply({Action::UsePublic},{});
     require(home()==L"Anonymous","Guest mode");
+    {
+        auto reopened=connect(profile.root);
+        int before=guestRequests,previews=0;
+        auto show=[&](Result cached){
+            if(guestRequests==before&&cached.rows.at(0).title==L"Anonymous"&&cached.more.empty())++previews;
+        };
+        auto live=reopened->get({Page::Discover},{},show);
+        require(previews==1&&guestRequests>before&&live.rows.at(0).title==L"Anonymous",
+                "Cold Home did not show disk rows before renewing the visitor");
+        reopened->releaseMemory();
+        Query reload{Page::Discover};reload.refresh=true;
+        before=guestRequests;
+        reopened->get(reload,{},show);
+        require(previews==1&&guestRequests>before,"Explicit reload displayed a stale page");
+    }
     music->apply({Action::SelectChannel,{},L"ym_second"},{});
     expired=true;
     bool rejected=false;

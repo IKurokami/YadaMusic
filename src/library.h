@@ -118,9 +118,9 @@ class Store {
 public:
     ~Store();
     void open(const fs::path&,const fs::path& previousLibrary={});
-    ResumeState resume(int startTrack=-1);
+    ResumeState resume(int startTrack=-1,bool includeMixes=true);
     void releaseCache(){if(sql)exec("PRAGMA shrink_memory");}
-    Library read(LibraryIndex* index=nullptr,std::stop_token stop={});
+    Library read(LibraryIndex* index=nullptr,std::stop_token stop={},bool includeMixes=true);
     Versions versions(bool& invalid,Id pinnedFor=0);
     Version change(VersionOp,Version);
     void put(const std::vector<Track>& tracks);

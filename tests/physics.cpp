@@ -4,6 +4,9 @@
 #include "ui/flow.h"
 #include "ui/gesture.h"
 #include "ui/island_motion.h"
+#if YADA_FULL
+#include "ui/pulse_motion.h"
+#endif
 #include "ui/dimming_motion.h"
 #include "ui/queue_swipe.h"
 #include "ui/refresh.h"
@@ -155,6 +158,45 @@ void testHz(int hz){
         f.cancel();
         f.begin(7,260,30);f.move(260,280,760,false);
         VERIFY(f.release(7.36,1300,760,false)==Result::Close);
+#if YADA_FULL
+        {
+            osu::PulseMotion drag;
+            double dt=1./hz;
+            auto pull=[&](float distance){
+                drag.advance(dt,true,distance,42,distance>=1,false,false,false,false,false);
+            };
+            pull(.64f);
+            VERIFY(drag.grabbed&&drag.edge>0&&drag.edge<.64f);
+            for(int n=0;n<hz/10;++n)pull(.64f);
+            VERIFY(drag.bend.x>0&&drag.at(1)>drag.at(9));
+            for(int n=0;n<hz;++n)pull(.64f);
+            VERIFY(std::abs(drag.edge-.64f)<.001f&&std::abs(drag.bend.x)<.003);
+            for(int n=0;n<hz/10;++n)pull(.13f);
+            VERIFY(drag.bend.x<0&&drag.edge<.64f);
+            drag.release(-460,760);
+            VERIFY(!drag.grabbed&&drag.hand.v<0);
+            for(int n=0;n<2*hz;++n)
+                drag.advance(dt,false,0,0,false,false,false,false,false,false);
+            VERIFY(!drag.live());
+            drag.advance(dt,false,0,0,false,false,false,true,false,false);
+            VERIFY(drag.at(0)==1&&drag.at(11)==1);
+            for(int n=0;n<hz/10;++n)
+                drag.advance(dt,false,0,0,false,false,false,false,true,false);
+            VERIFY(drag.at(11)<drag.at(0));
+            drag.advance(dt,true,.85f,100,false,false,false,false,false,true);
+            VERIFY(!drag.live()&&drag.edge==0);
+        }
+#endif
+        for(float height:{565.f,760.f,1240.f}){
+            VERIFY(IslandMotion::pulseProgress(90,height)==0);
+            VERIFY(IslandMotion::pulseProgress(height*.65f,height)>.25f);
+            f={};f.begin(8,260,40);f.move(260,height*.82f,height,true);
+            VERIFY(f.release(8.2,3200,height,true,true)==Result::Close&&!f.committing);
+            f={};f.begin(8,260,40);f.move(260,height-8,height,true);
+            VERIFY(f.release(8.6,0,height,true,true)==Result::Pulse&&!f.committing);
+            f={};f.begin(8,260,40);f.move(260,height,height,true);f.move(260,height-70,height,true);
+            VERIFY(f.release(8.9,0,height,true,true)==Result::Close);
+        }
         f={};f.begin(9,250,36,59);
         for(float y:{47.f,63.f,92.f,202.f,418.f,424.f,430.f,540.f,710.f,276.f,150.f,69.f}){
             f.move(251,y,740,true);f.step(9.2,1./hz,false,true);
@@ -587,6 +629,25 @@ void liftPaths(){
     printf("Lift, layout change and return geometry guaranteed for %u combinations.\n",tested);
 }
 void railMotion(){
+    rail::Splash splash;
+    VERIFY(!splash.animating(0)&&splash.retreat(0)==1);
+    splash.update(1,true,false);
+    VERIFY(splash.age(1)<0&&splash.animating(1));
+    splash.update(1.04,false,false); // Skimming past a row cancels the drop.
+    VERIFY(!splash.animating(1.04)&&splash.retreat(1.04)==1);
+    splash.update(2,true,false);
+    splash.update(2.05,true,true);
+    VERIFY(splash.age(2.05)==0);
+    splash.update(2.55,true,true);
+    VERIFY(splash.age(2.55)==.5f); // Holding never restarts the wave.
+    splash.update(3,true,false);
+    VERIFY(!splash.animating(3)&&splash.retreat(3)==0);
+    splash.update(3.1,false,false);
+    VERIFY(splash.retreat(3.18)>.49f&&splash.retreat(3.18)<.51f);
+    VERIFY(!splash.animating(3.3)&&splash.retreat(3.3)==1);
+    splash.update(4,false,true); // Activation without mouse hover.
+    splash.update(4.01,false,false);
+    VERIFY(splash.retreat(4.2)==0&&splash.retreat(4.5)==1);
     unsigned samples=0;
     for(float w:{620.f,739.f,740.f,1330.f})for(float h:{565.f,647.f,760.f,1440.f}){
         rail::Track track(w,h);

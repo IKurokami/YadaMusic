@@ -648,7 +648,10 @@ void caching(){
     try{c.obtain("home",60,true,{},disconnected,true,offline);}
     catch(const std::runtime_error&){failedRefresh=true;}
     REQUIRE(failedRefresh);
-    REQUIRE(*c.obtain("home",60,true,{},[]{return "new cursor";},false,offline)=="new cursor");
+    bool previewed=false;
+    auto preview=[&](std::string_view data){previewed=data=="old cursor";};
+    auto renewed=c.obtain("home",60,true,{},[&]{return previewed?"new cursor":"late";},false,offline,preview);
+    REQUIRE(previewed&&*renewed=="new cursor");
     REQUIRE(*c.obtain("home",60,true,{},[]{return "unnecessary fetch";},false,offline)=="new cursor");
     c.clear();REQUIRE(*c.obtain("browse",60,true,{},[]{return "cleared";})=="cleared");
     c.limit(1);

@@ -4,7 +4,7 @@ Nhấn **Ctrl + R** hoặc **E** từ thư viện để mở Remix trong Lite ho
 
 ## Trộn hai bài
 
-![On & On ở deck A và Sky High ở deck B](media/v2-decks.jpg)
+![Hai deck và bộ trộn âm thanh · Full 2.3.0](media/v230-full-decks.png)
 
 1. Bấm **Find tracks** trong Remix, tìm theo tên bài, nghệ sĩ hoặc album. Có thể gõ tiếng Việt không dấu. Nếu chưa có bài nào, chọn **Load A** để đặt bài đầu tiên ở trạng thái tạm dừng. Khi đã có bài, nút **Find tracks** nằm trên thanh nhịp và cho phép chọn **Load A** hoặc **Load B**. A là đầu phát chính và giữ các bài đang chờ. B nạp độc lập, kể cả khi bài chưa có trong hàng đợi.
 2. Bấm Play trên từng deck. Kéo crossfader về A hoặc B để nghe riêng một bên. Hai dãy núm ở giữa chỉnh Trim, High, Mid, Low và Filter. Khi có BPM của cả hai bài, **Smart fader** đổi tempo theo crossfader và mức âm lượng của hai kênh. Khi hai kênh cân bằng, hai bài 100 và 120 BPM cùng phát ở 110 BPM. Dải trầm chuyển dần giữa hai deck và tiếng echo nhỏ dần khi đóng hẳn một kênh. **Smart CFX** kết hợp bộ lọc với echo.
@@ -74,7 +74,7 @@ Bấm **Ctrl + R** để vào Remix, sau đó **Ctrl + /** để xem hoặc đ�
 - **Đổi phím** — Trong **DJ keys**, chọn một chức năng bằng chuột hoặc Tab rồi Enter. Nhấn chữ, số hoặc dấu, có thể kèm Ctrl. Nếu bị trùng, Enter hoán đổi hai gán phím và Esc hủy. Backspace hoặc Delete bỏ gán. **Defaults** khôi phục toàn bộ. Cài đặt được lưu theo hồ sơ.
 - **Tạm tắt** — Chọn **Keys on** để tắt phím DJ và dùng lại các phím chung, chẳng hạn `L` để xem lời. Phím DJ chỉ hoạt động trong Remix khi có bài, ngoài ô nhập liệu, hộp thoại và chế độ khách. Thả phím hoặc chuyển cửa sổ để kết thúc nghe thử Cue và Pad FX đang giữ.
 
-![Bảng DJ keys cho hai deck khi chọn Sky High](media/v2-keys.jpg)
+![Phím tắt DJ · Full 2.3.0](media/v230-full-keys.png)
 
 ## Phòng Karaoke
 
@@ -82,13 +82,13 @@ Chọn **Karaoke room → Create karaoke room** hoặc mở **Ctrl + T** và ch�
 
 Micro mặc định tắt. **Local mic off** cho phép chủ phòng nghe giọng trên máy khi nhạc đang phát. Bấm **Local mic on** để tắt. **Share mic** hoặc **Ctrl + Shift + M** bật chia sẻ giọng với những người trong phòng Karaoke. Chọn **Mute my mic** để ngừng chia sẻ. Khi đang chia sẻ, **Hear myself** chỉ đổi việc nghe giọng trên máy. Xem [hướng dẫn kết nối](LISTEN_TOGETHER.md).
 
-![Sảnh tạo phòng karaoke với Heroes Tonight và hàng đợi](media/v2-karaoke.jpg)
+![Tạo phòng karaoke · Full 2.3.0](media/v230-full-karaoke.png)
 
 ## Studio
 
 Mở **Remix → Studio** hoặc **Settings → Playback → Sound Studio**. Chọn **This song** để chỉnh riêng bài đang nghe. Chọn **All songs** để nghe thử và chỉnh âm thanh mặc định. Quay lại **This song** để tiếp tục bản phối riêng. Bài có phiên bản mặc định sẽ dùng bản đó khi phát lại.
 
-![Studio áp dụng preset Bass Club cho Sky High ở mức Intensity 100%](media/v2-studio.jpg)
+![Studio với cấu hình Bass Club · Full 2.3.0](media/v230-full-studio.png)
 
 ### Ghép hai preset ngay trong Studio
 

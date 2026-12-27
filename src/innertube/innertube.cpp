@@ -289,7 +289,7 @@ Json InnerTubeClient::call(const Request& req,Stop stop){
         auto verified=perform(endpointName,req.body,disk,signedWeb,epoch,stop);
         fresh.emplace(std::move(verified.data));
         return std::move(verified.bytes);
-    },req.refresh,req.diskUse);
+    },req.refresh,req.diskUse,req.preview);
     if(session.epoch()!=epoch)throw ServiceError("Account changed. Refresh this page");
     checkStop(stop);
     return fresh?std::move(*fresh):parse(*bytes);

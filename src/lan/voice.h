@@ -22,6 +22,31 @@ public:
 // All encoding/decoding and routing happens on the room worker. Only the
 // local UI can open capture. Neither the music stream nor broadcast tap
 // contains voice audio, so a sender never receives their own voice back.
+#ifdef YADA_LISTEN_ONLY
+// Keep the shared room transport independent of voice capture and codecs.
+// No microphone, encoder, mixer, monitor thread or voice buffers in Lite.
+class VoiceChat {
+public:
+    explicit VoiceChat(const VoiceIO&){}
+    void setDevices(const std::wstring&,const std::wstring&){}
+    bool enable(bool){return false;}
+    Microphone::State state()const{return Microphone::State::Off;}
+    bool enabled()const{return false;}
+    bool monitor(bool,float=1.f){return false;}
+    bool monitoring()const{return false;}
+    void setBoost(VoiceBoost){}
+    float micPeak()const{return 0;}
+    bool failed()const{return false;}
+    void volume(float){}
+    unsigned outputMs()const{return 0;}
+    static unsigned tick(){return unsigned(uint64_t(now()*1000));}
+    struct Packet {unsigned stamp{},backing{};std::string opus;};
+    Packet capture(unsigned,unsigned){return {};}
+    bool receiveGain(unsigned,std::string_view,unsigned,float,bool=false){return false;}
+    void silence(unsigned){}
+    void pump(){}
+};
+#else
 class VoiceChat {
     struct Impl;
     std::unique_ptr<Impl> impl;
@@ -47,4 +72,5 @@ public:
     void silence(unsigned id);
     void pump();
 };
+#endif
 }

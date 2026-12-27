@@ -12,11 +12,13 @@ Handle gate(const wchar_t* name){
 }
 auto reading=gate(L"reading"),stopping=gate(L"stopping"),resume=gate(L"resume");
 auto resumePrime=gate(L"resumePrime");
+auto videoOpened=gate(L"videoOpened");
 }
 YouTubeMusic::YouTubeMusic(const fs::path&){}
 std::unique_ptr<YouTubeMusic> connect(const fs::path& profile){return std::make_unique<YouTubeMusic>(profile);}
 Status YouTubeMusic::status()const{return {};}
-Result YouTubeMusic::get(const Query& q,Stop stop){
+void YouTubeMusic::refreshIdentity(Stop){}
+Result YouTubeMusic::get(const Query& q,Stop stop,const FeedPreview&){
     Result result;
     if(q.page==Page::Releases){
         static int generation=0;
@@ -97,10 +99,12 @@ ResolveStream YouTubeMusic::resolver(View video,Quality){
     };
 }
 std::string YouTubeMusic::artwork(View,Stop){return {};}
+std::shared_ptr<const std::string> YouTubeMusic::sharedArtwork(View,Stop){return {};}
 VideoInfo YouTubeMusic::videoInfo(View id,Stop){
     return id==L"videoSwitch"?VideoInfo{true,Str(id)}:VideoInfo{};
 }
 ResolveStream YouTubeMusic::videoResolver(View,Quality){
+    SetEvent(videoOpened);
     return [](Stop stop)->StreamLease{
         // Keep the fixture in the available, awaiting-first-frame state.
         while(!stop.stop_requested())Sleep(10);
@@ -110,4 +114,5 @@ ResolveStream YouTubeMusic::videoResolver(View,Quality){
 Statistics YouTubeMusic::stats()const{return {};}
 void YouTubeMusic::cacheLimit(size_t){}
 void YouTubeMusic::clearCache(){}
+void YouTubeMusic::releaseMemory(){}
 }

@@ -1,6 +1,6 @@
 # YadaMusic for Windows
 
-[Icon source](../assets/YadaMusic.png) · [Windows icon](../assets/YadaMusic.ico) · [Animated banner](../media/yadamusic.svg) · [About screen](../media/v2-about.jpg)
+[Icon source](../assets/YadaMusic.png) · [Windows icon](../assets/YadaMusic.ico) · [Animated banner](../media/yadamusic.svg) · [About screen](../media/v230-full-about.png)
 
 The two arms form the **Y** in YadaMusic. Its right arm curves down into the head of an eighth note. The gradient runs from orange to violet.
 

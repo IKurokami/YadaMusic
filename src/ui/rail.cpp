@@ -2,18 +2,72 @@
 
 namespace pm {
 namespace {
-struct RailLink {Page page;wchar_t glyph;View label;};
+struct RailLink {
+    Page page;
+    wchar_t glyph;
+    View label;
+    uint32_t night,day;
+    Color color(bool dark)const{return Color::rgb(dark?night:day);}
+};
 constexpr RailLink links[]={
-    {Page::Home,ic::home,L"Home"},{Page::Music,ic::explore,L"Explore"},
-    {Page::Library,ic::library_music,L"Library"},{Page::Liked,ic::favorite,L"Liked"},
-    {Page::Playlists,ic::queue_music,L"Playlists"},{Page::History,ic::history,L"History"},
-    {Page::Remix,ic::graphic_eq,L"Remix"}
+    {Page::Home,ic::home,L"Home",0xb59aff,0x683aca},
+    {Page::Music,ic::explore,L"Explore",0x42c5ff,0x006ca3},
+    {Page::Library,ic::library_music,L"Library",0x59dfba,0x00745b},
+#if YADA_FULL
+    {Page::Osu,ic::album,L"osu! Library",0xff82b4,0xc0266e},
+#endif
+    {Page::Liked,ic::favorite,L"Liked",0xff7189,0xc12650},
+    {Page::Playlists,ic::queue_music,L"Playlists",0xffc441,0x916000},
+    {Page::History,ic::history,L"History",0xff9972,0xb14417},
+    {Page::Remix,ic::graphic_eq,soundTitle,0xf097ff,0x9730a6}
 };
 static_assert(std::size(links)==rail::count);
 int railIndex(Page page){
     if(page==Page::Tuner)return 1;
     for(int i=0;i<rail::count;i++)if(links[i].page==page)return i;
     return -1;
+}
+
+void droplets(Canvas& canvas,Rect icon,Color color,float age,float retreat,float room){
+    using overview::smooth;
+    float x=icon.cx(),y=icon.cy();
+    if(age<0||retreat>0){
+        // A tapered trail follows the head into the icon and reverses on exit.
+        float t=age<0?1+age/rail::Splash::flight:retreat;
+        for(int i=8;i>=0;--i){
+            float u=t-i*.044f;
+            if(u<=0)continue;
+            float p=age<0?1-u:u;
+            float radius=(4.4f-.46f*i)*smooth(u*4)*smooth((1-t)*4+i*.06f);
+            canvas.circle(x+23*p*p,y-(18+12*room)*p,radius,color);
+        }
+    }else if(age<.28f){
+        float t=age/.28f;
+        for(int i=-2;i<=2;i++){
+            float height=(i&1)?10+12*room:7+9*room;
+            canvas.circle(x+i*(3+8*t),y-8-height*4*t*(1-t),1.9f*(1-t),color);
+        }
+    }
+}
+
+void dotField(Canvas& canvas,Rect icon,Color color,float age,float strength){
+    using overview::smooth;
+    if(strength<=0)return;
+    canvas.glow(icon.center(70,43),color.alpha(.18f*strength));
+    // Keep the glyph and the caption clear. The wave grows through a fixed
+    // grid, so individual dots don't slide or swim as the field expands.
+    for(int row=-5;row<=4;row++)for(int col=-8;col<=8;col++){
+        float x=col*4.f,y=row*4.f;
+        float d=std::sqrt(x*x+y*y);
+        if(d<13)continue;
+        float edge=smooth((34-d)/16)*smooth((22-std::abs(y))/7);
+        float cover=smooth((age*215+14-d)/9);
+        float weight=edge*cover*strength;
+        if(weight<.025f)continue;
+        float crest=1-smooth(std::abs(age*150+10-d)/14);
+        canvas.circle(icon.cx()+x,icon.cy()+y,.54f+weight*(.57f+.4f*crest),
+                      color.alpha(weight*(.78f+.22f*crest)));
+    }
 }
 }
 
@@ -173,10 +227,32 @@ void App::navigation(){
     }
     tick(marker,spatial);
     tick(markerMorph,{205,.72});tick(markerAngle,{220,.64},.05);
+    auto offset=[&](int index){
+#if YADA_FULL
+        if(dest.page==Page::Osu)return -(w+10)*pulse.flight.at(index+2);
+#endif
+        return 0.f;
+    };
+    std::array<Control*,rail::count> buttons;
+    for(int i=0;i<rail::count;i++){
+        const auto& link=links[i];
+        Rect r{6+offset(i),track.row(i),w-12,track.pitch-4};
+        auto& n=node({A::Nav,Id(link.page)},r,link.label,selected==i);
+        buttons[i]=&n;
+        n.hideTooltip=true; // The caption is always visible below the icon.
+        auto& splash=railSplashes[i];
+        if(reduce||sidebar.active)splash={};
+        else{
+            splash.update(clock,(!touching&&hot==n.key)||(keyboard&&focus==n.key),
+                          pressed==n.key||n.pulseEnd>clock||n.rippleAge<.06f);
+            moving|=splash.animating(clock);
+        }
+    }
     if(selected>=0){
+        auto tint=mix(theme.bg,links[selected].color(dark),dark?.20f:.13f);
         float d=60-15*markerMorph.unit();
         float cy=rail::top+marker.get()*track.pitch+18;
-        Rect mark{w*.5f-d/2,cy-d/2,d,d};
+        Rect mark{w*.5f-d/2+offset(selected),cy-d/2,d,d};
         if(lift>0){
             // Raise the resting icon pill to include the label. The same
             // centre and outline interpolate back when the pointer lifts.
@@ -186,33 +262,63 @@ void App::navigation(){
             cy+=std::min(13.f,track.pitch*.5f-19)*lift;
             Rect pill{w*.5f-width/2,cy-height/2,width,height};
             float radius=std::lerp(18.f,std::min(height/2,26.f),lift);
-            canvas.box(pill,radius,mix(theme.tint,theme.accent,.18f*lift));
+            canvas.box(pill,radius,mix(tint,theme.tint,lift));
             // The drawer transition uses a Direct2D layer. Glass interop
             // can only run after that layer has completely gone away.
             if(pages.drawer.unit()==0)
                 canvas.panelGlass(pill,radius,theme,drag.lastX,drag.lastY,lift*.85f);
-        }else canvas.form(mark,theme.tint,shape::Form::Cookie,markerMorph.unit(),markerAngle.get());
+        }else canvas.form(mark,tint,shape::Form::Cookie,markerMorph.unit(),markerAngle.get());
     }
     for(int i=0;i<rail::count;i++){
-        auto [page,icon,label]=links[i];
+        auto& n=*buttons[i];
+        const auto& link=links[i];
+        auto accent=link.color(dark);
         bool highlighted=selected==i;
-        Rect r{6,track.row(i),w-12,track.pitch-4};
-        auto& n=node({A::Nav,Id(page)},r,label,highlighted);
-        n.hideTooltip=sidebar.active;
         float distance=std::abs(marker.get()-i);
         float proximity=overview::smooth(std::clamp(1-distance,0.f,1.f));
         float influence=lift*proximity;
-        Rect stateRect{w*.5f-30,r.y,60,36};
-        if(!following)state(n,stateRect,20,theme.ink);
+        Rect stateRect{w*.5f-30+offset(i),track.row(i),60,36};
+        if(!following)state(n,stateRect,20,accent,reduce);
         float selection=following?proximity:dest.page==Page::Home?float(highlighted):n.select.get();
         float tone=following?proximity:float(highlighted);
-        auto ink=mix(theme.sub,theme.onTint,tone);
+        auto ink=mix(theme.sub,mix(accent,theme.onTint,influence),tone);
+        const auto& splash=railSplashes[i];
+        float age=splash.age(clock),out=splash.retreat(clock);
+        float fill=overview::smooth(age/.095f)*(1-overview::smooth(out*1.6f));
+        if(reduce)fill=n.hover.unit();
+        // A short echo travels up and down the rail without changing selection.
+        if(!highlighted)for(int j=0;j<rail::count;j++){
+            if(i==j)continue;
+            float delay=.088f*std::abs(i-j);
+            float wave=1-overview::smooth(std::abs(railSplashes[j].age(clock)-delay-.07f)/.12f);
+            if(wave>0)ink=mix(ink,links[j].color(dark),wave*.64f);
+        }
         Canvas::GlassItems lit(canvas,pages.drawer.unit()==0?influence*.85f:0);
         float room=std::clamp((track.pitch-54)/12,0.f,1.f);
-        canvas.icon(icon,stateRect.move(0,(room*2-1)*influence),24+selection*2+3*influence-n.press.get()*1.4f,ink,highlighted);
-        canvas.text(label,{0,r.y+36+(room*5-3)*influence,w,20},12,mix(theme.sub,theme.ink,tone),int(550+180*tone),Mid);
+        float bounce=0,angle=0;
+        if(age>=0&&age<.38f){
+            float t=age/.38f;
+            bounce=std::sin(t*9-1)*(1-overview::smooth(t));
+            if(link.page==Page::Music||link.page==Page::History||link.page==Page::Osu)
+                angle=(link.page==Page::Music?1:-1)*95*(1-overview::smooth(t));
+            else if(link.page!=Page::Liked)angle=std::sin(t*14)*10*(1-t);
+        }
+        if(!reduce)dotField(canvas,stateRect,accent,age,fill);
+        auto face=stateRect.move(0,(room*2-1)*influence-2*bounce);
+        float size=24+selection*2+3*influence-n.press.get()*1.4f+4*fill+4*bounce;
+        if(!highlighted&&fill<1)canvas.rotatingIcon(link.glyph,face,size,ink,angle);
+        if(highlighted||fill>0){
+            if(!highlighted&&fill<1)canvas.clip({face.x,face.y,face.w,face.h*fill});
+            canvas.rotatingIcon(link.glyph,face,size,highlighted?ink:accent,angle,true);
+            if(!highlighted&&fill<1)canvas.unclip();
+        }
+        if(out<1&&!reduce)droplets(canvas,stateRect,accent,age,out,room);
+        auto caption=mix(mix(theme.sub,theme.ink,tone),accent,fill);
+        float labelY=std::min(36.f,track.pitch-19);
+        auto captionText=link.page==Page::Osu?View(L"osu!"):link.label;
+        canvas.text(captionText,{offset(i),stateRect.y+labelY+(room*5-3)*influence,w,19},12,caption,int(550+180*tone),Mid);
     }
-    Rect listen{w*.5f-23,canvas.h()-66,46,46};
+    Rect listen{w*.5f-23+offset(rail::count),canvas.h()-66,46,46};
     bool live=together.status.live;
     if(launchingFrom(RoomEntry::Rail)){
         // Keep the live anchor for a resize. The expanding layer owns the

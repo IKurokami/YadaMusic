@@ -80,7 +80,12 @@ void App::loadingFrame(){
         loading.originWidth=scroller.w;
     }else if(loading.waiting){
         loading.waiting=false;
-        loading.progress=loading.shapes.empty()||reduce?1.f:0.f;
+        bool instant=reduce||loading.shapes.empty()||clock-loading.started<.08;
+        loading.started=clock;
+        loading.progress=instant?1.f:.25f;
+    }else if(loading.progress<1){
+        // Use elapsed time so slow frames cannot stretch the reveal.
+        loading.progress=std::min(1.f,.25f+float((clock-loading.started)/.20));
     }
     if(!loading.waiting&&(reduce||loading.progress>=1))loading={};
 }
@@ -391,11 +396,6 @@ void App::endResults(){
         for(auto* r:{&item.surface,&item.photo,&item.title,&item.byline})*r=r->move(-offsetX,-offsetY);
         paintPlaceholder(item,i,t,id);
     }
-    // Adaptive transition pace: brisk on quick local/cached loads, gently
-    // longer after long waits so the handoff always feels fluid and natural.
-    double waited=loading.started>0?std::max(0.,loading.sample-loading.started):0.3;
-    float duration=std::clamp(float(.34+.14*std::clamp(waited/1.2,0.,1.)),.34f,.48f);
-    loading.progress=std::min(1.f,loading.progress+float(std::min(.04,dt)/duration));
     moving=true;
 }
 }

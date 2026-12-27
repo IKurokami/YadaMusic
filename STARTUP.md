@@ -5,8 +5,7 @@ available, the player shows the previous song and saved position. A slow
 profile can fill them in later. Library size, cover downloads, lyrics, account
 results and the online Home feed do not gate the first frame.
 
-See the [Windows measurements and decisions](STARTUP_RESULTS.md) for the
-paired comparison, stage timings, failures and remaining stalls.
+See the [Windows 2.3.0 results](STARTUP_RESULTS.md) for launch times and measurement limits.
 
 ## Startup order
 

@@ -5,7 +5,7 @@ if(YADA_LYRIC_EFFECTS)
     file(GLOB font_notices CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/licenses/lyrics/*.txt")
     list(APPEND notices ${font_notices})
 else()
-    list(FILTER notices EXCLUDE REGEX "/(Furifont[^/]*|JIZURA-MIT[.]txt|Lyric-rendering[.]md)$")
+    list(FILTER notices EXCLUDE REGEX "/(OsuIndex[.]txt|Storyboard-MIT[.]txt|Furifont[^/]*|JIZURA-MIT[.]txt|Lyric-rendering[.]md)$")
 endif()
 list(PREPEND notices "${PROJECT_SOURCE_DIR}/LICENSE")
 list(APPEND notices "${yada_opus_SOURCE_DIR}/COPYING" "${st_dir}/soundtouch/COPYING.TXT"

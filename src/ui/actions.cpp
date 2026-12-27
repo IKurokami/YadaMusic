@@ -170,11 +170,15 @@ void App::performAction(Action a){
         if(a.type==A::Search){islandPull.cancel();islandPull.searching=true;request();return;}
         if(a.type==A::Nav||a.type==A::IslandPlay)islandPull.cancel();
     }
+#if YADA_FULL
     if(a.type==A::Pulse&&modal)hide();
-    if(!modal&&!searchFocus&&dest.page==Page::Settings&&typing&&a.type!=A::Field&&a.type!=A::ClearSearch){
+#endif
+    if(!modal&&!searchFocus&&(dest.page==Page::Settings||dest.page==Page::Osu)&&typing&&a.type!=A::Field&&a.type!=A::ClearSearch){
         typing=false;editor.release();KillTimer(hwnd,10);
     }
-    if(pulse.active()||a.type==A::Pulse){pulseAction(a);return;}
+#if YADA_FULL
+    if(pulse.active()||(a.type>=A::OsuLibrary&&a.type<=A::PulseClear)){pulseAction(a);return;}
+#endif
     if(a.type==A::Peek){previewAction(a);return;}
     if(pages.menu&&a.type!=A::Drawer&&(!peek.shown()||a.type==A::Nav))toggleDrawer(false);
     if(pages.recent&&a.type==A::Nav)toggleOverview(false);
@@ -187,6 +191,7 @@ void App::performAction(Action a){
     switch(a.type){
     case A::Listen:roomAction(a);return;
     case A::FindRecording:findRoomRecording(id);return;
+#if YADA_FULL
     case A::VersionAction:versionAction(a);request();break;
     case A::Deck:deckAction(a);break;
     case A::DeckLibrary:
@@ -201,6 +206,7 @@ void App::performAction(Action a){
         }
         break;
     case A::DeckKeys:deckKeyAction(a);break;
+#endif
     case A::Devices:deviceAction(a);return;
     case A::MixSection:
         if(id<decks.sections.size())remixJump={int(id),!cfg.hidden};
@@ -279,9 +285,16 @@ void App::performAction(Action a){
         persist();break;
     case A::SaveSearches:saveSearches=!saveSearches;persist();break;
     case A::ForgetSearch:island.history.clear();island.dirty=true;persist();showToast(L"Recent searches cleared");break;
-    case A::IslandLyrics:action(A::Lyrics);break;
-    case A::IslandClose:islandPull.cancel();break;
+    case A::IslandLyrics:
+#if YADA_FULL
+        if(canPulse()){openPulse();break;}
+#endif
+        action(A::Lyrics);break;
+    case A::IslandClose:dismissIsland();break;
     case A::IslandFull:
+#if YADA_FULL
+        if(canPulse()){openPulse(true);break;}
+#endif
         if(active()&&islandPull.pinned){
             islandPull.pinned=false;islandPull.committing=true;islandPull.stage.to(1);
         }
@@ -473,11 +486,15 @@ void App::performAction(Action a){
         if(panelLyrics.enabled&&active()&&active()->music()&&lyrics.needsLookup()&&!textWaiting)
             lookupMusicLyrics(*active());
         persist();break;
+#if YADA_FULL
     case A::VideoMode:
         if(id==1)videoEnabled=false;
         else if(id==2)videoEnabled=true;
+        else if(a.slot)videoEnabled=!(videoEnabled&&videoRequested==current);
         else videoEnabled=!videoEnabled;
+        videoRequested=videoEnabled?current:0;
         persist();syncVideo();break;
+#endif
     case A::FindLyrics:
         if(dialog()==Dialog::LyricSettings)hide();
         onlineLyrics();break;
@@ -705,6 +722,22 @@ void App::performAction(Action a){
     case A::Reduced:userReduced=!userReduced;reduce=systemReduced||userReduced;break;
     case A::ClearCache:files.enqueue([this]{trimCache(cfg.root/L"cache",0);provider->clearCache();
         post([this]{noArt.clear();showToast(L"Online cache cleared");});});break;
+    case A::ResetProfile:
+        if(!modal&&dest.page==Page::Settings&&!cfg.preview)show(Dialog::ResetProfile);
+        break;
+    case A::AcknowledgeReset:
+        if(dialog()==Dialog::ResetProfile){
+            auto& acknowledged=dialogs[dialogDepth-1].resetAcknowledged;
+            acknowledged=!acknowledged;
+        }
+        break;
+    case A::ConfirmReset:
+        if(dialog()==Dialog::ResetProfile&&dialogs[dialogDepth-1].resetAcknowledged&&
+           !cfg.preview&&!closing&&!resetRequested&&loaded&&loadError.empty()){
+            resetRequested=PostMessageW(hwnd,WM_CLOSE,0,0)!=FALSE;
+            if(!resetRequested)messageError(L"Could not close YadaMusic. Try again.");
+        }
+        break;
     case A::ClearHistory:
         if(dialog()!=Dialog::ConfirmClear)show(Dialog::ConfirmClear);
         else{

@@ -94,7 +94,9 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         Rect create{line.x,net.b()-51*s,line.w,41*s};
         connected(create,{
             {{A::Listen,T::Create},ic::headphones,L"Create room",false,Tone::Filled,true,.86f,!valid||!loaded},
+#if YADA_FULL
             {{A::Listen,T::CreateKaraoke},ic::mic,L"Create karaoke room",false,Tone::Accent,true,1.14f,!valid||!loaded,false,L"Karaoke"}
+#endif
         },false,13*s);
         canvas.unclip();
         float nearbyTop=net.b()+gap;
@@ -168,7 +170,7 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         Rect mark=body.center(markSide,markSide).move(0,-28*s*ce);
         canvas.form(mark,theme.tint,shape::Form::Cookie,std::max(.3f,ce),reduce||t.hosting?0.f:float(std::fmod(clock*55,360.)));
         moving|=!reduce&&!t.hosting;
-        const bool karaoke=room.music.karaoke.singer!=0;
+        const bool karaoke=fullEdition&&room.music.karaoke.singer!=0;
         canvas.icon(karaoke?ic::mic:ic::headphones,mark,std::min(39*s,mark.h*.48f),theme.onTint);
         canvas.text(karaoke?L"Opening karaoke room…":t.hosting?L"Opening room…":room.waiting?L"Waiting for the host…":L"Joining room…",
                     body.center(body.w-24*s,35*s).move(0,26*s+(1.f-ce)*16*s),17*s,ink,660,Mid);
@@ -353,7 +355,7 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         canvas.form(mark.inset(-wave*16*s),blue.alpha(.15f*(1-wave)),shape::Form::Cookie,1,wave*36);
         canvas.form(mark,theme.tint,shape::Form::Cookie,1,wave*36);
         canvas.icon(room.advertising?ic::music_cast:ic::lock,mark,25*s,theme.onTint,true);
-        canvas.text(room.music.karaoke.singer?L"Waiting for singers":L"Waiting for listeners",
+        canvas.text(fullEdition&&room.music.karaoke.singer?L"Waiting for singers":L"Waiting for listeners",
                     space.center(space.w-14*s,23*s).move(0,18*s),15*s,ink,660,Mid);
         canvas.text(room.advertising?L"Friends nearby can ask to join":L"Share an invite to get started",
                     space.center(space.w-14*s,21*s).move(0,42*s),12.5f*s,sub,500,Mid);
@@ -367,8 +369,8 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         float visibility=data.appear.unit();
         float easeV=flow::smooth(visibility);
         bool host=member.id==1,you=member.id==room.me,manage=t.hosting&&!host&&!gone;
-        auto turn=room.music.onStage();
-        bool singer=turn.includes(member.id);
+        auto turn=fullEdition?room.music.onStage():lan::Singers{};
+        bool singer=fullEdition&&turn.includes(member.id);
         float targetY=list.y+slot*pitch;
         // Admitted guests slide cleanly from the collapsing knock banner into
         // their slot; arrivals expand and settle with tint-to-soft (no opacity fade).
@@ -397,7 +399,7 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         if(!gone){
             auto& control=node(manage?Action{A::Listen,T::Manage,int(member.id)}:Action{A::Text,member.id,100},row,name);
             control.status=singer?(turn.partner?L"Duet singer":L"Current singer"):host?L"Host":manage?L"Member permissions":L"Listener";
-            if(room.music.karaoke.interactive)control.status+=member.mic?L" · Mic live":L" · Mic muted";
+            if(fullEdition&&room.music.karaoke.interactive)control.status+=member.mic?L" · Mic live":L" · Mic muted";
             if(manage)btn=&control;
         }
         groupCell(row,ends,fill,btn,tone);
@@ -407,7 +409,7 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         drawRoomPhoto(member.photo,portrait,member.shape,member.name,gone?easeV:1.f);
         const bool hostStar=host&&row.w>=280*s;
         const float tagWidth=(hostStar?63:48)*s;
-        const bool voice=room.music.karaoke.interactive;
+        const bool voice=fullEdition&&room.music.karaoke.interactive;
         const float iconWidth=(int(singer)+int(voice))*23*s;
         const float trailing=host?tagWidth+20*s:manage?42*s:17*s;
         const float left=portrait.r()+9*s;

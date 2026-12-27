@@ -671,8 +671,10 @@ void karaokePlayback(int correction=0){
     REQUIRE(eventually([&]{return guest->status().presentation.wall>0;}));
     auto remote=guest->status().presentation;
     REQUIRE(std::abs(remote.wall-point.wall)<.06&&std::abs(remote.sourceEnd-point.sourceEnd)<.001);
+#if !defined(YADA_LISTEN_ONLY)
     KaraokeTimeline lyrics;
     REQUIRE(std::abs(lyrics.position(34,remote,now(),1,false)-point.sourceEnd)<.001);
+#endif
     if(correction){
         REQUIRE(listener->setMusicOffset(correction));
         REQUIRE(eventually([&]{
@@ -757,7 +759,9 @@ void playback(){
         auto frames=audio.frames.load();
         REQUIRE(eventually([&]{return audio.frames>frames;}));
     }
+#if !defined(YADA_LISTEN_ONLY)
     karaokePlayback();
+#endif
     MFShutdown();CoUninitialize();
     std::cout<<"Muted host, real WASAPI playback, Opus stream, pause, resume and guest exit OK\n";
 }
@@ -772,7 +776,11 @@ int main(int argc,char** argv){
             karaokePlayback(60);
             MFShutdown();CoUninitialize();
         }else{
-            networkRules();audioPipe();session();studioSound();karaokeSnapshots();karaoke();capacity();nearby();longPlaylist();
+            networkRules();audioPipe();session();studioSound();
+#ifndef YADA_LISTEN_ONLY
+            karaokeSnapshots();karaoke();
+#endif
+            capacity();nearby();longPlaylist();
             std::cout<<"Listening room OK\n";
         }
     }

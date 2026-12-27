@@ -13,6 +13,8 @@ constexpr Section sections[]={
     {L"About",L"YadaMusic for Windows",L"About YadaMusic and shortcuts",ic::info}
 };
 static_assert(std::size(sections)==size_t(SettingsTab::About)+1);
+constexpr View resetTitle=L"Delete all app data";
+constexpr View resetDetail=L"Sign out and reset YadaMusic on this PC";
 
 // The grooves and reflections are static. Only the short page entrance moves the record.
 void vinyl(Canvas& c,const Theme& theme,Rect disc,float enter){
@@ -325,7 +327,7 @@ void App::preferences(){
         rows={count};
         Rect b{x+4,y,w-8,compact?29.f:39.f};
         auto reveal=motion(b);
-        canvas.text(title,b,compact?17.f:20.f,theme.ink,715);
+        canvas.text(title,b,compact?17.f:20.f,title==L"Danger zone"?theme.red:theme.ink,715);
         if(!detail.empty())canvas.text(detail,b,compact?12.5f:14.f,theme.sub,540,Right);
         y=b.b()+(compact?2:5);
     };
@@ -348,14 +350,16 @@ void App::preferences(){
         else n.status=detail;
         float hover=n.hover.unit(),p=n.press.unit();
         auto bg=mix(theme.low.alpha(.85f),theme.tint.alpha(.55f),n.color.unit()*.46f);
-        groupCell(r,ends,mix(bg,theme.ink,hover*.06f+p*.08f),&n,theme.ink);
+        const bool reset=a.type==A::ResetProfile;
+        if(reset)bg=mix(theme.surface,theme.red,.09f);
+        groupCell(r,ends,mix(bg,reset?theme.red:theme.ink,hover*.06f+p*.08f),&n,theme.ink);
         float indent=compact?49.f:58.f;
         auto iconInk=clear?theme.red:on?theme.accent:theme.sub;
         canvas.icon(ico,{x+4,r.y,indent-4,r.h},compact?20.f:23.f,iconInk,on);
         bool swatches=a.type==A::Dynamic&&dynamic;
         float width=w-indent-(toggleValue?84:58)-(swatches?65:0);
         bool single=detail.empty()||(compact&&!searching&&dest.settings==SettingsTab::General);
-        canvas.text(title,{x+indent,single?r.y:r.cy()-23,width,single?r.h:25},compact?14.5f:16.f,theme.ink,640);
+        canvas.text(title,{x+indent,single?r.y:r.cy()-23,width,single?r.h:25},compact?14.5f:16.f,reset?theme.red:theme.ink,640);
         if(!single)canvas.text(detail,{x+indent,r.cy()+2,width,compact?19.f:22.f},compact||w<550?12.5f:13.5f,theme.sub,500);
         if(swatches){
             int dot=0;
@@ -460,12 +464,18 @@ void App::preferences(){
         addRow(0,A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
                L"Compact sections on your personalised Home",L"home layout density compact sections",compactHome);
         // Playback
+#if YADA_FULL
         addRow(1,A::Devices,ic::headphones,L"Audio devices",L"Output, headphones and microphone",
                L"Audio devices",L"output speaker headphone mic microphone input wasapi device");
+#else
+        addRow(1,A::Devices,ic::headphones,L"Audio devices",L"Choose audio outputs",
+               L"Audio devices",L"output speaker headphones wasapi device");
+#endif
         addRow(1,A::Normalize,ic::graphic_eq,L"ReplayGain",L"Balance volume across tracks with loudness tags",
                L"Normalise volume with ReplayGain",L"normalize loudness volume balance audio",fx.normalize);
         addLevel(1,A::Fade,ic::instant_mix,L"Crossfade",L"Crossfade in seconds",
                  L"fade transition blend gapless seconds",float(fx.fade),15,L"s");
+#if YADA_FULL
         add(1,L"Remix Transition",L"Classic or Beat mix",L"beat mix bpm dj remix transition classic",[&]{
             connected({x,y,w,44},{
                 {{A::MixEdit,Studio::Classic},ic::alt_route,L"Classic",!fx.beatMix,Tone::Soft,true},
@@ -474,6 +484,10 @@ void App::preferences(){
         });
         addRow(1,{A::Nav,Id(Page::Remix),1},ic::graphic_eq,L"Sound Studio",L"EQ, bass and effects",
                L"Open Sound Studio",L"eq equalizer bass treble effect studio remix");
+#else
+        addRow(1,{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Equalizer",L"10 bands and 8 presets",
+               L"Open equalizer",L"eq equalizer presets bass treble");
+#endif
         addRow(1,A::Timer,ic::bedtime,L"Sleep timer",stopAt?L"Change or cancel":L"Off",
                stopAt?L"Change or cancel sleep timer":L"Sleep timer",L"sleep stop countdown bedtime timer");
         add(1,L"Streaming quality",L"Automatic, Data saver or High · YouTube Music",
@@ -484,8 +498,10 @@ void App::preferences(){
                 {{A::MusicQuality,2},ic::headphones,L"High",quality==yt::Quality::High,Tone::Soft,true}});
             y+=47;
         });
+#if YADA_FULL
         addRow(1,{A::VideoMode,0},ic::slideshow,L"Show music videos",L"Play YouTube Music videos in Now Playing and lyrics",
                L"Show YouTube Music videos",L"video mv clip youtube music image cover now playing lyrics playback",videoEnabled);
+#endif
         addRow(1,A::AutoplayRadio,ic::radio,L"Autoplay related music",L"Start a radio station when the queue ends",
                L"Start song radio and autoplay related music",L"radio autoplay queue related continue",autoplayRadio);
         // Library
@@ -523,6 +539,8 @@ void App::preferences(){
                  L"storage disk size mb limit cache",float(cacheMb),256,L"MB");
         addRow(3,A::ClearCache,ic::cleaning_services,L"Clear online cache",L"Remove cached lyrics, pages and artwork",
                L"Clear cached lyrics, pages and artwork",L"delete clean remove cache artwork lyrics",{},true);
+        addRow(3,A::ResetProfile,ic::error,resetTitle,resetDetail,resetTitle,
+               L"danger zone dangerous erase delete all data factory reset privacy xóa toàn bộ dữ liệu",{},true);
         // About
         addRow(4,{A::SettingsSection,Id(SettingsTab::About)},ic::info,
                YADA_LYRIC_EFFECTS?L"YadaMusic Full":L"YadaMusic Lite",L"Version " YADA_APP_VERSION,
@@ -572,6 +590,7 @@ void App::preferences(){
             L"Normalise volume with ReplayGain",fx.normalize);
         level(A::Fade,ic::instant_mix,L"Crossfade",L"Crossfade in seconds",float(fx.fade),15,L"s");
         y+=gap;
+#if YADA_FULL
         headingRow(L"Remix Transition",1);
         connected({x,y,w,44},{
             {{A::MixEdit,Studio::Classic},ic::alt_route,L"Classic",!fx.beatMix,Tone::Soft,true},
@@ -584,6 +603,9 @@ void App::preferences(){
         node({A::Text,5},line,hint);
         y+=line.h+gap*.5f;
         tiles(0,2,{A::Nav,Id(Page::Remix),1},ic::graphic_eq,L"Sound Studio",L"EQ, bass and effects",L"Open Sound Studio");
+#else
+        tiles(0,2,{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Equalizer",L"10 bands and 8 presets",L"Open equalizer");
+#endif
         tiles(1,2,A::Timer,ic::bedtime,L"Sleep timer",stopAt?L"Change or cancel":L"Off",stopAt?L"Change or cancel sleep timer":L"Sleep timer");
         y+=gap;
         headingRow(L"Streaming quality",1,L"YouTube Music");
@@ -592,9 +614,13 @@ void App::preferences(){
             {{A::MusicQuality,1},ic::cloud,L"Data saver",quality==yt::Quality::Economy,Tone::Soft,true},
             {{A::MusicQuality,2},ic::headphones,L"High",quality==yt::Quality::High,Tone::Soft,true}});
         y+=52;
+#if YADA_FULL
         rows={2};
         row({A::VideoMode,0},ic::slideshow,L"Show music videos",L"Play YouTube Music videos in Now Playing and lyrics",
             L"Show YouTube Music videos",videoEnabled);
+#else
+        rows={1};
+#endif
         row(A::AutoplayRadio,ic::radio,L"Autoplay related music",L"Start a radio station when the queue ends",
             L"Start song radio and autoplay related music",autoplayRadio);
     }break;
@@ -629,6 +655,9 @@ void App::preferences(){
         level(A::Cache,ic::storage,L"Cache limit",L"Cache limit in MB",float(cacheMb),256,L"MB");
         row(A::ClearCache,ic::cleaning_services,L"Clear online cache",L"Remove cached lyrics, pages and artwork",
             L"Clear cached lyrics, pages and artwork",{},true);
+        y+=gap;
+        headingRow(L"Danger zone",1,L"Cannot be undone");
+        row(A::ResetProfile,ic::error,resetTitle,resetDetail,resetTitle,{},true);
         break;
     case SettingsTab::About:aboutPage(x,y,w,compact);break;
     }

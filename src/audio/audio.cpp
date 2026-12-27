@@ -59,6 +59,14 @@ struct PreparedReader {
     std::stop_source child;
     std::stop_callback<std::function<void()>> cancel;
     std::unique_ptr<PlaybackReader> reader;
+#ifdef YADA_AUDIO_ONLY
+    Equalizer eq;
+    bool filter(float* data,unsigned frames,const StudioEq& tone){
+        eq.configure(tone);
+        eq.process(data,frames);
+        return eq.active();
+    }
+#endif
     std::unique_ptr<Analysis> ending,opening;
     BeatPlan plan;
     PlaybackSpeed lockedA,lockedB;
@@ -231,8 +239,11 @@ void Audio::decode(){
             }
             if(window)PostMessageW(window,ready,serial,0);
             std::array<float,blockSize*2> extra{};
+#if !defined(YADA_AUDIO_ONLY)
             Equalizer sampleEq;unsigned sampleTail=0;
+#endif
             Effects fx{};unsigned version=~0u,next=~0u;Source candidate;
+#if !defined(YADA_AUDIO_ONLY)
             // A live B deck is independent of queue prefetch. Use the same
             // cancellable opener as a transition and keep all DSP off WASAPI.
             std::shared_ptr<const DjMix> desk;
@@ -243,11 +254,15 @@ void Audio::decode(){
             std::unique_ptr<BeatFx> fxUnit[2];
             DrumBank kit;
             unsigned revision=0;
+#endif
             bool attempted=false;
             unsigned occurrence=0;
             while(serial==generation&&!quit){
                 if(version!=fxVersion){
-                    {std::scoped_lock lock(mutex);version=fxVersion;fx=effects;desk=console;
+                    {std::scoped_lock lock(mutex);version=fxVersion;fx=effects;
+#ifndef YADA_AUDIO_ONLY
+                        desk=console;
+#endif
                         if(snapshot.track==a->source.id&&snapshot.token==a->source.remix.token)
                             a->source.remix=snapshot;}
                 }
@@ -275,6 +290,7 @@ void Audio::decode(){
                 // the room's send-ahead window. Ordinary playback is unchanged.
                 if(w-read.load(std::memory_order_acquire)>=decodeAhead()){WaitForSingleObject(space,INFINITE);continue;}
                 auto& out=ring[w%capacity];
+#if !defined(YADA_AUDIO_ONLY)
                 const auto* live=desk&&desk->token==a->source.remix.token?desk.get():nullptr;
                 // Bypass Studio on every audible source. Deck transport, cues,
                 // fader positions and the room backing track remain live.
@@ -307,15 +323,22 @@ void Audio::decode(){
                 bool runB=live&&live->runB&&deckEnded!=revision&&deckError!=revision;
                 bool hold=live&&live->holdA;
                 bool manual=live&&(hold||runB||live->side[0].loop||live->side[0].scratch);
+#else
+                constexpr bool manual=false;
+#endif
                 out.deckStamp=0;out.meterA=out.meterB=0;out.splitCue=false;
                 // The prefetch and crossfade settings are in wall seconds.
                 // Block timestamps and the seek bar stay in source seconds.
+#if !defined(YADA_AUDIO_ONLY)
                 auto pa=a->source.remix.resolve(fx.studio);
                 auto speed=playbackSpeed(pa);
                 if(live){
                     speed.key=live->side[0].key;
                     speed.tempo*=live->multiplier(0);
                 }
+#else
+                PlaybackSpeed speed;
+#endif
                 out.transition=0;
                 if(active->releaseLeft>0){
                     speed.tempo=1+(active->plan.factor-1)*active->releaseLeft/active->plan.release;
@@ -325,7 +348,11 @@ void Audio::decode(){
                 const double endFrame=a->info.duration*rate;
                 auto left=(endFrame-a->frame())/out.speed;
                 bool remote=remoteSource(candidate);
+#if !defined(YADA_AUDIO_ONLY)
                 bool beat=fx.beatMix&&fx.fade>0&&!candidate.repeatOne;
+#else
+                constexpr bool beat=false;
+#endif
                 a->observe=beat&&remoteSource(a->source);
                 if(a->observe&&!active->opening&&a->head.values.size()>=2400)
                     active->opening=std::make_unique<Analysis>(a->source,false,0,a->head);
@@ -346,6 +373,7 @@ void Audio::decode(){
                 out.serial=serial;out.occurrence=occurrence;out.id=a->source.id;out.start=a->frame()/rate;
                 out.length=a->info.duration;
                 auto readA=[&](float* data,unsigned n){return a->pull(data,n,speed);};
+#if !defined(YADA_AUDIO_ONLY)
                 if(!live||!live->side[0].scratch)platter[0].reset();
                 if(!live||!live->side[1].scratch)platter[1].reset();
                 if(hold){
@@ -361,22 +389,36 @@ void Audio::decode(){
                         out.speed=0;out.count=blockSize;out.samples.fill(0);
                     }
                 }else out.count=readA(out.samples.data(),blockSize);
+#else
+                out.count=readA(out.samples.data(),blockSize);
+#endif
                 float gain=fx.normalize?std::pow(10.f,a->source.gainDb/20):1.f;
+#if !defined(YADA_AUDIO_ONLY)
                 if(live)pa=live->side[0].color(pa);
                 const bool backing=roomVocals.load(std::memory_order_relaxed);
                 pa=roomBacking(pa,backing);
+#endif
                 out.processed=out.speed!=1||gain!=1;
                 if(gain!=1)for(unsigned i=0;i<2*out.count;++i)out.samples[i]*=gain;
+#if !defined(YADA_AUDIO_ONLY)
                 out.processed|=a->remix.process(out.samples.data(),out.count,pa,a->info.channels==1);
                 out.mono=a->info.channels==1||a->remix.needsStereo();out.pan=a->remix.pan();
+#else
+                out.processed|=active->filter(out.samples.data(),out.count,fx.studio.eq);
+                out.mono=a->info.channels==1;out.pan=0;
+#endif
                 if(!manual&&b&&fx.fade>0&&endFrame>0&&out.count){
                     // Once the fade starts, keep its position in the music
                     // fixed. A speed change must not jump the mix forward or
                     // momentarily cut the incoming track out.
                     // Compare covers the entire audible overlap, without
                     // modifying the incoming track's saved configuration.
+#if !defined(YADA_AUDIO_ONLY)
                     auto pb=roomBacking(compare?RemixParams{}:b->source.remix.resolve(fx.studio),backing);
                     auto second=playbackSpeed(pb);
+#else
+                    PlaybackSpeed second;
+#endif
                     auto classic=std::min({fx.fade*rate*out.speed,endFrame/2,b->info.duration*rate*out.speed/(2*second.ratio())});
                     if(!warm->planned&&left<classic/out.speed+out.count){
                         warm->planned=true;
@@ -385,7 +427,9 @@ void Audio::decode(){
                             warm->plan=planBeats(active->ending->result,warm->opening->result,
                                 a->info.duration,b->info.duration,out.speed,second.ratio(),fx.fade);
                     }
+#ifndef YADA_AUDIO_ONLY
                     if(!beat||speed!=warm->lockedA||second!=warm->lockedB)warm->plan={};
+#endif
                     auto& plan=warm->plan;
                     second.tempo=plan.factor;
                     auto span=warm->fadeFrames>0?warm->fadeFrames:plan.seconds?plan.seconds*rate*out.speed:classic;
@@ -400,7 +444,11 @@ void Audio::decode(){
                             if(count){out.processed=true;out.transition=plan.seconds?2:1;}
                             float gain2=fx.normalize?std::pow(10.f,b->source.gainDb/20):1.f;
                             if(gain2!=1)for(unsigned i=0;i<2*count;i++)extra[i]*=gain2;
+#if !defined(YADA_AUDIO_ONLY)
                             b->remix.process(extra.data(),count,pb,b->info.channels==1);
+#else
+                            warm->filter(extra.data(),count,fx.studio.eq);
+#endif
                             for(unsigned i=0;i<count;i++){
                                 float t=std::clamp(float(1-(left-start-i)/overlap),0.f,1.f);
                                 float fadeOut=std::cos(1.570796327f*t),fadeIn=std::sin(1.570796327f*t);
@@ -443,6 +491,7 @@ void Audio::decode(){
                 // Keep the cue alongside the unsplit master. Already queued
                 // blocks can change output routes without a decoder restart.
                 std::fill_n(out.cue.data(),out.count,0.f);
+#if !defined(YADA_AUDIO_ONLY)
                 if(live&&out.count){
                     const auto& m=*live;
                     out.splitCue=m.split;
@@ -508,6 +557,7 @@ void Audio::decode(){
                         out.cue[i]=std::lerp(out.cue[i],master,m.blend*.01f)*m.phones*.01f;
                     }
                 }
+#endif
                 auto eof=out.count==0;
                 write.store(w+1,std::memory_order_release);
                 // Once running, the callback consumes the ring directly.

@@ -31,12 +31,16 @@ void App::shutdown(){
     if(watchUnlock){WTSUnRegisterSessionNotification(hwnd);watchUnlock=false;}
     pageRequest.request_stop();suggestionRequest.request_stop();lyricRequest.request_stop();accountRequest.request_stop();
     radioRequest.request_stop();primeRequest.request_stop();previewRequest.request_stop();previewArtRequest.request_stop();
+#if YADA_FULL
     pulse.request.request_stop();
+#endif
     for(auto& deck:decks.deck)deck.stop.request_stop();
     decks.contact.stop.request_stop();
     together.artRequest.request_stop();
     if(dialog()==Dialog::Together&&!together.room)saveRoomProfile();
+#if YADA_FULL
     if(videoPlayer){videoPlayer->stop();videoPlayer.reset();}
+#endif
     restoreLocalPlayer();
     together.room.reset();
     if(audio){
@@ -57,7 +61,9 @@ void App::shutdown(){
     roomScanner.finish();pictures.finish(true);files.finish();network.finish(true);
     decks.worker.finish(true);
     decks.clips.finish(true);
+#if YADA_FULL
     pulse.worker.finish(true);
+#endif
     catalogWorker.finish(true);suggestionWorker.finish(true);lyricWorker.finish(true);accountWorker.finish(true);radioWorker.finish(true);
     previewWorker.finish(true);
     for(auto& worker:artworkWorkers)worker.finish(true);
@@ -83,7 +89,18 @@ void App::releaseIdle(bool pressure){
         together.discardSurfaces();
     }
     if(minimized)artworkBudget.retire(unsigned(metrics.presents),current,true);
-    canvas.freeIdle(minimized,pressure,rebuild,current,retentionMs);
+    const bool quiet=!minimized&&!moving&&!dirty&&!playing&&!playPending&&!importing&&
+        !pulse.live()&&pending.empty()&&now()-std::max(lastInteraction,lastFrame)>.5;
+    canvas.freeIdle(minimized,pressure,rebuild,current,retentionMs,quiet);
+    if(quiet&&!startupHeapReleased&&loaded){
+        // Return free heap pages after the temporary renderer and initial
+        // image decoders have finished. Run once, off the window thread.
+        startupHeapReleased=true;
+        files.enqueue([]{
+            HEAP_OPTIMIZE_RESOURCES_INFORMATION info{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,0};
+            HeapSetInformation(GetProcessHeap(),HeapOptimizeResources,&info,sizeof(info));
+        });
+    }
     if(minimized||pressure){
         // SQLite objects stay on their owner threads. Neither operation
         // touches user data, active streams or the compressed disk cache.
@@ -121,11 +138,15 @@ void App::resetGraphics(){
     request();
 }
 int App::run(HINSTANCE instance,int show){
+#if YADA_FULL
     if(!cfg.deckProject.empty()){
         cfg.width=1536;cfg.height=864;cfg.dpi=120;cfg.hidden=cfg.preview=true;
         cfg.report.clear();
         if(cfg.deckAudio)return renderDeckSet();
     }
+#else
+    if(!cfg.deckProject.empty())return 1;
+#endif
     // Reuse the shell STA for immutable DirectWrite resources. No window
     // or device-bound object crosses the thread boundary.
     std::shared_ptr<Canvas::FontJob> fonts;
@@ -164,11 +185,13 @@ int App::run(HINSTANCE instance,int show){
     startup::log.input=startup::ticks();
     audio=std::make_unique<Audio>(hwnd);
     startup::log.audio=startup::ticks();
+#if YADA_FULL
     if(!cfg.deckProject.empty()){
         canvas.init(hwnd,false);
         canvas.resize(w,h,float(cfg.dpi));
         return renderDeckSet();
     }
+#endif
     provider=yt::connect(cfg.root);
     startup::log.provider=startup::ticks();
     automation=std::make_unique<Accessibility>(hwnd);
@@ -406,11 +429,8 @@ int App::run(HINSTANCE instance,int show){
             if(msg.message==WM_DISPLAYCHANGE||msg.message==WM_WINDOWPOSCHANGED){
                 cadence.refresh(hwnd,msg.message==WM_DISPLAYCHANGE);metrics.hz=cadence.frequency();
             }
-            // Avoid postponing a ready frame behind a flood of work. Pulse
-            // needs its original queue-empty rule for timestamped note input.
-            if(!pulse.live()&&processed%8==0&&(moving||dirty)&&now()-inputStart>.0015)break;
+            if(processed%8==0&&(moving||dirty)&&now()-inputStart>.0015)break;
         }
-        if(pulse.live()&&processed<=100)pulse.queueEmpty=now();
         if(!closing&&transportReady())applyTransport();
         double handoff=0;
         if(canSwitchGraphics()&&now()>=graphicsIdleAt.load()&&
@@ -586,8 +606,12 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         return 0;
     case WM_SHOWWINDOW:if(!w){closePreview(true);if(initialized)syncVideo();}request();break;
-    case WM_ACTIVATEAPP:if(!w&&initialized){releaseDeckKeys();pausePulse();cancelContact();}break;
-    case WM_KILLFOCUS:releaseDeckKeys();pausePulse();compareMix(false);break;
+    case WM_ACTIVATE:if(LOWORD(w)==WA_INACTIVE&&initialized)dismissIsland();break;
+    case WM_NCLBUTTONDOWN:case WM_NCRBUTTONDOWN:
+        if(initialized)dismissIsland();
+        break;
+    case WM_ACTIVATEAPP:if(!w&&initialized){releaseDeckKeys();cancelContact();}break;
+    case WM_KILLFOCUS:releaseDeckKeys();compareMix(false);break;
     case WM_GETMINMAXINFO:{
         if(immersive)return 0;
         auto mm=reinterpret_cast<MINMAXINFO*>(l);mm->ptMinTrackSize={LONG(620*scale),LONG(565*scale)};return 0;
@@ -606,7 +630,11 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             if(bottom)return left?HTBOTTOMLEFT:right?HTBOTTOMRIGHT:HTBOTTOM;
             if(left||right)return left?HTLEFT:HTRIGHT;
         }
-        if(pulse.active()||dialog()==Dialog::Together)return y<55&&!at(x,y)?HTCAPTION:HTCLIENT;
+        // While the Island owns input, a click on bare title-bar space
+        // dismisses it. Native resize borders above remain available.
+        if(islandPull.overlay())return HTCLIENT;
+        if(pulse.active())return HTCLIENT;
+        if(dialog()==Dialog::Together)return y<55&&!at(x,y)?HTCAPTION:HTCLIENT;
         if(coverLyrics&&!modal&&!shade.active&&!pages.active()){
             // Keep a small draggable top edge for the window. Do not reserve
             // a single layout pixel for it, and never intercept the tray.
@@ -620,13 +648,6 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(w==HTCAPTION)showStageControls();
         break;
     case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT){
-        if(pulse.live()){
-            POINT pt{};
-            if(GetCursorPos(&pt)&&ScreenToClient(hwnd,&pt)&&pulseBounds().has(pt.x/scale,pt.y/scale)){
-                SetCursor(nullptr);
-                return TRUE;
-            }
-        }
         if(!pulse.active()&&(coverLyrics||appleLyrics())&&stage.controls.unit()<.01f){SetCursor(nullptr);return TRUE;}
         auto n=at(mx,my);
         bool grip=drag.active||(n&&n->action.type==A::Reorder);
@@ -649,7 +670,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         if(sidebar.active){cancelGesture();sidebar={};}
         if(initialized&&w==SIZE_MINIMIZED){
-            releaseDeckKeys();endDeckContact(false);pausePulse();syncVideo();resumePending=true;
+            releaseDeckKeys();endDeckContact(false);syncVideo();resumePending=true;
             KillTimer(hwnd,memoryTimer);trimPending=false;scheduleTrim();
         }
         if(initialized&&w!=SIZE_MINIMIZED){
@@ -694,7 +715,9 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         std::shared_ptr<std::remove_pointer_t<HDROP>> drop(reinterpret_cast<HDROP>(w),DragFinish);
         shellWorker.enqueueInteractive([this,drop=std::move(drop)]{
             auto paths=droppedFiles(drop.get(),closing);
-            if(!paths.empty())post([this,paths=std::move(paths)]()mutable{scan(std::move(paths),false);});
+            if(!paths.empty())post([this,paths=std::move(paths)]()mutable{
+                scan(std::move(paths),false);
+            });
         });
         return 0;
     }
@@ -718,12 +741,13 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         break;
     }
     case WM_LBUTTONDOWN:case WM_LBUTTONUP:case WM_RBUTTONUP:case WM_MOUSEMOVE:case WM_MOUSELEAVE:case WM_LBUTTONDBLCLK:{
+#if YADA_FULL
         if(pulse.active()){
-            pointer(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale);
-            if(msg==WM_MOUSEMOVE&&pulse.synced&&pulse.phase==Phase::Running&&pulse.session.holding>=0)
-                pulse.session.update(pulse.chart,pulseTime(pulseEventWall()),pulsePointer());
+            auto px=GET_X_LPARAM(l)/scale,py=GET_Y_LPARAM(l)/scale;
+            if(!fieldPointer(msg,px,py))pointer(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,px,py);
             return 0;
         }
+#endif
         if(touching||(GetMessageExtraInfo()&0xffffff00)==0xff515700)return 0;
         if(msg==WM_MOUSEMOVE&&pressed){
             // A captured slider owns this motion. Avoid starting an artwork
@@ -762,7 +786,12 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     }
     case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:{
-        if(pulse.active())return 0;
+#if YADA_FULL
+        if(pulse.active()){
+            if(GET_WHEEL_DELTA_WPARAM(w))seek(position+(GET_WHEEL_DELTA_WPARAM(w)>0?5:-5));
+            return 0;
+        }
+#endif
         showStageControls();
         POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&p);
         mx=p.x/scale;my=p.y/scale;
@@ -789,12 +818,13 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(editor.bound()&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==editor.handle())editor.update(false);
         return 0;
 
-    case WM_SYSKEYUP: // Alt was pressed after starting a cue, pad or Pulse note.
+    case WM_SYSKEYUP: // Alt was pressed after starting a cue or pad.
     case WM_KEYUP:
         if(!editor.bound())w=shortcut::key(UINT(w),l,shortcut::language());
+#if YADA_FULL
         if(deckKeyEvent(UINT(w),false))return 0;
+#endif
         if(w==VK_SPACE)compareMix(false);
-        if(pulse.active()&&(w=='Z'||w=='X')){pulseKey(UINT(w),false,false);return 0;}
         break;
     case WM_SYSKEYDOWN:
         if(w!=VK_F10||GetKeyState(VK_SHIFT)>=0)break;
@@ -811,7 +841,9 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             return 0;
         }
         if(pulse.active()){pulseKey(UINT(w),true,(l&(1u<<30))!=0);return 0;}
+#if YADA_FULL
         if(deckKeyEvent(UINT(w),true,(l&(1u<<30))!=0)){if(!inputStamp)inputStamp=lastInteraction;return 0;}
+#endif
         if(w==VK_SPACE&&!editor.bound())if(auto n=byKey(focus);n&&n->action.type==A::Compare){compareMix(true);return 0;}
         if((w==VK_F11||w=='L'||(w=='T'&&GetKeyState(VK_CONTROL)<0))&&(l&(1u<<30)))return 0;
         showStageControls();
@@ -829,16 +861,11 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         // Some mouse and touchpad drivers send the application command
         // directly, without a VK_BROWSER_BACK or XBUTTON1 event.
         if(command==APPCOMMAND_BROWSER_BACKWARD&&peek.shown()){back();return TRUE;}
-        if(together.guest()&&!pulse.active()&&command>=APPCOMMAND_MEDIA_NEXTTRACK&&command<=APPCOMMAND_MEDIA_PLAY_PAUSE){
+        if(together.guest()&&command>=APPCOMMAND_MEDIA_NEXTTRACK&&command<=APPCOMMAND_MEDIA_PLAY_PAUSE){
             if(command==APPCOMMAND_MEDIA_PLAY_PAUSE)play();
             else if(command==APPCOMMAND_MEDIA_PREVIOUSTRACK)roomCommand(lan::Command::Previous);
             else if(command==APPCOMMAND_MEDIA_NEXTTRACK)roomCommand(lan::Command::Next);
             else roomCommand(lan::Command::Pause);
-            return TRUE;
-        }
-        if(pulse.active()&&command>=APPCOMMAND_MEDIA_NEXTTRACK&&command<=APPCOMMAND_MEDIA_PLAY_PAUSE){
-            if(command==APPCOMMAND_MEDIA_PLAY_PAUSE)pulseAction(A::PulsePause);
-            else pausePulse();
             return TRUE;
         }
         if(command==APPCOMMAND_MEDIA_PLAY_PAUSE)play();
@@ -868,7 +895,6 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         case 3:if(playing&&reduce&&!IsIconic(hwnd))request();else if(!playing||!reduce)KillTimer(hwnd,3);break;
         case 4:
             KillTimer(hwnd,4);
-            if(pulse.active()){pausePulse();pulse.resumeMusic=false;}
             if(playing)play();stopAt=0;showToast(L"Sleep timer ended");break;
         case 5:request();if(!loaded&&now()-metrics.start>5)PostMessageW(hwnd,WM_CLOSE,0,0);break;
         case 8:PostMessageW(hwnd,WM_CLOSE,0,0);break;
@@ -879,6 +905,12 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         case recoveryTimer:recoverPlayback();break;
         case primeTimer:releasePrime();break;
         case roomTimer:roomTick();break;
+#if YADA_FULL
+        case osuAmbientTimer:
+            KillTimer(hwnd,w);
+            if(dest.page==Page::Osu&&!pulse.active()&&!reduce&&!modal&&!expanded&&
+               !IsIconic(hwnd)&&GetForegroundWindow()==hwnd)request();
+            break;
         case deckTimer:
             if(decks.timed&&playing&&!together.guest()&&audio->current==current&&
                (reduce||IsIconic(hwnd)||canvas.occluded||!IsWindowVisible(hwnd))){
@@ -886,12 +918,14 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
                 deckTick();
             }
             break;
+#endif
         case 10:if(!editor.bound())KillTimer(hwnd,10);
             else if(!IsIconic(hwnd)&&GetFocus()==editor.handle()&&editor.lo==editor.hi){blink=!blink;request();}
             break;
         }
         return 0;
     case dispatchMessage:drain();return 0;
+#if YADA_FULL
     case Audio::micChanged:
         if(audio&&!closing&&audio->mic.status()==Microphone::Status{unsigned(w),Microphone::State(l)}){
             const bool failed=Microphone::State(l)==Microphone::State::Failed;
@@ -903,13 +937,13 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             request();
         }
         return 0;
+#endif
     case Audio::started:
         if(audio&&w==audio->generation&&Id(l)==current&&recordPlay){recordPlay=false;markPlayed();}
         return 0;
     case Audio::ready:
         if(audio&&w==audio->generation){
             if(primedGeneration==w)return 0;
-            if(pulse.active()){pulse.prepared=true;request();return 0;}
             if(audio->duration>0){
                 length=audio->duration;
                 if(auto t=active())updateDuration(*t,length);
@@ -920,8 +954,8 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case Audio::failed:
         if(audio&&w==audio->generation){
             if(primedGeneration==w){releasePrime();return 0;}
-            if(pulse.active())endPulse(true);
-            else playbackFailed(HRESULT(l));
+            if(pulse.active())leavePulse(false);
+            playbackFailed(HRESULT(l));
         }
         return 0;
     case Audio::changed:
@@ -935,21 +969,16 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }return 0;
     case Audio::finished:
         if(audio&&w==audio->generation){
-            if(pulse.active())endPulse(false);
-            else skip(1,true);
+            if(pulse.active())leavePulse();
+            skip(1,true);
         }
         return 0;
     case mediaMessage:
-        if(together.guest()&&!pulse.active()){
+        if(together.guest()){
             if(w==1)roomCommand(lan::Command::Play);
             else if(w==2||w==5)roomCommand(lan::Command::Pause);
             else if(w==3||w==4)roomCommand(w==3?lan::Command::Next:lan::Command::Previous);
             else if(w==6)seek(l/1000.);
-            return 0;
-        }
-        if(pulse.active()){
-            if(w==1&&pulse.phase==Phase::Paused)pulseAction(A::PulsePause);
-            else if(w==2||w==5)pausePulse();
             return 0;
         }
         if((w==1&&!playing&&!playPending)||(w==2&&(playing||playPending)))play();

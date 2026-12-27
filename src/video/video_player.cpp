@@ -1007,15 +1007,13 @@ struct VideoPlayer::Impl {
 
     void run() {
         HRESULT comHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        HRESULT mfHr = MFStartup(MF_VERSION);
         struct Guard {
             bool com, mf;
             ~Guard() {
                 if (mf) MFShutdown();
                 if (com) CoUninitialize();
             }
-        } guard{SUCCEEDED(comHr), SUCCEEDED(mfHr)};
-        if (FAILED(mfHr)) return;
+        } guard{SUCCEEDED(comHr), false};
 
         uint64_t probedGen = 0;
         yt::VideoInfo info;
@@ -1111,6 +1109,15 @@ struct VideoPlayer::Impl {
             }
 
             if (!wantVideo.load(std::memory_order_relaxed)) {
+                // Nothing to retire on a paused restore. Avoid a timer and
+                // a redundant redraw while waiting for the first request.
+                if (!open) {
+                    std::unique_lock lock(mutex);
+                    cv.wait(lock, [&] {
+                        return quit || generation != gen || wantVideo.load(std::memory_order_relaxed);
+                    });
+                    continue;
+                }
                 // Keep the decoder warm briefly so rapid Image/Video toggles
                 // resume instantly, then release decoder DPB and CPU buffers
                 // to return RAM to the OS when hidden or in Image mode.
@@ -1161,6 +1168,12 @@ struct VideoPlayer::Impl {
 
                 std::unique_ptr<OpenVideo> opened;
                 try {
+                    // Availability checks only need metadata. Initialize
+                    // Media Foundation on the first actual decode request.
+                    if (!guard.mf) {
+                        mfcheck(MFStartup(MF_VERSION));
+                        guard.mf = true;
+                    }
                     opened = openStream(info.videoId, q, st);
                 } catch (...) {
                     if (interrupted(gen, st)) continue;
@@ -1342,6 +1355,8 @@ void VideoPlayer::setTrack(Id trackId, Str videoId, yt::Quality quality) {
             return;
         }
         impl->activeStop.request_stop();
+        // Never apply the previous song's demand to a freshly probed id.
+        impl->wantVideo.store(false, std::memory_order_relaxed);
         impl->trackId = trackId;
         impl->sourceVideoId = std::move(videoId);
         impl->quality = quality;
@@ -1372,7 +1387,13 @@ void VideoPlayer::sync(double audioPosition, bool playing, double rate, bool wan
     double prevPos = impl->audioPos.exchange(audioPosition, std::memory_order_relaxed);
     bool prevPlay = impl->playing.exchange(playing, std::memory_order_relaxed);
     impl->rate.store(rate > 0 ? rate : 1.0, std::memory_order_relaxed);
-    bool prevWant = impl->wantVideo.exchange(wantVideo, std::memory_order_relaxed);
+    bool prevWant = impl->wantVideo.load(std::memory_order_relaxed);
+    if (prevWant != wantVideo) {
+        // Serialize demand changes with the worker entering its untimed
+        // wait. Ordinary clock updates need no additional lock.
+        std::scoped_lock lock(impl->mutex);
+        impl->wantVideo.store(wantVideo, std::memory_order_relaxed);
+    }
     double threshold = playing ? 0.75 : 0.15;
     if (std::abs(audioPosition - prevPos) > threshold || (!playing && clampedW > prevMaxW)) {
         impl->seekSignal.store(true, std::memory_order_relaxed);

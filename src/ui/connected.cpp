@@ -97,6 +97,7 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         auto& p=parts[i];auto& n=*controls[i];auto cell=cells[i];
         float hover=springs[i].hover,press=springs[i].down;
         Rect b=vertical?Rect{group.x,group.y+cell.start,group.w,cell.size}:Rect{group.x+cell.start,group.y,cell.size,group.h};
+        b.y+=p.offsetY;
         bool preview=p.action.type==A::Peek;
         auto cellMotion=motion(b,opening,float(i),vertical?flow::Axis::Y:flow::Axis::None,!vertical&&!preview);
         n.zoom=pose.scale;n.unclipped=screen(b);n.bounds=n.unclipped.intersect(hitClip);

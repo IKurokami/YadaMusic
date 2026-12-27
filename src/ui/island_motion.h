@@ -16,7 +16,8 @@ struct IslandMotion {
     static constexpr float miniBottom=424;
     float x{},y{},dy{},restBottom=61,grabOffset{},level{},initialVolume{};
     bool touching{},moved{},held{},pinned{},committing{},queued{},searching{},shortcuts{};
-    bool shown()const{return touching||pinned||committing||searching||panel.active()||panel.x>.001||
+    bool overlay()const{return pinned||committing||searching;}
+    bool shown()const{return touching||overlay()||panel.active()||panel.x>.001||
                             pressure.active()||stage.active()||meter.active()||meter.x>0;}
     bool pulling()const{return touching&&axis==Axis::Pull;}
     static float travel(float h){return std::clamp(.31f*h,158.f,250.f);}
@@ -70,8 +71,12 @@ struct IslandMotion {
         panel.jump(std::clamp((edge-restBottom)/std::max(1.f,miniBottom-restBottom),0.f,1.f));
         stage.jump(std::clamp((edge-miniBottom)/std::max(1.f,h-miniBottom),0.f,1.f));
     }
-    enum class Result { Tap, Close, Player, Lyrics, Shortcuts, Volume, Search };
-    Result release(double time,float speed,float h,bool playable){
+    enum class Result { Tap, Close, Player, Lyrics, Shortcuts, Volume, Search, Pulse };
+    static float pulseProgress(float y,float height){
+        float start=std::min(132.f,height*.24f);
+        return std::clamp((y-start)/std::max(1.f,height-26.f-start),0.f,1.f);
+    }
+    Result release(double time,float speed,float h,bool playable,bool osu=false){
         holdIfReady(time,playable);
         touching=false;pressure.to(0);sway.to(0);
         if(axis==Axis::Volume){
@@ -83,6 +88,12 @@ struct IslandMotion {
         if(axis==Axis::Search&&-dy>=std::clamp(y*.56f,13.f,29.f)){
             cancel();searching=true;
             return Result::Search;
+        }
+        if(osu&&playable&&axis==Axis::Pull){
+            // A fast flick cannot choose a difficulty or launch the viewer.
+            bool reachedEnd=pulseProgress(y+dy,h)>=1;
+            cancel();
+            return reachedEnd?Result::Pulse:Result::Close;
         }
         bool tap=!moved&&!held;
         float distance=travel(h)*(pinned||held?.72f:1.f);

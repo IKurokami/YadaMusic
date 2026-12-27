@@ -122,7 +122,10 @@ void App::stageAction(Action a){
     request();
 }
 Rect App::stagePlacement(Rect r){
-    auto ratio=videoShowing()?videoStatus.aspect:canvas.imageAspect(current|fullImage);
+    auto ratio=canvas.imageAspect(current|fullImage);
+#if YADA_FULL
+    if(videoShowing())ratio=videoStatus.aspect;
+#endif
     if(!ratio)ratio=canvas.imageAspect(current);
     if(ratio<=0)ratio=1;
     stage.ratio.to(ratio);tick(stage.ratio,{330,.97});
@@ -233,6 +236,7 @@ void App::stageTransport(Rect dock){
         {A::QueueSheet,ic::queue_music,L"Expand Up next",upNext.open,Tone::Track}
     });
     right-=groupW+8;
+#if YADA_FULL
     const bool canVideo=track->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
     if(canVideo){
         float avail=right-(playbackBar.r()+8);
@@ -242,6 +246,7 @@ void App::stageTransport(Rect dock){
         }
         else if(avail>=40.f)videoToggleControls({right-40.f,controlStrip.cy()-20,40.f,40},ink,secondary);
     }
+#endif
     auto rail=Rect{controlStrip.x+45,controlStrip.y-24,controlStrip.w-90,26};
     auto pos=scrub>=0?scrub:position;
     canvas.text(timeText(pos),{controlStrip.x,rail.y,43,26},12,secondary,610);

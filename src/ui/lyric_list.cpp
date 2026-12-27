@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
 #include "ui/apple_frame.h"
+#include "lyric_regions.h"
 
 namespace pm {
 bool App::appleLyrics()const{
@@ -9,7 +10,7 @@ bool App::appleLyrics()const{
 }
 bool App::showPanelLyrics()const{
     return panelLyrics.enabled&&current&&!mini&&!expanded&&canvas.w()>=1030&&
-        dest.page!=Page::Remix&&dest.page!=Page::Lyrics;
+        dest.page!=Page::Remix&&dest.page!=Page::Osu&&dest.page!=Page::Lyrics;
 }
 
 // A scroll step represents a lyric, not a visual line. Measure outwards
@@ -106,7 +107,18 @@ void App::lyricColumn(Rect area,float center,float font,bool side){
         bool top=box.y<area.y+fade,bottom=box.b()>area.b()-fade;
         if(top)canvas.fadeMask({area.x,area.y+fade,area.w,-fade});
         else if(bottom)canvas.fadeMask({area.x,area.b()-fade,area.w,fade});
-        canvas.text(lyrics.lines[i].text,box,row.font,ink.alpha(opacity),weight,Left,row.face,true,-row.font*.018f);
+        const auto& line=lyrics.lines[i];
+        const float spacing=-row.font*.018f;
+        // Use the exact layout measured above, including variable font
+        // spacing, wrapped lines, ligatures and combining accents.
+        bool sweep=!side&&!reduce&&lyrics.timed&&(i==head.displayed||i==head.overlapping)&&
+                   !line.tokens.empty()&&canvas.context();
+        canvas.text(line.text,box,row.font,ink.alpha(sweep?opacity*.42f:opacity),weight,Left,row.face,true,spacing);
+        if(sweep){
+            auto layout=canvas.typeset(line.text,width,box.h,row.font,weight,Left,row.face,true,spacing);
+            paintKaraoke(canvas.context(),layout,box,ink.alpha(opacity),line.karaoke(head.seconds));
+            moving|=playing&&scrub<0;
+        }
         if(top||bottom)canvas.unmask();
         y+=row.height+gap;
     }
@@ -133,7 +145,11 @@ void App::appleLyricView(float reveal){
     // The existing palette follows artwork changes and Album colours.
     auto dye=Color::rgb(seed);
     auto tone=mix(Color::rgb(0x05091d),dye,.22f);
+#if YADA_FULL
     const bool canVideo=t->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
+#else
+    constexpr bool canVideo=false;
+#endif
     auto [stacked,span,gap,d,meta,space,art,rail]=appleFrame(w,h,videoAspect.get(),canVideo,islandLyricsSession);
     appleSurface(canvas,mainRect,0,dye,1,1,
         islandLyricsSession?art:Rect{},[&]{
@@ -190,6 +206,7 @@ void App::appleLyricView(float reveal){
         canvas.text(byline,credit,meta*.97f,white.alpha(.65f),510,Mid,0,false,-.24f);
     }
     float belowArt=credit.b();
+#if YADA_FULL
     if(canVideo){
         float tw=std::min(rail.w,84.f);
         Rect toggle{art.cx()-tw*.5f,belowArt+10,tw,34};
@@ -201,6 +218,7 @@ void App::appleLyricView(float reveal){
         theme.onAccent=Color::rgb(0x101322);
         videoToggleControls(toggle,white,white.alpha(.76f));
     }
+#endif
 
     float columnX=art.r()+gap;
     Rect column{columnX,0,art.x+span-columnX,h};

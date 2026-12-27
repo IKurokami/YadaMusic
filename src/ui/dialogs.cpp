@@ -120,7 +120,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::DeckLibrary:headline=L"DJ library";height=514;w=std::min(620.f,canvas.w()-32.f);break;
     case Dialog::VoiceLevels:headline=L"Voice levels";height=510;break;
     case Dialog::AudioDevices:case Dialog::Endpoint:
-        headline=deviceTitle(layer);height=showing==Dialog::AudioDevices?510.f:448.f;
+        headline=deviceTitle(layer);height=showing==Dialog::AudioDevices?(fullEdition?510.f:306.f):448.f;
         w=std::min(476.f,canvas.w()-32.f);break;
     case Dialog::VersionName:headline=editingOp==VersionOp::Rename?L"Rename version":L"Save as";height=327;break;
     case Dialog::VersionUpdate:headline=L"Update version?";height=226;break;
@@ -141,6 +141,8 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::Remove:headline=L"Remove song?";height=221;break;
     case Dialog::DeleteList:headline=L"Delete playlist?";height=218;break;
     case Dialog::ConfirmClear:headline=L"Clear history?";height=218;break;
+    case Dialog::ResetProfile:
+        headline=L"Delete all app data?";height=354;w=std::min(480.f,canvas.w()-32);break;
     case Dialog::Details:headline=L"Track details";height=330;break;
     case Dialog::Timer:headline=L"Sleep timer";rows=stopAt?6:5;break;
     case Dialog::Sort:headline=L"Sort songs";rows=5;break;
@@ -176,7 +178,8 @@ void App::overlay(DialogLayer& layer,size_t level){
         anchor.y=top;
     }
     if(rows)w=popover::menuWidth(full,anchor,w,height);
-    auto target=popover::place(full,anchor,w,height,level>0);
+    const bool resetting=showing==Dialog::ResetProfile;
+    auto target=popover::place(full,resetting?Rect{}:anchor,w,height,level>0);
     auto origin=dialogSource.w>0?dialogSource.center(std::min(92.f,dialogSource.w),std::min(48.f,dialogSource.h)):
         target.box.center(88,48);
     // The playlist picker grows out of the actual button and folds back
@@ -187,12 +190,14 @@ void App::overlay(DialogLayer& layer,size_t level){
     auto r=playlistPicker?target.box:shell.center(w,height).move(0,(1-sheet.get())*14.f);
     if(active){popup=shell;menuList={};}
     auto radius=std::min({18+10*u,shell.w*.5f,shell.h*.5f});
+    if(resetting)canvas.box(full,0,Color::rgb(0x000000).alpha(.32f*u));
     popover::surface(canvas,theme,target,shell,radius,u,mx,my,layer.fromPreview);
     hitClip=shell;
     canvas.mask(shell,radius,std::clamp((u-.19f)*1.68f,0.f,1.f));
     ItemScope content(*this,playlistPicker?lift::pickerPose(shell,r):pose);
     Rect body=r.inset(tight?12.f:22.f);
-    if(!layer.fromPreview&&(showing==Dialog::VersionsMenu||showing==Dialog::VersionName||showing==Dialog::VersionUpdate||
+    if(resetting)canvas.box(shell.inset(1),radius-1,theme.surface);
+    else if(!layer.fromPreview&&(showing==Dialog::VersionsMenu||showing==Dialog::VersionName||showing==Dialog::VersionUpdate||
        showing==Dialog::AudioDevices||showing==Dialog::Endpoint||showing==Dialog::VoiceLevels||showing==Dialog::DeckLibrary||
        showing==Dialog::LyricSources||showing==Dialog::LyricApi))
         canvas.box(shell.inset(1),radius-1,theme.surface.alpha(
@@ -249,8 +254,12 @@ void App::overlay(DialogLayer& layer,size_t level){
         flush();
     };
     switch(showing){
+#if YADA_FULL
     case Dialog::DeckLibrary:deckLibrary(layer,{x,y,wide,body.b()-y},active);break;
+#endif
+#if YADA_FULL
     case Dialog::VoiceLevels:voiceLevelsPanel(layer,{x,y,wide,body.b()-y});break;
+#endif
     case Dialog::AudioDevices:case Dialog::Endpoint:
         devicePanel(layer,{x,y,wide,body.b()-y});break;
     case Dialog::Add:
@@ -259,11 +268,17 @@ void App::overlay(DialogLayer& layer,size_t level){
         option(A::Service,ic::link,L"Open a YouTube Music link");break;
     case Dialog::More:if(t){
         if(chosen==current){
+#if YADA_FULL
+            if(canPulse()){
             connected({x,y,wide,pitch-2},{
                 {{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Remix",false,Tone::Glass,true},
                 {A::Pulse,ic::bolt,L"Pulse",false,Tone::Glass,true}
             });
             y+=pitch+4;
+            }else option({A::Nav,Id(Page::Remix)},ic::graphic_eq,soundTitle);
+#else
+            option({A::Nav,Id(Page::Remix)},ic::graphic_eq,soundTitle);
+#endif
         }
         if(together.temporary.contains(chosen)){
             const auto& item=layer.subject;
@@ -447,6 +462,30 @@ void App::overlay(DialogLayer& layer,size_t level){
         View names[]={L"Title",L"Artist",L"Album",L"Duration",L"Most played"};
         wchar_t icons[]={ic::sort_by_alpha,ic::artist,ic::album,ic::schedule,ic::bar_chart};
         for(int i=0;i<5;i++)option({A::Order,Id(i)},sort==i?(descending?ic::arrow_downward:ic::arrow_upward):icons[i],names[i],sort==i);
+    }break;
+    case Dialog::ResetProfile:{
+        constexpr View warning=L"This signs you out and deletes your local library, playlists, saved mixes, history, lyrics, settings and cache. YadaMusic will restart with default settings.";
+        constexpr View safe=L"Your original music files and online account stay intact.";
+        Rect description{x+5,y-4,wide-10,85},kept{x+5,y+82,wide-10,45};
+        canvas.text(warning,description,15,theme.ink,530,Left,0,true);
+        canvas.text(safe,kept,14,theme.sub,520,Left,0,true);
+        node({A::Text,70},description,warning);
+        node({A::Text,71},kept,safe);
+        const bool checked=layer.resetAcknowledged;
+        Rect ack{x,body.b()-111,wide,50};
+        auto& n=node(A::AcknowledgeReset,ack,L"I understand this cannot be undone",checked);
+        n.status=checked?L"Checked":L"Unchecked";
+        canvas.box(ack,15,mix(theme.surface,theme.red,.08f+.04f*n.hover.unit()));
+        state(n,ack,15,theme.red);
+        Rect box{ack.x+15,ack.cy()-10,20,20};
+        canvas.box(box,5,theme.red,checked?0.f:1.7f);
+        if(checked)canvas.icon(ic::check,box,17,theme.surface);
+        canvas.text(n.label,{ack.x+46,ack.y,wide-54,ack.h},14.5f,theme.red,665);
+        connected({x,body.b()-45,wide,45},{
+            {A::Cancel,0,L"Cancel",false,Tone::Soft,true,.8f},
+            {A::ConfirmReset,ic::delete_,L"Delete and restart",false,Tone::Negative,true,1.2f,
+                !checked||!loaded||!loadError.empty()||resetRequested}
+        });
     }break;
     case Dialog::Remove:case Dialog::DeleteList:case Dialog::ConfirmClear:{
         bool list=showing==Dialog::DeleteList,history=showing==Dialog::ConfirmClear;

@@ -13,6 +13,9 @@ float saturate(float x){return std::clamp(x,0.f,1.f);}
 void App::islandPointer(float x,float y,bool leaving){
     auto& i=island;
     if(!initialized||modal||shade.visible()||pages.visible()||drag.active||reduce)return;
+#if YADA_FULL
+    if(dest.page==Page::Osu&&!expanded&&(x!=mx||y!=my))request();
+#endif
     if(leaving||i.home.inset(-3).has(x,y)||i.shell.inset(-5).has(x,y)||i.pointerX.x||i.pointerY.x)request();
 }
 void App::dismissSearch(){
@@ -200,6 +203,19 @@ void App::islandMotion(){
         i.mode=IslandMode::Rest;
     if(i.presenting()&&!previewing&&!dwell.hold)refreshSuggestions();
     if(!wasOpen&&i.presenting())i.energyUntil=clock+2.5;
+#if YADA_FULL
+    // File playback and chart preparation are independent. The former
+    // ends on the first audio buffer, the latter on the first rendered frame.
+    bool audioPending=playing&&playbackProblem.empty()&&(audio->current!=current||audio->firstAudioMs<=0);
+    bool loadingOsu=dest.page==Page::Osu&&canPulse()&&islandAvailable()&&!i.presenting()&&
+        (pulse.busy||(pulse.loadUntil>0&&(clock<pulse.loadUntil||(!pulse.launching&&audioPending))))&&
+        !islandPull.shown();
+    if(!loadingOsu&&!pulse.preparing()&&i.shell.h<=i.bar.h+1)pulse.loadUntil=0;
+    bool pullOsu=canPulse()&&!pulse.preparing()&&!pulse.open&&!islandPull.shortcuts&&
+        (islandPull.pulling()||islandPull.held||islandPull.pinned||islandPull.panel.unit()>.001f);
+    if(loadingOsu||pullOsu||pulse.flight.grabbed)i.mode=IslandMode::Track;
+    moving|=loadingOsu;
+#endif
     bool switched=before!=i.mode||i.preview!=next||i.lastTrack!=current||i.index!=line;
     if(switched){
         if(!i.change.active())i.change.jump(0);
@@ -234,6 +250,12 @@ void App::islandMotion(){
     const float extra=float(std::max(size_t(1),amount))*rowHeight+52;
     wanted.h+=extra*i.open.unit()+std::clamp(i.yPull.get(),-40.f,65.f);
     wanted.h=std::max(i.bar.h,wanted.h);
+#if YADA_FULL
+    if(pullOsu){
+        float reveal=islandPull.pulling()?IslandMotion::ease(pulse.flight.distance/.16f):islandPull.panel.unit();
+        wanted.h+=(reduce?31:31+10*pulse.flight.edge)*reveal;
+    }else if(loadingOsu)wanted.h+=36;
+#endif
     if(showSearch)wanted.h=std::clamp(dimming.room-wanted.y,i.bar.h,wanted.h);
     if(notice.reveal.goal>0){
         wanted=toolbar.expanded(true);
@@ -279,6 +301,31 @@ void App::drawIsland(){
     // There is one shell throughout the pull. Its search/now-playing ink
     // fades in place while the material and the mask follow the same edge.
     float pull=std::max(islandPull.panel.unit(),dimming.player.unit());
+#if YADA_FULL
+    if(canPulse()&&!islandPull.shortcuts){
+        pull=0;
+        auto& physics=pulse.flight;
+        if(!reduce&&physics.live()&&!i.presenting()){
+            float stretch=physics.edge;
+            float force=physics.bend.get();
+            float snap=physics.catchPoint.get();
+            // The grab point follows the hand while the bottom edge
+            // stretches on acceleration and compresses on reversal.
+            float lift=std::max(0.f,canvas.h()-r.b()-18);
+            float dy=std::max(-9.f,lift*stretch+force*13-6*snap);
+            float dx=physics.side.get()*std::min(34.f,r.x-10);
+            float pinch=std::clamp(42*stretch+27*force-20*snap,-20.f,74.f);
+            float rise=std::clamp(22*force+8*stretch+9*snap,-12.f,37.f);
+            float exit=pulse.launching||pulse.returning?islandPull.stage.unit():0;
+            // Keep the release hint inside the client even on an overshoot.
+            dy=std::min(dy,canvas.h()-r.b()-rise-10);
+            dy-=exit*(r.b()+60);
+            r=r.center(std::max(160.f,r.w-pinch),r.h+rise).move(dx,dy+.5f*rise);
+            top={r.x,r.y,r.w,std::min(r.h,top.h+rise*.4f)};
+            islandPanel=r;
+        }
+    }
+#endif
     bool stretching=pull>.001f&&(active()||islandPull.shortcuts);
     if(stretching){
         if(islandPull.shortcuts){islandShortcuts();return;}
@@ -363,8 +410,20 @@ void App::drawIsland(){
                 i.indicator={left,top.cy()-11,16,22};
                 i.renderedLine=i.index;
             }else if(!stretching||coming){
-                i.art={left,top.cy()-17,34,34};cover(id,i.art,10);
-                auto& n=node(coming?A::ShowUpcoming:A::IslandLyrics,{left,top.y,right-left,top.h},coming?L"Open upcoming queue":L"Show lyrics");
+                i.art={left,top.cy()-17,34,34};
+#if YADA_FULL
+                if(!reduce&&dest.page==Page::Osu&&id==pulse.track){
+                    canvas.mask(i.art,10);
+                    cover(id,i.art.inset(-4).move(-3*pulse.parallaxX.get(),-3*pulse.parallaxY.get()),0);
+                    canvas.unmask();
+                }else
+#endif
+                cover(id,i.art,10);
+                View label=coming?L"Open upcoming queue":L"Show lyrics";
+#if YADA_FULL
+                if(!coming&&canPulse())label=L"Show osu! difficulties";
+#endif
+                auto& n=node(coming?A::ShowUpcoming:A::IslandLyrics,{left,top.y,right-left,top.h},label);
                 if(keyboard&&focus==n.key)canvas.box(r.inset(2),corner-2,theme.accent,1.6f);
                 float x=left+42;
                 float offset=(1-amount)*8;
@@ -390,6 +449,33 @@ void App::drawIsland(){
             canvas.text(searchFocus?L"Esc":L"Ctrl K",hint,12,theme.sub,615,Mid);
         }
     }
+#if YADA_FULL
+    if(canPulse()&&!pulse.preparing()&&!islandPull.shortcuts&&
+       (islandPull.pulling()||islandPull.held||islandPull.pinned||islandPull.panel.unit()>.001f)){
+        islandPanel=r;islandPanelRadius=corner;
+        auto saved=i.bar;
+        i.bar=top;
+        pulsePull(IslandMotion::ease((r.h-top.h)/30));
+        i.bar=saved;
+    }else if((pulse.loadUntil||pulse.busy)&&dest.page==Page::Osu&&canPulse()&&!open&&!stretching&&r.h>top.h+1&&
+       !together.notices.shown&&reveal<.001f){
+        float amount=IslandMotion::ease((r.h-top.h-1)/32);
+        bool map=pulse.busy||pulse.launching;
+        Str message=map?L"Loading beatmap…":L"Loading song…";
+        if(map&&pulse.shown==current&&pulse.matches.contains(current)){
+            const auto& matches=pulse.matches.at(current);
+            if(size_t(pulse.choice)<matches.size())
+                message+=L"  ·  "+pulse.maps.at(current)[matches[pulse.choice]].name;
+        }
+        float y=top.b()+12-(1-amount)*6;
+        Rect label{r.x+47,y-12,r.w-67,24};
+        canvas.arc(r.x+25,y,7,0,6.2832f,2,theme.ink.alpha(.15f*amount));
+        float phase=reduce?0.f:float(std::fmod(clock*6.5,6.2831853));
+        canvas.arc(r.x+25,y,7,phase,2.6f,2.4f,theme.accent.alpha(amount));
+        canvas.text(message,label,13,theme.ink.alpha(amount),605,Left,0,true);
+        if(amount>.65f)node({A::Text,0,213},label,message);
+    }
+#endif
     if(r.h-top.h>1&&reveal>.001f){
         auto clip=Rect{r.x+5,top.b(),r.w-10,r.h-top.h-5};
         canvas.clip(clip);hitClip=clip;

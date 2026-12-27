@@ -24,7 +24,9 @@ public:
     using Fetch=std::function<std::string()>;
     explicit MetadataCache(fs::path folder,Counters& metrics);
     ~MetadataCache();
-    Bytes obtain(std::string key,int seconds,bool disk,Stop,Fetch,bool refresh=false,DiskUse=DiskUse::Normal);
+    using Preview=std::function<void(std::string_view)>;
+    Bytes obtain(std::string key,int seconds,bool disk,Stop,Fetch,bool refresh=false,DiskUse=DiskUse::Normal,
+                 const Preview& preview={});
     void limit(size_t mb);
     void clear();
     void releaseMemory();

@@ -236,6 +236,7 @@ int main(){
     Source song{7,(exeDir()/L"test-signals-beats"/L"karaoke.wav").wstring()};
     song.remix={7,1};
     cancelChecks(song);
+#if YADA_FULL
     DjMix desk;desk.token=1;desk.split=true;desk.side[0].cue=true;
     desk.side[0].strip.level=50;desk.blend=50;desk.phones=50;
     audio.perform(std::make_shared<DjMix>(desk));
@@ -261,14 +262,13 @@ int main(){
     master.render(); // Leave old cue samples queued.
     audio.setOutputs({},headphones,false);
     eventually([]{return aux.starts==2;});
-    audio.hitSound(1);
     CHECK(master.starts==1);
     local=master.render();CHECK(aux.render()==local);
 
     // A blocked driver open cannot hold the UI or the main callback.
     audio.setOutputs({},L"Blocked",true);
     CHECK(opening.try_acquire_for(4s));
-    for(int i=0;i<3;++i)master.render(); // Finish the local hit sound.
+    for(int i=0;i<3;++i)master.render();
     auto before=audio.frames.load();
     audio.setOutputs(speakers,{},false);
     resumeOpen.release();
@@ -320,6 +320,20 @@ int main(){
     CHECK(master.render()==Pcm{});
     CHECK(aux.render()!=Pcm{});
     CHECK(audio.broadcast.read(room.data(),frames)==frames&&room==Pcm{});
+#else
+    audio.setOutputs({},headphones,false);
+    audio.prime(song,0);
+    eventually([&]{return audio.duration>0;});
+    CHECK(!master.opens&&!aux.opens&&!audio.auxFailed);
+    audio.pause(false);
+    eventually([]{return aux.running.load();});
+    auto local=master.render();
+    CHECK(local!=Pcm{}&&aux.render()==local);
+    Pcm room{};
+    CHECK(audio.broadcast.read(room.data(),frames)==frames&&room!=Pcm{});
+    audio.setOutputs(speakers,{},false);
+    eventually([]{return !aux.running;});
+#endif
     audio.close();
     CHECK(master.closes==master.opens&&aux.closes==aux.opens);
 }

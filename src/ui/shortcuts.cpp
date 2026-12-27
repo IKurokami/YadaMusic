@@ -46,17 +46,15 @@ constexpr Section sections[]{
         {L"Expand or collapse",{L"F"}},
         {L"Full screen",{L"F11"}}
     }},
+#if YADA_FULL
     {ic::bolt,L"Pulse",{
-        {L"Open Pulse",{L"Ctrl",L"G"}},
-        {L"Hit or hold a note",{L"Z",L"or",L"X"}},
-        {L"Start, pause or resume",{L"Space"}},
-        {L"Start or resume",{L"Enter"}},
-        {L"Restart when stopped",{L"R"}},
-        {L"Pause or exit",{L"Esc"}},
-        {L"Mute or unmute",{L"M"}},
-        {L"Toggle hit sounds",{L"S"}},
+        {L"Choose difficulty in osu! Library",{L"Ctrl",L"G"}},
+        {L"Play or pause",{L"Space"}},
+        {L"Seek 5 seconds",{L"←",L"or",L"→"}},
+        {L"Return to player",{L"Esc"}},
         {L"Full screen",{L"F11"}}
     }},
+#endif
     {ic::tune,L"Focused controls",{
         {L"Next control",{L"Tab"}},
         {L"Previous control",{L"Shift",L"Tab"}},
@@ -85,16 +83,23 @@ constexpr Section sections[]{
         {L"Redo",{L"Ctrl",L"Y"}},
         {L"Submit form",{L"Enter"}}
     }},
+#if YADA_FULL
     {ic::graphic_eq,L"Lists & Remix",{
         {L"Open Remix",{L"Ctrl",L"R",L"or",L"E"}},
         {L"DJ keys in Remix",{L"Ctrl",L"/"}},
+#else
+    {ic::graphic_eq,L"Lists & equalizer",{
+        {L"Open equalizer",{L"Ctrl",L"R",L"or",L"E"}},
+#endif
         {L"Page up",{L"PgUp"}},
         {L"Page down",{L"PgDn"}},
         {L"Jump to top",{L"Home"}},
         {L"Jump to bottom",{L"End"}},
         {L"Move reorder handle",{L"↑",L"or",L"↓"}},
+#if YADA_FULL
         {L"Hold on Compare",{L"Space"}},
         {L"Cancel cover drag",{L"Esc"}}
+#endif
     }},
     {ic::search,L"Search",{
         {L"Find music",{L"Ctrl",L"K",L"or",L"Ctrl",L"F"}},
@@ -112,7 +117,9 @@ constexpr Section sections[]{
         {L"Open listening room",{L"Ctrl",L"T"}},
         {L"Full screen in a room",{L"F11"}},
         {L"Copy invite as host",{L"Ctrl",L"I"}},
+#if YADA_FULL
         {L"Share or mute karaoke mic",{L"Ctrl",L"Shift",L"M"}},
+#endif
         {L"Back to player · stay in room",{L"Esc"}}
     }}
 };

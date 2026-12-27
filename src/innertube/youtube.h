@@ -9,7 +9,9 @@ class YouTubeMusic final {
 public:
     explicit YouTubeMusic(const fs::path& profile);
     Status status()const;
-    Result get(const Query&,Stop);
+    using FeedPreview=std::function<void(Result)>;
+    Result get(const Query&,Stop,const FeedPreview& preview={});
+    void refreshIdentity(Stop);
     Str apply(const Command&,Stop);
     Suggestions suggestions(View,Stop);
     Str lyrics(View videoId,Stop);

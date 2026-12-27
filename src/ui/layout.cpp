@@ -1,5 +1,8 @@
 #include "ui/windows.h.inl"
 #include "ui/lift.h"
+#if YADA_FULL
+#include "ui/osu_motion.h"
+#endif
 #include "artwork_metadata.h"
 #include "startup.h"
 #include "ui/room_motion.h"
@@ -43,7 +46,9 @@ void App::render(){
         }
 
     }
+#if YADA_FULL
     if(decks.engaged)deckTick();
+#endif
     tick(palette,slowEffect);theme=previous.blend(desired,palette.unit());
     // Never advance lyrics from wall time during a cold start, stall or
     // seek. Otherwise follow the same smoothed media clock in every view.
@@ -53,6 +58,7 @@ void App::render(){
     if(playing&&mediaRate!=rate)mediaUpdate();
     double lyricPosition=position;
     bool interpolate=together.guest()?playing:buffered&&lastUnderrun==underruns;
+#if YADA_FULL
     if(together.status.music.karaoke.interactive&&!pulse.active()){
         auto& room=together.status;
         bool guest=together.guest();
@@ -71,6 +77,7 @@ void App::render(){
             if(playing)lyricPosition=std::max(0.,position-.001*((guest?room.latency.music:0)+room.latency.audience)*rate);
         }
     }
+#endif
     lyricClock.tick(lyricPosition,interpolate,clock,rate);
     lastUnderrun=underruns;
     morph.to(playing);amplitude.to(playing&&!reduce&&scrub<0);
@@ -103,6 +110,17 @@ void App::render(){
     if(dest.music)for(auto& row:dest.music->shelves)moving|=row.advance(clock);
     controlMotion();reorderMotion();
     if(modal)moving|=menuScroll().advanceTo(clock);
+#if YADA_FULL
+    {
+        auto& f=islandPull;
+        bool pullingOsu=f.pulling()&&canPulse()&&!pulse.preparing()&&!f.shortcuts;
+        float height=canvas.h();
+        float stretch=std::clamp(f.dy/std::max(1.f,height-f.y-26),0.f,1.f);
+        moving|=pulse.flight.advance(dt,pullingOsu,stretch,mx-f.x,
+            IslandMotion::pulseProgress(f.y+f.dy,height)>=1,pulse.busy,pulse.launching,
+            pulse.open,pulse.returning,reduce);
+    }
+#endif
     islandMotion();tick(nowArt,{305,.89});tick(artSwipe,spatial);
     for(auto& layer:dialogs){
         if(layer.kind==Dialog::Together){
@@ -180,11 +198,13 @@ void App::render(){
         for(auto control:accessible)retain(*control);
         if(automation)automation->sync(*this,scale);
         moving=fader.animating||playing;
+#if YADA_FULL
     }else if(pulse.active()){
         cachedFrame=recordFrame=false;
         drawPulse();
         paintEnd();
         if(automation)automation->sync(*this,scale);
+#endif
     }else if(coveredByRoom||reusePlayer||(shortcuts&&!captureShortcuts)){
         cachedFrame=recordFrame=false;
         const size_t level=shortcuts?dialogDepth-1:0;
@@ -232,6 +252,23 @@ void App::render(){
     if(!immersive&&!coverLyrics&&!appleLyrics()&&(!stage.reveal.active()||island.presenting())&&!pages.covered()&&!pages.landing()){
         drawIsland();
         if(!recordFrame)islandOverlay();
+#if YADA_FULL
+        if((pulse.launching&&islandPull.committing)||pulse.returning){
+            blockBelow();
+            float alpha=pulse.returning?IslandMotion::ease(islandPull.stage.unit()):
+                osu::BackdropMotion::opacity(islandPull.stage.unit());
+            Rect window{0,0,canvas.w(),canvas.h()};
+            if(alpha>.001f){
+                canvas.mask(window,0,alpha);
+                drawNotes(window);
+                canvas.unmask();
+            }else if(pulse.launching&&pulse.aria&&!cfg.preview){
+                // The worker may have spent several beats building the atlas.
+                // Catch up to the audio clock while the old frame is hidden.
+                ariaFrame({},position*1000);
+            }
+        }
+#endif
     }else if(together.notices.reveal.unit()>.001f)drawRoomNotice(island.shell);
     drawRoomPreview();
     if(!immersive&&!coverLyrics&&island.title.flying&&dest.page==Page::Search){
@@ -386,6 +423,11 @@ void App::render(){
         bool scanning=(dest.page==Page::Remix&&(decks.deck[0].scanning||decks.deck[1].scanning))||
                       (dialog()==Dialog::AudioDevices&&scanningDevices)||
                       (dialog()==Dialog::Together&&together.scanning);
+#if YADA_FULL
+        scanning|=pulse.busy||pulse.scanning||(pulse.launching&&cfg.osuPreviewStage<0)||
+                  (dest.page==Page::Osu&&!pulse.active()&&!pulse.launching&&
+                   (panel.active()||scroll.active()||std::ranges::any_of(artArrival,[&](auto& a){return clock-a.second<.15;})));
+#endif
         bool settled=!scanning&&!importing&&!onlinePending&&pending.empty()&&!waitingRoom&&!settlingArt&&wait>.65&&(!moving||playing);
         // Give each navigation step its own deadline. The first search
         // can use most of the budget before its artist even starts loading.
@@ -428,6 +470,8 @@ void App::render(){
         }
     }
     if(hr==S_OK&&!cfg.report.empty()){
+        if(!metrics.firstCatalog&&dest.music&&!dest.music->local&&!dest.music->result->rows.empty()&&
+           loading.progress>=.72f)metrics.firstCatalog=stamp-metrics.start;
         if(!trace.present){
             trace.present=startup::ticks();
             trace.warpModule=GetModuleHandleW(L"d3d10warp.dll")!=nullptr;
@@ -472,10 +516,14 @@ void App::animatedLayer(){
 void App::composePage(){
     ThemeScope restore(theme);
     applyArtistPageTheme();
-    canvas.beginPage(mainRect,theme.surface);
+    Rect surface=mainRect;
+#if YADA_FULL
+    if(dest.page==Page::Osu&&pulse.frame>0)surface=presentedPage();
+#endif
+    canvas.beginPage(surface,theme.surface);
     // The composited page already has a rounded mask. A second inset
     // scissor left flat strips at the top and bottom while scrolling.
-    canvas.clip(mainRect);
+    canvas.clip(surface);
     hitClip=mainRect;scope=2;canScroll=false;
     picks.bounds={};
     if(dest.music)for(auto& row:dest.music->shelves)row.bounds={};
@@ -485,7 +533,7 @@ void App::composePage(){
     canvas.revealPageText(1);
     canvas.unclip();
     hitClip={0,0,canvas.w(),canvas.h()};
-    if(canScroll)guideScroll(scroll,{mainRect.r()-21,scroller.y+15,20,scroller.h-30},L"Scroll",.2f);
+    if(canScroll&&surface.w==mainRect.w)guideScroll(scroll,{mainRect.r()-21,scroller.y+15,20,scroller.h-30},L"Scroll",.2f);
     canvas.endPage();
 }
 void App::layout(){
@@ -494,7 +542,15 @@ void App::layout(){
     panelLyrics.bounds={};
     float w=canvas.w(),h=canvas.h();
     bool wide=w>=1030;
-    panel.to(current&&wide&&!mini&&dest.page!=Page::Remix);expand.to(current&&expanded);
+    // Apple Lyrics covers the player. Keep the dock where it was until the
+    // destination is known, including the direct return through the Island.
+    const bool apple=appleLyrics();
+    if(!apple){
+        bool side=current&&wide&&!mini&&dest.page!=Page::Remix&&dest.page!=Page::Osu;
+        if(wasApple)panel.jump(side);
+        else panel.to(side);
+    }
+    expand.to(current&&expanded);
     if(!expanded||!current)coverLyrics=false;
     if(!coverLyrics)stage.tools=false;
     stage.reveal.to(coverLyrics);stage.panel.to(stage.tools);
@@ -502,7 +558,6 @@ void App::layout(){
     // Controls fade independently of the fitted photo and the lyric clock.
     auto hoveredControl=byKey(hot);
     bool onFader=hoveredControl&&hoveredControl->action.type==A::Volume;
-    const bool apple=appleLyrics();
     const bool enteringApple=apple&&!wasApple;
     const bool leavingApple=!apple&&wasApple;
     if(enteringApple){
@@ -580,6 +635,15 @@ void App::layout(){
     // Keep the outgoing page behind the growing player. Cutting it on the
     // first frame makes the whole client flash the window background.
     bool blending=!immersive&&stage.reveal.active()&&!island.presenting();
+#if YADA_FULL
+    pulse.frame=0;
+    if(dest.page==Page::Osu&&!covered&&!expanded&&!pages.visible()&&!sidebar.active){
+        advanceOsuFrame();
+        float slide=pulse.flight.at(9)*(dock+gap+12);
+        bottom.y+=slide;
+        playerRect.y+=slide;
+    }
+#endif
     if(!covered&&!immersive&&(!coverLyrics||blending))chrome();
     startup::once(startup::log.chrome);
     auto topControls=visible.size();
@@ -606,14 +670,17 @@ void App::layout(){
             railLayer();
             // Off-screen controls are not interactive during a scrub.
             if(drag.type==Drag::Type::Rail||sidebar.lift.unit()>.12f)visible.resize(firstControl);
-        }else if(pullRefresh.active()&&!reduce){
+        }else if(fullEdition&&pullRefresh.active()&&!reduce){
             drawRefresh();
             // The entire pane travels, including the page title and filters.
             if(pullRefresh.running())visible.resize(firstControl);
         }else{
             pageLayer();
-            if(pullRefresh.active())drawRefresh();
+            if(fullEdition&&pullRefresh.active())drawRefresh();
         }
+#if YADA_FULL
+        if(osuGlassReady())osuGlassFilters();
+#endif
         if(pagePull.x!=0)for(size_t j=firstControl;j<visible.size();++j)
             visible[j]->bounds=visible[j]->bounds.move(pagePull.get(),0).intersect(mainRect);
         if(pages.drawer.unit()>.001f){
@@ -656,7 +723,11 @@ void App::layout(){
     lastMainRect=mainRect;
     hitClip={0,0,w,h};
     advanceFlight();
-    if(!expanded&&grown<.01f&&loaded&&!pages.inOverview()&&!pages.recent)homeIndicator({0,h-gap,w,gap});
+    float gripY=h-gap;
+#if YADA_FULL
+    if(dest.page==Page::Osu)gripY+=32*pulse.flight.at(11);
+#endif
+    if(!expanded&&grown<.01f&&loaded&&!pages.inOverview()&&!pages.recent)homeIndicator({0,gripY,w,gap});
     else pages.grip={};
     if(importing){
         auto r=Rect{mainRect.x+32,mainRect.b()-21,mainRect.w-64,16};
@@ -671,6 +742,9 @@ Rect App::brandRect()const{
 void App::drawBrand(){
     scope=0;
     Rect brand=brandRect();
+#if YADA_FULL
+    if(dest.page==Page::Osu)brand.y-=82*pulse.flight.at(2);
+#endif
     auto& home=node(A::Drawer,brand,pages.menu?L"Close navigation drawer":L"Open navigation drawer",pages.menu);
     auto over=home.hover.unit(),down=home.press.unit(),drawer=pages.drawer.unit();
     auto bounce=reduce?0.f:4*drawer*(1-drawer);
@@ -734,6 +808,9 @@ void App::chrome(){
     shade.grouped=addWidth>=40;
     if(shade.grouped){
         Rect add{addEnd-addWidth,16,addWidth,44};
+#if YADA_FULL
+        if(dest.page==Page::Osu)add.y-=78*pulse.flight.at(1);
+#endif
         auto& n=node(A::Import,add,L"Add music");
         auto r=add.inset(n.press.unit()*1.5f);
         auto unfold=std::clamp((r.w-44)/89,0.f,1.f);
@@ -742,6 +819,9 @@ void App::chrome(){
         if(unfold>.64f)canvas.text(L"Add music",{r.x+42,r.y,r.w-52,r.h},14,theme.onTint.alpha((unfold-.64f)/.36f),640,Mid);
     }
     if(space>=48){
+#if YADA_FULL
+        if(dest.page==Page::Osu)trigger.y-=78*pulse.flight.at(3);
+#endif
         shade.trigger=trigger;
         if(!shade.visible())controlTrigger(node(A::Controls,trigger,L"Control center"));
     }
@@ -761,6 +841,9 @@ void App::windowButtons(Rect first,float progress,Color playerInk){
     for(int i=0;i<3;i++){
         const auto& part=buttons[i];
         auto r=roomMotion::windowButton(i,canvas.w(),first,progress);
+#if YADA_FULL
+        if(dest.page==Page::Osu)r.y-=80*pulse.flight.at(i+4);
+#endif
         auto& n=node(part.action,r,part.name);
         float down=n.press.unit(),over=n.hover.unit();
         float seam=std::lerp(20.f,.15f*r.h,progress)+1.6f*over-2*down;
@@ -783,7 +866,7 @@ void App::uploadArt(size_t key,Pixels& pixels,int requested){
 bool App::drawArt(size_t key,Rect r,float radius,float focusY){
     auto it=artArrival.find(key);
     if(it==artArrival.end())return canvas.image(key,r,radius,1,focusY);
-    float t=std::clamp(float((clock-it->second)/.23),0.f,1.f);
+    float t=std::clamp(float((clock-it->second)/.12),0.f,1.f);
     // The particles already animate the reveal. Sample a newly decoded
     // cover at full opacity while composing their hidden destination, so
     // its normal arrival fade cannot contribute placeholder pixels.
@@ -830,6 +913,9 @@ void App::substituteArt(Id id,Rect r,float radius){
     if(radius>0)canvas.unmask();else canvas.unclip();
 }
 void App::cover(Id id,Rect r,float radius,bool full){
+#if YADA_FULL
+    if(pulse.maps.contains(id)){osuCover(id,r,radius);return;}
+#endif
     if(r.w<1||r.h<1||!id)return;
     size_t key=full?(id|0x8000000000000000ull):id;
     int size=artworkSize(std::max(r.w,r.h)*scale,full);

@@ -31,7 +31,7 @@ Str App::roomCredit(size_t index,View artistName,bool detail)const{
             auto& entry=(*list)[index];addedBy=entry.addedBy;edited=entry.editedBy;
         }
     }
-    if(auto& m=t.status.music;m.karaoke.interactive){
+    if(auto& m=t.status.music;fullEdition&&m.karaoke.interactive){
         unsigned key=t.hosting&&index<t.ledger.rows.size()?t.ledger.rows[index].key:
             m.order&&index<m.order->size()?m.order->at(index).key:0;
         auto turn=m.singers(key);
@@ -180,20 +180,21 @@ lan::Music App::roomMusic(){
     m.playing=playing;m.duration=length>0?length:active()->duration;
     m.position=playing&&audio->current==current?audio->position.load():position;
     m.rate=playing?audio->playbackRate.load():resolveSpeed(fx,mixState).ratio();
-    if(t.hosting&&pulse.active()){
-        m.playing=pulse.phase==Phase::Running;
-        m.position=std::max(0.,pulse.timeline.position());
-        if(m.playing)m.rate=audio->playbackRate.load();
-    }
     return m;
 }
 
 void App::applyRoomSound(const lan::Sound& s,bool equalizer,bool remix){
     if(equalizer){
+#if YADA_FULL
         fx=s.fx;
+#else
+        fx.normalize=s.fx.normalize;fx.fade=s.fx.fade;
+        fx.studio.eq.enabled=s.fx.studio.eq.enabled;
+        fx.studio.eq.bands=s.fx.studio.eq.bands;fx.studio.eq.preset=s.fx.studio.eq.preset;
+#endif
         if(!together.guest())applyFx();
     }
-    if(remix){
+    if(fullEdition&&remix){
         auto& c=mixState.choice;
         // Switching scopes keeps the existing version and its Undo intact.
         // A remote Reset must not manufacture a disabled dirty draft.

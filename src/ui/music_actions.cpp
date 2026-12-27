@@ -53,8 +53,10 @@ void App::accountAction(yt::Command cmd){
                 pageRequest.request_stop();cancelRadio();
                 if(command!=Op::Restore){
                     releasePrime();locations.clear();
+#if YADA_FULL
                     if(videoPlayer)videoPlayer->setTrack(0,{},quality);
                     canvas.clearVideo();
+#endif
                 }
                 remoteSuggestions={};suggestionRequest.request_stop();lyricRequest.request_stop();
                 textWaiting=lookup=lyricsNeedLength=false;island.dirty=true;
@@ -81,7 +83,20 @@ void App::accountAction(yt::Command cmd){
                 }
             }
             else if(dest.music&&dest.music->busy)loadMusic();
-            if(command==Op::Restore)prepareResume();
+            if(command==Op::Restore){
+                prepareResume();
+                // A missing avatar must not delay the first music shelves.
+                if(account.webSignedIn()&&account.channels[account.active].picture.empty()){
+                    accountWorker.enqueue([this,token=accountRequest.get_token()]{
+                        provider->refreshIdentity(token);
+                        post([this,token,status=provider->status()]{
+                            if(!token.stop_requested()&&!accountBusy&&account.webSignedIn()&&status.webSignedIn()&&
+                               account.channels[account.active].id==status.channels[status.active].id)
+                                account.channels[account.active]=status.channels[status.active];
+                        });
+                    });
+                }
+            }
             if(!error.empty()){messageError(error);return;}
             if(!message.empty())showToast(message);
             if(command>=Op::RateLike){
@@ -216,7 +231,9 @@ void App::musicAction(Action a){
     case A::MusicQuality:
         if(primedGeneration)releasePrime();
         quality=yt::Quality(a.arg);locations.clear();syncNext();
+#if YADA_FULL
         if(videoPlayer)videoPlayer->setQuality(quality);
+#endif
         if(active()&&active()->music()&&readyToPlay)seek(position);
         persist();
         break;

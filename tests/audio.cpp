@@ -313,6 +313,7 @@ int wmain(int argc,wchar_t** argv) try {
             VERIFY(standby.firstSignal>=before&&standby.firstPresentation>standby.firstSignal&&standby.firstAudioMs>0);
             standby.stop();VERIFY(!standby.playing&&!standby.current);
         }
+#if YADA_FULL
         {
             Audio decks(nullptr);decks.volume=0;
             Source first=a;first.remix={a.id,101};
@@ -342,6 +343,7 @@ int wmain(int argc,wchar_t** argv) try {
             decks.stop();
         }
         VERIFY(!testStudioCompare());
+#endif
         Audio engine(nullptr);engine.volume=0;
         auto dur=probe(a.path).duration;Effects fx;fx.fade=1;engine.update(fx);
         engine.load(a,b,dur-1.8);
@@ -384,6 +386,7 @@ int wmain(int argc,wchar_t** argv) try {
         engine.load(a,{},dur-.4);
         for(int i=0;i<80&&engine.playing;i++)Sleep(20);
         VERIFY(!engine.playing&&SUCCEEDED(engine.error));
+#if YADA_FULL
         fx.studio.speed=150;fx.studio.keep=true;fx.fade=1;engine.update(fx);
         engine.load(a,b,dur-2.4);
         for(int i=0;i<150&&engine.current==a.id&&SUCCEEDED(engine.error);++i)Sleep(20);
@@ -445,6 +448,13 @@ int wmain(int argc,wchar_t** argv) try {
         VERIFY(matched&&engine.current==102&&engine.position>3.3&&engine.playbackRate<1.);
         for(int i=0;i<160&&engine.playbackRate!=1.;i++)Sleep(20);
         VERIFY(engine.playbackRate==1.);
+#else
+        // A Full profile must not change the speed or activate a second deck.
+        fx.studio.speed=150;fx.studio.eq.select(1);fx.beatMix=true;engine.update(fx);
+        engine.load(a,b,dur-1.8);
+        for(int i=0;i<180&&engine.current==a.id;i++)Sleep(20);
+        VERIFY(engine.current==b.id&&engine.playbackRate==1.&&engine.position>.8);
+#endif
         engine.stop();engine.close();
     }
     MFShutdown();CoUninitialize();return 0;

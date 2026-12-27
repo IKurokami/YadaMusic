@@ -3,14 +3,48 @@
 #include <cmath>
 
 namespace pm::rail {
+#if YADA_FULL
+inline constexpr int count=8;
+#else
 inline constexpr int count=7;
+#endif
 inline constexpr float top=88;
 inline float width(float w){return w<740?76.f:98.f;}
 inline int nearest(float position){return std::clamp(int(std::floor(position+.5f)),0,count-1);}
+// Times are relative to impact. The drop arrives before the ink spreads.
+struct Splash {
+    static constexpr float flight=.13f, release=.16f;
+    double impact=-10,leave=-10;
+    bool inside=false,down=false;
+    void update(double now,bool over,bool press){
+        if(over&&!inside&&now>=leave){
+            impact=now+flight;
+            leave=now;
+        }
+        if(press&&!down){
+            // A click catches the falling drop, or ripples the existing ink.
+            if(impact>now||now-impact>.32)impact=now;
+            leave=now+.30;
+        }
+        if(!over&&inside){
+            if(now<impact){*this={};return;}
+            leave=std::max(leave,now);
+        }
+        inside=over;
+        down=press;
+    }
+    float age(double now)const{return float(now-impact);}
+    float retreat(double now)const{
+        return inside?0.f:std::clamp(float(now-leave)/release,0.f,1.f);
+    }
+    bool animating(double now)const{
+        return age(now)<.72f||(!inside&&now<leave+release);
+    }
+};
 struct Track {
     float w,pitch;
     Track(float windowWidth,float height):
-        w(width(windowWidth)),pitch(std::clamp((height-173)/count,54.f,82.f)){}
+        w(width(windowWidth)),pitch(std::clamp((height-173)/count,count==8?48.f:54.f,82.f)){}
     float row(int slot)const{return top+pitch*slot;}
     float center(int slot)const{return row(slot)+(pitch-4)*.5f;}
     int hit(float x,float y)const{

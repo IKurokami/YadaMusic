@@ -1,5 +1,29 @@
 # YadaMusic changelog
 
+## Windows v2.3.0 · December 27, 2026
+
+[Full and Lite for Windows x64](https://github.com/IKurokami/YadaMusic/releases/tag/v2.3.0) · [Performance and test conditions](docs/MEMORY_BENCHMARKS.md)
+
+### Full · osu! and Pulse
+
+- Open **osu!** from the sidebar. Full scans local osu!stable and osu!lazer libraries. Search by artist, song, difficulty or mapper, and filter by mode, stars and collection.
+- Choose a difficulty in the song list to see the background and notes in sync with playback. The standard mode uses Aria’s renderer. Pulse has no scoring. Other modes use simplified visuals.
+- Pull down the Island while an osu! song is active. The library opens and prepares the chart as you drag. Release near the bottom edge to enter Pulse or release early to stay in the library. Press **Esc** to return.
+- Full remembers the last song, playback position, each song’s difficulty and the four dropdowns. The search text and star range reset on launch. Fast scrolling keeps the large background anchored while the individual covers move.
+- Extract the whole ZIP. Local scanning needs **.NET Runtime x64 8 or later** and the bundled OsuIndex.exe. Keep pulse_aria.dll beside YadaMusic.exe.
+
+### Lite · audio and listening rooms
+
+- Lite keeps audio, synced lyrics, shared listening, playlists and the ten-band EQ. Refresh runs immediately. Video, Pulse, karaoke voice, DJ decks, Remix and the animated refresh assets are exclusive to Full.
+
+### Both editions
+
+- The Apple Music lyrics layout highlights words when the track supplies word timings. Reduce motion disables the sweep.
+- Updated Home and catalog loading, artwork memory management and streaming reads.
+- **Settings → Privacy → Danger zone → Delete all app data** asks for confirmation and restarts with a blank profile. This clears local sign-in, library data, playlists, mixes and preferences for both editions if they share a profile. Original media and online accounts remain intact.
+
+[Full library](media/v230-full-osu.png) · [Pulse](media/v230-full-pulse.png) · [Lite lyrics](media/v230-lite-lyrics.png)
+
 ## Windows v2.2.0 · December 26, 2026
 
 [Download Full and Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.2.0) · [Website](https://yadamusic.pages.dev/)
@@ -68,7 +92,7 @@
 
 **December 24 refresh · [d0d830c](https://github.com/IKurokami/YadaMusic/commit/d0d830c96a84e482e8261e99b2fa0591a4155591)**
 
-- Both Windows ZIPs now show player controls while the GPU initializes. On one test laptop, the median time to a visible search control and responsive window fell from 550 to 199 ms for Full and from 514 to 244 ms for Lite. [See the comparison and test conditions](README.md#windows-performance).
+- Both Windows ZIPs show player controls while the GPU initializes.
 - Switch between artwork and synchronized lyrics in Now playing. Select a timed line to seek and use **Follow** after scrolling ahead. Choose **Classic** or **Apple Music** under **Settings → Library → Lyrics list theme**.
 - Download the updated Windows package again if you installed an earlier 2.0.0 build. The mobile 0.2.0 previews are unchanged.
 

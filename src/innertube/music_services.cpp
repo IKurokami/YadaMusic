@@ -45,7 +45,7 @@ Suggestions SearchService::suggest(View text,Stop stop){
     if(text.empty()||text.size()>512)return {};
     return detail::suggest(api.call({Endpoint::Suggestions,text},stop));
 }
-Result BrowseService::get(const Query& q,Stop stop){
+Result BrowseService::get(const Query& q,Stop stop,const YouTubeMusic::FeedPreview& preview){
     Str id;
     if(q.page==Page::Details){
         auto& source=q.source;
@@ -61,9 +61,18 @@ Result BrowseService::get(const Query& q,Stop stop){
     // Guest home feeds carry continuation tokens scoped to their visitor
     // session. Renew the first page on a cold start, without persisting a
     // visitor identifier or mixing shelves from two different feeds.
-    if(disk&&(q.page==Page::Discover||q.page==Page::Explore))
-        request.diskUse=MetadataCache::DiskUse::OfflineFallback;
     const auto epoch=api.session.epoch();
+    if(disk&&(q.page==Page::Discover||q.page==Page::Explore)){
+        request.diskUse=MetadataCache::DiskUse::OfflineFallback;
+        if(preview&&!q.refresh&&api.session.status().active<0){
+            request.preview=[&](std::string_view bytes){
+                auto cached=detail::catalog(parse(bytes),q);
+                if(stop.stop_requested()||epoch!=api.session.epoch()||cached.rows.empty())return;
+                cached.more.clear();
+                preview(std::move(cached));
+            };
+        }
+    }
     const bool releases=id==Compatibility::page(Page::Releases);
     const bool discography=id.starts_with(L"MPADUC")&&Entry{Kind::Channel,id.substr(4)}.valid();
     const bool releaseShelf=id.starts_with(L"FEmusic_new_releases_");
@@ -193,22 +202,20 @@ VideoInfo RecommendationService::video(View id,Stop stop){
 }
 YouTubeMusic::YouTubeMusic(const fs::path& root):api(std::make_shared<InnerTubeClient>(root)){}
 Status YouTubeMusic::status()const {return api->session.status();}
-Result YouTubeMusic::get(const Query& q,Stop stop){
+Result YouTubeMusic::get(const Query& q,Stop stop,const FeedPreview& preview){
     if(stop.stop_requested())throw std::runtime_error("Request cancelled");
     if(isPrivate(q.page)||(q.page==Page::Details&&q.source.kind==Kind::Playlist&&q.source.editable))return LibraryService{*api}.get(q,stop);
     if(q.page==Page::Search)return SearchService{*api}.find(q,stop);
     if(q.page==Page::Details&&q.source.track())return RecommendationService{*api}.song(q,stop);
     if(q.page==Page::Radio||(q.page==Page::Details&&q.source.kind==Kind::Radio))return RecommendationService{*api}.next(q,stop);
     if(q.page==Page::Related)return RecommendationService{*api}.related(q,stop);
-    if(q.page!=Page::Discover)return BrowseService{*api}.get(q,stop);
+    if(q.page!=Page::Discover)return BrowseService{*api}.get(q,stop,preview);
     auto epoch=api->session.epoch();
     auto state=api->session.status();
     if(state.active<0||state.webSignedIn()){
         auto home=q;
         if(state.webSignedIn()&&q.token.empty())home.refresh=true;
-        auto result=BrowseService{*api}.get(home,stop);
-        if(state.webSignedIn()&&q.token.empty()&&state.channels[state.active].picture.empty())
-            loadAccountHeader(*api,epoch,stop);
+        auto result=BrowseService{*api}.get(home,stop,preview);
         if(stop.stop_requested()||epoch!=api->session.epoch())throw std::runtime_error("Account request cancelled");
         return result;
     }
@@ -232,6 +239,12 @@ Result YouTubeMusic::get(const Query& q,Stop stop){
     }
     if(stop.stop_requested()||api->session.epoch()!=epoch)throw std::runtime_error("Account request cancelled");
     return personal;
+}
+void YouTubeMusic::refreshIdentity(Stop stop){
+    auto epoch=api->session.epoch();
+    auto state=api->session.status();
+    if(state.webSignedIn()&&state.channels[state.active].picture.empty())
+        loadAccountHeader(*api,epoch,stop);
 }
 Str YouTubeMusic::apply(const Command& cmd,Stop stop){
     auto message=LibraryService{*api}.apply(cmd,stop);

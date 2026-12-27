@@ -39,7 +39,11 @@ void App::loadMusic(bool append,bool refresh){
     q.refresh=refresh||(!append&&(q.page==yt::Page::Likes||q.page==yt::Page::MyPlaylists));
     if(q.page==yt::Page::Search&&q.text.empty())return;
     if(append){q.token=page->result->more;q.filter=page->result->appliedFilter.value_or(q.filter);}
-    pageRequest.request_stop();pageRequest=std::stop_source{};
+    // Pagination extends this page. Cancelling its token here also cancels
+    // every visible thumbnail still downloading from the previous batch.
+    if(!append||pageRequest.stop_requested()){
+        pageRequest.request_stop();pageRequest=std::stop_source{};
+    }
     page->busy=true;page->error.clear();
     // A manual reload or a drill-down can already have useful rows. Swap
     // the whole result only after the replacement request has succeeded.
@@ -54,21 +58,39 @@ void App::loadMusic(bool append,bool refresh){
     }
     auto token=pageRequest.get_token();
     auto sent=now();
-    catalogWorker.enqueue([this,page,q=std::move(q),token,sent,append]{
+    bool preview=!append&&!refresh&&!page->replacing&&cacheMb>0&&account.active<0&&
+                 (q.page==yt::Page::Discover||q.page==yt::Page::Explore);
+    catalogWorker.enqueueInteractive([this,page,q=std::move(q),token,sent,append,preview]{
         if(token.stop_requested())return;
         yt::Result result;Str failure;
-        try{result=provider->get(q,token);}
+        yt::YouTubeMusic::FeedPreview show;
+        if(preview)show=[this,page,token](yt::Result cached){
+            post([this,page,token,cached=std::move(cached)]()mutable{
+                if(token.stop_requested()||dest.music!=page||accountBusy||account.active>=0||
+                   !page->busy||page->local||!page->result->rows.empty())return;
+                page->result=std::make_shared<yt::Result>(std::move(cached));
+                page->replacing=true;
+                page->index();
+                loading={};
+                if(dest.page==Page::Home)libraryDirty=true;
+            });
+        };
+        try{result=provider->get(q,token,show);}
         catch(const std::exception& e){failure=wide(e.what());}
         catch(...){failure=L"YouTube Music returned an unreadable response";}
         if(token.stop_requested())return;
         auto status=provider->status();
-        post([this,page,token,sent,append,status=std::move(status),result=std::move(result),failure=std::move(failure)]()mutable{
+        post([this,page,token,sent,append,preview,status=std::move(status),result=std::move(result),failure=std::move(failure)]()mutable{
             if(token.stop_requested()||dest.music!=page)return;
             if(!accountBusy){
                 account=std::move(status);
                 if(dialog()==Dialog::Together&&!together.room)roomProfile();
             }
+            // Never change the row beneath an active press or menu. The
+            // fresh feed is cached for the next visit in this session.
+            bool interacting=preview&&page->replacing&&(pressed||drag.active||modal||scroll.active()||peek.shown());
             page->busy=false;page->received=true;page->error=std::move(failure);
+            if(interacting&&page->error.empty()){page->replacing=page->received=false;return;}
             if(page->query.page==yt::Page::Search&&!append)searchMs=1000*(now()-sent);
             if(!page->error.empty())return;
             if(!append){
@@ -212,7 +234,11 @@ void App::queueMusicCover(Id id,View url,int size,bool full,bool browse,bool por
         auto job=artworkBudget.admit(key,size,unsigned(metrics.presents),id==current);
         if(!job)return;
         pending.insert(key);
-        auto loadCover=[this,key,id,url=Str(url),token,size,portrait,job]{
+        // Balance both running and queued jobs. Hashing the track ID can
+        // put a whole visible shelf behind one slow network request.
+        auto lane=size_t(std::ranges::min_element(artworkLoads)-artworkLoads.begin());
+        ++artworkLoads[lane];
+        auto loadCover=[this,key,id,url=Str(url),token,size,portrait,job,lane]{
             auto pix=fetchSharedArtwork(url,size,token,[&](View source){
                 if(job->obsolete.load())return std::shared_ptr<const std::string>{};
                 auto result=provider->sharedArtwork(source,token);
@@ -220,7 +246,8 @@ void App::queueMusicCover(Id id,View url,int size,bool full,bool browse,bool por
                 return result;
             });
             if(portrait&&!token.stop_requested()&&!job->obsolete.load())framePortrait(pix);
-            post([this,key,id,token,size,job,pix=std::move(pix)]()mutable{
+            post([this,key,id,token,size,job,lane,pix=std::move(pix)]()mutable{
+                --artworkLoads[lane];
                 pending.erase(key);artworkBudget.finish(key);
                 if(token.stop_requested()||job->obsolete.load())return;
                 if(!pix.width){noArt.insert(key);return;}
@@ -231,10 +258,8 @@ void App::queueMusicCover(Id id,View url,int size,bool full,bool browse,bool por
         };
         bool focused=scope==Preview::viewScope&&peek.pinned&&
                      (!peek.browsing()||peek.stack.back().creditTrack);
-        auto submit=[this,id,full,portrait,focused,load=std::move(loadCover)]()mutable{
-            auto& worker=artworkWorkers[id%artworkWorkers.size()];
-            if(id==current||portrait||focused)worker.enqueueInteractive(std::move(load),true);
-            else worker.enqueue(std::move(load),full);
+        auto submit=[this,id,full,portrait,focused,lane,load=std::move(loadCover)]()mutable{
+            artworkWorkers[lane].enqueueInteractive(std::move(load),full||id==current||portrait||focused);
         };
         if(collectingArtwork)initialArtwork.emplace_back(std::move(submit));
         else submit();

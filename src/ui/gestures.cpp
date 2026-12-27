@@ -149,10 +149,12 @@ bool App::gestureStart(float x,float y){
     }else if(searchFocus||textDragging||(n&&(n->range||n->edit)))return false;
     else if(type==A::Overview){
         horizontal=vertical=T::Indicator;
+#if YADA_FULL
     }else if(type==A::VideoMode&&target.slot==1){
         horizontal=T::VideoSwitch;
         vertical=T::Ignore;
         drag.initial=std::max(1.f,n->unclipped.w*.5f);
+#endif
     }else if(appleLyrics()){
         if(canScroll&&scroller.has(x,y))vertical=T::PageScroll;
         if(x<edge)horizontal=T::Back;
@@ -246,7 +248,11 @@ void App::cancelGesture(){
     if(last.pull&&!pullRefresh.running())pullRefresh.cancel();
     if(last.active){
         switch(last.type){
-        case T::Island:islandPull.cancel();break;
+        case T::Island:
+#if YADA_FULL
+            if(pulse.warming)leavePulse(false);
+#endif
+            islandPull.cancel();break;
         case T::Rail:finishRail(false);break;
         case T::Reorder:finishOrder(false);break;
         case T::QueueOrder:finishQueueHold(last,false);break;
@@ -270,6 +276,12 @@ void App::cancelGesture(){
 }
 bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
     using T=Drag::Type;
+    // Dismiss before page gestures, previews or toolbar controls can claim
+    // the press. Mouse, double-click and touch all enter through this path.
+    if((msg==WM_LBUTTONDOWN||msg==WM_RBUTTONUP)&&islandPull.overlay()&&!islandContains(x,y)){
+        dismissIsland();
+        return true;
+    }
     // The docked X can uncover a window button between clicks. Both
     // WM_LBUTTONDBLCLK and a second tap arrive here as a fresh press.
     if(msg==WM_LBUTTONDOWN&&shortcutDismissBounds.w>0){
@@ -284,8 +296,10 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         }
     }
     if(msg==WM_LBUTTONDOWN&&mixDrag.held)return true;
+#if YADA_FULL
     if(deckPointer(msg,x,y))return true;
     if(remixPointer(msg,x,y))return true;
+#endif
     if(msg==WM_LBUTTONDOWN){
         if(auto n=at(x,y);n&&n->action.type==A::Compare){
             focus=n->key;compareMix(true);if(together.localCompare&&!touching)SetCapture(hwnd);return true;
@@ -550,11 +564,14 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
         else pages.order[last.slot].dismiss.to(0);
         break;
     case T::Reorder:finishOrder(scroller.inset(-38).has(last.lastX,last.lastY));break;
+#if YADA_FULL
     case T::VideoSwitch:{
-        bool video=(videoEnabled?1.f:0.f)+dx/last.initial>=.5f;
-        if(video!=videoEnabled)action({A::VideoMode,video?2u:1u});
+        bool on=videoEnabled&&videoRequested==current;
+        bool video=(on?1.f:0.f)+dx/last.initial>=.5f;
+        if(video!=on)action({A::VideoMode,video?2u:1u});
         break;
     }
+#endif
     case T::QueueOrder:finishQueueHold(last,true);break;
     case T::QueueSwipe:finishQueueSwipe(last.velocity);break;
     case T::Shade:{
@@ -601,7 +618,13 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
     }
 }
 void App::wheel(int delta,bool fine,bool horizontalAxis){
-    if(islandPull.pinned||islandPull.committing)return;
+    if(islandPull.overlay())return;
+#if YADA_FULL
+    if(dest.page==Page::Osu&&pulse.menu&&!modal){
+        if(pulse.menu==3)pulse.menuStart=std::clamp(pulse.menuStart+(delta>0?-1:1),0,std::max(0,int(pulse.collections.size())-5));
+        request();return;
+    }
+#endif
     if(decks.contact.active||mixDrag.held||!delta||touchId||drag.type!=Drag::Type::None||pressed||textDragging)return;
     if(queueSwipe.motion.open()){queueSwipe.motion.close();request();}
     // Only an explicitly held preview can own the wheel.
@@ -721,6 +744,7 @@ void App::dragThumb(int message,float y){
     request();
 }
 void App::cancelContact(){
+    dismissIsland();
     endDeckContact(false);
     for(auto& deck:decks.deck)deck.scrub=-1;
     cancelMixDrag();compareMix(false);

@@ -15,13 +15,16 @@ Source App::playSource(const Track& track){
     return source;
 }
 Source App::nextSong(){
-    if(pulse.active()||together.guest())return {};
+    if(together.guest())return {};
     auto next=playback.next();
     if(next)if(auto t=song(playback.queue[*next])){auto src=playSource(*t);src.remix=initialMix(t->id);src.repeatOne=playback.repeat==2;return src;}
     return {};
 }
 void App::syncNext(){if(current&&!finishingQueue&&!together.guest())audio->setNext(current,nextSong());}
 void App::prepareResume(){
+#if YADA_FULL
+    if(pulse.resumeSong)return;
+#endif
     if(!restored||resumeHandled||together.guest())return;
     auto t=active();
     if(!t&&!loaded)return;
@@ -100,7 +103,7 @@ void App::start(Ids order,size_t index,bool random,Call started,uint64_t checked
     resetShuffle();
     if(random&&order.size()>=backgroundOrder){
         shuffleAsync(std::move(order),0,current,[this,started=std::move(started)](Ids shuffled,Ids original){
-            if(together.guest()||pulse.active())return;
+            if(together.guest())return;
             replaceQueue(std::move(shuffled),0,std::move(original));
             if(started)started();
         });
@@ -134,7 +137,10 @@ void App::moveTo(size_t index,double from,bool playNow,bool loadDeckA){
         return;
     }
     resetShuffle();
-    if(pulse.active())leavePulse(false);
+#if YADA_FULL
+    pulse.resumeSong=0;
+    if(pulse.track&&pulse.track!=t->id){leavePulse(false);pulse.track=0;}
+#endif
     cancelRecovery();
     bool different=current!=t->id;
     if(different)releasePrime();
@@ -146,6 +152,7 @@ void App::moveTo(size_t index,double from,bool playNow,bool loadDeckA){
     }
     leaveMix(loadDeckA);playback.select(index);current=t->id;
     mixState=initialMix(current);mixUndo.reset();
+#if YADA_FULL
     if(loadDeckA){
         auto& left=decks.deck[0];left.stop.request_stop();left={};left.id=current;
         auto& m=decks.mix;
@@ -155,6 +162,7 @@ void App::moveTo(size_t index,double from,bool playNow,bool loadDeckA){
         playNow=playNow||m.runB;
         scanDeck(0);publishDecks();
     }
+#endif
     position=from;scrub=-1;length=t->duration;playing=playNow;
     recordPlay=playNow;playbackProblem.clear();
     if(playNow||from>0){audio->load(playSource(*t),nextSong(),from,playNow);readyToPlay=true;}
@@ -178,6 +186,10 @@ void App::markPlayed(){
     request();
 }
 void App::switched(bool count){
+#if YADA_FULL
+    if(canPulse())pulse.lastSong=current;
+    if(pulse.track&&pulse.track!=current){leavePulse(false);pulse.track=0;}
+#endif
     resetShuffle();
     lyricClock={};
     upNext.recenter=true;
@@ -285,7 +297,11 @@ void App::togglePlayback(){
     cancelMusicBatch();
     if(together.guest()){roomCommand(playing?lan::Command::Pause:lan::Command::Play);return;}
     if(!playing&&!metrics.playIntent)metrics.playIntent=now();
-    if((!current&&!loaded)||(active()&&active()->music()&&!resumeHandled&&accountBusy)){
+    bool waiting=!loaded;
+#if YADA_FULL
+    waiting|=pulse.resumeSong!=0;
+#endif
+    if((!current&&waiting)||(active()&&active()->music()&&!resumeHandled&&accountBusy)){
         playPending=!playPending;
         if(!playPending)metrics.playIntent=0;
         if(!current)showToast(playPending?L"Loading playback…":L"Playback cancelled");
@@ -408,6 +424,9 @@ void App::chooseLyrics(Id id,LyricSource source){
 void App::readLines(bool manual){
     lyricRequest.request_stop();lyricRequest=std::stop_source{};
     setLyrics({});textWaiting=lookup=lyricsNeedLength=false;lyricStatus.clear();
+#if YADA_FULL
+    if(!manual&&canPulse())return;
+#endif
     if(auto t=active()){
         auto source=lyricChoice(current);
         // A default specific to YouTube Music never sends a local song to
@@ -472,7 +491,7 @@ void App::setVolume(float v){
     if(next==volume&&!muteChanged)return;
     volume=next;muted=volume==0;audio->volume=cfg.hidden?0:volume;
     if(muteChanged)request();else requestLevel();
-    if(together.room&&!pulse.active())together.room->volume(cfg.hidden?0:volume);
+    if(together.room)together.room->volume(cfg.hidden?0:volume);
 }
 void App::adjust(Action a,double value,bool final){
     switch(a.type){
@@ -485,26 +504,20 @@ void App::adjust(Action a,double value,bool final){
             request();
         }
         break;
+#if YADA_FULL
+    case A::OsuRange:{
+        int level=int(std::lround(value));
+        if(a.slot)pulse.high=std::clamp(level,pulse.low+1,100);
+        else pulse.low=std::clamp(level,0,pulse.high-1);
+        pulse.menu=0;filterOsu();break;
+    }
     case A::DeckValue:deckAdjust(a,value,final);break;
+#endif
+#if YADA_FULL
     case A::Devices:adjustVoice(a,int(std::round(value)));break;
+#endif
     case A::Enhance:case A::Band:case A::MixValue:
         remixAction({a.type,a.arg,int(std::round(value))},final);break;
-    case A::PulseDim:
-        if(pulse.phase==Phase::Setup||pulse.phase==Phase::Paused)
-            pulse.dim=std::clamp(int(std::round(value)),0,100);
-        break;
-    case A::PulseSetting:{
-        if(pulse.phase!=Phase::Setup)return;
-        auto& opt=pulse.options;
-        int* fields[]={&opt.difficulty,&opt.singles,&opt.doubles,&opt.holds,&pulse.offset};
-        if(a.arg>=std::size(fields)+opt.weights.size())return;
-        auto& field=a.arg<std::size(fields)?*fields[a.arg]:opt.weights[a.arg-std::size(fields)];
-        int v=int(std::round(value));
-        if(field==v)return;
-        field=v;
-        if(a.arg!=4)updatePulseChart();
-        break;
-    }
     case A::Seek:scrub=value;if(final)seek(value);break;
     case A::Volume:setVolume(float(value));return; // setVolume invalidates only the fader when possible.
     case A::Fade:fx.fade=int(std::round(value));applyFx();break;

@@ -70,6 +70,9 @@ void App::exportDialog(){
     });
 }
 Str& App::field(){
+#if YADA_FULL
+    if(dest.page==Page::Osu&&!modal&&!searchFocus)return pulse.query;
+#endif
     if(searchFocus)return query;
     if(dialog()==Dialog::Together)return editIndex?together.invite:together.name;
     if(dialog()==Dialog::Edit)return editIndex==0?title:editIndex==1?artist:album;
@@ -96,6 +99,9 @@ void App::textChanged(){
     bool changed=s!=editor.contents;
     if(changed){
         s=editor.contents;
+#if YADA_FULL
+        if(dest.page==Page::Osu&&!modal&&!searchFocus)filterOsu();
+#endif
         if(searchFocus&&canvas.starting())graphicsIdleAt=now()+graphicsQuietPeriod;
         if(searchFocus&&!cfg.report.empty()){startup::once(startup::log.text);++startup::log.textChanges;}
         if(dialog()==Dialog::Shortcuts||dialog()==Dialog::DeckLibrary)menuScroll().jump(0);
@@ -151,6 +157,7 @@ void App::editText(Rect r,View value,Color ink,Color accent){
     editor.place(slot,scale,dx);
 }
 void App::key(UINT vk,bool ctrl,bool shift){
+    if(pulse.active()){pulseKey(vk,true,false);return;}
     if(editor.composing())return;
     if(peek.shown()&&(vk==VK_BROWSER_BACK||
        (dialogDepth&&vk==VK_BACK&&!typing&&!ctrl&&dialogs[dialogDepth-1].fromPreview))){
@@ -172,8 +179,27 @@ void App::key(UINT vk,bool ctrl,bool shift){
         if(previewKey(vk,ctrl,shift))return;
     }
     if(!modal)closePreview();
-    if(drag.type==Drag::Type::Island||islandPull.pinned||islandPull.committing){
-        if(vk==VK_ESCAPE){cancelGesture();islandPull.cancel();request();}
+#if YADA_FULL
+    if(drag.type==Drag::Type::Island&&canPulse()){
+        if(vk==VK_ESCAPE)dismissIsland();
+        return;
+    }
+    if(dest.page==Page::Osu&&!modal&&!searchFocus&&!islandPull.overlay()&&!shade.active&&!pages.active()){
+        if(vk==VK_ESCAPE&&pulse.menu){pulse.menu=0;request();return;}
+        if(ctrl&&vk=='F'){pulse.menu=0;typing=true;focusField(true);return;}
+        if(vk==VK_ESCAPE&&(typing||!pulse.query.empty())){
+            lostFocus();pulse.query.clear();filterOsu();return;
+        }
+        if(typing&&vk==VK_RETURN){lostFocus();request();return;}
+    }
+    if(!modal&&!typing&&!searchFocus&&!islandPull.overlay()&&dest.page==Page::Osu&&
+       ((pulse.preparing()&&vk==VK_ESCAPE)||(pulse.shown&&!ctrl&&!shift&&
+        (vk==VK_UP||vk==VK_DOWN||(vk==VK_RETURN&&(!keyboard||!focus)))))){
+        pulseKey(vk,true,false);return;
+    }
+#endif
+    if(drag.type==Drag::Type::Island||islandPull.overlay()){
+        if(vk==VK_ESCAPE)dismissIsland();
         if(vk==VK_RETURN&&islandPull.pinned)action(islandPull.shortcuts?A::Search:A::IslandFull);
         return;
     }
@@ -267,7 +293,9 @@ void App::key(UINT vk,bool ctrl,bool shift){
     }
     if(ctrl&&!modal&&!typing&&!searchFocus&&!drag.active){
         if(vk=='T'){action(A::Listen);return;}
-        if(vk=='G'&&!pages.active()&&!shade.active){openPulse();return;}
+#if YADA_FULL
+        if(vk=='G'&&!pages.active()&&!shade.active&&canPulse()){openPulse();return;}
+#endif
         if(vk=='D'){toggleDrawer(!pages.menu);return;}
         if(vk=='M'){toggleOverview(!pages.recent);return;}
         if(vk==VK_TAB){quickSwitch(shift?-1:1);return;}

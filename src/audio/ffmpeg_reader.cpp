@@ -542,7 +542,9 @@ std::unique_ptr<StreamDecoder> StreamDecoder::tryFile(const Str& path,AudioInfo&
     // URL handling, authorization and network access on the stream path.
     if(path.size()<4||path[1]!=L':'||path.contains(L"://"))return {};
     auto ext=fs::path(path).extension().wstring();
-    if(_wcsicmp(ext.c_str(),L".m4a")&&_wcsicmp(ext.c_str(),L".mp3")&&_wcsicmp(ext.c_str(),L".flac"))return {};
+    // lazer stores audio by content hash, without a filename extension.
+    if(!ext.empty()&&_wcsicmp(ext.c_str(),L".ogg")&&_wcsicmp(ext.c_str(),L".m4a")&&
+       _wcsicmp(ext.c_str(),L".mp3")&&_wcsicmp(ext.c_str(),L".flac"))return {};
     if(stop.stop_requested())throw MediaError{E_ABORT};
     if(!bundledDecoder())return {};
     try{

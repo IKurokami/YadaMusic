@@ -1,322 +1,386 @@
+// SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
-#include "audio/decoder.h"
-#include "audio/read_cancellation.h"
-#include <mfapi.h>
-#include <windowsx.h>
+#include "osu/aria.h"
+#include <fstream>
+#include <cwctype>
 
 namespace pm {
 namespace {
-struct MediaFoundation {
-    HRESULT status=MFStartup(MF_VERSION);
-    ~MediaFoundation(){if(SUCCEEDED(status))MFShutdown();}
-};
+Pixels osuImage(const Str& path,int size){
+    if(path.empty())return {};
+    std::ifstream f(fs::path(path),std::ios::binary|std::ios::ate);
+    if(!f)return {};
+    auto n=std::streamoff(f.tellg());
+    if(n<1||n>32*1024*1024)return {};
+    std::string data(size_t(n),'\0');
+    f.seekg(0);
+    if(!f.read(data.data(),n))return {};
+    return decodeArtwork(data,size);
+}
 }
 
-void App::openPulse(Id recording){
-    if(pulse.active())return;
-    if(!active()){showToast(L"Choose a song to play Pulse");return;}
-    if(!recording&&together.guest()&&active()->path.empty()){
-        // A room only supplies playback, never a file path. Analysis can
-        // use a matching recording already in the listener's own library.
-        matchRecording([](const Track& t,const Track& source){
-            return !t.path.empty()&&!t.online()&&t.title==source.title&&
-                t.artist==source.artist&&std::abs(t.duration-source.duration)<1.;
-        },[this](Id id){
-            if(!together.guest()||modal||searchFocus)return;
-            if(id)openPulse(id);
-            else findRoomRecording(current,L"Choose a playable copy of this track for Pulse");
-        });
-        return;
-    }
-    cancelMusicBatch(true);
-    resetShuffle();
-    clearDecks();
-    pulse.recording=recording?recording:current;
-    cancelContact();
-    lostFocus();
-    focus=hot=0;
-    pulse.track=current;
-    pulse.resumeMusic=playing;
-    if(together.guest()){
-        // Pulse is local to this listener. Never send Pause to the host or
-        // mix the live feed with a second playback of the game track.
-        together.room->volume(0);
-        audio->update(fx);
-    }else if(playing)play();
-    // Release the existing decoder and its queue before scanning the song.
-    // The regular player's position stays untouched throughout the round.
-    audio->stop();
-    readyToPlay=recordPlay=false;
-    cancelRecovery();
-    pulse.phase=Phase::Setup;
-    pulse.backdrop=false;
-    pulse.reveal.jump(0);
-    pulse.page.jump(1);
-    pulse.art.jump(0);
-    pulse.shade.jump(0);
-    pulse.tab=0;
-    pulse.coverKey=0;
-    pulse.analyzing=true;
-    pulse.error.clear();
-    pulse.progress=0;
-    pulse.request=std::stop_source{};
-    pulse.worker.enqueue([this,source=playSource(*song(pulse.recording)),token=pulse.request.get_token()]{
-        if(token.stop_requested())return;
-        // This dedicated worker gates Start. A background-priority scanner
-        // can be starved indefinitely while the other cores are busy.
-        SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_NORMAL);
-        pm::rhythm::Analysis result;
+void App::scanOsu(){
+    auto& p=pulse;
+    if(!loaded||p.scanning||p.preparing()||p.warming||p.open)return;
+    p.scanning=true;p.status.clear();
+    p.request.request_stop();p.request=std::stop_source{};
+    p.worker.enqueue([this,token=p.request.get_token(),fixture=cfg.osuFixture]{
+        osu::Library found;
         Str error;
-        try{
-            MediaFoundation mf;
-            mfcheck(mf.status);
-            ReadCancellation cancel(token);
+        try{found=osu::discover(token,fixture);}
+        catch(const osu::ComponentError& e){error=wide(e.what());}
+        catch(...){error=L"Could not read osu! Library. Refresh to retry.";}
+        post([this,token,found=std::move(found),error=std::move(error)]()mutable{
             if(token.stop_requested())return;
-            Reader reader(source,0,cancel.token());
-            pm::rhythm::Analyzer analyzer;
-            std::array<float,16384> data;
-            int progress=0;
-            while(!token.stop_requested()){
-                auto frames=reader.pull(data.data(),unsigned(data.size()/2));
-                if(!frames)break;
-                analyzer.feed(std::span(data).first(frames*2));
-                double elapsed=double(reader.cursor)/Audio::rate;
-                if(reader.info.duration>0){
-                    int percent=int(std::clamp(elapsed/reader.info.duration,0.,1.)*97);
-                    if(percent>=progress+2){
-                        progress=percent;
-                        post([this,token,percent]{if(!token.stop_requested())pulse.progress=percent;});
-                    }
-                }
+            auto& state=pulse;
+            state.scanning=false;state.indexed=error.empty();
+            if(!error.empty()){state.status=error;resumeOsu();request();return;}
+            state.collections.resize(1);state.collection=state.menu=0;
+            state.maps.clear();state.order.clear();state.shown=0;
+            for(auto& entry:found.songs){
+                auto id=entry.audio.id;
+                state.order.push_back(id);
+                for(auto& map:entry.maps)for(auto& name:map.collections)
+                    if(std::ranges::find(state.collections,name)==state.collections.end())state.collections.push_back(name);
+                state.maps.emplace(id,std::move(entry.maps));
+                tracks.try_emplace(id,std::move(entry.audio));
             }
-            if(token.stop_requested())return;
-            result=analyzer.finish(token);
-            if(result.accents.empty())error=L"No clear attacks found. Try a different song.";
-        }catch(...){error=L"Couldn’t read the complete audio. Try again or choose a local track.";}
-        if(token.stop_requested())return;
-        post([this,token,result=std::move(result),error=std::move(error)]()mutable{
-            if(token.stop_requested()||!pulse.active()||current!=pulse.track)return;
-            pulse.analyzing=false;
-            pulse.error=std::move(error);
-            pulse.analysis=std::make_shared<pm::rhythm::Analysis>(std::move(result));
-            if(pulse.error.empty())updatePulseChart();
+            if(!state.collectionName.empty()){
+                auto it=std::ranges::find(state.collections,state.collectionName);
+                if(it!=state.collections.end())state.collection=int(it-state.collections.begin());
+            }
+            resumeOsu();
+            if(found.failures)state.status=L"Some beatmaps could not be read. Refresh to try again.";
+            else if(state.order.empty())state.status=L"No playable beatmaps found in osu! or osu!lazer.";
+            if(!state.maps.contains(state.track))state.track=0;
+            filterOsu();
+            if(dest.page==Page::Osu&&cfg.osuSong>0&&size_t(cfg.osuSong)<=state.order.size()){
+                auto index=std::exchange(cfg.osuSong,0)-1;
+                pulseAction({A::OsuSong,state.order[index]});
+                if(cfg.preview&&cfg.startPosition>0)seek(cfg.startPosition);
+            }
+            request();
         });
     });
-    cachedFrame=false;
     request();
 }
-void App::updatePulseChart(){
-    if(pulse.phase!=Phase::Setup||!pulse.analysis||pulse.analysis->accents.empty())return;
-    pulse.updating=true;
-    // A drag can issue many updates during one calculation. Share the
-    // immutable analysis, keep one pending chart and publish only the latest.
-    pulse.worker.enqueueLatest([this,analysis=pulse.analysis,options=pulse.options,
-                                speed=resolveSpeed(fx,mixState).ratio(),revision=++pulse.chartRevision,
-                                token=pulse.request.get_token()]{
-        if(token.stop_requested())return;
-        pm::rhythm::Chart chart;
-        bool failed=false;
-        try{chart=pm::rhythm::generate(*analysis,options,speed);}
-        catch(...){failed=true;}
-        if(token.stop_requested())return;
-        post([this,chart=std::move(chart),revision,token,failed]()mutable{
-            if(token.stop_requested()||revision!=pulse.chartRevision||pulse.phase!=Phase::Setup)return;
-            pulse.chart=std::move(chart);
-            pulse.updating=false;
-            if(failed)pulse.error=L"Couldn’t generate the map. Try again.";
-            if(std::exchange(pulse.startPending,false)&&!pulse.chart.notes.empty())pulseAction(A::PulseStart);
-        });
+void App::resumeOsu(){
+    auto id=std::exchange(pulse.resumeSong,Id{});
+    if(!id||current||together.guest())return;
+    if(pulse.maps.contains(id)){
+        pulse.track=id;
+        playback.reset(Ids{id},0,false,rng);
+        current=id;
+        mixState=initialMix(current);
+        // Stable folders do not carry a duration. Reuse the last actual
+        // decoder length until playback supplies a fresh one.
+        double duration=_wtoi(settings[L"osuDuration"].c_str())*.001;
+        if(duration>0)active()->duration=duration;
+        length=std::max(0.,active()->duration);
+        auto saved=cfg.startPosition>0?cfg.startPosition:_wtoi(settings[L"osuPosition"].c_str())*.001;
+        position=length>0?std::clamp(saved,0.,length):std::max(0.,saved);
+    }else if(!playback.queue.empty()){
+        current=playback.queue[playback.cursor];
+        restorePosition();
+    }
+    if(current){
+        island.dirty=libraryDirty=true;
+        switched(false);
+    }
+    prepareResume();
+}
+void App::rememberDifficulty(){
+    auto& p=pulse;
+    auto id=p.shown;
+    auto chart=stableId(p.maps.at(id)[p.matches.at(id)[p.choice]].chart);
+    if(p.preferredMaps[id]==chart)return;
+    p.preferredMaps[id]=chart;
+    if(!cfg.preview)files.enqueue([this,id,chart]{
+        store.save({{L"osuMap:"+std::to_wstring(id),std::to_wstring(chart)}});
     });
 }
-void App::leavePulse(bool restore){
-    if(pulse.live()&&GetForegroundWindow()==hwnd)SetCursor(LoadCursorW(nullptr,IDC_ARROW));
-    pulse.request.request_stop();
-    pulse.phase=Phase::Off;
-    pulse.updating=pulse.startPending=false;
-    pulse.analysis={};
-    pulse.chart={};
-    pulse.session={};
-    if(pulse.backdrop)canvas.clearScene();
-    pulse.backdrop=false;
-    audio->stop();
-    readyToPlay=false;
-    if(together.guest()){
-        if(together.room)together.room->volume(cfg.hidden||muted?0:volume);
-    }else if(restore&&current==pulse.track&&active()&&pulse.resumeMusic){
-        audio->load(playSource(*active()),nextSong(),position,true);
-        playing=readyToPlay=true;
-        lyricClock={};
+void App::filterOsu(){
+    auto& p=pulse;
+    const auto queryKey=searchKey(p.query);
+    static constexpr View modes[]={L"",L"osu",L"taiko",L"fruits",L"mania"};
+    ++p.revision;
+    p.filtered.clear();p.matches.clear();p.headings.clear();p.tops.clear();
+    for(auto id:p.order)if(auto t=song(id)){
+        bool matchSet=queryKey.empty()||searchKey(t->title+L" "+t->artist).contains(queryKey);
+        const auto& maps=p.maps.at(id);
+        auto& visibleMaps=p.matches[id];
+        for(int i=0;i<int(maps.size());++i){
+            auto& map=maps[i];
+            if(p.mode&&map.mode!=modes[p.mode])continue;
+            if(p.collection&&std::ranges::find(map.collections,p.collections[p.collection])==map.collections.end())continue;
+            if(map.stars<p.low*.1||(p.high<100&&map.stars>p.high*.1))continue;
+            if(!matchSet&&!searchKey(map.name+L" "+map.mapper).contains(queryKey))continue;
+            visibleMaps.push_back(i);
+        }
+        if(!visibleMaps.empty())p.filtered.push_back(id);
     }
-    focus=hot=pressed=0;
-    showStageControls();
-    mediaUpdate();
+    auto hardest=[&](Id id){return p.maps.at(id)[p.matches.at(id).back()].stars;};
+    auto groupName=[&](Id id)->Str{
+        auto t=song(id);
+        switch(p.group){
+        case 1:return Str(1,wchar_t(std::towupper(t->title.empty()?L'#':t->title.front())));
+        case 2:return t->artist.empty()?L"Unknown artist":t->artist;
+        case 3:return std::format(L"{} ★",int(hardest(id)));
+        case 4:return std::format(L"{} min",int(t->duration/60));
+        default:return {};
+        }
+    };
+    if(p.group||p.sort)std::stable_sort(p.filtered.begin(),p.filtered.end(),[&](Id a,Id b){
+        if(p.group==3&&int(hardest(a))!=int(hardest(b)))return int(hardest(a))<int(hardest(b));
+        if(p.group&&groupName(a)!=groupName(b))return groupName(a)<groupName(b);
+        switch(p.sort){
+        case 1:return song(a)->artist<song(b)->artist;
+        case 2:return hardest(a)<hardest(b);
+        case 3:return song(a)->duration<song(b)->duration;
+        case 4:return p.maps.at(a)[p.matches.at(a).front()].mapper<p.maps.at(b)[p.matches.at(b).front()].mapper;
+        default:return false;
+        }
+    });
+    p.songHeight=0;
+    Str previousLabel;
+    for(auto id:p.filtered){
+        auto label=groupName(id);
+        bool header=label!=previousLabel;
+        previousLabel=label;
+        if(header)p.songHeight+=31;
+        p.headings.push_back(header?label:Str{});
+        p.tops.push_back(p.songHeight);
+        p.songHeight+=Pulse::songStride;
+    }
+    auto preferred=p.track?p.track:p.lastSong;
+    bool matched=preferred&&p.matches.contains(preferred)&&!p.matches.at(preferred).empty();
+    p.showSong(matched?preferred:p.filtered.empty()?0:p.filtered.front(),matched);
+    if(dest.page==Page::Osu)scroll.reset();
     request();
 }
-void App::pausePulse(){
-    if(!pulse.live())return;
-    if(GetForegroundWindow()==hwnd)SetCursor(LoadCursorW(nullptr,IDC_ARROW));
-    audio->pause(true);
-    pulse.session.suspend();
-    pulse.traces=0;
-    pulse.synced=false;
-    pulse.phase=Phase::Paused;
-    pulse.reveal.jump(0);
-    focus=0;
+void App::osuCover(Id id,Rect r,float radius){
+    auto& maps=pulse.maps.at(id);
+    // Upgrade only the opened sleeve. Reuse its cache entry for the list.
+    int size=r.h>210?1024:r.w>210?512:256;
+    bool painted=drawArt(id,r,radius);
+    if(painted&&canvas.imageSize(id)>=size)return;
+    if(!pending.contains(id)&&!noArt.contains(id)&&pending.size()<24){
+        auto source=std::ranges::find_if(maps,[](const auto& map){return !map.background.empty();});
+        Str bg=source==maps.end()?Str{}:source->background;
+        if(bg.empty())noArt.insert(id);
+        else{
+            pending.insert(id);
+            auto lane=size_t(std::ranges::min_element(artworkLoads)-artworkLoads.begin());
+            ++artworkLoads[lane];
+            artworkWorkers[lane].enqueue([this,id,lane,size,bg=std::move(bg)]{
+                auto art=osuImage(bg,size);
+                post([this,id,lane,size,art=std::move(art)]()mutable{
+                    --artworkLoads[lane];pending.erase(id);
+                    if(art.width)uploadArt(id,art,size);else noArt.insert(id);
+                    request();
+                });
+            });
+        }
+    }
+    if(painted)return;
+    canvas.box(r,radius,theme.high);
+    canvas.icon(ic::music_note,r,23,theme.sub);
+}
+bool App::canPulse()const{
+    return current&&pulse.track==current&&pulse.maps.contains(current)&&!together.guest();
+}
+void App::openPulse(bool launch){
+    if(!canPulse()||pulse.open||pulse.preparing())return;
+    pulse.menu=0;
+    if(typing)lostFocus();
+    if(upNext.open)toggleUpNext(false);
+    if(islandPull.overlay()&&!islandPull.pulling()){islandPull={};islandPanel={};}
+    if(dest.page!=Page::Osu)go(Page::Osu);
+    auto& p=pulse;
+    if(p.shown!=current){
+        if(!p.matches.contains(current)||p.matches.at(current).empty()){
+            p.query.clear();p.mode=p.low=p.collection=0;p.high=100;
+            p.collectionName.clear();filterOsu();
+        }
+        p.showSong(current,true);
+    }else p.revealSong=true;
+    hot=pressed=focus=0;
+    if(launch&&p.expandedIndex>=0&&!p.scanning){
+        // Launching the highlighted fallback after filtering isn't a new
+        // explicit difficulty selection. Preserve the user's saved map.
+        preparePulse(false);
+    }else if(cfg.osuDifficulty>0){
+        auto index=std::exchange(cfg.osuDifficulty,0)-1;
+        if(size_t(index)<p.maps.at(current).size())pulseAction({A::PulseStart,current,index});
+    }
     request();
 }
-void App::endPulse(bool failed){
-    if(GetForegroundWindow()==hwnd)SetCursor(LoadCursorW(nullptr,IDC_ARROW));
-    pulse.reveal.jump(0);
-    if(failed){
-        pulse.error=L"Playback failed. Check the audio output or try another song.";
-        pulse.phase=Phase::Setup;
-    }else{
-        pulse.session.update(pulse.chart,pulseTime(),pulsePointer());
-        pulse.session.finish(pulse.chart);
-        pulse.phase=Phase::Results;
+void App::leavePulse(bool animate){
+    auto& p=pulse;
+    // Keep the final frame alive until the glass surface has folded back.
+    // On cancellation reverse the existing springs from their current pose.
+    if(animate&&!reduce&&canPulse()&&islandAvailable()&&
+       (p.open||(p.launching&&islandPull.panel.unit()>.001f))){
+        if(p.open){
+            islandPull={};
+            islandPull.stage.jump(1);islandPull.panel.jump(1);
+        }
+        islandPull.cancel();
+        islandPull.panel.to(1);
+        p.open=p.launching=false;p.returning=true;
+        p.loadUntil=0;
+        hot=pressed=focus=0;
+        request();return;
     }
-    focus=0;
+    if(!p.scanning)p.request.request_stop();
+    if(p.launching||p.returning){islandPull={};islandPanel={};}
+    p.open=p.launching=p.busy=p.returning=p.warming=false;
+    p.loadUntil=0;
+    p.chart={};p.status.clear();p.background=0;
+    if(p.aria){
+        p.aria->bitmap.Reset();p.aria->context.Reset();
+        p.worker.enqueue([old=std::move(p.aria)]{});
+    }
+    hot=pressed=focus=0;
     request();
 }
 void App::pulseAction(Action a){
-    if(a.type==A::Pulse){openPulse();return;}
-    if(!pulse.active())return;
+    auto& p=pulse;
     switch(a.type){
-    case A::PulseBack:leavePulse();return;
-    case A::PulseTab:
-        if(pulse.tab!=int(a.arg)){pulse.tab=int(a.arg);pulse.page.jump(0);}
-        break;
-    case A::PulseDim:
-        pulse.dim=std::clamp(int(a.arg),0,100);
-        break;
-    case A::PulseSounds:
-        pulse.sounds=!pulse.sounds;
-        break;
-    case A::PulseSetup:
-        audio->stop();
-        pulse.phase=Phase::Setup;
-        pulse.reveal.jump(0);
-        break;
-    case A::PulseReset:
-        if(pulse.tab==2){
-            pulse.dim=58;
-            break;
+    case A::OsuLibrary:
+        go(Page::Osu);break;
+    case A::OsuRefresh:scanOsu();break;
+    case A::PulseClear:lostFocus();p.query.clear();p.menu=0;filterOsu();break;
+    case A::OsuFilter:
+        if(a.slot<0){
+            p.menu=p.menu==int(a.arg)?0:int(a.arg);
+            p.menuStart=p.menu==3?std::clamp(p.collection-3,0,std::max(0,int(p.collections.size())-5)):0;
+        }else{
+            switch(a.arg){
+            case 1:p.sort=a.slot;break;
+            case 2:p.group=a.slot;break;
+            case 3:
+                if(size_t(a.slot)>=p.collections.size())break;
+                p.collection=a.slot;p.collectionName=a.slot?p.collections[a.slot]:Str{};break;
+            case 4:p.mode=a.slot;break;
+            default:break;
+            }
+            p.menu=0;filterOsu();
         }
-        pulse.options={};pulse.offset=0;
-        updatePulseChart();
         break;
-    case A::PulseStart:
-        if(pulse.analyzing||!active()||!song(pulse.recording))return;
-        if(pulse.updating){pulse.startPending=true;request();return;}
-        if(pulse.chart.notes.empty()){
-            if(!pulse.error.empty()){leavePulse();openPulse();}
+    case A::OsuSong:
+        if(dest.page!=Page::Osu||p.scanning||p.preparing()||p.warming||!p.maps.contains(a.arg)||together.guest())break;
+        if(typing)lostFocus();
+        p.lastSong=p.track=a.arg;p.status.clear();
+        if(p.shown==a.arg&&current==a.arg&&cfg.osuDifficulty<=0){p.revealSong=true;if(!playing)play();break;}
+        p.showSong(a.arg,true);
+        // Begin the visual response at input time, before artwork and audio.
+        request();
+        start({a.arg},0,false,[this]{
+            if(dest.page!=Page::Osu)return;
+            if(!cfg.preview)pulse.loadUntil=now()+.20;
+            if(cfg.osuDifficulty>0)openPulse();
+        });
+        break;
+    case A::Pulse:openPulse();break;
+    case A::PulseClose:leavePulse();break;
+    case A::PulseStart:{
+        if(dest.page!=Page::Osu||p.scanning||p.preparing()||p.warming||p.shown!=a.arg||!p.maps.contains(a.arg)||
+            together.guest()||size_t(a.slot)>=p.matches.at(a.arg).size())break;
+        if(typing)lostFocus();
+        if(!canPulse()||current!=a.arg){
+            p.track=a.arg;
+            start({a.arg},0,false,[this,a]{if(canPulse()&&current==a.arg)pulseAction(a);});
             return;
         }
-        pulse.error.clear();
-        pulse.session={};
-        pulse.timeline={};
-        pulse.traces=0;
-        pulse.synced=false;
-        pulse.prepared=false;
-        pulse.countdown=0;
-        pulse.phase=Phase::CountIn;
-        audio->load(playSource(*song(pulse.recording)),{},0,false);
+        p.choice=a.slot;
+        rememberDifficulty();
+        preparePulse(false);
         break;
-    case A::PulsePause:
-        if(pulse.live())pausePulse();
-        else if(pulse.phase==Phase::Paused){
-            pulse.phase=Phase::CountIn;
-            pulse.countdown=0;
-        }
-        break;
-    case A::Fullscreen:fullscreen(!immersive);break;
-    case A::Mute:
-        muted=!muted;
-        if(!muted&&volume<.01f)volume=.55f;
-        audio->volume=cfg.hidden||muted?0:volume;
-        break;
-    default:return;
     }
-    focus=0;request();
-}
-double App::pulseEventWall()const{
-    // The Win32 tick count wraps. Subtract as unsigned and bound the
-    // coarse timestamp by the last time we saw an empty input queue.
-    auto age=GetTickCount()-DWORD(GetMessageTime());
-    return std::max(pulse.queueEmpty,now()-(age<1000?age*.001:0.));
-}
-double App::pulseTime(double eventWall){
-    double speed=pulse.chart.speed;
-    auto& timeline=pulse.timeline;
-    if(pulse.phase==Phase::Running){
-        auto audioTime=audio->presentation();
-        double wall=now();
-        if(audioTime.wall>pulse.resumeAfter){
-            timeline.sync(wall,audioTime.sourceEnd,audioTime.wall,speed);
-            pulse.synced=true;
-        }
-        if(pulse.synced)timeline.advance(wall,speed);
+    default:break;
     }
-    double source=eventWall&&pulse.synced?timeline.event(eventWall,speed):timeline.position();
-    return source-pulse.offset*.001*speed;
+    request();
 }
-Rect App::pulseBounds()const{
-    Rect area{12,74,canvas.w()-24,canvas.h()-136};
-    auto factor=std::min(area.w/pm::rhythm::width,area.h/pm::rhythm::height);
-    return area.center(pm::rhythm::width*factor,pm::rhythm::height*factor);
-}
-pm::rhythm::Point App::pulsePointer()const{
-    auto r=pulseBounds();
-    float ratio=pm::rhythm::width/std::max(1.f,r.w);
-    return {(mx-r.x)*ratio,(my-r.y)*ratio};
-}
-void App::pulseKey(UINT vk,bool pressedNow,bool repeat){
-    if(repeat)return;
-    if(vk=='Z'||vk=='X'){
-        if(!pulse.live())return;
-        int key=vk=='X';
-        auto stamp=pulseEventWall();
-        auto time=pulseTime(stamp);
-        auto& run=pulse.session;
-        if(pulse.synced){
-            // WM_MOUSEMOVE can be coalesced while Present is in flight.
-            // Use the pointer at the keystroke, including on multi-DPI desktops.
-            if(!cfg.hidden){
-                auto pos=GetMessagePos();
-                POINT p{GET_X_LPARAM(pos),GET_Y_LPARAM(pos)};
-                if(ScreenToClient(hwnd,&p)){mx=p.x/scale;my=p.y/scale;}
+// A drag can finish on either side of the worker callback. Only a full
+// release commits the prepared frame, and a cancelled drag revokes its token.
+void App::preparePulse(bool warm){
+    auto& p=pulse;
+    if(p.warming){
+        if(warm)return;
+        p.warming=false;
+        p.launching=p.aria||!p.chart.notes.empty();
+        p.busy=!p.launching;
+        request();return;
+    }
+    p.warming=warm;p.busy=!warm;p.status.clear();
+    p.loadUntil=0;
+    p.request.request_stop();p.request=std::stop_source{};
+    auto map=p.maps.at(current)[p.matches.at(current)[p.choice]];
+    auto w=UINT(std::lround(canvas.w()*scale)),h=UINT(std::lround(canvas.h()*scale));
+    double ms=(cfg.preview?cfg.startPosition:position)*1000;
+    p.worker.enqueue([this,map=std::move(map),id=current,token=p.request.get_token(),w,h,ms]{
+        osu::Chart chart;Pixels image;
+        Str error;
+        std::shared_ptr<osu::Aria> aria;
+        if(token.stop_requested())return;
+        try{
+            if(map.mode==L"osu"){
+                auto renderer=std::make_shared<osu::Aria>();
+                if(renderer->init(map,w,h)&&!token.stop_requested()&&renderer->frame(ms,renderer->pixels)){
+                    renderer->presented=ms;
+                    renderer->fresh=true;
+                    aria=std::move(renderer);
+                }
+            }else{
+                chart=osu::readChart(map,token);
+                if(!token.stop_requested())image=osuImage(map.background,std::clamp(int(std::max(w,h)),720,1920));
             }
-            auto before=run.events;
-            run.key(pulse.chart,key,pressedNow,time,pulsePointer());
-            if(pressedNow&&pulse.sounds&&!muted&&before!=run.events&&run.recent().timed())
-                audio->hitSound(key);
-            if(pressedNow&&!inputStamp)inputStamp=stamp;
-        }else if(run.holding>=0){
-            run.down[key]=pressedNow;
-            if(pressedNow)run.holding=key;
-            else if(run.down[1-key])run.holding=1-key;
-        }
-        // The live field is already scheduled for the next refresh. A
-        // dirty redraw on every key edge would reset the frame deadline.
-        if(!moving)request();
+        }catch(const osu::ComponentError& e){error=wide(e.what());}
+        catch(...){}
+        if(token.stop_requested())return;
+        post([this,token,id,error=std::move(error),aria=std::move(aria),chart=std::move(chart),image=std::move(image)]()mutable{
+            if(token.stop_requested())return;
+            if(current!=id||pulse.shown!=id||dest.page!=Page::Osu||!islandAvailable()){
+                leavePulse();return;
+            }
+            pulse.busy=false;
+            if(!aria&&chart.notes.empty()){pulse.warming=false;pulse.loadUntil=0;pulse.status=error.empty()?L"Could not render this difficulty.":std::move(error);request();return;}
+            pulse.aria=std::move(aria);
+            pulse.chart=std::move(chart);
+            if(image.width){
+                pulse.background=stableId(L"osu-stage:"+std::to_wstring(id)+L":"+std::to_wstring(pulse.choice));
+                canvas.upload(pulse.background,std::move(image));
+            }
+            if(!pulse.warming){
+                pulse.launching=true;
+                islandPull={};
+            }
+            request();
+        });
+    });
+}
+void App::pulseKey(UINT key,bool down,bool repeat){
+    if(!down)return;
+    if(!pulse.open&&!pulse.launching&&dest.page==Page::Osu){
+        if(key==VK_ESCAPE){leavePulse();return;}
+        if(pulse.preparing()||pulse.expandedIndex<0||!pulse.maps.contains(pulse.shown))return;
+        if(key==VK_UP||key==VK_DOWN){
+            focus=0;
+            int count=int(pulse.matches.at(pulse.shown).size());
+            int index=std::clamp(pulse.choice+(key==VK_UP?-1:1),0,count-1);
+            if(index!=pulse.choice){
+                pulse.choice=index;rememberDifficulty();
+                float center=pulse.tops[pulse.expandedIndex]+Pulse::songStride+(index+.5f)*Pulse::mapStride;
+                scroll.to(center-scroll.page()*.5);
+                request();
+            }
+        }else if(key==VK_RETURN&&!repeat)pulseAction({A::PulseStart,pulse.shown,pulse.choice});
         return;
     }
-    if(!pressedNow)return;
-    if(vk==VK_ESCAPE){
-        if(pulse.live())pausePulse();
-        else leavePulse();
-    }else if(vk==VK_F11)pulseAction(A::Fullscreen);
-    else if(vk=='M')pulseAction(A::Mute);
-    else if(vk=='S')pulseAction(A::PulseSounds);
-    else if(vk=='R'&&!pulse.live())pulseAction(A::PulseStart);
-    else if(vk==VK_SPACE||vk==VK_MEDIA_PLAY_PAUSE){
-        pulseAction(pulse.phase==Phase::Setup||pulse.phase==Phase::Results?A::PulseStart:A::PulsePause);
-    }else if(vk==VK_TAB)cycleFocus(GetKeyState(VK_SHIFT)<0);
-    else if(auto control=byKey(focus);keyboard&&control){
-        if(vk==VK_RETURN)activate(control);
-        if(control->range&&(vk==VK_LEFT||vk==VK_RIGHT||vk==VK_UP||vk==VK_DOWN))
-            setValue(control->key,control->value+((vk==VK_RIGHT||vk==VK_UP)?1:-1));
-    }else if(vk==VK_RETURN&&!pulse.live())pulseAction(pulse.phase==Phase::Paused?A::PulsePause:A::PulseStart);
-    request();
+    if(key==VK_ESCAPE)leavePulse();
+    else if(key==VK_SPACE&&!repeat)play();
+    else if(key==VK_LEFT||key==VK_RIGHT)seek(position+(key==VK_RIGHT?5:-5));
+    else if(key==VK_F11&&!repeat)fullscreen(!immersive);
 }
 }

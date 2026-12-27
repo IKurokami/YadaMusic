@@ -2,10 +2,13 @@
 // Native Direct3D interpretation of the pull and cover scatter from
 // https://github.com/rit3zh/stardust-refresh
 #include "ui/app.h"
+#if YADA_FULL
 #include "wing_flight.h"
 #include "starship.h"
+#endif
 
 namespace pm {
+#if YADA_FULL
 namespace {
 using flow::smooth;
 void photosIn(const std::vector<Control*>& controls,Rect viewport,std::vector<Rect>& out){
@@ -16,6 +19,7 @@ void photosIn(const std::vector<Control*>& controls,Rect viewport,std::vector<Re
     }
 }
 }
+#endif
 
 bool App::canRefresh()const{
     if(!dest.music||dest.music->local||dest.music->busy||accountBusy||pullRefresh.running())return false;
@@ -29,6 +33,7 @@ bool App::canRefresh()const{
 void App::refreshMusic(){
     if(!canRefresh())return;
     closePreview(true);
+#if YADA_FULL
     // A dedicated retry is immediate. Only a real pull or an explicit
     // page refresh starts a new flight.
     bool animate=canScroll&&scroll.get()<=1&&!expanded&&!sidebar.active&&
@@ -43,6 +48,10 @@ void App::refreshMusic(){
     loadMusic(false,true);
     if(animate&&dest.music&&dest.music->busy)pullRefresh.launch(now());
     else pullRefresh={};
+#else
+    pullRefresh={};
+    loadMusic(false,true);
+#endif
     request();
 }
 
@@ -56,17 +65,23 @@ void App::advanceRefresh(){
         if(pullRefresh.armed()&&canRefresh())refreshMusic();
         else pullRefresh.cancel();
     }
+#if YADA_FULL
     bool waiting=dest.music->busy;
     if(pullRefresh.running()&&!waiting&&!reduce){
         if(!pullRefresh.readyAt)pullRefresh.readyAt=clock;
         // Let fresh covers be scheduled and decoded before the handover.
         // Slow or unavailable artwork must never stall the flight.
-        waiting=clock-pullRefresh.readyAt<.08||(!pending.empty()&&clock-pullRefresh.readyAt<1.25);
+        waiting=clock-pullRefresh.readyAt<.08;
     }
     if(!pullRefresh.advance(clock,dt,waiting,reduce)){pullRefresh={};return;}
     if(!reduce||pullRefresh.wheelEnd)moving=true;
+#else
+    if(pullRefresh.wheelEnd)moving=true;
+    else if(!drag.active)pullRefresh={};
+#endif
 }
 
+#if YADA_FULL
 void App::drawRefresh(){
     auto& f=pullRefresh;
     Rect view=mainRect;
@@ -147,4 +162,5 @@ void App::drawRefresh(){
         canvas.unclip();
     }
 }
+#endif
 }

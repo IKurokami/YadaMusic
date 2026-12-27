@@ -328,7 +328,9 @@ def main():
     p.add_argument("--detail",action="store_true")
     p.add_argument("--gpu",action="store_true",help="Sample dedicated/shared WDDM counters with PDH")
     p.add_argument("--heap",action="store_true",help="Opt in to intrusive default heap walks")
-    p.add_argument("--max-private-mib",type=float)
+    p.add_argument("--max-private-mib",type=float,help="Limit final private commit in MiB")
+    p.add_argument("--max-private-ws-mib",type=float,
+                   help="Limit final resident private memory of the foreground player in MiB")
     p.add_argument("--max-growth-mib",type=float)
     p.add_argument("--max-tail-growth-mib",type=float,
                    help="Limit growth of median private bytes between the final two active 10 s windows")
@@ -357,8 +359,9 @@ def main():
                 if out:
                     print(json.dumps(r),file=out,flush=True)
                 end=r['phases']['end']
-                print(i+1,role,'peak private / end private / private WS (MiB)',
-                      *[round(b/MiB,2) for b in (end['peakPrivate'],end['private'],end['privateWS'])],
+                print(i+1,role,'private WS end / sampled peak, private commit end / peak (MiB)',
+                      *[round(b/MiB,2) for b in (end['privateWS'],max(s['privateWS'] for s in r['samples']),
+                                                  end['private'],end['peakPrivate'])],
                       'frames',r['frames'],'underruns',r['underruns'],flush=True)
                 if role=='candidate':
                     if args.max_tail_growth_mib is not None:
@@ -381,6 +384,7 @@ def main():
                         (args.mode in ('play','minplay') and not r['audio']) or
                         (args.detail and not r['detail']) or
                         (args.max_private_mib and end['private']>args.max_private_mib*MiB) or
+                        (args.max_private_ws_mib is not None and end['privateWS']>args.max_private_ws_mib*MiB) or
                         (args.max_growth_mib and ('hardware' not in r['phases'] or
                          end['private']-r['phases']['hardware']['private']>args.max_growth_mib*MiB)))
     if failed:

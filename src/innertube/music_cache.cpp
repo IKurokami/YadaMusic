@@ -110,7 +110,8 @@ void MetadataCache::write(const std::string& key,const std::string& value,int64_
         insert();
     }
 }
-MetadataCache::Bytes MetadataCache::obtain(std::string key,int ttl,bool disk,Stop stop,Fetch fetch,bool refresh,DiskUse policy){
+MetadataCache::Bytes MetadataCache::obtain(std::string key,int ttl,bool disk,Stop stop,Fetch fetch,bool refresh,DiskUse policy,
+                                           const Preview& preview){
     if(key.size()>32768)throw std::runtime_error("Music request is too large");
     std::unique_lock lock(mutex);
     // Clearing also separates later callers from work already in flight.
@@ -143,6 +144,12 @@ MetadataCache::Bytes MetadataCache::obtain(std::string key,int ttl,bool disk,Sto
     auto f=std::make_shared<Flight>();
     pending.emplace(flightKey,f);lock.unlock();
     try{
+        // Only the leader publishes a preview, outside the cache lock. A
+        // malformed disk entry must never prevent the live request.
+        if(fallback&&preview&&!stop.stop_requested()){
+            try{preview(*fallback);}catch(const std::exception&){}
+            if(stop.stop_requested())throw std::runtime_error("Request cancelled");
+        }
         auto answer=std::make_shared<std::string>(fetch());
         if(stop.stop_requested())throw std::runtime_error("Request cancelled");
         lock.lock();f->answer=answer;

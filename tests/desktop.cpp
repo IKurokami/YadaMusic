@@ -5,6 +5,7 @@
 #include "ui/native_edit.h"
 #include "ui/queue_slice.h"
 #include "vault.h"
+#include "profile_reset.h"
 #include "innertube/youtube.h"
 #include "lan/room.h"
 #include <ole2.h>
@@ -29,6 +30,7 @@ int wmain(int argc,wchar_t** argv)try{
     bool firstDeck=argc==3&&View(argv[2])==L"--deck-first";
     bool shortcuts=argc==3&&View(argv[2])==L"--shortcuts";
     bool compactSettings=argc==3&&View(argv[2])==L"--settings-compact";
+    bool reset=argc==3&&View(argv[2])==L"--reset";
     bool settingsPage=compactSettings||(argc==3&&View(argv[2])==L"--settings");
     bool narrowListening=argc==3&&View(argv[2])==L"--listening-compact";
     bool liveListening=argc==3&&View(argv[2])==L"--listening-online";
@@ -56,7 +58,8 @@ int wmain(int argc,wchar_t** argv)try{
     bool compact=argc==3&&View(argv[2])==L"--compact";
     bool stage=argc==3&&View(argv[2])==L"--stage";
     bool lyricList=argc==3&&View(argv[2])==L"--lyrics-list";
-    bool pulse=argc==3&&View(argv[2])==L"--pulse";
+    bool pulseRepair=argc==3&&View(argv[2])==L"--pulse-repair";
+    bool pulse=pulseRepair||(argc==3&&View(argv[2])==L"--pulse");
     bool previewLayers=argc==3&&View(argv[2])==L"--preview-layers";
     bool previewLive=argc==3&&View(argv[2])==L"--preview-live";
     bool preview=previewLayers||previewLive||(argc==3&&(View(argv[2])==L"--preview"||View(argv[2])==L"--preview-compact"));
@@ -69,19 +72,44 @@ int wmain(int argc,wchar_t** argv)try{
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
     auto profile=exeDir()/std::format(L"interaction-state-{}-{}",GetCurrentProcessId(),GetTickCount64());
+    fs::path application=argv[1];
+    const auto components=application.parent_path();
+    const auto portable=profile/L"portable";
+    if(pulseRepair){
+        // Simulate extracting only part of a portable release. Never remove
+        // components from the user's installation or the shared build tree.
+        fs::create_directories(portable);
+        for(auto name:{L"YadaMusic.exe",L"avcodec-63.dll",L"avformat-63.dll",L"avutil-61.dll",L"swresample-7.dll"})
+            fs::copy_file(components/name,portable/name);
+        fs::copy(components/L"assets",portable/L"assets",fs::copy_options::recursive);
+        application=portable/application.filename();
+    }
     Str command=std::format(L"\"{}\" --mute --test-hidden --seconds 55 --profile \"{}\" --report \"{}\"",
-        argv[1],profile.wstring(),(exeDir()/(startup?L"startup-metrics.json":mixed?L"mixed-metrics.json":
+        application.wstring(),profile.wstring(),(exeDir()/(startup?L"startup-metrics.json":mixed?L"mixed-metrics.json":
         roomCollections?L"room-collection-metrics.json":collections?L"collection-metrics.json":responsiveness?L"response-metrics.json":
         catalogActions?L"catalog-actions.json":catalogClose?L"catalog-close.json":
         microphone?L"mic-metrics.json":music?L"catalog-interaction.json":
         signIn?L"sign-in-interaction.json":L"interaction-metrics.json")).wstring());
     Ids originalQueue,sparse;
     auto remoteId=[](int index){return stableId(std::format(L"ytm:test_{:06}",index));};
-    if(refresh){
+    if(reset){
+        Store db;db.open(profile);
+        Track track;track.path=(profile/L"original.wav").wstring();track.id=stableId(track.path);
+        track.title=L"Saved song";track.plays=5;track.liked=true;
+        db.playlist(L"Saved playlist",{track.id},false,{track});
+        db.save({{L"theme",L"2"},{L"recentSearch0",L"Saved query"}});
+        for(auto folder:{L"cache",L"lyrics",L"YouTubeMusic.WebView2/Default"})fs::create_directories(profile/folder);
+        for(auto file:{L"original.wav",L"notes.txt",L"lyrics/42.lrc",L"cache/vocal-example.sse",
+                       L"catalog-cache.db",L"room.123.bgra",L"google.dat",L"ytm-session.dat",
+                       L"YouTubeMusic.WebView2/Default/Cookies"})
+            if(!writeText(profile/file,L"fixture"))throw std::runtime_error("Reset fixture missing");
+        if(resetProfile(profile)!=ResetResult::Busy)throw std::runtime_error("Reset ignored open database");
+        command+=L" --page settings --size 1440x960 --dpi 96";
+    }else if(refresh){
         Store db;db.open(profile);
         Track t;t.path=L"ytm:videoSwitch";t.id=stableId(t.path);t.title=L"Switch fixture";t.artist=L"Test";t.duration=83;
         db.playlist(L"",{t.id},false,{t});
-        db.save({{L"videoEnabled",L"0"},{L"autoplayRadio",L"0"},{L"syncSources",L"0"},{L"onlineSuggestions",L"0"}});
+        db.save({{L"videoEnabled",L"1"},{L"autoplayRadio",L"0"},{L"syncSources",L"0"},{L"onlineSuggestions",L"0"}});
         command+=L" --page releases --size 1480x940 --dpi 96";
     }else if(catalogActions||catalogClose){
         Store db;db.open(profile);
@@ -194,8 +222,18 @@ int wmain(int argc,wchar_t** argv)try{
     }else if(pulse){
         Store store;store.open(profile);
         Track t;
-        t.title=L"Rhythm";t.artist=L"Test";t.duration=6;
-        t.path=(exeDir()/L"test-signals-rhythm.wav").wstring();t.id=stableId(t.path);
+        t.title=L"Motion";t.artist=L"Test";t.duration=6;
+        t.path=(profile/L"Motion.wav").wstring();t.id=stableId(t.path);
+        fs::copy_file(exeDir()/L"test-signals-rhythm.wav",t.path);
+        auto dir=profile/L"Songs"/L"fixture";
+        fs::create_directories(dir);
+        fs::copy_file(t.path,dir/L"test.wav");
+        for(auto name:{"Easy","Hard"}){
+            std::ofstream(dir/(std::string(name)+".osu"))
+                <<"osu file format v14\n[General]\nAudioFilename: test.wav\n[Metadata]\nTitle:Local test map\nArtist:Test\nVersion:"
+                <<name<<"\n[Difficulty]\nApproachRate:5\n[HitObjects]\n64,192,1500,1,0\n320,100,2500,1,0\n";
+        }
+        command+=L" --osu-fixture \""+profile.wstring()+L"\"";
         store.playlist(L"",{t.id},false,{t});
         store.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"},{L"repeat",L"2"}});
         command+=L" --page library --size 1248x784 --dpi 96 --at 1.5 --seconds 85";
@@ -335,7 +373,7 @@ int wmain(int argc,wchar_t** argv)try{
     STARTUPINFOW si{};si.cb=sizeof(si);si.dwFlags=STARTF_USESHOWWINDOW;si.wShowWindow=SW_SHOWNOACTIVATE;
     PROCESS_INFORMATION pi{};
     auto started=now();
-    if(!CreateProcessW(argv[1],command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi))return 3;
+    if(!CreateProcessW(application.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi))return 3;
     Handle process(pi.hProcess),thread(pi.hThread);
     // Other local test instances can advertise rooms at the same time.
     // Long display names exercise the icon-only singer controls on narrow windows.
@@ -392,7 +430,7 @@ int wmain(int argc,wchar_t** argv)try{
     auto invoke=[&](const wchar_t* label){
         check(invokePattern(label)->Invoke());printf("Invoked %s\n",utf8(label).c_str());Sleep(150);
     };
-    auto openPulse=[&]{invoke(L"Current song options");invoke(L"Pulse");};
+
     auto expectHidden=[&](const wchar_t* label){
         VARIANT v{};v.vt=VT_BSTR;v.bstrVal=SysAllocString(label);
         ComPtr<IUIAutomationCondition> cond;check(uia->CreatePropertyCondition(UIA_NamePropertyId,v,&cond));VariantClear(&v);
@@ -478,7 +516,24 @@ int wmain(int argc,wchar_t** argv)try{
         }
         printf("UI probe during blocked %s %.3f ms\n",phase,(now()-start)*1000);
     };
-    if(primeCancel){
+    if(reset){
+        invoke(L"Privacy settings");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_END,1);Sleep(450);
+        auto openReset=[&]{
+            invoke(L"Delete all app data");
+            BOOL enabled=TRUE;
+            check(find(L"Delete and restart")->get_CurrentIsEnabled(&enabled));
+            if(enabled)throw std::runtime_error("Reset enabled before acknowledgement");
+            invoke(L"I understand this cannot be undone");
+            check(find(L"Delete and restart")->get_CurrentIsEnabled(&enabled));
+            if(!enabled)throw std::runtime_error("Reset blocked after acknowledgement");
+        };
+        openReset();invoke(L"Cancel");
+        find(L"Delete all app data");
+        if(!fs::exists(profile/L"google.dat")||!fs::exists(profile/L"lyrics/42.lrc"))
+            throw std::runtime_error("Cancelling reset deleted data");
+        openReset();invoke(L"Delete and restart");
+    }else if(primeCancel){
         auto reading=gate(L"reading"),stopping=gate(L"stopping"),resume=gate(L"resume");
         auto resumePrime=gate(L"resumePrime");
         struct ReleaseReaders {
@@ -491,12 +546,10 @@ int wmain(int argc,wchar_t** argv)try{
         probeUI(stopping,resumePrime,"resume cancellation");
         find(L"Analysis");
         invoke(L"Pause");
-        // Both warmup readers are still stuck. Pulse must be able to
-        // cancel a different song without waiting behind either one.
-        openPulse();
-        blocked(reading);
-        invoke(L"Return to player");
-        probeUI(stopping,resume,"Pulse while cancelling resume");
+#if YADA_FULL
+        // Opening the new Pulse page never requests an analysis stream.
+        expectHidden(L"Choose osu! difficulty");expectHidden(L"Search storyboards");
+#endif
         SetEvent(resume);
         invoke(L"Next song");
         find(L"Following");
@@ -504,18 +557,10 @@ int wmain(int argc,wchar_t** argv)try{
         SetEvent(resumePrime);
         find(L"Play");
     }else if(pulseCancel){
-        auto reading=gate(L"reading"),stopping=gate(L"stopping"),resume=gate(L"resume");
-        openPulse();
-        for(int i=0;i<2;++i){
-            blocked(reading);
-            invoke(L"Return to player");
-            probeUI(stopping,resume,"Pulse cancellation");
-            find(L"Current song options");
-            // Reenter before the old reader unwinds. Its result must
-            // not replace the new session with a stale failure.
-            if(!i){openPulse();find(L"Return to player");}
-            SetEvent(resume);
-        }
+        invoke(L"Current song options");expectHidden(L"Pulse");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);Sleep(250);
+        expectHidden(L"Search storyboards");expectHidden(L"Choose osu! difficulty");
+        find(L"osu! Library");
     }else if(discovery){
         auto polling=gate(L"polling"),closing=gate(L"closing"),resume=gate(L"resume");
         auto probe=[&](HANDLE event,const char* phase){probeUI(event,resume,phase);};
@@ -531,14 +576,22 @@ int wmain(int argc,wchar_t** argv)try{
         find(L"Copy invite");SetEvent(resume);
         invoke(L"End room");find(L"Join Result 4");
     }else if(refresh){
+#if YADA_FULL
         auto button=L"Switch between image and video";
         auto mode=[&](View expected){
             BSTR value{};check(find(button)->get_CurrentItemStatus(&value));
             bool matches=value&&expected==value;SysFreeString(value);
             if(!matches)throw std::runtime_error("Unexpected cover switch state");
         };
-        mode(L"Image");invoke(button);mode(L"Video");
+        auto videoOpened=gate(L"videoOpened");
+        mode(L"Image");
+        if(WaitForSingleObject(videoOpened,200)!=WAIT_TIMEOUT)
+            throw std::runtime_error("Paused restore opened a video stream");
+        invoke(button);mode(L"Video");blocked(videoOpened);
         drag(button,-36,0);mode(L"Image");
+#else
+        expectHidden(L"Switch between image and video");
+#endif
         RECT add{},controls{};
         check(find(L"Add music")->get_CurrentBoundingRectangle(&add));
         check(find(L"Control center")->get_CurrentBoundingRectangle(&controls));
@@ -549,6 +602,7 @@ int wmain(int argc,wchar_t** argv)try{
         RECT card{};check(find(L"Edition 0 · Album")->get_CurrentBoundingRectangle(&card));
         POINT hover{(card.left+card.right)/2,(card.top+card.bottom)/2};ScreenToClient(hwnd,&hover);
         drag(L"Edition 0 · Album",0,174);
+#if YADA_FULL
         auto park=[&](int dy){PostMessageW(hwnd,WM_MOUSEMOVE,0,MAKELPARAM(hover.x,hover.y+dy));};
         park(174);
         POINT wheelPoint{hover.x,hover.y+174};ClientToScreen(hwnd,&wheelPoint);
@@ -557,6 +611,9 @@ int wmain(int argc,wchar_t** argv)try{
         Sleep(570);park(0);Sleep(920);expectHidden(L"Close preview");
         find(L"Edition 1 · Album");Sleep(900);expectHidden(L"Close preview");
         park(12);Sleep(920);expectHidden(L"Close preview");
+#else
+        find(L"Edition 1 · Album",900);expectHidden(L"Close preview");
+#endif
         invoke(L"Explore Singles & EPs");
         find(L"Try again");find(L"Edition 1 · Album");
         invoke(L"Try again");find(L"Full discography · Album");
@@ -567,9 +624,27 @@ int wmain(int argc,wchar_t** argv)try{
         auto contact=[&](UINT msg,int dy=0){
             PostMessageW(hwnd,msg,msg==WM_LBUTTONDOWN?MK_LBUTTON:0,MAKELPARAM(p.x,p.y+dy));
         };
+        auto holdIsland=[&]{
+            check(find(L"Search music")->get_CurrentBoundingRectangle(&pill));
+            p={(pill.left+pill.right)/2,(pill.top+pill.bottom)/2};ScreenToClient(hwnd,&p);
+            contact(WM_LBUTTONDOWN);Sleep(690);contact(WM_LBUTTONUP);
+        };
+        auto outsideIsland=[&](POINT pt){
+            POINT screen=pt;ClientToScreen(hwnd,&screen);
+            DWORD_PTR hit{};
+            if(!SendMessageTimeoutW(hwnd,WM_NCHITTEST,0,MAKELPARAM(screen.x,screen.y),
+                  SMTO_BLOCK|SMTO_ABORTIFHUNG,1500,&hit)||hit!=HTCLIENT)
+                throw std::runtime_error("Outside press would drag the window instead of closing the Island");
+            auto xy=MAKELPARAM(pt.x,pt.y);
+            PostMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,xy);
+            PostMessageW(hwnd,WM_LBUTTONUP,0,xy);
+            find(L"Search music");Sleep(430);
+            expectHidden(L"Collapse Island");expectHidden(L"Open library");expectHidden(L"Dismiss search");
+        };
         contact(WM_MOUSEMOVE);Sleep(875);expectHidden(L"Dismiss search");expectHidden(L"Collapse Island");
-        contact(WM_LBUTTONDOWN);Sleep(690);contact(WM_LBUTTONUP);
-        find(L"Open library");expectHidden(L"Seek in Island");
+        holdIsland();find(L"Open library");expectHidden(L"Seek in Island");
+        outsideIsland({16,36});find(L"Full discography · Album");
+        holdIsland();find(L"Open library");
         invoke(L"Search music");find(L"Dismiss search");invoke(L"Dismiss search");Sleep(600);
         slider(L"Seek",8);slider(L"Volume",.5);
         auto checkLevel=[&](double expected){
@@ -582,9 +657,20 @@ int wmain(int argc,wchar_t** argv)try{
         drag(L"Search music",-71,-2);checkLevel(.50);
         drag(L"Search music",1,-32);find(L"Dismiss search");
         invoke(L"Dismiss search");Sleep(610);
-        contact(WM_LBUTTONDOWN);Sleep(690);contact(WM_LBUTTONUP);
+        holdIsland();
         find(L"Open Apple Lyrics");find(L"Seek in Island");
         invoke(L"Collapse Island");Sleep(625);
+        PostMessageW(hwnd,WM_KEYDOWN,'F',1);find(L"Collapse player");Sleep(520);
+        RECT collapse{};check(find(L"Collapse player")->get_CurrentBoundingRectangle(&collapse));
+        POINT covered{(collapse.left+collapse.right)/2,(collapse.top+collapse.bottom)/2};
+        ScreenToClient(hwnd,&covered);
+        holdIsland();find(L"Seek in Island");expectHidden(L"Close preview");
+        // A click on the covered player's collapse button dismisses just the Island.
+        outsideIsland(covered);find(L"Collapse player");
+        holdIsland();find(L"Collapse Island");
+        PostMessageW(hwnd,WM_ACTIVATE,WA_INACTIVE,0);find(L"Collapse player");
+        expectHidden(L"Collapse Island");Sleep(410);
+        invoke(L"Collapse player");find(L"Full discography · Album");Sleep(530);
         drag(L"Search music",0,35);find(L"Search music");expectHidden(L"Collapse Island");
         RECT beforeLyrics{},duringLyrics{};
         check(GetWindowRect(hwnd,&beforeLyrics)?S_OK:E_FAIL);
@@ -1186,7 +1272,9 @@ int wmain(int argc,wchar_t** argv)try{
             type(L"Display name",roomName);invoke(L"Use an invite");
             type(L"Paste invite",host->status().invite);invoke(L"Join room");
             find(L"Song 29999");invoke(L"Back to player");find(L"Library");Sleep(500);
-            openPulse();find(L"Hit sounds");invoke(L"Return to player");
+#if YADA_FULL
+            expectHidden(L"Choose osu! difficulty");expectHidden(L"Search storyboards");
+#endif
             if(!host->takeCommands().empty())throw std::runtime_error("Pulse changed the host transport");
             invoke(L"Playlists");invoke(L"Sparse");find(L"Song 00000 · Artist 14000");Sleep(490);
             auto send=[&](bool shuffle,lan::Placement expectedPlacement){
@@ -1852,7 +1940,9 @@ int wmain(int argc,wchar_t** argv)try{
             order->front()={L"Song 03",L"Test",83,4,{},hostName};
             nowPlaying.order=order;host->publish(nowPlaying);find(L"Song 03");
             invoke(L"Library");
-            openPulse();find(L"Hit sounds");invoke(L"Return to player");
+#if YADA_FULL
+            expectHidden(L"Choose osu! difficulty");expectHidden(L"Search storyboards");
+#endif
             find(L"Pause");
             if(!host->takeCommands().empty())throw std::runtime_error("Local Pulse interrupted shared playback");
         }
@@ -1992,18 +2082,31 @@ int wmain(int argc,wchar_t** argv)try{
         focus(L"General settings");key(VK_RIGHT);
         find(L"Normalise volume with ReplayGain");expectHidden(L"Manage accounts");
         invoke(L"Audio devices");find(L"Refresh devices");
-        find(L"Main output");find(L"Second output");find(L"Room microphone");
+        find(L"Main output");find(L"Second output");
+#if YADA_FULL
+        find(L"Room microphone");
+#else
+        expectHidden(L"Room microphone");expectHidden(L"Remix microphone");
+        expectHidden(L"Karaoke voices");expectHidden(L"DJ cue");
+#endif
         invoke(L"Refresh devices");invoke(L"Main output");invoke(L"Windows default");
         invoke(L"Second output");invoke(L"Off");
+#if YADA_FULL
         invoke(L"Karaoke voices");invoke(L"Follow main output");
         invoke(L"Remix microphone");invoke(L"Windows default");
         invoke(L"Room microphone");key(VK_ESCAPE);find(L"Remix microphone");
         invoke(L"Mirror main");invoke(L"DJ cue");invoke(L"Mirror main");
+#endif
         invoke(L"Dismiss");find(L"Normalise volume with ReplayGain");
         expectHidden(L"Bass boost in dB");slider(L"Crossfade in seconds",6);
+#if YADA_FULL
         invoke(L"Beat mix");find(L"Matches the beat when possible. Otherwise uses Classic.");
         end();invoke(L"Data saver");
         invoke(L"Open Sound Studio");find(L"Intensity");slider(L"Bass boost",4);
+#else
+        expectHidden(L"Beat mix");end();invoke(L"Data saver");
+        invoke(L"Open equalizer");find(L"Turn equalizer off");expectHidden(L"Intensity");
+#endif
         invoke(L"Back");find(L"Playback settings");
         invoke(L"Library settings");invoke(L"Listening stats");find(L"Back");
         invoke(L"Back");find(L"Audio bookmarks");expectHidden(L"Manage accounts");
@@ -2027,6 +2130,16 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"General settings");find(L"Reduce motion");
         puts("Settings navigation, keyboard, gestures, controls, edition and shortcuts passed.");
     }else if(shortcuts){
+#if !YADA_FULL
+        find(L"Equalizer");Sleep(520);invoke(L"Equalizer");
+        find(L"Turn equalizer on");expectHidden(L"Speed");expectHidden(L"Decks");
+        invoke(L"Rock");find(L"Turn equalizer off");
+        invoke(L"Reset EQ");find(L"Turn equalizer on");
+        invoke(L"Keyboard shortcuts");find(L"Open equalizer");
+        expectHidden(L"Open Pulse");expectHidden(L"Open Remix");expectHidden(L"DJ keys in Remix");
+        invoke(L"Close shortcuts");Sleep(400);invoke(L"Listen together");
+        find(L"Create room");expectHidden(L"Create karaoke room");
+#else
         auto bounds=[&](const wchar_t* name){
             RECT r{};check(find(name)->get_CurrentBoundingRectangle(&r));return r;
         };
@@ -2053,7 +2166,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(help.left<bounds(L"Expand player").right)throw std::runtime_error("Help overlaps Expand player");
         expectHidden(L"Dark theme");expectHidden(L"Light theme");
         click(L"Keyboard shortcuts");
-        find(L"Search shortcuts");find(L"Open Pulse");expectHidden(L"Turn equalizer on");
+        find(L"Search shortcuts");find(L"Choose difficulty in osu! Library");expectHidden(L"Turn equalizer on");
         type(L"Ctrl+Shift+O");
         find(L"Clear shortcut search");Sleep(140);
         auto result=find(L"Add a folder");
@@ -2080,7 +2193,7 @@ int wmain(int argc,wchar_t** argv)try{
         PostMessageW(hwnd,WM_KEYDOWN,VK_F1,1);
         auto backRow=find(L"Back 5 seconds"),forwardRow=find(L"Forward 5 seconds");
         auto first=bounds(L"Back 5 seconds"),next=bounds(L"Forward 5 seconds");
-        find(L"Open Pulse");expectHidden(L"Clear shortcut search");
+        find(L"Choose difficulty in osu! Library");expectHidden(L"Clear shortcut search");
         if(animate){
             // Follow two adjacent rows through the wave, before moving the
             // pointer. Their centres and vertical positions must stay put.
@@ -2167,6 +2280,7 @@ int wmain(int argc,wchar_t** argv)try{
             throw std::runtime_error("Help overlaps Up next");
         invoke(L"Open navigation drawer");invoke(L"Shortcuts");find(L"Search shortcuts");
         puts("Remix margins, shortcut entrance, search, scrolling, hover and double-click dismissal passed.");
+#endif
     }else if(compactRemix){
         find(L"Expand player");Sleep(500);
         RECT next{},button{},lyrics{};
@@ -2510,60 +2624,60 @@ int wmain(int argc,wchar_t** argv)try{
         for(wchar_t ch:View(L"song 17"))PostMessageW(hwnd,WM_CHAR,ch,0);
         invoke(L"Load A · Song 17");find(L"Deck A play");
     }else if(pulse){
-        openPulse();
-        expectHidden(L"Seek");
-        invoke(L"Hit sounds");
-        slider(L"Difficulty",55);
-        slider(L"Singles",70);slider(L"Doubles",18);slider(L"Holds",30);
-        slider(L"Timing offset",12);
-        invoke(L"Skills");slider(L"Jumps",32);slider(L"Flow aim",75);
-        slider(L"Bursts",46);slider(L"Stamina",62);
-        slider(L"Finger control",24);slider(L"Slider tech",70);
-        invoke(L"Display");expectHidden(L"Choose image");expectHidden(L"Twilight");
-        invoke(L"Dark");
-        ComPtr<IUIAutomationRangeValuePattern> dim;
-        check(find(L"Background dim")->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&dim)));
-        double level=0;
-        for(int i=0;i<35&&level!=92;++i){Sleep(35);check(dim->get_CurrentValue(&level));}
-        if(level!=92)throw std::runtime_error("Dark preset did not update the background slider");
-        slider(L"Background dim",83);
-        invoke(L"Patterns");
-        invoke(L"Start round");find(L"Pause");
-        PostMessageW(hwnd,WM_KEYDOWN,VK_SPACE,0);
-        find(L"Resume");slider(L"Background dim",62);invoke(L"Resume");
-        auto pause=find(L"Pause");
-        auto status=[&]{
-            BSTR value{};
-            check(pause->get_CurrentItemStatus(&value));
-            Str text=value?value:L"";SysFreeString(value);
-            return text;
-        };
-        auto limit=GetTickCount64()+25000;
-        while(!status().starts_with(L"Playing")){
-            if(GetTickCount64()>limit)throw std::runtime_error("Pulse did not start the output clock");
-            Sleep(10);
+        invoke(L"osu! Library");find(L"Search osu! Library");
+        if(pulseRepair){
+            find(L"Missing OsuIndex.exe. Extract the Full ZIP, then refresh.");
+            fs::copy_file(components/L"OsuIndex.exe",portable/L"OsuIndex.exe");
+            invoke(L"Refresh osu! Library");
         }
-        // The first attack in the fixture is at 0.5 s. Hit it twice.
-        // Keyboard repeat and a redundant second key must not add combo.
-        Sleep(500);
-        for(unsigned scan:{0x2c,0x2d}){
-            PostMessageW(hwnd,WM_MOUSEMOVE,0,MAKELPARAM(543,404));
-            auto flags=1u|(scan<<16);
-            PostMessageW(hwnd,WM_KEYDOWN,VK_PROCESSKEY,flags);
-            PostMessageW(hwnd,WM_KEYDOWN,VK_PROCESSKEY,flags|(1u<<30));
-            PostMessageW(hwnd,WM_KEYUP,VK_PROCESSKEY,flags|0xc0000000u);
+        find(L"Local test map");
+        if(!pulseRepair){
+            invoke(L"Sort by Title");invoke(L"Artist");find(L"Sort by Artist");
+            invoke(L"Group by None");invoke(L"Difficulty");find(L"Group by Difficulty");
+            invoke(L"All modes");invoke(L"mania");find(L"No matching beatmaps");
+            invoke(L"mania");invoke(L"All modes");find(L"Local test map");
+            slider(L"Minimum stars",10);find(L"No matching beatmaps");
+            slider(L"Minimum stars",0);find(L"Local test map");
+            invoke(L"Search osu! Library");
+            for(auto ch:View(L"Hard"))PostMessageW(hwnd,WM_CHAR,ch,0);
+            find(L"Clear search",4000);find(L"Hard");expectHidden(L"Easy");
+            invoke(L"Clear search");find(L"Easy");
         }
-        Sleep(110);
-        if(status()!=L"Playing · 1 combo")throw std::runtime_error("Z/X did not score exactly one target");
-        find(L"Hit sounds");
-        find(L"Play again");invoke(L"Play again");find(L"Pause");
-        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
-        invoke(L"Exit");find(L"Play");
-        ComPtr<IUIAutomationRangeValuePattern> timeline;
-        check(find(L"Seek")->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&timeline)));
-        double at=0;check(timeline->get_CurrentValue(&at));
-        if(std::abs(at-1.5)>.05)throw std::runtime_error("Pulse changed the saved timeline");
-        puts("Pulse finished despite repeat-one, replayed and returned to the original position");
+        invoke(L"Local test map");find(L"Easy");find(L"Hard");
+        find(L"Search osu! Library");expectHidden(L"Close Pulse chooser");expectHidden(L"Search storyboards");
+        if(pulseRepair){
+            invoke(L"Hard");
+            find(L"Missing pulse_aria.dll. Extract the Full ZIP.");
+            fs::copy_file(components/L"pulse_aria.dll",portable/L"pulse_aria.dll");
+        }
+        if(!pulseRepair){
+            // A short pull from another section navigates to osu! and
+            // prepares the chart, but releasing early must not enter it.
+            invoke(L"Library");expectHidden(L"Search osu! Library");
+            drag(L"Show osu! difficulties",0,262,true);
+            find(L"Search osu! Library");expectHidden(L"Return to player");
+            drag(L"Show osu! difficulties",0,744);
+            find(L"Return to player",9000);
+            PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);find(L"Search osu! Library");
+        }
+        invoke(L"Hard");find(L"Return to player");expectHidden(L"Score");expectHidden(L"Search Store");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_SPACE,1);Sleep(150);
+        PostMessageW(hwnd,WM_KEYDOWN,VK_RIGHT,1);Sleep(100);
+        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);find(L"Search osu! Library");
+        // The osu! page uses the compact transport even on wide screens.
+        find(L"Easy");find(L"Hard");
+        invoke(L"Easy");find(L"Return to player");
+        PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);find(L"Search osu! Library");
+        expectHidden(L"Close Pulse chooser");find(L"Search osu! Library");
+        if(!pulseRepair){
+            invoke(L"Hard");find(L"Return to player");
+            PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);find(L"Search osu! Library");
+            invoke(L"All modes");invoke(L"osu!");
+            invoke(L"Search osu! Library");
+            for(auto ch:View(L"unsavedkeyword"))PostMessageW(hwnd,WM_CHAR,ch,0);
+            find(L"No matching beatmaps",4000);
+        }
+        puts("Local scan, grouping, inline difficulty column, viewer and return passed");
     }else if(recovery){
         auto until=[&](auto test,const char* error,int timeout=6000){
             auto limit=GetTickCount64()+timeout;
@@ -3838,16 +3952,40 @@ int wmain(int argc,wchar_t** argv)try{
     invoke(L"Expand artwork");Sleep(600);invoke(L"Collapse player");Sleep(600);
     invoke(L"Pause");
     }
-    PostMessageW(hwnd,WM_CLOSE,0,0);close.hwnd=nullptr;
+    if(!reset)PostMessageW(hwnd,WM_CLOSE,0,0);
+    close.hwnd=nullptr;
     if(catalogActions||catalogClose){
         // A stale key behind WM_CLOSE must not alter the accepted cursor
         // or cancel the pending operation on the now hidden window.
         PostMessageW(hwnd,WM_KEYDOWN,VK_MEDIA_NEXT_TRACK,1);
         PostMessageW(hwnd,WM_CLOSE,0,0);
     }
-    // Pulse exits immediately after restarting. The media reader may still
-    // be opening the new stream when shutdown joins the decoder.
     if(WaitForSingleObject(process,pulse||responsiveness||collections||mixed||largeRoom?28000:6500)!=WAIT_OBJECT_0)throw std::runtime_error("Close timed out");
+    if(pulse&&!pulseRepair){
+        Store reader;reader.open(profile);
+        auto prefs=reader.resume().settings;
+        auto folder=profile/L"Songs"/L"fixture";
+        auto id=stableId(L"osu-library:"+lower((folder/L"test.wav").wstring()));
+        if(prefs.at(L"osuActive")!=L"1"||prefs.at(L"osuLastSong")!=std::to_wstring(id)||
+           prefs.at(L"osuMap:"+std::to_wstring(id))!=std::to_wstring(stableId((folder/L"Hard.osu").wstring()))||
+           prefs.at(L"osuSort")!=L"1"||prefs.at(L"osuGroup")!=L"3"||prefs.at(L"osuMode")!=L"1")
+            throw std::runtime_error("Last osu! song, difficulty or dropdowns were lost");
+        for(auto& [key,value]:prefs)if(value.contains(L"unsavedkeyword"))
+            throw std::runtime_error("osu! search keyword persisted");
+    }
+    if(reset){
+        for(auto file:{L"lyrics",L"cache",L"catalog-cache.db",L"room.123.bgra",L"google.dat",
+                       L"ytm-session.dat",L"YouTubeMusic.WebView2",L"library.db-wal",L"library.db-shm"})
+            if(fs::exists(profile/file))throw std::runtime_error("Reset retained "+utf8(file));
+        if(readText(profile/L"original.wav")!=L"fixture"||readText(profile/L"notes.txt")!=L"fixture")
+            throw std::runtime_error("Reset damaged unrelated files");
+        auto previous=profile/L"old";
+        {Store old;old.open(previous);old.save({{L"theme",L"1"}});}
+        Store fresh;fresh.open(profile,previous);
+        auto state=fresh.read();
+        if(!state.tracks.empty()||!state.settings.empty()||!state.lists.empty()||!state.queue.empty())
+            throw std::runtime_error("Reset did not restore a fresh library");
+    }
     if(lyricList||settingsPage){
         Store reader;reader.open(profile);
         auto settings=reader.resume().settings;
@@ -4079,7 +4217,7 @@ int wmain(int argc,wchar_t** argv)try{
     if(settingsPage){
         Store reader;reader.open(profile);
         auto state=reader.resume();
-        if(state.settings[L"deviceMirror"]!=L"1"||!state.settings[L"deviceAux"].empty())
+        if(state.settings[L"deviceMirror"]!=(YADA_FULL?L"1":L"")||!state.settings[L"deviceAux"].empty())
             throw std::runtime_error("Audio device settings did not persist");
         if(state.settings[L"glassDim"]!=L"37")
             throw std::runtime_error("Liquid Glass dimming did not persist after leaving Settings");
@@ -4116,14 +4254,6 @@ int wmain(int argc,wchar_t** argv)try{
         if(!decodeMix(state.settings.at(L"studio"),defaults)||defaults.speed!=90||defaults.bass!=3||
            defaults.eq.preset!=1||shared->params!=defaults)
             throw std::runtime_error("Shared studio settings lost or overwritten by song version");
-    }
-    if(pulse){
-        Store reader;reader.open(profile);
-        auto state=reader.read();
-        if(state.settings.at(L"pulseDim")!=L"62"||state.settings.at(L"pulseDifficulty")!=L"55"||
-           state.settings.at(L"pulseOffset")!=L"12"||state.settings.at(L"pulseSounds")!=L"0"||
-           state.settings.at(L"pulseWeight0")!=L"32"||state.settings.at(L"pulseWeight5")!=L"70")
-            throw std::runtime_error("Pulse preferences were not saved");
     }
     if(recovery){
         Store reader;reader.open(profile);

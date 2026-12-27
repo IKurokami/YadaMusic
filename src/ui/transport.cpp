@@ -7,11 +7,17 @@ void App::transport(Rect r){
     bool pause=playing||playPending;
     bool noSkip=together.guest()&&!together.status.can(lan::SkipSongs);
     bool noPlay=together.guest()&&!together.status.can(lan::PlayPause);
-    const Part buttons[]{
+    Part buttons[]{
         {A::Previous,ic::skip_previous,L"Previous song",false,Tone::Transport,false,1,noSkip,true},
         {A::Play,ic::play_arrow,pause?L"Pause":L"Play",pause,Tone::Play,false,1.09f,noPlay},
         {A::Next,ic::skip_next,L"Next song",false,Tone::Transport,false,1,noSkip,true}
     };
+#if YADA_FULL
+    if(dest.page==Page::Osu&&pulse.flight.live()){
+        for(int i=0;i<3;++i)
+            buttons[i].offsetY=(pulse.flight.at(4+i)-pulse.flight.at(9))*66;
+    }
+#endif
     connected(r,buttons);
 }
 void App::volumeBar(Rect hit,float s){
@@ -364,6 +370,14 @@ void App::player(Rect bottom,Rect side,Rect full){
     auto artistRect=path(docked.byline,normal.byline,big.byline);
     auto buttons=path(docked.buttons,normal.buttons,big.buttons);
     auto sliderRect=path(docked.seek,normal.seek,big.seek);
+#if YADA_FULL
+    if(dest.page==Page::Osu&&pulse.flight.live()){
+        auto wave=[&](int i){return (pulse.flight.at(i)-pulse.flight.at(9))*46;};
+        titleRect.y+=wave(5);
+        artistRect.y+=wave(7);
+        sliderRect.y+=wave(8);
+    }
+#endif
     auto extra=mix(normal.actions,big.actions,grown);
     bool cross=big.landscape&&grown>0&&grown<1;
     auto roomBesideArt=[&](Rect& box){
@@ -399,7 +413,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         auto subtitle=mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset?
             std::format(L"{:.2f}× · {} · {}",resolveSpeed(fx,mixState).ratio(),mixTitle(),t->artist):t->artist;
         if(together.status.live)subtitle=roomCredit(playback.cursor,subtitle,false);
-        if(playing&&audio->transition)subtitle=(audio->transition==2?L"Beat mix · ":L"Crossfade · ")+subtitle;
+        if(playing&&audio->transition)subtitle=(fullEdition&&audio->transition==2?L"Beat mix · ":L"Crossfade · ")+subtitle;
         auto& by=node({together.temporary.contains(current)?A::FindRecording:A::OpenArtist,current},byBox,subtitle);
         auto byInk=mix(sub,theme.accent,by.hover.unit()).alpha(opacity);
         auto activeSong=together.status.music.current();
@@ -425,17 +439,26 @@ void App::player(Rect bottom,Rect side,Rect full){
     float dockVisible=1-enter(open,.08f,.36f);
     layer(dockVisible,[&]{
         const float cy=r.cy()+(docked.buttons.cy()-bottom.cy());
-        Rect remix{r.r()-remixLeft,cy-20,remixWidth,40};
+        auto shiftControl=[&](int index){
+#if YADA_FULL
+            if(dest.page==Page::Osu)return (pulse.flight.at(index)-pulse.flight.at(9))*62.f;
+#endif
+            return 0.f;
+        };
+        Rect remix{r.r()-remixLeft,cy-20+shiftControl(7),remixWidth,40};
         bool selected=dest.page==Page::Remix;
         auto bg=selected?theme.accent:theme.surface.alpha(.6f);
         auto fg=selected?theme.onAccent:ink;
-        if(remixWidth>40)pill({A::Nav,Id(Page::Remix)},remix,ic::graphic_eq,L"Remix",bg,fg,selected);
-        else button({A::Nav,Id(Page::Remix)},remix,ic::graphic_eq,L"Open Remix",bg,fg,22,20,selected,selected);
-        connected({r.r()-92-helpSlot,cy-20,82,40},{
+        if(remixWidth>40)pill({A::Nav,Id(Page::Remix)},remix,ic::graphic_eq,soundTitle,bg,fg,selected);
+        else button({A::Nav,Id(Page::Remix)},remix,ic::graphic_eq,fullEdition?L"Open Remix":L"Open equalizer",bg,fg,22,20,selected,selected);
+        Part tools[]{
             {A::Lyrics,ic::lyrics,L"Lyrics",false,Tone::Track},
             {{A::Expand,0,2},ic::keyboard_arrow_up,L"Expand player",false,Tone::Track}
-        });
-        shortcutButton({r.r()-50,cy-20,40,40});
+        };
+        tools[0].offsetY=shiftControl(8);
+        tools[1].offsetY=shiftControl(10);
+        connected({r.r()-92-helpSlot,cy-20,82,40},tools);
+        shortcutButton({r.r()-50,cy-20+shiftControl(11),40,40});
     });
     if(!fullTray)layer((dockVisible+detail)*enter(sliderRect.w,46,112),[&]{seekBar(sliderRect);});
     layer(detail*enter(sliderRect.w,147,205)*(1-enter(compact,0,.35f)),[&]{
@@ -445,6 +468,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         if(mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset)
             formatLabel=std::format(L"{:.2f}× · {}",resolveSpeed(fx,mixState).ratio(),mixTitle());
         else if(t->hz&&sliderRect.w>237)formatLabel+=std::format(L"  ·  {:g} kHz",t->hz/1000.);
+#if YADA_FULL
         const bool canVideo=t->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
         if(canVideo){
             float avail=std::max(0.f,sliderRect.w-96.f);
@@ -461,7 +485,9 @@ void App::player(Rect bottom,Rect side,Rect full){
                 float w=avail>=50.f?std::min(76.f,avail):std::min(34.f,avail);
                 videoToggleControls({sliderRect.cx()-w*.5f,y-1,w,23},ink,sub);
             }
-        }else{
+        }else
+#endif
+        {
             float tag=std::min(sliderRect.w-116.f,canvas.text(formatLabel,{0,0,200,25},11,{},650)+20);
             Rect badge{sliderRect.cx()-tag/2,y,tag,21};
             canvas.box(badge,11,ink.alpha(.07f));canvas.text(formatLabel,badge,11,sub,650,Mid);
@@ -485,7 +511,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         connected(group.inset(4),{
             shuffle,repeat,
             {A::Lyrics,ic::lyrics,L"Lyrics",dest.page==Page::Lyrics,Tone::Track},
-            {{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Remix",dest.page==Page::Remix,Tone::Track}
+            {{A::Nav,Id(Page::Remix)},ic::graphic_eq,soundTitle,dest.page==Page::Remix,Tone::Track}
         });
     });
     if(open>.86f){

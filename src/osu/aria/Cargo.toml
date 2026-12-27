@@ -1,0 +1,15 @@
+[package]
+name = "pulse_aria"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+osu_replay_render = { git = "https://github.com/Ohdmire/osu-replay-render.git", rev = "a5bbe038e0659420c067765c205cb5320dff6436" }
+
+[profile.release]
+opt-level = 2
+strip = "debuginfo"

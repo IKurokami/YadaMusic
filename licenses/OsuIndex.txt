@@ -1,0 +1,14 @@
+OsuIndex (Windows Full only)
+
+Realm .NET 20.1.0 and Realm Core
+https://github.com/realm/realm-dotnet
+https://github.com/realm/realm-core
+
+MongoDB.Bson
+https://github.com/mongodb/mongo-csharp-driver
+
+Remotion.Linq
+https://github.com/re-motion/Relinq
+
+These libraries are distributed under the Apache License, Version 2.0.
+See Apache-2.0.txt in these notices. The game and its beatmaps are not bundled.

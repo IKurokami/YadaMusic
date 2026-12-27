@@ -253,6 +253,7 @@ void App::roomTick(){
             }
             const auto& karaoke=state.music.karaoke;
             if(arrived&&t.hosting)t.room->volume(muted||cfg.hidden?0:volume);
+#if YADA_FULL
             auto mic=t.room->microphoneState();
             if(t.sharingMic&&mic==Microphone::State::Starting){
                 t.sharingMic=false;t.startingMic=true;request();
@@ -269,13 +270,14 @@ void App::roomTick(){
             }
             audio->roomVocals.store(t.hosting&&state.live&&karaoke.singer&&karaoke.reduceVocals,
                                     std::memory_order_relaxed);
+#endif
             bool showTiming=visibleRoom||dialog()==Dialog::AudioDevices;
             if(dialog()==Dialog::VoiceLevels&&t.sharingMic)request();
             if(t.status.music.karaoke!=karaoke||(showTiming&&t.status.latency!=state.latency))request();
             t.status=std::move(state);
             if(t.hosting){
                 if(!t.published&&!t.preparing)t.ledger.sync(playback.queue,roomActor());
-                if(!pulse.active()){
+                {
                     if(t.compareOwner){
                         auto owner=t.status.member(t.compareOwner);
                         if(!owner||!(owner->access&lan::EditSound)){
@@ -289,7 +291,7 @@ void App::roomTick(){
                 }
                 prepareRoomOrder();
                 t.status.music=roomMusic();
-                auto stamp=t.status.music.karaoke.interactive&&current&&audio->current==current&&!pulse.active()?
+                auto stamp=t.status.music.karaoke.interactive&&current&&audio->current==current?
                     audio->presentation():Audio::Presentation{};
                 if(t.preparing){
                     t.room->refreshPlayback(t.status.music,stamp);
@@ -417,6 +419,9 @@ void App::roomAction(Action a){
     case T::Visible:t.discoverable=!t.discoverable;break;
     case T::Create:case T::CreateKaraoke:case T::Join:case T::JoinNearby:{
         if(t.room||!loaded)return;
+#if !YADA_FULL
+        if(a.arg==T::CreateKaraoke)return;
+#endif
         bool host=a.arg==T::Create||a.arg==T::CreateKaraoke;
         if(host&&size_t(t.network)>=t.networks.size()){t.error=L"Connect to a LAN or VPN and refresh.";break;}
         if(a.arg==T::Join&&t.invite.empty()){t.error=L"Paste a room invite to join.";break;}
@@ -455,6 +460,7 @@ void App::roomAction(Action a){
         break;
     case T::Stop:leaveRoom();menuScroll().jump(0);break;
     case T::Share:if(t.hosting)t.shared=!t.shared;break;
+#if YADA_FULL
     case T::NextSinger:
         if(t.hosting&&t.room)t.room->nextSinger();
         break;
@@ -490,6 +496,7 @@ void App::roomAction(Action a){
     case T::Monitor:
         toggleLocalMic(true);
         break;
+#endif
     case T::Members:lostFocus();t.upcoming=false;t.detail.jump(0);t.detail.to(1);break;
     case T::Upcoming:roomPage(T::Panel::Queue);break;
     case T::History:roomPage(T::Panel::Activity);break;

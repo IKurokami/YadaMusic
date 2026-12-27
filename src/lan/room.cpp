@@ -929,6 +929,12 @@ void Room::Impl::join(std::stop_token stop,Str token,bool localOnly,AudioPipe* o
             auto old=status.people;
             bool wasPlaying=status.music.playing;
             unsigned revision=readSnapshot(status,payload);
+#ifdef YADA_LISTEN_ONLY
+            if(status.music.karaoke.interactive||status.music.karaoke.singer){
+                issue=L"Open YadaMusic Full to join a karaoke room.";
+                return false;
+            }
+#endif
             voiceChatMode=status.music.karaoke.voiceChat;
             if(wasPlaying&&!status.music.playing&&player.schedule)player.schedule->clear();
             status.presentation={};
@@ -1127,7 +1133,11 @@ std::unique_ptr<Room> Room::host(const Network& network,Str name,AudioPipe& sour
     auto ptr=std::make_unique<Impl>(std::move(voice));
     ptr->model.host=true;
     ptr->local={1,displayName(name),std::move(photo),allAccess,shape%shapeCount};
+#ifndef YADA_LISTEN_ONLY
     if(mode==RoomMode::Karaoke)ptr->model.music.karaoke={ptr->local.id,true,true};
+#else
+    if(mode!=RoomMode::Listen)throw std::invalid_argument("Only listening rooms are available in Lite");
+#endif
     ptr->worker=std::jthread([s=ptr.get(),network,&source,discoverable](std::stop_token stop){
         std::scoped_lock owner(source.hostOwner);
         if(stop.stop_requested())return;

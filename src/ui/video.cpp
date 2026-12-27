@@ -20,6 +20,7 @@ void App::syncVideo(){
     auto t=active();
     bool music=current&&t&&t->music()&&!together.temporary.contains(current);
     if(!music){
+        videoRequested=0;
         videoStatus={};
         if(videoPlayer)videoPlayer->setTrack(0,{},quality);
         if(canvas.videoWidth())canvas.clearVideo();
@@ -48,7 +49,11 @@ void App::syncVideo(){
     if(!videoPlayer)return;
     Str vid=t->path.substr(4);
     videoPlayer->setTrack(current,vid,quality);
-    bool want=videoEnabled&&videoSurfaceOpen();
+    // A restored, paused song only needs its cover and the mode switch.
+    // Keep a paused video visible once the listener has requested it.
+    if(videoRequested!=current)videoRequested=0;
+    if(playing||scrub>=0||expanded||coverLyrics||appleLyrics())videoRequested=current;
+    bool want=videoEnabled&&videoRequested==current&&videoSurfaceOpen();
     UINT maxW=(expanded||coverLyrics||appleLyrics())?1280u:640u;
     double rate=together.guest()?together.status.music.rate:audio->playbackRate.load();
     double pos=scrub>=0?scrub:position;
@@ -72,7 +77,9 @@ void App::drawVideoCover(Rect crop,float radius,float opacity){
 }
 void App::videoToggleControls(Rect slot,Color ink,Color sub){
     if(slot.w<24||slot.h<18)return;
-    bool on=videoEnabled;
+    // The per-track switch reflects the displayed mode. The global setting
+    // still controls automatic video when playback starts.
+    bool on=videoEnabled&&videoRequested==current;
     if(slot.w>=50){
         auto& n=node({A::VideoMode,0,1},slot,L"Switch between image and video",on);
         n.status=on?L"Video":L"Image";
@@ -115,7 +122,7 @@ void App::videoToggleControls(Rect slot,Color ink,Color sub){
         if(keyboard&&focus==n.key)canvas.box(slot.inset(-2),slot.h*.5f+2,ink,1.5f);
         return;
     }
-    button({A::VideoMode,0},slot,on?ic::slideshow:ic::album,
+    button({A::VideoMode,0,2},slot,on?ic::slideshow:ic::album,
            on?L"Turn off video (show image)":L"Switch to video",
            on?theme.accent.alpha(.9f):theme.surface.alpha(.68f),
            on?theme.onAccent:ink,std::min(20.f,slot.h*.54f),slot.h*.5f,on,on);

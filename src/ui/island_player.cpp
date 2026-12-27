@@ -4,18 +4,44 @@
 #include "ui/glass_ink.h"
 
 namespace pm {
+bool App::islandAvailable()const{
+    // Expanded Now Playing keeps the title bar. Only the cover and
+    // immersive layouts replace it with a full-window surface.
+    return !modal&&!pages.visible()&&!shade.visible()&&!coverLyrics&&!stage.reveal.active()&&
+           !appleLyrics()&&!immersive&&!searchFocus&&!together.notices.shown;
+}
 bool App::islandHasPlayback()const{
-    return current&&(playing||position>0||readyToPlay||(islandPull.pinned&&!islandPull.shortcuts));
+    return current&&(expanded||playing||position>0||readyToPlay||(islandPull.pinned&&!islandPull.shortcuts));
+}
+bool App::islandContains(float x,float y)const{
+    // Use the last painted shape, including its transparent corners.
+    auto b=islandPanel;
+    if(!b.has(x,y))return false;
+    float r=std::min({islandPanelRadius,b.w*.5f,b.h*.5f});
+    float dx=std::max(0.f,std::abs(x-b.cx())-b.w*.5f+r);
+    float dy=std::max(0.f,std::abs(y-b.cy())-b.h*.5f+r);
+    return dx*dx+dy*dy<=r*r;
+}
+void App::dismissIsland(){
+    if(!islandPull.overlay()&&drag.type!=Drag::Type::Island)return;
+    if(drag.type==Drag::Type::Island)cancelGesture();
+#if YADA_FULL
+    if(pulse.launching){leavePulse();return;}
+#endif
+    islandPull.cancel();
+    pressed=hot=0;
+    request();
 }
 bool App::islandStart(Control* n,float x,float y){
     auto& f=islandPull;
-    if(modal||pages.visible()||shade.visible()||expanded||appleLyrics()||immersive||searchFocus||
-       together.notices.shown||peek.shown()||drag.vertical==Drag::Type::PreviewList)return false;
+    if(!islandAvailable()||peek.shown()||drag.vertical==Drag::Type::PreviewList)return false;
+#if YADA_FULL
+    if(pulse.preparing())return island.shell.has(x,y);
+#endif
     if(f.committing||f.searching)return true;
     if(!f.pinned)f.shortcuts=false;
     auto target=n?n->action:Action{};
     if(f.pinned){
-        if(!islandPanel.has(x,y)){f.cancel();request();return true;}
         if(n&&target.type!=A::IslandFull&&!(f.shortcuts&&target.type==A::Search))return false;
     }else{
         if(!island.shell.has(x,y)||island.presenting())return false;
@@ -37,16 +63,40 @@ bool App::islandContact(UINT message,float x,float y,DWORD time){
     bool playable=active()!=nullptr;
     bool player=playable&&islandHasPlayback()&&!f.shortcuts;
     f.holdIfReady(f.down+elapsed,player);
+#if YADA_FULL
+    bool startingPull=!f.pulling()&&canPulse()&&!f.shortcuts;
+#endif
     f.move(x,y,canvas.h(),playable&&!f.shortcuts);
+#if YADA_FULL
+    if(startingPull&&f.pulling()){
+        // Preserve capture, the original grab point and the velocity history
+        // across the page change. Start the selected chart on the worker.
+        openPulse();
+        if(dest.page==Page::Osu&&pulse.shown==current&&pulse.expandedIndex>=0&&!pulse.scanning)
+            preparePulse(true);
+    }
+#endif
     if(f.axis==IslandMotion::Axis::Volume){
         if(player)setVolume(f.level);
         else{f.axis=IslandMotion::Axis::Ignore;f.meter.jump(0);}
     }
     if(message==WM_LBUTTONUP){
-        auto result=f.release(f.down+elapsed,drag.lift.speed(time,y),canvas.h(),playable&&!f.shortcuts);
+        bool osu=false;
+#if YADA_FULL
+        osu=canPulse();
+        if(osu&&f.pulling())pulse.flight.release(drag.lift.speed(time,y),canvas.h());
+#endif
+        auto result=f.release(f.down+elapsed,drag.lift.speed(time,y),canvas.h(),playable&&!f.shortcuts,osu);
         auto command=drag.previous;
         drag={};
         if(!touching&&GetCapture()==hwnd)ReleaseCapture();
+#if YADA_FULL
+        if(pulse.warming&&result!=IslandMotion::Result::Pulse)leavePulse(false);
+        if(result==IslandMotion::Result::Pulse){
+            f={};islandPanel={};
+            openPulse(true);
+        }else
+#endif
         if(result==IslandMotion::Result::Tap){
             if(!f.pinned)f={};
             if(command)action(command);
@@ -56,16 +106,41 @@ bool App::islandContact(UINT message,float x,float y,DWORD time){
 }
 void App::islandAdvance(){
     auto& f=islandPull;
+#if YADA_FULL
+    if(pulse.launching&&!f.committing){
+        if(!islandAvailable()||!canPulse()){leavePulse(false);return;}
+        f.committing=true;f.stage.to(1);f.panel.to(1);
+    }
+    if(pulse.returning){
+        if(!islandAvailable()||!canPulse()){leavePulse(false);return;}
+        if(f.stage.unit()<.70f)f.panel.to(0);
+        moving|=f.step(clock,dt,reduce,true);
+        if(f.panel.unit()<=.001f)leavePulse(false);
+        return;
+    }
+#endif
     if(!f.shown())return;
-    if(modal||searchFocus||shade.visible()||pages.visible()||expanded||appleLyrics()||
-       immersive||together.notices.shown||(!active()&&!f.shortcuts&&(f.committing||f.pinned||f.panel.goal>0))){
+    if(!islandAvailable()||(!active()&&!f.shortcuts&&(f.committing||f.pinned||f.panel.goal>0))){
         if(drag.type==Drag::Type::Island)cancelGesture();
+#if YADA_FULL
+        if(pulse.launching)leavePulse(false);
+#endif
         f={};islandPanel={};return;
     }
     moving|=f.step(clock,dt,reduce,active()&&islandHasPlayback()&&!f.shortcuts);
-    if(f.searching&&f.panel.unit()<.015f){
-        f={};islandPanel={};
-        post([this]{if(!modal&&!pages.visible()&&!shade.visible())action(A::Search);});
+#if YADA_FULL
+    if(cfg.preview&&pulse.launching&&cfg.osuPreviewStage>=0){
+        f.panel.jump(1);f.stage.jump(cfg.osuPreviewStage);
+        return;
+    }
+#endif
+    if(f.searching&&!f.queued&&f.panel.unit()<.015f){
+        f.queued=true;
+        post([this]{
+            if(!islandPull.searching||!islandPull.queued)return;
+            islandPull={};islandPanel={};
+            if(islandAvailable())action(A::Search);
+        });
         return;
     }
     if(!f.shown()){f={};islandPanel={};return;}
@@ -83,7 +158,16 @@ void App::islandAdvance(){
     }
 }
 void App::openIslandLyrics(){
-    if(!active()||modal||searchFocus||pages.active()||shade.active){islandPull={};return;}
+#if YADA_FULL
+    if(pulse.launching){
+        islandPull={};islandPanel={};
+        pulse.launching=false;pulse.loadUntil=0;
+        if(canPulse())pulse.open=true;
+        request();return;
+    }
+    if(canPulse()){islandPull={};openPulse(true);return;}
+#endif
+    if(!active()||!islandAvailable()){islandPull={};islandPanel={};return;}
     if(upNext.open)toggleUpNext(false);
     islandPull={};islandPanel={};
     expanded=false;coverLyrics=false;
@@ -103,7 +187,17 @@ void App::islandGlass(Rect r,float radius){
         auto& m=pages.landingMotion;
         shape.page=pages.launchCard;
         shape.head=m.head;shape.tail=m.tail;shape.weight=m.weight;shape.phase=m.progress;
-    }else if(!reduce&&f.pressure.x>0){
+    }
+#if YADA_FULL
+    else if(canPulse()&&pulse.flight.grabbed&&!reduce){
+        auto& gesture=pulse.flight;
+        float reach=std::max(0.f,.5f*r.w-radius);
+        shape.center=std::clamp(mx,r.cx()-reach,r.cx()+reach);
+        shape.span=std::min(r.w*.25f,118.f);
+        shape.depth=std::clamp(5+gesture.edge*7+gesture.bend.get()*10,1.f,19.f);
+    }
+#endif
+    else if(!reduce&&f.pressure.x>0){
         float force=f.pressure.unit()*(1-IslandMotion::ease(f.panel.unit()/.27f))*(1-f.meter.unit());
         shape.span=std::min({r.w*.21f,82.f,std::max(0.f,r.w*.5f-radius)});
         float reach=std::max(0.f,r.w*.5f-radius-shape.span*.62f);
@@ -143,7 +237,7 @@ void App::islandShortcuts(){
     float w=std::min(396.f,canvas.w()-24);
     Rect compact{std::clamp(start.cx()-w*.5f,12.f,canvas.w()-w-12),12,w,119};
     auto r=islandPanel=mix(start,compact,u);
-    float radius=std::lerp(start.h*.5f,29.f,u);
+    float radius=islandPanelRadius=std::lerp(start.h*.5f,29.f,u);
     bool interactive=f.pinned&&!f.touching;
     blockBelow();scope=41;island.indicator={};
     islandGlass(r,radius);
@@ -211,6 +305,7 @@ void App::islandPlayer(){
     r.h=bottom-r.y;
     islandPanel=r;
     float corner=std::lerp(std::lerp(start.h*.5f,35.f,open),0.f,u);
+    if(!sample)islandPanelRadius=corner;
     bool connected=island.mode==IslandMode::Playback||island.mode==IslandMode::Track;
     float alpha=connected?1.f:ease((open-.21f)/.39f);
     auto foreground=mix(glassInk(canvas,theme),Color::rgb(0xffffff),u);
@@ -219,7 +314,11 @@ void App::islandPlayer(){
     island.indicator={};
     if(!sample){blockBelow();scope=41;}
     if(interactive)node(A::IslandFull,r,L"Open Apple Lyrics");
+#if YADA_FULL
     auto video=track->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
+#else
+    constexpr bool video=false;
+#endif
     auto destFrame=appleFrame(w,h,videoAspect.get(),video,true);
     // Track one sleeve from the title bar, through the held square, and
     // into the lyric view. Its aspect is preserved by the cover crop.
@@ -316,12 +415,16 @@ void App::islandPlayer(){
         control(A::IslandClose,ic::keyboard_arrow_up,L"Collapse Island",r.r()-38,r.b()-126,40,26);
         auto full=Rect{r.r()-58,cy-19,38,38};
         canvas.rotatingIcon(ic::open_in_full,full,20,foreground.alpha(knobs),0,true);
+#if YADA_FULL
+        if(canPulse())control(A::Pulse,ic::bolt,L"Choose osu! difficulty",r.x+40,cy,38,23);
+#else
         auto mark=Rect{r.x+31,cy-13,20,26};
         for(int j=0;j<5;++j){
             float amp=reduce?6.f:rhythm.unit()*(8.f+5.f*std::sin(float(clock*6+j*1.7)));
             float height=5+amp+(j%2)*4;
             canvas.box({mark.x+j*4.2f,cy-height*.5f,2.7f,height},1.35f,foreground.alpha(.82f*knobs));
         }
+#endif
         canvas.box({center-25,cy+39,50,4},2,foreground.alpha(.38f*knobs));
     }
     if(u>.3f){

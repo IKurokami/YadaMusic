@@ -64,7 +64,9 @@ int main()try{
         canvas.resize(448,240,144);
         draw(canvas,file,448,240);
         for(int i=0;i<3;++i){
-            canvas.freeIdle(true,true,true,42,500);
+            canvas.freeIdle(false,false,false,42,500,true);
+            draw(canvas,file,448,240);
+            canvas.freeIdle(true,true,true,42,500,false);
             draw(canvas,file,448,240);
         }
         printf("First frame WARP, final renderer %s, resized cover intact\n",canvas.software?"WARP":"hardware");
