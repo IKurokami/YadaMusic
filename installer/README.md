@@ -18,7 +18,9 @@ beside YadaUpdate.exe so the .NET Framework worker uses system TLS defaults.
 
 The worker checks the signed manifest for its edition from the latest stable
 GitHub release. For a newer version, it copies matching files locally and
-downloads missing or changed files as individual gzip streams. The download
+downloads new or changed files as individual gzip streams. Files unchanged
+in every supported installer are only distributed in Setup. Use Setup to
+repair a missing or damaged copy of one of those files. The download
 unit is a whole file. Every staged file must match its SHA-256 and size.
 The worker switches `active.txt` atomically only after verifying the complete
 directory. The running player keeps playing. Reopen from the shortcut to use
@@ -58,18 +60,29 @@ updates, no-op checks and downgrade prevention.
 2. Build both installers. Outputs go in `dist/windows/vX.Y.Z`. Each installer
    is self-contained. The `feed` subfolder holds both signed manifests and
    compressed blobs shared between editions.
-3. From Windows PowerShell, collect the verified assets for the release.
-   This omits unused blobs left by local rebuilds.
+3. Collect the verified assets from Windows PowerShell. The script checks
+   the signed Full and Lite manifests in `baselines/vX.Y.Z` for every older
+   supported installer, including early 2.3.x builds. It omits a payload
+   only when the same file at the same path is present in every earlier
+   build of that edition. This allows direct upgrades across skipped versions.
+   Keep the full feed locally for recovery.
 
 ```powershell
-$version = '2.3.0'  # replace with the new version
+$version = '2.4.0'  # replace with the new version
 $files = & .\installer\release-files.ps1 -Version $version
+# Use $files plus the portable ZIPs and report to generate SHA256SUMS-Windows.txt.
+# On an existing draft, use labels while preserving the updater's URLs.
+$uploads = & .\installer\release-files.ps1 -Version $version -ForGitHub
+gh release upload "v$version" @uploads
 ```
 
-4. Upload the returned files as individual assets on the same GitHub draft
-   release tagged `vX.Y.Z`. Preserve every file name. Publish as latest only
-   when both manifests and all referenced blobs are present. Keep non-Windows
-   releases out of the latest stable slot.
+4. Add the portable ZIPs, report and checksums to the same draft. Link the
+   four downloads at the top of the notes. Verify the upload against the
+   selected files before publishing as latest. Keep non-Windows releases out
+   of the latest stable slot.
+5. Commit both final signed manifests from `feed` to
+   `installer/baselines/vX.Y.Z/` for the next release. Preserve the exact
+   bytes and retain earlier versions, including versions with retired files.
 
 The bootstrap reads `releases/latest/download/YadaMusic-{Full,Lite}.manifest`.
 Payloads resolve under `releases/download/vX.Y.Z/yada-<sha256>.gz`. The

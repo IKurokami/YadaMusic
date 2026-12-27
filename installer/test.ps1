@@ -76,7 +76,41 @@ function Exercise-Update([string]$edition) {
     Write-Host "$edition update tests passed"
 }
 
+function Test-ReleaseSelection {
+    $installer = "$work\installer"
+    $dist = "$work\dist\windows\v1.2.0"
+    $null = [IO.Directory]::CreateDirectory($installer)
+    $null = [IO.Directory]::CreateDirectory($dist)
+    Copy-Item "$PSScriptRoot\release-files.ps1","$work\public.xml" $installer
+    foreach ($edition in 'Full','Lite') {
+        [IO.File]::WriteAllText("$dist\YadaMusic-$edition-1.2.0-Setup.exe",'fixture')
+        foreach ($version in '1.0.0','1.1.0','1.2.0') {
+            $payload = "$work\$edition-$version"
+            $output = if ($version -eq '1.2.0') { "$dist\feed" } else { "$installer\baselines\v$version" }
+            $null = [IO.Directory]::CreateDirectory($payload)
+            [IO.File]::WriteAllText("$payload\YadaMusic.exe","$edition-$version")
+            [IO.File]::WriteAllText("$payload\YadaUpdate.exe",'unchanged')
+            if ($version -ne '1.0.0') { [IO.File]::WriteAllText("$payload\new.dll",'shared') }
+            if ($version -ne '1.1.0') { [IO.File]::WriteAllText("$payload\restored.dll",'restored') }
+            & "$PSScriptRoot\feed.ps1" $payload $output $edition $version $rsa
+        }
+    }
+    # Two installers, two manifests, two players, and both shared DLLs exactly once.
+    $files = & "$installer\release-files.ps1" -Version '1.2.0' -ForGitHub
+    if ($files.Count -ne 8 -or ($files -like '*YadaUpdate.exe*') -or
+        !($files -like '*(new.dll)') -or !($files -like '*(restored.dll)')) { throw 'Bad skipped version coverage' }
+    [IO.File]::AppendAllText("$installer\baselines\v1.0.0\YadaMusic-Full.manifest",'bad')
+    try {
+        & "$installer\release-files.ps1" -Version '1.2.0'
+        throw 'Accepted a tampered baseline'
+    } catch {
+        if ($_.Exception.Message -notlike 'Bad signature:*') { throw }
+    }
+    Write-Host 'Release selection tests passed'
+}
+
 try {
+    Test-ReleaseSelection
     Exercise-Update Full
     Exercise-Update Lite
 } finally {
