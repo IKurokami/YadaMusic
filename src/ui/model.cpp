@@ -1,5 +1,8 @@
 #include "ui/app.h"
 #include "startup.h"
+#if YADA_NEW_YEAR
+#include "ui/year_welcome.h"
+#endif
 #include "audio/decoder.h"
 #include <ctime>
 #include <numeric>
@@ -267,6 +270,10 @@ void App::restore(ResumeState lib){
     onlineSuggestions=num(L"onlineSuggestions",1)!=0;
     closeToTray=num(L"closeToTray",0)!=0;
     playOnStartup=num(L"playOnStartup",0)!=0;
+#if YADA_NEW_YEAR
+    welcome.enabled=num(L"yearWelcome",1)!=0;
+    welcome.heard=num(L"yearHeard",0);
+#endif
     if(playOnStartup&&!cfg.hidden&&!cfg.preview&&!cfg.listen&&cfg.paths.empty()&&
        cfg.page==Page::Home&&cfg.startTrack<0&&!cfg.autoplay&&startupTransport.empty()&&
        (lib.track.id||num(L"osuActive",0))){
@@ -431,6 +438,11 @@ void App::hydrate(Hydration lib){
     if(cfg.hidden&&cfg.startTrack>=0)island.announceUntil=0;
     if(cfg.seconds>0)SetTimer(hwnd,8,UINT(cfg.seconds*1000),nullptr);
     if(cfg.exercise)SetTimer(hwnd,9,460,nullptr);
+#if YADA_NEW_YEAR
+    syncSeason();
+    if(!cfg.preview&&!cfg.hidden&&!cfg.exercise&&!cfg.seconds&&!cfg.listen)
+        SetTimer(hwnd,yearTimer,1100,nullptr);
+#endif
     request();
 }
 void App::scan(Paths paths,bool launch){
@@ -484,6 +496,9 @@ void App::scan(Paths paths,bool launch){
     else files.enqueue(std::move(scanFiles));
 }
 void App::saveTrack(Id id){
+#if YADA_NEW_YEAR
+    if(id==midnight::clipId)return;
+#endif
 #if YADA_FULL
     if(pulse.maps.contains(id))return;
 #endif
@@ -504,6 +519,9 @@ void App::saveOrder(const Str& name,const Ids& ids,OrderChange change){
     flushRetiredMusic();
     bool coalesce=change==OrderChange::Reorder&&dirtyMusic.empty();
     auto write=[this,name,order=ids,updates=dirtyMusic.take(),history=historyRevision]()mutable{
+#if YADA_NEW_YEAR
+        std::erase(order,midnight::clipId);
+#endif
         auto metadata=stagedMusic.select(std::move(updates),order,history);
         try{store.playlist(name,order,false,metadata,Store::Cleanup::Deferred);}
         catch(...){stagedMusic.restore(std::move(metadata));throw;}
@@ -566,6 +584,9 @@ void App::persist(Id changedBookmark){
 #if YADA_FULL
     set(L"videoEnabled",videoEnabled);
 #endif
+#if YADA_NEW_YEAR
+    set(L"yearWelcome",welcome.enabled);
+#endif
     set(L"closeToTray",closeToTray);set(L"playOnStartup",playOnStartup);
     set(L"compactHome",compactHome);set(L"saveSearches",saveSearches);
 #if YADA_LYRIC_EFFECTS
@@ -609,6 +630,9 @@ void App::persist(Id changedBookmark){
 #endif
     // The local osu! queue isn't stored in entries. Leave the normal queue's
     // cursor, clock and shuffle order together for fallback on missing files.
+#if YADA_NEW_YEAR
+    if(resumeId==midnight::clipId)saveOrderState=false;
+#endif
     if(saveOrderState){
         set(L"shuffle",orderToSave.shuffled);
         auto cursor=orderToSave.cursor;
@@ -623,6 +647,11 @@ void App::persist(Id changedBookmark){
             cursor=regularBefore(cursor);
             if(end){end=regularBefore(end);if(end<=cursor+1)end=0;}
         }
+#endif
+#if YADA_NEW_YEAR
+        if(welcome.track==midnight::clipId&&end&&end<=orderToSave.queue.size()&&
+           std::find(orderToSave.queue.begin(),orderToSave.queue.begin()+end,midnight::clipId)!=orderToSave.queue.begin()+end)
+            --end;
 #endif
         set(L"cursor",cursor<savedQueueSlots.size()?savedQueueSlots[cursor]:int(cursor));
         set(L"queueManualEnd",end&&end<=savedQueueSlots.size()?savedQueueSlots[end-1]+1:int(end));
@@ -655,6 +684,9 @@ void App::persist(Id changedBookmark){
         if(saveOrderState){
             auto& order=s[L"originalOrder"];order.clear();
             order.reserve(original.size()*20);
+#if YADA_NEW_YEAR
+            std::erase(original,midnight::clipId);
+#endif
             for(auto id:original){order+=std::to_wstring(id);order+=L' ';}
         }
         if(changedBookmark){

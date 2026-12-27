@@ -364,7 +364,7 @@ void App::artistTile(Control& n,Rect bounds,View name,View info,ArtistPhoto phot
         if(meta)canvas.text(info,line.move(0,21),13,ink.alpha(.8f),520);
         canvas.icon(ic::chevron_right,{b.r()-42+2*h,b.y,38,b.h},21,previewControls?theme.sub:colors.accent);
         canvas.unmask();
-        if(on>0&&!previewControls&&!outline)canvas.box(b.inset(1.5f),radius-1.5f,colors.accent.alpha(on),3);
+        if(on>0&&!previewControls&&!outline)focusLayer(b,radius,colors.accent.alpha(on),3,1.5f);
         if(outline)groupTile(b,*outline,{},n,ink);
         else state(n,b,radius,ink);
         return;
@@ -393,7 +393,7 @@ void App::artistTile(Control& n,Rect bounds,View name,View info,ArtistPhoto phot
         canvas.icon(n.selected?ic::check:ic::arrow_forward,check,19,mix(white,colors.shade,on).alpha(shown),true);
     }
     canvas.unmask();
-    if(on>0&&!previewControls&&!outline)canvas.box(b.inset(1.5f),radius-1.5f,colors.accent.alpha(on),3);
+    if(on>0&&!previewControls&&!outline)focusLayer(b,radius,colors.accent.alpha(on),3,1.5f);
     if(outline)groupTile(b,*outline,{},n,white);
     else state(n,b,radius,white,false);
 }
@@ -476,7 +476,7 @@ float App::artistPage(View name){
         colors=artistImage(hero,name,photo,ArtistLayout::Hero);
         artistCaption(hero,name,info,colors);
         if(online)canvas.icon(ic::open_in_new,{hero.r()-62,hit.b()-46,42,42},21,theme.ink.alpha(.83f));
-        if(keyboard&&focus==n.key)canvas.box(hit.inset(4),21,theme.ink,2);
+        if(keyboard&&focus==n.key)focusLayer(hit,25,theme.ink,2,4);
         canvas.unclip();
     }
     button(A::Back,{hero.x+18,hero.y+16,44,44},ic::arrow_back,L"Back",colors.shade.alpha(.73f),theme.ink,22);

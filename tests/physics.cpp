@@ -11,7 +11,9 @@
 #include "ui/dimming_motion.h"
 #include "ui/queue_swipe.h"
 #include "ui/refresh.h"
+#if !YADA_NEW_YEAR
 #include "wing_flight.h"
+#endif
 #include "ui/rail.h"
 #include "ui/lift.h"
 #include "ui/popover.h"
@@ -83,6 +85,7 @@ void testDock(int hz){
 }
 void testHz(int hz){
     testDock(hz);
+#if !YADA_NEW_YEAR
     for(float w:{285.f,620.f,1560.f}){
         float x=0;
         auto hold=WingFlight::at(WingFlight::burst,w,154);
@@ -95,6 +98,7 @@ void testHz(int hz){
             x=route.x;
         }
     }
+#endif
     for(float step:{62.f,68.f}){
         RowMotion rows;
         rows.first=0;rows.end=8;
@@ -412,11 +416,17 @@ void inputSurfaces(){
     pull.wheel(3.65,-1);VERIFY(!pull.armed()&&pull.drop.goal>0);
     pull.launch(4);pull.wheel(4.04,-1);VERIFY(pull.running()&&pull.drop.goal==1);
     for(int i=0;i<300;++i)VERIFY(pull.advance(4+i/60.,1./60,true,false));
-    VERIFY(pull.running()&&pull.returning(9)==0&&pull.phase(9)==float(RefreshMotion::scatterTime));
+    VERIFY(pull.running()&&pull.returning(9)==0&&pull.phase(9)==float(RefreshMotion::scatterTime()));
+#if YADA_NEW_YEAR
+    for(int i=0;i<48;++i)VERIFY(pull.advance(9+i/60.,1./60,false,false));
+    VERIFY(pull.running()&&pull.drop.get()<.01f&&pull.phase(9.8)>1.5f);
+    VERIFY(!pull.advance(9.85,.016,false,false));
+#else
     for(int i=0;i<93;++i)VERIFY(pull.advance(9+i/60.,1./60,false,false));
     VERIFY(pull.running()&&pull.drop.get()<.01f&&pull.phase(10.55)>3.2f);
     for(int i=0;i<100;++i)pull.advance(10.55+i/60.,1./60,false,false);
     VERIFY(!pull.active());
+#endif
     pull.launch(13);VERIFY(pull.advance(13,.02,true,true));
     VERIFY(!pull.advance(13.1,.02,false,true));
     for(int hz:{30,60,120}){
@@ -874,6 +884,7 @@ void shortcutWave(){
     }
 }
 int main(){
+    season::active=bool(YADA_NEW_YEAR);
     shortcutWave();
     for(int hz:{30,60,120}){
         RowMotion rows;rows.end=7;

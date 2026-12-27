@@ -429,6 +429,9 @@ void App::render(){
                   (dest.page==Page::Osu&&!pulse.active()&&!pulse.launching&&
                    (panel.active()||scroll.active()||std::ranges::any_of(artArrival,[&](auto& a){return clock-a.second<.15;})));
 #endif
+#if YADA_NEW_YEAR
+        if(season::festive()&&dest.page==Page::Home&&dest.music&&dest.music->season.pending)onlinePending=true;
+#endif
         bool settled=!scanning&&!importing&&!onlinePending&&pending.empty()&&!waitingRoom&&!settlingArt&&wait>.65&&(!moving||playing);
         // Give each navigation step its own deadline. The first search
         // can use most of the budget before its artist even starts loading.
@@ -529,9 +532,9 @@ void App::composePage(){
     picks.bounds={};
     if(dest.music)for(auto& row:dest.music->shelves)row.bounds={};
     auto refreshPhase=pullRefresh.phase(clock);
-    if(!reduce&&refreshPhase>=2.16f)canvas.revealPageText(refreshPhase-3.015f);
+    if(!season::festive()&&!reduce&&refreshPhase>=2.16f)canvas.revealPageText(refreshPhase-3.015f);
     body();
-    canvas.revealPageText(1);
+    if(!season::festive())canvas.revealPageText(1);
     canvas.unclip();
     hitClip={0,0,canvas.w(),canvas.h()};
     if(canScroll&&surface.w==mainRect.w)guideScroll(scroll,{mainRect.r()-21,scroller.y+15,20,scroller.h-30},L"Scroll",.2f);
@@ -762,7 +765,7 @@ void App::drawBrand(){
     auto over=home.hover.unit(),down=home.press.unit(),drawer=pages.drawer.unit();
     auto bounce=reduce?0.f:4*drawer*(1-drawer);
     // Keep the whole hit target, with only an outline for keyboard focus.
-    if(keyboard&&focus==home.key)canvas.box(brand.inset(-2),26,theme.accent,2);
+    if(keyboard&&focus==home.key)focusLayer(brand,24,theme.accent,2,-2);
     followPointer(home,brand);
     // A brief spin on hover also works before the first track is loaded.
     // Keep the final angle when the pointer leaves or playback resumes.
@@ -883,7 +886,7 @@ bool App::drawArt(size_t key,Rect r,float radius,float focusY){
     // The particles already animate the reveal. Sample a newly decoded
     // cover at full opacity while composing their hidden destination, so
     // its normal arrival fade cannot contribute placeholder pixels.
-    bool preparing=(scope==2||scope==7)&&pullRefresh.running()&&pullRefresh.phase(clock)<3.04f;
+    bool preparing=!season::festive()&&(scope==2||scope==7)&&pullRefresh.running()&&pullRefresh.phase(clock)<3.04f;
     if(t>=1||reduce||preparing){
         artArrival.erase(it);
         return canvas.image(key,r,radius,1,focusY);
@@ -1005,7 +1008,7 @@ void App::guideScroll(ScrollMotion& list,Rect track,View name,float opacity){
     float width=4+3*n.hover.unit()+n.press.unit();
     thumbRect={scrollTrack.cx()-width/2,scrollTrack.y+guide.offset,width,guide.size};
     canvas.box(thumbRect,width*.5f,theme.sub.alpha(opacity+.34f*n.hover.unit()+.22f*n.press.unit()));
-    if(keyboard&&focus==n.key)canvas.box(thumbRect.inset(-2),5,theme.accent,2);
+    if(keyboard&&focus==n.key)focusLayer(thumbRect,3,theme.accent,2,-2);
 }
 void App::setScroll(double value,bool animate){
     if(!canScroll)return;

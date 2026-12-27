@@ -1,5 +1,6 @@
 #pragma once
 #include "canvas.h"
+#include "season.h"
 
 namespace pm::popover {
 enum class Side { Below, Above, Right, Left, Center };
@@ -53,6 +54,7 @@ inline Placement place(Rect window,Rect anchor,float width,float height,bool pre
 }
 // A narrow contact shadow, shared with Control center. No backdrop filter.
 inline void shadow(Canvas& canvas,Rect box,float radius,float progress){
+    if(season::festive())return;
     for(int i=4;i>0;--i){
         float d=2.f*i;
         canvas.box(box.inset(-d).move(0,d),radius+d,Color::rgb(0x080911).alpha(.018f*progress));

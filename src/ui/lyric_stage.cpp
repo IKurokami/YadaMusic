@@ -302,7 +302,9 @@ void App::stageText(Rect photo,Control& artwork){
     float alpha=std::clamp(1-std::abs(artSwipe.get())*2,0.f,1.f)*nowArt.unit();
     if(alpha<=.001f)return;
     canvas.mask(photo,0,alpha);
+    if(season::festive())canvas.box(photo,0,black.alpha(.35f));
     auto textShadow=[&](View text,Rect bounds,float size,int weight,int face){
+        if(season::festive())return;
         float d=std::clamp(size*.027f,1.f,2.6f);
         for(float x:{-d,d})for(float y:{-d,d})
             canvas.text(text,bounds.move(x,y+d*.45f),size,black.alpha(.76f),weight,Mid,face,true);

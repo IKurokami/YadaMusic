@@ -44,7 +44,7 @@ void App::deckLibrary(DialogLayer& layer,Rect body,bool active){
     auto& field=node(A::Field,search,L"Search DJ library");
     field.edit=true;
     canvas.box(search,20,theme.low);
-    if(active&&typing)canvas.box(search,20,theme.accent,1.5f);
+    if(active&&typing)focusLayer(search,20,theme.accent,1.5f);
     canvas.icon(ic::search,{search.x+4,search.y,38,search.h},20,theme.sub);
     Rect text{search.x+42,search.y,search.w-84,search.h};
     if(input.empty())canvas.text(L"Song, artist or album",text.move(2,0),14.5f,theme.sub);
@@ -548,7 +548,7 @@ void App::drawDeck(Rect r,int i){
     for(int k=0;k<4;k++)canvas.arc(cx,cy,radius*(.67f+.045f*k),0,2*pi,1,Color::rgb(0xffffff).alpha(.14f));
     canvas.arc(cx,cy,radius-3,-pi*.5f,2*pi*progress,5,c);
     canvas.circle(cx+(radius-3)*std::sin(progress*2*pi),cy-(radius-3)*std::cos(progress*2*pi),4.5f,c);
-    if(keyboard&&focus==jog.key)canvas.box(platter.inset(-2),radius+2,c,2);
+    if(keyboard&&focus==jog.key)focusLayer(platter,radius,c,2,-2);
     Rect art=platter.center(diameter*.58f,diameter*.58f);
     canvas.circle(cx,cy,art.w*.5f+4,theme.surface);
     if(i)cover(d.id,art,art.w*.5f,true);
@@ -662,7 +662,7 @@ void App::drawMixer(Rect r){
         canvas.arc(cx,cy,radius,std::min(turn,zero),std::abs(turn-zero),3.5f+n.hover.unit(),color);
         canvas.circle(cx+radius*std::cos(turn),cy+radius*std::sin(turn),3.4f+n.press.unit(),color);
         canvas.text(id==D::Trim&&value==lo?Str(L"−∞"):std::to_wstring(value),face,size<43?11.f:12.5f,ink,710,Mid);
-        if(keyboard&&focus==n.key)canvas.box(face,size/2,color,2);
+        if(keyboard&&focus==n.key)focusLayer(face,size/2,color,2);
     };
     auto label=[&](float cx,float y,View caption){
         Rect area{cx-col*.5f,y,col,19};

@@ -223,7 +223,7 @@ void App::previewPageView(Control& card,Rect window,Rect original){
         canvas.text(page.title,{start,head.cy()-18,width,36},width>290?26.f:23.f,ink,765,Left,0,false,-.55f);
         canvas.text(summary,{start,head.cy()+18,head.r()-start-8,23},14,theme.sub,540);
     }
-    if(keyboard&&focus==card.key)canvas.box(head.inset(isArtist?4.f:-2.f),21,theme.accent,2);
+    if(keyboard&&focus==card.key)focusLayer(head,isArtist?25.f:19.f,theme.accent,2,isArtist?4.f:-2.f);
     bool official=isArtist&&page.online&&!page.query.source.link().empty();
     bool pair=nested&&!layout.split&&!isArtist;
     if(nested&&!pair)button(p.command(A::Back),{head.x+(isArtist?14.f:0.f),close.y,42,42},
@@ -682,7 +682,7 @@ void App::previewPlayerView(Control& card,Rect window,Rect original){
     if(lyricLink)extra(A::IslandLyrics,ic::lyrics,L"Preview lyrics");
     if(queueLink)extra(A::QueueSheet,ic::queue_music,L"Preview queue");
     connected({start,bottom,extras?width:playWidth,50},std::span(transport).first(used),false,15);
-    if(keyboard&&focus==card.key)canvas.box(head.inset(-2),23,theme.accent,2);
+    if(keyboard&&focus==card.key)focusLayer(head,21,theme.accent,2,-2);
     hitClip=menu.intersect(shell);
     previewActions(menu,false,show);
     if(show<1)canvas.unmask();

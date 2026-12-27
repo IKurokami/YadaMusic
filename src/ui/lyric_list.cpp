@@ -95,7 +95,7 @@ void App::lyricColumn(Rect area,float center,float font,bool side){
             auto& n=node({A::SeekLyric,Id(i),int(side)},target,lyrics.lines[i].text,currentLine);
             n.hideTooltip=true;
             bool focused=keyboard&&focus==n.key;
-            if(focused)canvas.box(target.inset(1),10,ink.alpha(.8f),1.5f);
+            if(focused)focusLayer(target,11,ink.alpha(.8f),1.5f,1);
             float hint=n.hover.unit()*(side?1.f:stage.controls.unit());
             float dim=side?(i<head.anchor?.42f:.62f):(i<head.anchor?.26f:.32f);
             if(manual)dim=std::max(dim,.64f);
@@ -165,7 +165,7 @@ void App::appleLyricView(float reveal){
         else cover(current,art,radius,true);
     }
     advanceFlight();
-    if(keyboard&&focus==coverButton.key)canvas.box(art.inset(-4),radius+4,white,2);
+    if(keyboard&&focus==coverButton.key)focusLayer(art,radius,white,2,-4);
     float hint=coverButton.hover.unit()*stage.controls.unit();
     if(hint>.01f){
         float size=std::clamp(std::min(artW,artH)*.15f,44.f,76.f);
@@ -190,7 +190,7 @@ void App::appleLyricView(float reveal){
     progress.w*=float(std::clamp(pos/timeline.hi,0.,1.));
     canvas.box(progress,height*.5f,white.alpha(.85f));
     if(emphasis>0)canvas.circle(progress.r(),railY,5*emphasis,white);
-    if(keyboard&&focus==timeline.key)canvas.box(rail,10,white,1.5f);
+    if(keyboard&&focus==timeline.key)focusLayer(rail,10,white,1.5f);
     Rect titleBox{rail.x,railY+meta*.38f,rail.w,meta*1.16f};
     auto byline=t->artist;
     if(!t->album.empty()&&t->artist!=t->album){

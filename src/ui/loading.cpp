@@ -1,10 +1,13 @@
+#if YADA_NEW_YEAR
+#include "ui/new_year.h"
+#endif
 #include "ui/home_motion.h"
 #include <numbers>
 
 namespace pm {
 namespace {
 using P=yt::Page;
-constexpr float tau=2*std::numbers::pi_v<float>;
+
 float ease(float v){
     v=std::clamp(v,0.f,1.f);
     return v*v*(3-2*v);
@@ -14,6 +17,7 @@ float easeOut(float v){
     float inv=1.f-v;
     return 1.f-inv*inv*inv;
 }
+constexpr float tau=2*std::numbers::pi_v<float>;
 struct ShapeBeat {
     shape::Form form;
     float morph,angle,x,y;
@@ -47,20 +51,29 @@ void App::loadingArt(Rect photo,float radius,size_t key,float alpha){
         canvas.icon(ic::music_note,photo,std::min(photo.w,photo.h)*.38f,theme.accent.alpha(alpha));
         return;
     }
-    auto b=beat(clock,key%53,reduce);
-    float size=std::min(photo.w,photo.h);
-    auto fill=mix(theme.tint,theme.alt,.45f+.32f*b.x);
-    auto ink=mix(theme.accent,theme.onAlt,.38f);
-    if(radius>0)canvas.mask(photo,radius);else canvas.clip(photo);
-    canvas.box(photo,0,fill.alpha(alpha));
-    auto center=photo.center(.54f*size,.54f*size).move(.092f*b.x*size,.075f*b.y*size);
-    canvas.form(center.inset(-.18f*size).move(.25f*size,-.21f*size),
-        ink.alpha(.078f*alpha),shape::Form::Clover,1-.54f*b.morph,-b.angle*.5f);
-    canvas.form(center,ink.alpha(.25f*alpha),b.form,b.morph,b.angle);
-    if(size>70){
-        float dot=.068f*size;
-        canvas.circle(photo.cx()-.31f*size,photo.cy()+size*(.24f-.11f*b.y),
-            dot*(1-.4f*b.morph),ink.alpha(.16f*alpha));
+#if YADA_NEW_YEAR
+    if(season::festive()){
+        if(radius>0)canvas.mask(photo,radius);else canvas.clip(photo);
+        canvas.box(photo,0,theme.low.alpha(alpha));
+        newyear::loading(canvas,photo,theme.accent.alpha(alpha),clock,key,reduce);
+    }else
+#endif
+    {
+        auto b=beat(clock,key%53,reduce);
+        float size=std::min(photo.w,photo.h);
+        auto fill=mix(theme.tint,theme.alt,.45f+.32f*b.x);
+        auto ink=mix(theme.accent,theme.onAlt,.38f);
+        if(radius>0)canvas.mask(photo,radius);else canvas.clip(photo);
+        canvas.box(photo,0,fill.alpha(alpha));
+        auto center=photo.center(.54f*size,.54f*size).move(.092f*b.x*size,.075f*b.y*size);
+        canvas.form(center.inset(-.18f*size).move(.25f*size,-.21f*size),
+            ink.alpha(.078f*alpha),shape::Form::Clover,1-.54f*b.morph,-b.angle*.5f);
+        canvas.form(center,ink.alpha(.25f*alpha),b.form,b.morph,b.angle);
+        if(size>70){
+            float dot=.068f*size;
+            canvas.circle(photo.cx()-.31f*size,photo.cy()+size*(.24f-.11f*b.y),
+                dot*(1-.4f*b.morph),ink.alpha(.16f*alpha));
+        }
     }
     if(radius>0)canvas.unmask();else canvas.unclip();
     moving|=!reduce;
@@ -104,51 +117,72 @@ void App::paintPlaceholder(const Placeholder& item,size_t order,float settle,Id 
     if(fade<=0)return;
     // Smoothly decelerate the morph phase from loading.sample instead of
     // freezing abruptly the instant the network response arrives.
-    double liveTime=reduce?loading.sample:loading.sample+.26*double(easeOut(settle));
-    auto wave=beat(liveTime,order,reduce);
-    auto r=item.surface;
-    auto f=item.photo;
-    Color background=order%3==1?theme.alt:theme.tint;
-    Color strong=order%3==1?theme.onAlt:theme.accent;
-    bool row=item.kind==Placeholder::Row;
-    bool feature=item.kind==Placeholder::Promo||item.kind==Placeholder::Mood;
-    bool heading=item.kind==Placeholder::Heading;
-    if(!heading){
-        auto surface=feature?mix(theme.low,background,.72f):row?theme.low:mix(theme.low,background,.42f);
-        float radius=std::min(r.h*.5f,(row?18.f:24.f)+(row?4.f:16.f)*wave.morph*(1-settle));
-        canvas.box(r,radius,surface.alpha(fade));
-        float d=std::min(f.w,f.h);
-        float amount=wave.morph*(1-settle)+settle;
-        float angle=wave.angle+settle*(90.f*std::ceil((wave.angle+16.f)/90.f)-wave.angle);
-        float extent=std::lerp(row?.96f:feature?.91f:.58f,1.02f,settle);
-        auto stamp=f.center(d*extent,d*extent).move(.075f*d*wave.x*(1-settle),.054f*d*wave.y*(1-settle));
-        if(!row&&d>44){
-            canvas.mask(r,radius);
-            auto shadow=stamp.inset(-.21f*d).move(.25f*d,-.11f*d);
-            canvas.form(shadow,strong.alpha(.078f*fade),shape::Form::Clover,.92f-.47f*wave.morph,-angle*.5f);
-            auto satellite=stamp.center(.32f*d,.32f*d).move(-.27f*d,.25f*d);
-            canvas.form(satellite,strong.alpha(.15f*fade),shape::Form::SoftSquare,1-wave.morph,-angle*.5f+40);
-            canvas.form(stamp,strong.alpha((.32f+.06f*wave.y)*fade),wave.form,amount,angle);
-            canvas.circle(stamp.cx()+d*.32f,stamp.cy()-.31f*d,.042f*d,strong.alpha(.31f*fade));
-            // A cached cover appears inside the moving outline first. Its
-            // crop converges on the live image, already drawn underneath.
-            if(image&&settle>.04f&&canvas.imageSize(image)){
-                canvas.maskForm(stamp,wave.form,amount,angle);
-                canvas.image(image,f.inset(-.06f*d*(1-settle)),0,ease(settle*2.2f)*fade);
-                canvas.unmask();
-            }
-            canvas.unmask();
-        }else canvas.form(stamp,strong.alpha(.27f*fade),wave.form,amount,angle);
-    }
-    auto line=[&](Rect text,float phase,float opacity){
+    auto line=[&](Rect text,float phase,float opacity,Color strong){
         if(text.w<=0||text.h<=0)return;
         float shift=phase*(1-settle);
         text.w*=.94f+.06f*shift+.06f*settle;
         text.y+=shift*1.4f;
         canvas.box(text,text.h*.5f,mix(theme.sub,strong,.33f).alpha(opacity*fade));
     };
-    line(item.title,wave.x,feature?.23f:.19f);
-    line(item.byline,wave.y,.116f);
+    double liveTime=reduce?loading.sample:loading.sample+.26*double(easeOut(settle));
+#if YADA_NEW_YEAR
+    if(season::festive()){
+        float shimmer=reduce?0:std::sin(float(std::fmod(liveTime,6.283185307)*4)-order*.65f);
+        auto strong=theme.accent;
+        bool feature=item.kind==Placeholder::Promo||item.kind==Placeholder::Mood;
+        if(item.kind!=Placeholder::Heading){
+            auto r=item.surface;
+            float radius=std::min(r.h*.5f,item.kind==Placeholder::Row?17.f:24.f);
+            canvas.box(r,radius,mix(theme.low,theme.high,.34f+.17f*shimmer).alpha(fade));
+            canvas.mask(r,radius);
+            newyear::loading(canvas,item.photo,strong.alpha(fade),liveTime,order,reduce);
+            if(image&&settle>.04f&&canvas.imageSize(image))
+                canvas.image(image,item.photo,12,ease(settle*2.2f)*fade);
+            canvas.unmask();
+        }
+        line(item.title,shimmer,feature?.23f:.19f,strong);
+        line(item.byline,-shimmer,.116f,strong);
+    }else
+#endif
+    {
+        auto wave=beat(liveTime,order,reduce);
+        auto r=item.surface;
+        auto f=item.photo;
+        Color background=order%3==1?theme.alt:theme.tint;
+        Color strong=order%3==1?theme.onAlt:theme.accent;
+        bool row=item.kind==Placeholder::Row;
+        bool feature=item.kind==Placeholder::Promo||item.kind==Placeholder::Mood;
+        bool heading=item.kind==Placeholder::Heading;
+        if(!heading){
+            auto surface=feature?mix(theme.low,background,.72f):row?theme.low:mix(theme.low,background,.42f);
+            float radius=std::min(r.h*.5f,(row?18.f:24.f)+(row?4.f:16.f)*wave.morph*(1-settle));
+            canvas.box(r,radius,surface.alpha(fade));
+            float d=std::min(f.w,f.h);
+            float amount=wave.morph*(1-settle)+settle;
+            float angle=wave.angle+settle*(90.f*std::ceil((wave.angle+16.f)/90.f)-wave.angle);
+            float extent=std::lerp(row?.96f:feature?.91f:.58f,1.02f,settle);
+            auto stamp=f.center(d*extent,d*extent).move(.075f*d*wave.x*(1-settle),.054f*d*wave.y*(1-settle));
+            if(!row&&d>44){
+                canvas.mask(r,radius);
+                auto shadow=stamp.inset(-.21f*d).move(.25f*d,-.11f*d);
+                canvas.form(shadow,strong.alpha(.078f*fade),shape::Form::Clover,.92f-.47f*wave.morph,-angle*.5f);
+                auto satellite=stamp.center(.32f*d,.32f*d).move(-.27f*d,.25f*d);
+                canvas.form(satellite,strong.alpha(.15f*fade),shape::Form::SoftSquare,1-wave.morph,-angle*.5f+40);
+                canvas.form(stamp,strong.alpha((.32f+.06f*wave.y)*fade),wave.form,amount,angle);
+                canvas.circle(stamp.cx()+d*.32f,stamp.cy()-.31f*d,.042f*d,strong.alpha(.31f*fade));
+                // A cached cover appears inside the moving outline first. Its
+                // crop converges on the live image, already drawn underneath.
+                if(image&&settle>.04f&&canvas.imageSize(image)){
+                    canvas.maskForm(stamp,wave.form,amount,angle);
+                    canvas.image(image,f.inset(-.06f*d*(1-settle)),0,ease(settle*2.2f)*fade);
+                    canvas.unmask();
+                }
+                canvas.unmask();
+            }else canvas.form(stamp,strong.alpha(.27f*fade),wave.form,amount,angle);
+        }
+        line(item.title,wave.x,feature?.23f:.19f,strong);
+        line(item.byline,wave.y,.116f,strong);
+    }
 }
 void App::placeholder(Placeholder item){
     auto bounds=screen(item.kind==Placeholder::Heading?item.title:item.surface);

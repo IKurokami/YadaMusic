@@ -143,7 +143,7 @@ App::QueueReveal::QueueReveal(App& app,Rect& r,Id id,int index,bool tray,bool en
     float radius=std::min({w*.5f,h*.5f,18.f+6*armed+3*hover});
     auto face=pad.inset(1.6f*press);
     c.box(face,radius,mix(soft,strong,.80f+.20f*armed).alpha(fade));
-    if(focused)c.box(face.inset(3),radius-2,ink,2);
+    if(focused)app.focusLayer(face,radius+1,ink,2,3);
     if(w>12&&fade>.01f){
         c.clip(pad);
         float caption=flow::smooth((w-(command==A::AddTo?74.f:55.f))/21);

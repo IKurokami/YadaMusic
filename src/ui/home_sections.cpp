@@ -1,3 +1,6 @@
+#if YADA_NEW_YEAR
+#include "ui/new_year.h"
+#endif
 #include "ui/home_motion.h"
 
 namespace pm {
@@ -275,7 +278,7 @@ float App::homeSection(float x,float y,float w,size_t section){
             canvas.box({inner.x+8,inner.y+tab+3,inner.w-16,inner.h-tab-16},16,backing);
             float d=std::min(inner.w-32,inner.h-72);
             Rect coverBox{inner.cx()-d/2,lip-d+16-7*h+3*p,d,d};
-            canvas.form(coverBox.inset(-3).move(4,2),ink.alpha(.2f),Form::SoftSquare,1,6+h*6);
+            if(!season::festive())canvas.form(coverBox.inset(-3).move(4,2),ink.alpha(.2f),Form::SoftSquare,1,6+h*6);
             image(coverBox,15+h*6);
             canvas.box({inner.x,lip,inner.w,63},18,color);
             canvas.box({inner.x,lip,inner.w*.42f,36},12,color);
@@ -309,8 +312,22 @@ float App::homeSection(float x,float y,float w,size_t section){
             float d=std::min(b.w*.90f,b.h-65);
             Rect disc{b.cx()-d/2,b.y+(b.h-64-d)*.5f,d,d};
             groupClip(b,corners,[&]{
-                canvas.box(b,0,theme.tint);
-                canvas.form(disc.inset(-29),theme.onTint.alpha(.085f),Form::Sunny,1,7+h*25);
+#if YADA_NEW_YEAR
+                if(season::festive()){
+                    canvas.gradient(b,0,dark?Color::rgb(0x193368):Color::rgb(0xffedc5),theme.tint,true);
+                    float radius=d*.5f;
+                    for(int side:{-1,1}){
+                        float x0=disc.cx()+side*(radius+25),y0=disc.cy()+side*radius*.39f;
+                        newyear::burst(canvas,x0,y0,side<0?24.f:16.f,.43f,theme.accent.alpha(.77f),15,h*.46f);
+                        canvas.circle(x0-6,y0-radius*.37f,1.6f,theme.accent.alpha(.7f));
+                        canvas.circle(x0+12,y0+radius*.38f,1.2f,theme.accent.alpha(.64f));
+                    }
+                }else
+#endif
+                {
+                    canvas.box(b,0,theme.tint);
+                    canvas.form(disc.inset(-29),theme.onTint.alpha(.085f),Form::Sunny,1,7+h*25);
+                }
                 canvas.maskForm(disc,Form::Cookie,.92f+.08f*h,-12+h*20);
                 image(disc,0);canvas.unmask();
             },&card);

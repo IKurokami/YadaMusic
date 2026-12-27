@@ -17,8 +17,8 @@ void UI::groupCell(Rect b,groups::Ends ends,Color bg,Control* control,Color ink,
             canvas.unmask();
         }
         if(keyboard&&focus==n.key){
-            canvas.box(b.inset(2),std::max(1.f,radius-2),ink,2);
-            canvas.box(b.inset(4),std::max(1.f,radius-4),bg,1);
+            focusLayer(b,std::max(3.f,radius),ink,2,2);
+            if(!season::festive())canvas.box(b.inset(4),std::max(1.f,radius-4),bg,1);
         }
     };
     if(ends.leading==ends.trailing){paint(ends.leading);return;}

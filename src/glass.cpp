@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "season.h"
 #include "glass_vs.h"
 #include "glass_ps.h"
 namespace pm {
@@ -8,9 +9,9 @@ struct alignas(16) Surface {
     Row bounds,other,sampleBox,optics,interaction;
     Color tint;
     Row animation;
-    Row rotation,outline,flight,indent;
+    Row rotation,outline,flight,indent,style;
 };
-static_assert(sizeof(Surface)==176);
+static_assert(sizeof(Surface)==192);
 }
 void GlassPipeline::init(ID3D11Device* d){
     d->GetImmediateContext(&gpu);
@@ -131,7 +132,8 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
         {cosA,sinA,radius(l.leftRadius),radius(l.topRadius)},
         {contour.page.x,contour.page.y,contour.page.w,contour.page.h},
         {contour.head,contour.tail,contour.weight,contour.phase},
-        {contour.center,contour.span,contour.depth,contour.horizon?1.f:0.f}};
+        {contour.center,contour.span,contour.depth,contour.horizon?1.f:0.f},
+        {season::festive()?1.f:0.f,0,0,0}};
     auto c=g.gpu.Get();
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check(c->Map(g.constants.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));

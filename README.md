@@ -1,25 +1,25 @@
 <div align="center">
   <h1>YadaMusic</h1>
   <p>Keep the song—or its music video—in view while you browse. Mix two tracks, follow synced lyrics, or invite friends to sing and talk together.</p>
-  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Full-2.4.0-Setup.exe">Windows Full (2.4.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Lite-2.4.0-Setup.exe">Windows Lite (2.4.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
+  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.4.1/YadaMusic-Full-2.4.1-Setup.exe">Windows Full (2.4.1)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.4.1/YadaMusic-Lite-2.4.1-Setup.exe">Windows Lite (2.4.1)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
   <a href="media/v230-full-osu.png"><img src="media/v230-full-osu.png" width="100%" alt="YadaMusic Full 2.3.0 with the local osu! library and a song expanded to show four difficulties"></a>
   <a href="media/v230-full-pulse.png"><img src="media/v230-full-pulse.png" width="49%" alt="Pulse showing the notes of a local osu! beatmap"></a>
   <a href="media/v230-lite-lyrics.png"><img src="media/v230-lite-lyrics.png" width="49%" alt="Word highlighting in YadaMusic Lite 2.3.0"></a>
-  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-240">What’s new in 2.4.0</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-241">What’s new in 2.4.1</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ## Get YadaMusic
 
-**Windows 2.4.0 is now available (December 27, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/SHA256SUMS-Windows.txt).
+**Windows 2.4.1 is now available (December 27, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.1/SHA256SUMS-Windows.txt).
 
 | Platform | Download | What you get |
 | --- | --- | --- |
-| Windows x64 · **2.4.0 stable** | [Full Setup · 61.9 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Full-2.4.0-Setup.exe) · [Full ZIP · 66.1 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Full.zip) | Video, Remix, karaoke, kinetic lyrics, Furifont and local osu! playback. The osu! scanner requires .NET Runtime x64 8 or later. |
-| Windows x64 · **2.4.0 stable** | [Lite Setup · 8.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Lite-2.4.0-Setup.exe) · [Lite ZIP · 7.1 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.0/YadaMusic-Lite.zip) | Audio playback, word highlighting, a ten-band EQ and shared listening rooms. |
+| Windows x64 · **2.4.1 stable** | [Full Setup · 63.6 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.1/YadaMusic-Full-2.4.1-Setup.exe) · [Full ZIP · 67.9 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.1/YadaMusic-Full.zip) | Video, Remix, karaoke, kinetic lyrics, Furifont and local osu! playback. The osu! scanner requires .NET Runtime x64 8 or later. |
+| Windows x64 · **2.4.1 stable** | [Lite Setup · 10.4 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.1/YadaMusic-Lite-2.4.1-Setup.exe) · [Lite ZIP · 8.8 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.4.1/YadaMusic-Lite.zip) | Audio playback, word highlighting, a ten-band EQ and shared listening rooms. |
 | Android 8+ · **0.2.0 preview** | [APK · 4.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-Android-0.2.0-preview.apk) | A debug-signed test build with background playback, a local music scanner and Remix Studio. |
 | iOS & iPadOS 18+ · **0.2.0 preview** | [Simulator · 8.2 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-Simulator.zip) · [Xcode project](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-source.zip) | An unsigned Simulator app for Mac. To run it on an iPhone or iPad, build and sign the project in Xcode. |
 
-Download the SHA-256 checksums from the [Windows 2.4.0 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.0) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
+Download the SHA-256 checksums from the [Windows 2.4.1 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.1) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
 
 **On Windows**, run Setup for your edition or extract the entire portable ZIP into a new folder and open `YadaMusic.exe`. Choose **Add music** for local files or **Home** to browse YouTube Music. Guest browsing works without an account. Sign in for your personal library.
 
@@ -29,18 +29,16 @@ The [Windows installer build](installer/README.md) adds Start Menu shortcuts, Wi
 
 **On mobile**, play your own audio, make playlists, reorder the queue and follow line-timed LRC lyrics. Android can browse the online catalog as a guest. iOS can save YouTube Music links and open them again. Online playback opens outside the app. The mobile previews do not yet include account sync, shared rooms, DJ decks or Pulse. See the [Android guide](android/README.md) and [iPhone and iPad guide](ios/README.md).
 
-## What’s new in 2.4.0
+## What’s new in 2.4.1
 
-- **Settings → General** adds three independent switches for starting in the tray, keeping music playing after closing the window and resuming the last song at launch. All three are off by default.
-- **Settings → About** on installed copies controls automatic updates. Only changed or missing files for your edition are downloaded. Reopen the player to apply them.
-- Windows media controls now receive cover art. Full adds automatic Mashup and Vinahouse transitions, faster osu! resume and Play next. Swipe or clear the stack of recent pages.
+- **January 1 only.** Gold fireworks, seasonal artwork and a New Year Mix appear on Home when your Windows calendar reaches January 1. The regular theme returns on January 2, even if you leave the player open.
+- **An offline greeting.** If you haven’t heard ABBA’s “Happy New Year” in this profile, the player can welcome you once. Both editions include a 16.36-second excerpt for computers without a local copy of the song.
+- **While music is playing**, Full lowers the current song, plays the greeting on the second deck and brings the first song back up. Lite queues the greeting after the current song.
+- **Settings → General → New Year welcome** controls the music independently of the theme. It starts on. You can turn it off before January 1.
 
-<p align="center">
-  <a href="media/v240-startup.png"><img src="media/v240-startup.png" width="49%" alt="Startup and closing preferences"></a>
-  <a href="media/v240-updates.png"><img src="media/v240-updates.png" width="49%" alt="Automatic updates in the installed edition"></a>
-</p>
+![New Year welcome in General settings on Windows](media/v241-welcome.png)
 
-[Full changelog](CHANGELOG.md) · [Download Windows 2.4.0](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.0)
+[Full changelog](CHANGELOG.md) · [Download Windows 2.4.1](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.1)
 
 ## Windows performance
 
@@ -121,6 +119,23 @@ tools\build.cmd -DYADA_LYRIC_EFFECTS=ON
 ```
 
 The first command builds Lite and the second builds Full. Each runs tests and writes a portable ZIP and unpacked folder under `dist`. Add `-DYADA_INTERACTIVE_TESTS=ON` to include desktop interaction tests. Live and account tests are disabled by default.
+
+### Windows visual theme
+
+Fresh builds default to `NewYear`. CMake remembers the choice in each build directory. To switch back, rebuild the same edition with the other value. For Lite, omit `-DYADA_LYRIC_EFFECTS=ON`.
+
+```bat
+tools\build.cmd -DYADA_LYRIC_EFFECTS=ON -DYADA_THEME=NewYear
+tools\build.cmd -DYADA_LYRIC_EFFECTS=ON -DYADA_THEME=Classic
+```
+
+The `NewYear` build includes both the regular visuals and the January 1 theme. It checks the local Windows date at launch, at the date boundary and after a clock change or resume. `Classic` leaves the seasonal features out of the build. Neither choice overwrites your saved appearance or motion preferences.
+
+**New Year welcome** checks the current profile’s listening history. A previous listen or a completed greeting suppresses future greetings in that profile. The player prefers an existing local recording. You can also point to your own MP3 by placing its absolute path in a UTF-8 file named `NewYear.txt` next to the executable.
+
+Windows 2.4.1 packages include `assets/NewYear.flac` as an offline fallback. This excerpt of ABBA’s “Happy New Year” stays out of the saved library. It is separate from the GPL source code. Source builds omit the audio by default. To package the same edit, pass `-DYADA_NEW_YEAR_CLIP=<absolute-path-to-NewYear.flac>` to CMake. The packaging step checks its SHA-256 digest.
+
+An idle player starts the greeting ahead of the saved queue. A manual pause, mute, sleep timer, shared session, active performance or osu! gameplay delays the welcome. The player leaves system volume and saved remix settings alone.
 
 In this source tree, Lite plays audio, supports listening rooms and includes a 10-band equalizer. Pulling down refreshes the page immediately. Full also includes video, karaoke, Pulse, DJ and remix tools, animated refresh and kinetic lyrics. Both editions highlight words in the Apple Music lyrics view when word timings are available. Reduce motion disables the sweep.
 

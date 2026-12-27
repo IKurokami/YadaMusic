@@ -97,7 +97,7 @@ void App::tuner(){
         }
         auto group=findArtist(groups,artistsByName,tunerArtists[tunerArtists.size()-1-i]);
         if(!group)continue;
-        canvas.form(b.inset(-3),theme.tint,shape::Form::Cookie,1,angle);
+        if(!season::festive())canvas.form(b.inset(-3),theme.tint,shape::Form::Cookie,1,angle);
         canvas.maskForm(b,shape::Form::Cookie,1,angle);
         cover(group->ids.front(),b,0);canvas.unmask();
     }

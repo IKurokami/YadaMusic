@@ -1,4 +1,7 @@
 #include "ui/windows.h.inl"
+#if YADA_NEW_YEAR
+#include "ui/year_welcome.h"
+#endif
 #include "ui/shortcut_key.h"
 #include "cadence.h"
 #include "startup.h"
@@ -15,6 +18,10 @@
 
 namespace pm {
 App::App(Config c,double start):cfg(std::move(c)){
+#if YADA_NEW_YEAR
+    SYSTEMTIME local{};GetLocalTime(&local);
+    season::active=midnight::newYearsDay(local);
+#endif
     metrics.start=start;
     playback.lookup=[this](Id id){return song(id);};
 }
@@ -82,6 +89,9 @@ void App::trayEvent(LPARAM event){
 }
 void App::shutdown(){
     if(closing.exchange(true))return;operations.request_stop();
+#if YADA_NEW_YEAR
+    welcome.cancel.request_stop();
+#endif
     mediaArtRequest.request_stop();
     if(trayActive)setTray(false);
     if(hwnd&&!trayProperty.empty())RemovePropW(hwnd,trayProperty.c_str());
@@ -979,8 +989,25 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case devicesMessage:
         if(restored&&!closing)SetTimer(hwnd,devicesTimer,180,nullptr);
         return 0;
+#if YADA_NEW_YEAR
+    case WM_TIMECHANGE:
+        if(loaded){syncSeason();yearTick();}
+        break;
+    case WM_POWERBROADCAST:
+        // Windows can suspend the midnight timer. Recheck local time
+        // after resume, leaving time for the audio endpoint to return.
+        if(w==PBT_APMRESUMEAUTOMATIC&&loaded&&!closing){
+            syncSeason();
+            SetTimer(hwnd,yearTimer,1100,nullptr);
+        }
+        break;
+#endif
     case WM_TIMER:
         switch(w){
+#if YADA_NEW_YEAR
+        case seasonTimer:syncSeason();break;
+        case yearTimer:yearTick();break;
+#endif
         case memoryTimer:
             KillTimer(hwnd,w);trimPending=false;releaseIdle(underPressure);break;
         case diagnosticTimer:

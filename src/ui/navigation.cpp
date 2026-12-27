@@ -687,16 +687,18 @@ void App::drawOverview(){
         auto corners=[&](float outset=0.f){
             return overview::cardCorners(edges,cardProgress,cardScale,outset);
         };
-        auto shadow=Color::rgb(0x050716).alpha(opacity*t);
         // Reserve the resting footprint once. Reversing a drag then uses
         // the same bitmap even as the stretched surface grows back.
         Rect visiblePage{face.x,card.face.y,face.w,std::max(2.f,face.b()-card.face.y)};
         bool capture=touchingRim&&pages.recent&&canvas.beginPreviewPane(card.fabric,visiblePage,target.inset(-6));
         if(!capture){
             card.fabric={};
-            canvas.glow({face.x-face.w*.12f,face.b()-75,face.w*1.24f,155},shadow.alpha(.21f));
-            for(int k=9;k>0;--k)canvas.box(face.inset(-k*.94f).move(0,1.15f*k),corners(k*.94f),
-                shadow.alpha(.024f-.0022f*k));
+            if(!season::festive()){
+                auto shadow=Color::rgb(0x050716).alpha(opacity*t);
+                canvas.glow({face.x-face.w*.12f,face.b()-75,face.w*1.24f,155},shadow.alpha(.21f));
+                for(int k=9;k>0;--k)canvas.box(face.inset(-k*.94f).move(0,1.15f*k),corners(k*.94f),
+                    shadow.alpha(.024f-.0022f*k));
+            }
             canvas.mask(face,corners(),opacity);
         }
         canvas.box(face,0,theme.surface);
@@ -753,8 +755,12 @@ void App::drawOverview(){
             return;
         }
         canvas.unmask();
-        canvas.box(face,corners(),theme.surface.alpha(.34f*t*opacity),1);
-        if(keyboard&&focus==n.key)canvas.box(face.inset(-3),corners(3),hue,3);
+        if(season::festive()){
+            if(keyboard&&focus==n.key)canvas.box(face,corners(),hue.alpha(.22f));
+        }else{
+            canvas.box(face,corners(),theme.surface.alpha(.34f*t*opacity),1);
+            if(keyboard&&focus==n.key)canvas.box(face.inset(-3),corners(3),hue,3);
+        }
         if(header>0){
             auto anchor=Rect{face.x+8-11*lag,face.y-48,face.w-17,40};
             auto springY=[&](Spring& part){return std::clamp(float(vertical-part.x)*56,-10.f,10.f);};

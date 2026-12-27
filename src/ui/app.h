@@ -72,6 +72,16 @@ struct Carousel {
 };
 View catalogKind(yt::Kind);
 struct CatalogPage {
+#if YADA_NEW_YEAR
+    struct Season {
+        Ids local,remote,mix;
+        std::stop_token request;
+        bool searched{},pending{},scanned{};
+        size_t count{};
+        uint64_t revision{};
+        double arrived{};
+    } season;
+#endif
     struct Line {float y;size_t index;bool header;};
     std::vector<Line> lines;
     std::vector<Carousel> shelves;
@@ -312,13 +322,15 @@ class App final:public UI,private PageContent {
     void loadMusic(bool append=false,bool refresh=false);
     struct Refresh : RefreshMotion {
         Canvas::Pane before;
-        Rect origin{};
         double readyAt{};
+#if YADA_FULL
+        Rect origin{};
         // References to the static launch prompts. A replacement can arrive
         // before its predecessor has finished entering.
         View prompt;
         double promptAt{},leavingAt{};
         std::vector<Rect> photos,targets;
+#endif
     } pullRefresh;
     bool canRefresh()const;
     void refreshMusic();
@@ -1539,6 +1551,38 @@ class App final:public UI,private PageContent {
     float shelf(float x,float y,float w,View title,int section=-2);
     void albumCard(Control&,Id,View url,Rect,float radius,float drift,bool online=false);
     float homeTop(float x,float y,float w);
+#if YADA_NEW_YEAR
+    static constexpr UINT_PTR yearTimer=83,seasonTimer=84;
+    void syncSeason();
+    float newYearHome(float x,float y,float w);
+#if YADA_FULL
+    void drawNewYearRefresh();
+#endif
+    struct YearWelcome {
+        bool enabled=true,scanning{},preparing{},attempted{},announced{},paused{};
+        int year{},heard{};
+        size_t count=SIZE_MAX;
+        uint64_t revision{};
+        Id track{},anchor{};
+        unsigned generation{},stamp{};
+        std::stop_source cancel;
+#if YADA_FULL
+        bool trial{};
+        View label()const{return !trial?L"Try remix":stamp?L"Stop remix":L"Cancel";}
+#endif
+    } welcome;
+#if YADA_FULL
+    void previewWelcome();
+    void blendWelcome(Source);
+#endif
+    void yearTick();
+    void endWelcome();
+    void heardWelcome(const Track&);
+    void loadYearMix();
+    void mergeYearMix();
+    const Ids& yearMix()const;
+    void yearAction(Action);
+#endif
     float localHome(float x,float y,float w);
     float homeSection(float x,float y,float w,size_t section);
     float mixTiles(float x,float y,float w);

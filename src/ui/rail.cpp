@@ -1,3 +1,6 @@
+#if YADA_NEW_YEAR
+#include "ui/new_year.h"
+#endif
 #include "ui/app.h"
 
 namespace pm {
@@ -7,7 +10,13 @@ struct RailLink {
     wchar_t glyph;
     View label;
     uint32_t night,day;
-    Color color(bool dark)const{return Color::rgb(dark?night:day);}
+    Color color(bool dark)const{
+        if(season::festive()){
+            return Color::rgb(dark?0xffd278:0x835300);
+        }else{
+            return Color::rgb(dark?night:day);
+        }
+    }
 };
 constexpr RailLink links[]={
     {Page::Home,ic::home,L"Home",0xb59aff,0x683aca},
@@ -303,7 +312,14 @@ void App::navigation(){
                 angle=(link.page==Page::Music?1:-1)*95*(1-overview::smooth(t));
             else if(link.page!=Page::Liked)angle=std::sin(t*14)*10*(1-t);
         }
-        if(!reduce)dotField(canvas,stateRect,accent,age,fill);
+#if YADA_NEW_YEAR
+        if(season::festive()){
+            if(!reduce&&out<1)newyear::hover(canvas,stateRect,accent,age,out,room);
+        }else
+#endif
+        {
+            if(!reduce)dotField(canvas,stateRect,accent,age,fill);
+        }
         auto face=stateRect.move(0,(room*2-1)*influence-2*bounce);
         float size=24+selection*2+3*influence-n.press.get()*1.4f+4*fill+4*bounce;
         if(!highlighted&&fill<1)canvas.rotatingIcon(link.glyph,face,size,ink,angle);
@@ -312,7 +328,9 @@ void App::navigation(){
             canvas.rotatingIcon(link.glyph,face,size,highlighted?ink:accent,angle,true);
             if(!highlighted&&fill<1)canvas.unclip();
         }
-        if(out<1&&!reduce)droplets(canvas,stateRect,accent,age,out,room);
+        if(!season::festive()){
+            if(out<1&&!reduce)droplets(canvas,stateRect,accent,age,out,room);
+        }
         auto caption=mix(mix(theme.sub,theme.ink,tone),accent,fill);
         float labelY=std::min(36.f,track.pitch-19);
         auto captionText=link.page==Page::Osu?View(L"osu!"):link.label;

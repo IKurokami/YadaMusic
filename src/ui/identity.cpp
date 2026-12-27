@@ -1,14 +1,22 @@
+#if YADA_NEW_YEAR
+#include "ui/new_year.h"
+#endif
 #include "ui/identity.h"
+#include "season.h"
 
 namespace pm::yada {
 namespace {
 constexpr float tau=2*std::numbers::pi_v<float>;
-const auto orange=Color::rgb(0xff913e),rose=Color::rgb(0xff3989),violet=Color::rgb(0x9424f9);
-const auto ice=Color::rgb(0xffedf9);
+struct Palette {Color orange,rose,violet,ice;};
+Palette colors(){
+    if(season::festive())return {Color::rgb(0xffd477),Color::rgb(0xf0a342),Color::rgb(0x4976b9),Color::rgb(0xfff6d8)};
+    return {Color::rgb(0xff913e),Color::rgb(0xff3989),Color::rgb(0x9424f9),Color::rgb(0xffedf9)};
+}
 
 // Use the About record's rim, cue lights and reflections at both sizes.
 // At title bar scale a full set of grooves would blend into a grey band.
 void platter(Canvas& c,float x,float y,float r,float orbit,float tilt,float dy,float focus,bool miniature){
+    auto [orange,rose,violet,ice]=colors();
     c.circle(x,y,r+(miniature?.78f:1.4f),mix(rose,violet,.5f+.39f*dy));
     c.circle(x,y,r,Color::rgb(0x170f26));
     const int grooves=miniature?3:17;
@@ -42,12 +50,21 @@ void platter(Canvas& c,float x,float y,float r,float orbit,float tilt,float dy,f
 // No frame sequence or full-window offscreen texture. All coordinates below
 // are DIPs and every layer is clipped to the same rounded card by its caller.
 void record(Canvas& c,Rect card,Rect disc,const Motion& motion,float entrance,float phase){
+    auto [orange,rose,violet,ice]=colors();
     float focus=motion.focus.unit(),level=motion.level.unit();
     float dx=motion.x.get(),dy=motion.y.get();
     float r=disc.w*.5f,x=disc.cx()+dx*r*.042f,y=disc.cy()+dy*r*.048f;
     float lightX=card.cx()+dx*card.w*.43f,lightY=card.cy()+dy*card.h*.44f;
     // Keep the left edge dark so white text stays legible over any album theme.
-    c.gradient(card,0,Color::rgb(0x180f28),Color::rgb(0x3d185a));
+#if YADA_NEW_YEAR
+    if(season::festive()){
+        c.gradient(card,0,Color::rgb(0x071128),Color::rgb(0x1b3868));
+        newyear::burst(c,x-r*1.16f,y-r*.24f,r*.61f,.41f+.1f*level,orange.alpha(.85f),32,phase*.5f);
+    }else
+#endif
+    {
+        c.gradient(card,0,Color::rgb(0x180f28),Color::rgb(0x3d185a));
+    }
     c.glow({x-2.86f*r,y-.54f*r,3.6f*r,2.2f*r},rose.alpha(.32f+.11f*level));
     c.glow({x-1.84f*r,y-1.52f*r,3.2f*r,3.04f*r},violet.alpha(.24f+.11f*level));
     c.glow({lightX-r,lightY-r,2*r,2*r},rose.alpha(.18f*focus));
@@ -92,20 +109,29 @@ void record(Canvas& c,Rect card,Rect disc,const Motion& motion,float entrance,fl
 }
 
 void Badge::draw(Canvas& c,float phase)const{
+    auto [orange,rose,violet,ice]=colors();
     const float r=std::min(box.w,box.h)*.5f-2.5f;
     if(r<=0)return;
     const float x=box.cx()+dx*1.4f,y=box.cy()+dy*1.15f;
     const float angle=phase+drawer*1.15f+dx*.18f;
     platter(c,x,y,r,angle,angle+.28f*dy,dy,hover,true);
-    // The coloured ticks rotate with the vinyl. Leave the Y upright so it
-    // stays legible next to the wordmark, including on a narrow window.
-    for(int i=0;i<24;++i){
-        float a=tau*i/24.f,cs=std::cos(a+angle),sn=std::sin(a+angle);
-        float end=.77f+.055f*std::sin(5*a)+.055f*hover;
-        auto ink=mix(orange,mix(rose,violet,.5f+.5f*std::cos(a)),.5f+.5f*std::sin(a));
-        c.line(x+.67f*r*cs,y+.67f*r*sn,x+end*r*cs,y+end*r*sn,1.12f,ink);
+#if YADA_NEW_YEAR
+    if(season::festive()){
+        newyear::burst(c,x,y,1.06f*r,.48f,orange,20,angle);
+        c.circle(x,y,.57f*r,Color::rgb(0x112645));
+    }else
+#endif
+    {
+        // The coloured ticks rotate with the vinyl. Leave the Y upright so it
+        // stays legible next to the wordmark, including on a narrow window.
+        for(int i=0;i<24;++i){
+            float a=tau*i/24.f,cs=std::cos(a+angle),sn=std::sin(a+angle);
+            float end=.77f+.055f*std::sin(5*a)+.055f*hover;
+            auto ink=mix(orange,mix(rose,violet,.5f+.5f*std::cos(a)),.5f+.5f*std::sin(a));
+            c.line(x+.67f*r*cs,y+.67f*r*sn,x+end*r*cs,y+end*r*sn,1.12f,ink);
+        }
+        c.circle(x,y,.59f*r,Color::rgb(0x321a43));
     }
-    c.circle(x,y,.59f*r,Color::rgb(0x321a43));
     c.arc(x,y,.59f*r,0,tau,.7f,ice.alpha(.35f));
     float d=r*(1.05f+.04f*hover);
     c.logo({x-d*.5f,y-d*.5f,d,d},drawer>0?drawer:hover*(.53f+.23f*dx-.10f*dy));

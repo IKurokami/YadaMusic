@@ -11,6 +11,7 @@ cbuffer Surface : register(b0) {
     float4 animation; // backdrop dimming, copy dimensions, opacity
     float4 rotation;  // cos(angle), sin(angle), left and top edge radii
     float4 outline,flight,indent;
+    float4 style; // x: flat seasonal glass
 };
 float2 rotateToLocal(float2 v) {
     return float2(v.x*rotation.x+v.y*rotation.y,-v.x*rotation.y+v.y*rotation.x);
@@ -61,11 +62,14 @@ float4 sliderLens(float2 pos,float2 p,float distance,float2 gradient){
     float mask=1.-smoothstep(-.64*aa,.64*aa,distance);
     float3 base=readAt(pos);
     float radius=bounds.w;
-    float2 axis=float2(max(0.,bounds.z-radius),0.);
-    float2 shade=p-float2(0,(1.+2.*lift)*dp);
-    float height=length(shade-clamp(shade,-axis,axis))-radius;
-    float shadow=1.-smoothstep(-3.*dp,(8.+7.*lift)*dp,height);
-    float3 outside=base*(1.-shadow*lerp(.135,.185,lift));
+    float3 outside=base;
+    if(style.x<.5){
+        float2 axis=float2(max(0.,bounds.z-radius),0.);
+        float2 shade=p-float2(0,(1.+2.*lift)*dp);
+        float height=length(shade-clamp(shade,-axis,axis))-radius;
+        float shadow=1.-smoothstep(-3.*dp,(8.+7.*lift)*dp,height);
+        outside=base*(1.-shadow*lerp(.135,.185,lift));
+    }
     if(mask<=0.)return float4(lerp(base,outside,animation.w),1);
     if(lift<=.0001)return float4(lerp(base,lerp(outside,1.,mask),animation.w),1);
     float depth=max(0.,-distance);
@@ -86,11 +90,13 @@ float4 sliderLens(float2 pos,float2 p,float distance,float2 gradient){
     float3 lens=lerp(sampleColor,soft,.64*saturate(sigma/dp));
     float light=dot(lens,float3(.2126,.7152,.0722));
     lens=(lens+.105*(1.-light))*(1.-.6*saturate(animation.x));
-    float top=saturate(abs(normal.y));
-    float key=1.-smoothstep(.06*dp,1.96*dp,depth);
-    float glint=key*(.065+.29*top*top)+.056*exp2(-depth/(dp*3.))*top;
-    float edge=smoothstep(-.65*aa,.58*aa,distance);
-    lens=lerp(lens,1.,glint)*(1.-.39*edge);
+    if(style.x<.5){
+        float top=saturate(abs(normal.y));
+        float key=1.-smoothstep(.06*dp,1.96*dp,depth);
+        float glint=key*(.065+.29*top*top)+.056*exp2(-depth/(dp*3.))*top;
+        float edge=smoothstep(-.65*aa,.58*aa,distance);
+        lens=lerp(lens,1.,glint)*(1.-.39*edge);
+    }
     float3 face=lerp(1.,lens,lift);
     return float4(lerp(base,lerp(outside,face,mask),animation.w),1);
 }
@@ -228,19 +234,21 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     // Attenuate the same pixels at every setting. Preserve the highlights
     // on the rim and the foreground, both drawn after this step.
     c*=1.-.6*saturate(animation.x);
-    float diagonal=abs(dot(p/halfSize,float2(.5,.5)));
-    float light=.24+.25*smoothstep(.05,.83,diagonal);
-    float rim=1.-smoothstep(.12*scale,.78*scale+aa*.68,abs(d));
-    float shine=.29+proximity*.13;
-    if(preview)shine+=.52;
-    // A white reflection alone disappears against a bright page. Pair it
-    // with a narrow inner shadow, strongest opposite the light source.
-    float facing=saturate(.5+dot(dd,float2(-.3,-.4)));
-    float depthDip=depth/optics.z;
-    float bevel=exp2(-depthDip/2.6)*(1.-smoothstep(6.,12.,depthDip));
-    c*=1.-daylight*bevel*(1.-rim)*(.10+.13*(1.-facing));
-    shine+=daylight*(.38+.72*facing);
-    c=lerp(c,float3(1,1,1),saturate(light*rim*shine));
+    if(style.x<.5){
+        float diagonal=abs(dot(p/halfSize,float2(.5,.5)));
+        float light=.24+.25*smoothstep(.05,.83,diagonal);
+        float rim=1.-smoothstep(.12*scale,.78*scale+aa*.68,abs(d));
+        float shine=.29+proximity*.13;
+        if(preview)shine+=.52;
+        // A white reflection alone disappears against a bright page. Pair it
+        // with a narrow inner shadow, strongest opposite the light source.
+        float facing=saturate(.5+dot(dd,float2(-.3,-.4)));
+        float depthDip=depth/optics.z;
+        float bevel=exp2(-depthDip/2.6)*(1.-smoothstep(6.,12.,depthDip));
+        c*=1.-daylight*bevel*(1.-rim)*(.10+.13*(1.-facing));
+        shine+=daylight*(.38+.72*facing);
+        c=lerp(c,float3(1,1,1),saturate(light*rim*shine));
+    }
     float coverage=reach*animation.w*(1.-smoothstep(-.69*aa,.69*aa,d));
     return float4(lerp(base,c,coverage),1);
 }

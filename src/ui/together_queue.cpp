@@ -219,11 +219,11 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
         if(row.b()<=list.y||row.y>=list.b())return;
         auto rowMotion=motion(row,t.tab.unit(),float(i-first),flow::Axis::Y,held>=0);
         bool lead=i==0&&queue;
-        if(held==i)canvas.box(row.move(0,5*s),22*s,Color::rgb(0x0b0916).alpha(.24f));
-        else if(lead&&!reduce){
+        if(held==i&&!season::festive())canvas.box(row.move(0,5*s),22*s,Color::rgb(0x0b0916).alpha(.24f));
+        else if(held!=i&&lead&&!reduce){
             float raise=t.rows.emphasis.unit();
             row=row.inset(1.6f*s*raise).move(0,-2*s*raise);
-            if(raise>0)canvas.box(row.move(0,6*s),22*s,Color::rgb(0x0b0916).alpha(.20f*raise));
+            if(raise>0&&!season::festive())canvas.box(row.move(0,6*s),22*s,Color::rgb(0x0b0916).alpha(.20f*raise));
         }
         float lifted=held==i?1.f:lead?t.rows.emphasis.unit():0;
         auto ends=groups::ends(i,total,22*s,5*s,lifted);

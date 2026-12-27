@@ -1,6 +1,11 @@
 // Render the real layers into a hidden window. Compare frames from the same
 // device so the checks need no golden images or particular GPU rasterizer.
 #include "ui/identity.h"
+#if YADA_NEW_YEAR
+#include "ui/new_year.h"
+#include "ui/year_welcome.h"
+#include "season.h"
+#endif
 #include "frame.h"
 #include <cstdio>
 using namespace pm;
@@ -40,6 +45,9 @@ int main()try{
         canvas.capture(file);check(canvas.end());
         return Frame(file);
     };
+#if YADA_NEW_YEAR
+    season::active=true;
+#endif
     auto left=render(48,49,0,false),right=render(422,130,0,false),loud=render(422,130,.4f,false);
     auto quiet=render(48,49,0,true),quietLoud=render(422,130,.4f,true,.6);
     auto spinning=render(-1,-1,0,false,.6),paused=render(-1,-1,0,false,.6);
@@ -51,6 +59,52 @@ int main()try{
     unsigned turn=changed(quiet,spinning,badge);
     unsigned centre=changed(quiet,spinning,badge.center(18,18));
     unsigned stopped=changed(spinning,paused,badge);
+#if YADA_NEW_YEAR
+    auto fireworks=[&](float seconds,bool reduced){
+        auto palette=Theme::make(0x5364b7,true);
+        canvas.begin(palette.bg,false);
+#if YADA_FULL
+        if(!reduced)newyear::sky(canvas,{0,0,800,168},1,seconds,1);
+#endif
+        newyear::header(canvas,{16,210,320,80},1,true);
+        newyear::loading(canvas,{440,180,128,128},palette.accent,seconds,2,reduced);
+        newyear::loading(canvas,{580,180,128,128},palette.accent,seconds,3,reduced);
+        canvas.capture(file);check(canvas.end());
+        return Frame(file);
+    };
+    auto first=fireworks(.07f,false),last=fireworks(.72f,false),again=fireworks(.72f,false);
+    auto stillA=fireworks(.07f,true),stillB=fireworks(.72f,true);
+    auto loading=changed(first,last,{440,180,280,128}),repeat=changed(last,again,{0,0,800,320});
+    auto frozen=changed(stillA,stillB,{0,0,800,320}),spill=changed(first,last,{0,168,800,12});
+    printf("New Year pixels: loading %u, repeat %u, reduced %u, spill %u\n",loading,repeat,frozen,spill);
+    // D2D can round antialiased edges differently across presents. Allow
+    // a handful of low-intensity differences, never movement or a new spark.
+    if(repeat>8)return 3;
+    for(size_t i=0;i<last.pixels.size();++i)if(last.pixels[i]!=again.pixels[i]){
+        for(int shift:{0,8,16})
+            if(std::abs(int((last.pixels[i]>>shift)&255)-int((again.pixels[i]>>shift)&255))>10)return 3;
+    }
+    if(loading<100||frozen||spill)return 3;
+#if YADA_FULL
+    if(changed(first,last,{0,0,800,168})<1500)return 4;
+#endif
+    season::active=false;
+    // Move both boundaries without touching the Windows clock.
+    auto simulate=[&](WORD month,WORD day){
+        SYSTEMTIME date{};date.wMonth=month;date.wDay=day;
+        season::active=midnight::newYearsDay(date);
+        return render(48,49,0,true);
+    };
+    auto normal=simulate(12,31);
+    auto ordinaryAccent=Theme::make(0x5364b7,true).accent;
+    auto holiday=simulate(1,1);
+    auto gold=Theme::make(0x5364b7,true).accent;
+    auto restored=simulate(1,2);
+    unsigned themed=changed(normal,holiday,card),residue=changed(normal,restored,card);
+    printf("Calendar: %u changed pixels, %u left after January 1\n",themed,residue);
+    if(themed<1000||residue>8||gold.r!=1.f||gold.g!=210/255.f||
+       ordinaryAccent.r==gold.r||Theme::make(0x5364b7,true).accent.r!=ordinaryAccent.r)return 5;
+#endif
     printf("Moving pixels: record %u, badge %u, cover %u, audio %u/%u, outside %u, reduced %u, spin %u, centre %u, paused %u\n",
         vinyl,logo,light,beat,wave,outside,still,turn,centre,stopped);
     DestroyWindow(window);fs::remove(file);

@@ -330,6 +330,9 @@ float App::shelf(float x,float y,float w,View titleText,int section){
     return bottom;
 }
 float App::homeTop(float x,float y,float w){
+#if YADA_NEW_YEAR
+    if(season::festive())return newYearHome(x,y,w);
+#endif
     SYSTEMTIME local{};GetLocalTime(&local);
     bool night=local.wHour<6||local.wHour>=18;
     View greeting=local.wHour<5?L"Good night":local.wHour<12?L"Good morning":local.wHour<18?L"Good afternoon":L"Good evening";
@@ -437,7 +440,7 @@ float App::mixTiles(float x,float y,float w){
                 }
                 float badge=std::min(69.f,h*.39f);
                 auto fab=Rect{b.r()-badge-19,b.b()-badge*.87f-11,badge,badge}.move(-dx*6,-dy*5-5*hover);
-                canvas.form(fab.inset(-4),bg,shape::Form::SoftSquare,hover,-17+hover*24+151*enter);
+                if(!season::festive())canvas.form(fab.inset(-4),bg,shape::Form::SoftSquare,hover,-17+hover*24+151*enter);
                 canvas.form(fab,ink,shape::Form::SoftSquare,hover,-17+hover*24+151*enter);
                 canvas.rotatingIcon(any?ic::shuffle:ic::add,fab,28+hover*3,bg,hover*15-p*34,true);
             }else{
@@ -448,7 +451,7 @@ float App::mixTiles(float x,float y,float w){
                     float d=side-j*3;
                     auto art=top.center(d,d).move(-j*(side*.18f+hover*4)+dx*4*(1-j),-j*5+dy*(6-j*4)+scrollDepth*(12-j*6));
                     float angle=12-j*18+hover*(7-j*7)-p*13+enter*(33-j*33);
-                    canvas.form(art.inset(-3),bg,shape::Form::SoftSquare,1,angle);
+                    if(!season::festive())canvas.form(art.inset(-3),bg,shape::Form::SoftSquare,1,angle);
                     canvas.maskForm(art,shape::Form::SoftSquare,1,angle);
                     cover(daily[j],art.inset(-d*.115f),0);
                     canvas.unmask();

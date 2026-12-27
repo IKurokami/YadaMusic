@@ -141,7 +141,12 @@ void App::editField(Rect r,View value,Action a,bool selected){
     if(a.type!=A::Search){
         auto& n=node(a,r,L"Text field");n.edit=true;
         if(!previewControls)canvas.box(r,15,theme.low);
-        canvas.box(r,15,selected?theme.accent:theme.muted,selected?2.f:1.f);r=r.inset(12);
+        if(season::festive()){
+            if(selected)focusLayer(r,15,theme.accent);
+        }else{
+            canvas.box(r,15,selected?theme.accent:theme.muted,selected?2.f:1.f);
+        }
+        r=r.inset(12);
     }
     if(!selected){canvas.text(value,r,15,theme.ink,500);return;}
     editText(r,value,theme.ink,theme.accent);

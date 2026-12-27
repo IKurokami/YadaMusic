@@ -1,5 +1,6 @@
 #pragma once
 #include "canvas.h"
+#include "season.h"
 #include "ui/flow.h"
 #include "ui/dimming_motion.h"
 #include "groups.h"
@@ -27,7 +28,13 @@ enum class Act {
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource,
     LyricSettings,LyricTheme,PanelLyrics,DeckLibrary,VideoMode,
     LyricSources,LyricScope,PickLyrics,LyricApi,SaveLyricApi,QueueSwipe,
-    ResetProfile,AcknowledgeReset,ConfirmReset,AutoUpdate,CheckUpdate,StartInTray,CloseToTray,PlayOnStartup
+    ResetProfile,AcknowledgeReset,ConfirmReset,AutoUpdate,CheckUpdate,StartInTray,CloseToTray,PlayOnStartup,
+#if YADA_NEW_YEAR
+    YearPlay,YearList,YearSong,YearFind,YearWelcome,
+#if YADA_FULL
+    YearPreview,
+#endif
+#endif
 };
 using A=Act;
 struct Action {
@@ -191,6 +198,7 @@ protected:
     void connected(Rect r,std::initializer_list<Part> parts,bool vertical=false,float size=14,float opening=1){
         connected(r,std::span<const Part>{parts.begin(),parts.size()},vertical,size,opening);
     }
+    void focusLayer(Rect bounds,float radius,Color ink,float width=2,float inset=0);
     void state(Control&,Rect,float radius,Color color,bool overlay=true);
     Color previewFill(Color color)const{
         color.a=std::min(color.a,.73f);

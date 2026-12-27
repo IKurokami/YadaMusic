@@ -132,7 +132,7 @@ void App::studioEq(Rect area,const RemixParams& profile){
                 mix(accent,theme.ink,.06f*h).alpha(1-.91f*graph));
             canvas.text(Str(hz[i])+(col>=58?L" Hz":L""),{lane.x-1,base+6,col+2,24},
                 col>=58?12.5f:12.f,theme.sub,590,Mid);
-            if(keyboard&&focus==n.key)canvas.box(rest.inset(-3),width*.5f+3,theme.accent,2);
+            if(keyboard&&focus==n.key)focusLayer(rest,width*.5f,theme.accent,2,-3);
         }
         if(graph>.005f){
             canvas.curve(centers,4,theme.accent.alpha(graph));

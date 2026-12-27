@@ -179,6 +179,7 @@ void tileBackground(Canvas& canvas,Rect full,const Theme& theme,float progress){
     std::stable_sort(tiles.begin(),tiles.end(),[](const auto& a,const auto& b){
         return a.elevation<b.elevation;
     });
+    if(season::festive())for(auto& tile:tiles)tile.elevation=0;
     canvas.sceneTiles(tiles,theme);
 }
 }
@@ -226,7 +227,7 @@ void App::shortcutHeader(DialogLayer& layer,float s,float margin,float top,bool 
             float radius=r.h*.5f;
             canvas.panelGlass(r,radius,theme,mx,my,hover*fold*fade);
             canvas.box(r,radius,mix(theme.high,theme.surface,hover).alpha(fade*fold*(1-.14f*hover)));
-            canvas.box(r.inset(.5f),radius-.5f,theme.ink.alpha(.18f*fold*hover*fade),1);
+            if(!season::festive())canvas.box(r.inset(.5f),radius-.5f,theme.ink.alpha(.18f*fold*hover*fade),1);
         }
         return r;
     };
@@ -284,7 +285,7 @@ void App::shortcutHeader(DialogLayer& layer,float s,float margin,float top,bool 
         else canvas.text(input,text,15,theme.ink);
         if(!input.empty())button(A::ClearSearch,{search.r()-36*s,search.cy()-16*s,32*s,32*s},ic::close,L"Clear shortcut search",{},theme.sub,17*s);
     }
-    if(keyboard&&focus==field.key)canvas.box(search,size/2,theme.accent,1.5f);
+    if(keyboard&&focus==field.key)focusLayer(search,size/2,theme.accent,1.5f);
     auto& dismiss=button(A::Cancel,close,ic::close,L"Close shortcuts",theme.high.alpha(1-fold),theme.ink,21*s);
     dismiss.bounds={close.x,tools.y,tools.r()-close.x,tools.h};
     if(fade<1)canvas.unmask();
@@ -410,10 +411,10 @@ void App::shortcutPanel(DialogLayer& layer,bool active){
                 Rect key{x,line.cy()-12*s,row.widths[j],24*s};
                 bool alternative=item.keys[j]==L"or";
                 if(!alternative){
-                    canvas.box(key.move(0,1.5f*s),7*s,mix(theme.muted,theme.accent,.35f*h));
+                    if(!season::festive())canvas.box(key.move(0,1.5f*s),7*s,mix(theme.muted,theme.accent,.35f*h));
                     key=key.move(0,-2.5f*s*lift);
                     canvas.box(key,7*s,mix(keyColor,theme.tint,h));
-                    canvas.box(key.inset(.4f*s),6.6f*s,theme.ink.alpha(.08f),.8f*s);
+                    if(!season::festive())canvas.box(key.inset(.4f*s),6.6f*s,theme.ink.alpha(.08f),.8f*s);
                 }
                 canvas.text(item.keys[j],key,keySize,alternative?theme.sub:mix(theme.ink,theme.onTint,h),620,Mid);
                 x=key.r()+4*s;

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "motion.h"
+#include "season.h"
 
 namespace pm {
 // Distances are logical pixels. Only explicit travel past the top counts.
 // Neither ScrollMotion inertia nor a spring bouncing off the edge can launch.
 struct RefreshMotion {
     static constexpr float threshold=132.f;
-    // Keep the ship orbiting until the fetch resolves. Then the collapse
-    // and outward flight can reveal the new pictures.
-    static constexpr double scatterTime=1.68,returnTime=1.94;
+    static double scatterTime(){return season::festive()?.76:1.68;}
+    static double returnTime(){return season::festive()?.82:1.94;}
+    static float closeAt(){return season::festive()?.98f:2.67f;}
     static float reach(float height){return std::clamp(height*.274f,0.f,168.f);}
     Spring drop;
     float distance{};
@@ -47,17 +48,17 @@ struct RefreshMotion {
         distance=0;latched=false;wheelEnd=0;started=time;landing=0;drop.to(1);
     }
     float returning(double time)const{
-        return landing?std::clamp(float((time-landing)/returnTime),0.f,1.f):0.f;
+        return landing?std::clamp(float((time-landing)/returnTime()),0.f,1.f):0.f;
     }
     float phase(double time)const{
         if(!running())return -1.f;
-        return float(std::min(std::max(0.,time-started),scatterTime)+returnTime*returning(time));
+        return float(std::min(std::max(0.,time-started),scatterTime())+returnTime()*returning(time));
     }
     bool advance(double time,double elapsed,bool busy,bool reduce){
-        if(running()&&!busy&&!landing)landing=std::max(time,started+scatterTime);
+        if(running()&&!busy&&!landing)landing=std::max(time,started+scatterTime());
         if(running()&&reduce&&!busy){*this={};return false;}
         if(running()&&returning(time)>=1){*this={};return false;}
-        if(phase(time)>=2.67f)drop.to(0);
+        if(phase(time)>=closeAt())drop.to(0);
         // A mouse can deliver the full pull between two presents. Follow a
         // normal drag exactly, but keep the passage through water visible
         // even if the press and release were delivered in the same frame.

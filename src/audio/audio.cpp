@@ -5,6 +5,9 @@
 #include "audio/dsp.h"
 #ifndef YADA_AUDIO_ONLY
 #include "audio/auto_remix.h"
+#if YADA_NEW_YEAR
+#include "audio/midnight.h"
+#endif
 #endif
 #include <condition_variable>
 #include <immintrin.h>
@@ -273,6 +276,11 @@ void Audio::decode(){
             bool wasAuto=false,earlyPreview=false;
             overview[0].store(nullptr);overview[1].store(nullptr);
             unsigned revision=0;
+#if YADA_NEW_YEAR
+            std::unique_ptr<midnight::Blend> celebration;
+            midnight::PulseWindow liveGrid;
+            midnight::EndEcho ending;
+#endif
 #endif
             bool attempted=false;
             unsigned occurrence=0;
@@ -313,24 +321,36 @@ void Audio::decode(){
                 if(w-read.load(std::memory_order_acquire)>=decodeAhead()){WaitForSingleObject(space,INFINITE);continue;}
                 auto& out=ring[w%capacity];
 #if !defined(YADA_AUDIO_ONLY)
-                const auto* live=desk&&desk->token==a->source.remix.token?desk.get():nullptr;
+                const auto* consoleMix=desk&&desk->token==a->source.remix.token?desk.get():nullptr;
+#if YADA_NEW_YEAR
+                // A queue promotion changes the source token, but the greeting
+                // follows the transport until a new load or a seek.
+                if(desk&&desk->celebration)
+                    consoleMix=desk->celebration->generation==serial?desk.get():nullptr;
+                auto planB=consoleMix?consoleMix->celebration.get():nullptr;
+                // The one-shot B layer never takes over A's tempo or queue.
+                const auto* live=planB?nullptr:consoleMix;
+                if(!planB||revision!=consoleMix->revision)celebration.reset();
+#else
+                const auto* live=consoleMix;
+#endif
                 // Bypass Studio on every audible source. Deck transport, cues,
                 // fader positions and the room backing track remain live.
                 const bool compare=a->source.remix.compare;
-                if(!live){
+                if(!consoleMix){
                     if(revision||channels[0]){
                         revision=0;auxiliary.reset();kit={};sampleEq={};sampleTail=0;
                         for(auto& channel:channels)channel.reset();
                         for(auto& buffer:roll)buffer={};
                         for(auto& unit:fxUnit)unit.reset();
                     }
-                }else if(live&&(revision!=live->revision||(live->runB&&live->second.id&&!auxiliary&&deckError!=revision))){
-                    revision=live->revision;auxiliary.reset();channels[1].reset();roll[1]={};fxUnit[1].reset();
-                    if(live->second.id){
+                }else if(consoleMix&&(revision!=consoleMix->revision||(consoleMix->runB&&consoleMix->second.id&&!auxiliary&&deckError!=revision))){
+                    revision=consoleMix->revision;auxiliary.reset();channels[1].reset();roll[1]={};fxUnit[1].reset();
+                    if(consoleMix->second.id){
                         try{
-                            prepareLocal(live->second);
-                            double offset=deckStamp==revision?deckTime.load():live->start;
-                            auxiliary=std::make_unique<PreparedReader>(live->second,offset,cancel,HANDLE(space));
+                            prepareLocal(consoleMix->second);
+                            double offset=deckStamp==revision?deckTime.load():consoleMix->start;
+                            auxiliary=std::make_unique<PreparedReader>(consoleMix->second,offset,cancel,HANDLE(space));
                         }catch(...){deckError=revision;}
                     }
                 }
@@ -555,6 +575,34 @@ void Audio::decode(){
                         }
                     }
                 }
+#if !defined(YADA_AUDIO_ONLY) && YADA_NEW_YEAR
+                if(out.count&&remoteSource(a->source))
+                    liveGrid.push(out.start,out.speed,out.samples.data(),out.count);
+                bool playingIntro=planB&&!planB->pending&&aux&&deckEnded!=revision&&deckError!=revision;
+                if(!planB)ending={};
+                else if(out.count&&planB->pending)ending.capture(out.samples.data(),out.count);
+                else if(!out.count&&!b&&!playingIntro&&ending.elapsed<midnight::EndEcho::limit&&
+                        (planB->pending||(!aux&&auxiliary&&deckError!=revision))){
+                    out.count=blockSize;out.samples.fill(0);out.speed=0;
+                    ending.drain(out.samples.data(),out.count);
+                }
+                if(playingIntro&&!celebration){
+                    auto alignment=*planB;
+                    if(remoteSource(a->source))liveGrid.align(alignment);
+                    celebration=std::make_unique<midnight::Blend>();
+                    celebration->start(alignment,out.start,out.speed);
+                    if(out.length>0&&out.length-out.start<out.speed)celebration->skip=0;
+                }
+                // No next track ready: finish only the remaining B phrase.
+                // Hold the source clock at EOF, and let a pending next track
+                // enter underneath the same phrase as soon as it's available.
+                if(playingIntro&&!out.count&&!b){
+                    celebration->skip=0;
+                    out.count=std::min(unsigned(blockSize),celebration->remaining());
+                    out.samples.fill(0);out.speed=0;
+                    if(!ending.samples.empty())ending.drain(out.samples.data(),out.count);
+                }
+#endif
                 if(!out.count&&warm&&!b){
                     // The decoder can hit EOF while WASAPI is still playing
                     // the last buffers. Give the pending reader a bounded
@@ -578,6 +626,9 @@ void Audio::decode(){
                 if(!out.count&&(quit||serial!=generation||next!=nextVersion))continue;
                 if(!out.count&&b){
 #ifndef YADA_AUDIO_ONLY
+#if YADA_NEW_YEAR
+                    liveGrid={};ending={};
+#endif
                     earlyPreview=false;overview[1].store(nullptr);
 #endif
                     warm->releaseLeft=warm->plan.release;
@@ -591,6 +642,28 @@ void Audio::decode(){
                 // blocks can change output routes without a decoder restart.
                 std::fill_n(out.cue.data(),out.count,0.f);
 #if !defined(YADA_AUDIO_ONLY)
+#if YADA_NEW_YEAR
+                if(playingIntro&&out.count){
+                    try{
+                        auto& performance=*celebration;
+                        unsigned offset=std::min(out.count,performance.skip);
+                        performance.skip-=offset;
+                        auto wanted=std::min(out.count-offset,performance.remaining());
+                        if(wanted){
+                            PlaybackSpeed stretch;
+                            stretch.tempo=performance.tempo;
+                            unsigned count=aux->pull(extra.data(),wanted,stretch);
+                            if(count){
+                                performance.render(out.samples.data()+offset*2,extra.data(),count,planB->gain);
+                                out.deckTime=aux->frame()/rate;
+                                out.deckStamp=revision;
+                                out.processed=true;
+                            }
+                            if(count<wanted||!performance.remaining())deckEnded=revision;
+                        }
+                    }catch(...){deckError=revision;}
+                }
+#endif
                 if(live&&out.count){
                     const auto& m=*live;
                     out.splitCue=m.split;

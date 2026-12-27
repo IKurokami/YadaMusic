@@ -11,7 +11,7 @@ void App::roomField(Rect r,int index,View hint,float s,bool active){
     n.edit=true;
     bool editing=active&&typing&&editIndex==index;
     canvas.box(r,17*s,theme.ink.alpha(index?.085f:.034f));
-    if(editing||(keyboard&&focus==n.key))canvas.box(r,17*s,theme.accent,1.5f);
+    if(editing||(keyboard&&focus==n.key))focusLayer(r,17*s,theme.accent,1.5f);
     float start=(index?39:13)*s;
     if(index)canvas.icon(ic::content_paste,{r.x+10*s,r.y,22*s,r.h},18*s,theme.sub);
     else canvas.icon(ic::edit,{r.r()-31*s,r.y,22*s,r.h},16*s,theme.sub);
@@ -51,7 +51,7 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         auto& n=node({A::Listen,T::Avatar},box,L"Change avatar and shape");
         if(activePanel&&t.avatar.unit()>.001f)return;
         myRoomPhoto(box.inset(2*s*n.press.unit()-s*n.hover.unit()));
-        if(keyboard&&focus==n.key)canvas.box(box.inset(-2*s),box.w/2,blue,1.5f);
+        if(keyboard&&focus==n.key)focusLayer(box,box.w/2,blue,1.5f,-2*s);
     };
     if(!t.room){
         const bool leaving=c<1.f;

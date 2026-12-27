@@ -10,6 +10,10 @@ bool eligible(const Control* n,bool deliberate){
     if(!n||n->disabled||n->range||n->edit||n->bounds.h<18||n->bounds.w<28)return false;
     auto a=n->action;
     switch(a.type){
+#if YADA_NEW_YEAR
+    case A::YearSong:return true;
+    case A::YearList:return deliberate;
+#endif
     case A::Expand:return n->artwork.w>0;
     case A::MusicRow:case A::Select:case A::Quick:case A::SpeedDial:case A::Jump:case A::Collection:
     case A::TunerArtist:case A::Bookmarks:case A::Mix:case A::Daily:return true;
@@ -337,6 +341,9 @@ void App::previewPlayTrack(){
             (target.type==A::Select||target.type==A::Like||target.type==A::More))start({id});
     else if((target.type==A::Like||target.type==A::More)&&size_t(target.slot)<items.size()&&items[target.slot]==id)
         action({dest.page==Page::Queue?A::Jump:A::Select,id,target.slot});
+#if YADA_NEW_YEAR
+    else if(target.type==A::YearSong)action(target);
+#endif
     else if(target.type==A::Select||target.type==A::Quick||target.type==A::SpeedDial){
         const auto& list=target.type==A::Quick?quick:target.type==A::SpeedDial?speedDial:items;
         if(size_t(target.slot)>=list.size()||list[target.slot]!=id)start({id});
@@ -559,7 +566,7 @@ void App::drawPreview(){
         edge.material=Lens::Material::Cover;edge.opacity=alpha;
         auto rim=CoverFrame::rim(photo,edge,u);
         canvas.glass(rim,theme.player,edge);
-        if(keyboard&&focus==card.key)canvas.box(photo.inset(3),round-3,theme.accent,2);
+        if(keyboard&&focus==card.key)focusLayer(photo,round,theme.accent,2,3);
         hitClip=window;
         previewDock(window,show);
         scope=previousScope;hitClip=previousClip;
@@ -688,7 +695,7 @@ void App::drawPreview(){
             canvas.icon(glyph,button,28,theme.onAccent.alpha(fade),true);
         }
     }
-    if(keyboard&&focus==card.key)canvas.box(front.inset(4),radius-3,theme.accent.alpha(alpha),2);
+    if(keyboard&&focus==card.key)focusLayer(front,radius+1,theme.accent.alpha(alpha),2,4);
     if(show>.10f){
         hitClip=menu.intersect(shell);
         canvas.mask(menu,0,show);

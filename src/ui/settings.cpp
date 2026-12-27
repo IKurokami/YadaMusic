@@ -261,7 +261,7 @@ void App::preferences(){
     searchField.edit=true;
     canvas.box(searchBox,searchBox.h*.5f,theme.low.alpha(.92f));
     if(searchActive||(keyboard&&focus==searchField.key))
-        canvas.box(searchBox,searchBox.h*.5f,theme.accent,1.5f);
+        focusLayer(searchBox,searchBox.h*.5f,theme.accent,1.5f);
     canvas.icon(ic::search,{searchBox.x+6,searchBox.y,34,searchBox.h},20,theme.sub);
     Rect searchText{searchBox.x+42,searchBox.y,searchBox.w-42-(settingsQuery.empty()?16.f:38.f),searchBox.h};
     if(settingsQuery.empty())
@@ -415,6 +415,12 @@ void App::preferences(){
         canvas.icon(ic::arrow_forward,{b.r()-35+2*h,b.y,26,b.h},19,ink);
     };
     float gap=compact?10.f:18.f;
+#if YADA_NEW_YEAR && YADA_FULL && !defined(NDEBUG)
+    View trialLabel=welcome.trial?welcome.label():L"Try New Year remix";
+    View trialDetail=welcome.trial?(welcome.stamp?L"Mixing Happy New Year with the current song":L"Preparing Deck B…"):
+        L"Play a song first. Previewing keeps your 1 January welcome.";
+    auto trialIcon=welcome.trial?ic::close:ic::play_arrow;
+#endif
     if(searching){
         struct Match {
             int section;
@@ -470,6 +476,13 @@ void App::preferences(){
                L"Close to system tray",L"minimise minimize background exit",closeToTray);
         addRow(0,A::PlayOnStartup,ic::play_arrow,L"Play on startup",L"Resume your last song automatically",
                L"Play on startup",L"autoplay launch resume music",playOnStartup);
+#if YADA_NEW_YEAR
+        addRow(0,A::YearWelcome,ic::instant_mix,L"New Year welcome",L"Play a surprise song once on 1 January",
+               L"New Year welcome",L"midnight Happy New Year ABBA January auto remix",welcome.enabled);
+#if YADA_FULL && !defined(NDEBUG)
+        addRow(0,A::YearPreview,trialIcon,trialLabel,trialDetail,trialLabel,L"try preview test New Year welcome ABBA remix");
+#endif
+#endif
         // Playback
 #if YADA_FULL
         addRow(1,A::Devices,ic::headphones,L"Audio devices",L"Output, headphones and microphone",
@@ -596,13 +609,24 @@ void App::preferences(){
         row(A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
             L"Compact sections on your personalised Home",compactHome);
         y+=gap;
-        headingRow(L"Startup and closing",3);
+#if YADA_NEW_YEAR && YADA_FULL && !defined(NDEBUG)
+        headingRow(L"Startup and closing",5);
+#else
+        headingRow(L"Startup and closing",3+YADA_NEW_YEAR);
+#endif
         row(A::StartInTray,ic::bedtime,L"Start in system tray",L"Open without showing the player",
             L"Start in system tray",startInTray);
         row(A::CloseToTray,ic::close,L"Close to system tray",L"Keep music playing when you close the window",
             L"Close to system tray",closeToTray);
         row(A::PlayOnStartup,ic::play_arrow,L"Play on startup",L"Resume your last song automatically",
             L"Play on startup",playOnStartup);
+#if YADA_NEW_YEAR
+        row(A::YearWelcome,ic::instant_mix,L"New Year welcome",L"Play a surprise song once on 1 January",
+            L"New Year welcome",welcome.enabled);
+#if YADA_FULL && !defined(NDEBUG)
+        row(A::YearPreview,trialIcon,trialLabel,trialDetail,trialLabel);
+#endif
+#endif
     }break;
     case SettingsTab::Playback:{
         pill(A::Devices,{x+w-158,y,156,compact?29.f:36.f},ic::headphones,L"Audio devices",theme.tint,theme.onTint,false,13);

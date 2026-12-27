@@ -69,7 +69,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     auto fill=mix(theme.low.alpha(.73f),theme.tint,n.color.unit());
     if(lifted){
         auto amount=moved?pageRows.emphasis.unit():reorder.lift.unit();
-        canvas.box(r.move(0,5*amount).inset(-3*amount),20,Color::rgb(0x080816).alpha(.18f*amount));
+        if(!season::festive())canvas.box(r.move(0,5*amount).inset(-3*amount),20,Color::rgb(0x080816).alpha(.18f*amount));
         fill=mix(fill,selected||moved?theme.tint:theme.high,amount);
         if(queueRow)fill.a=std::lerp(fill.a,1.f,flow::smooth(amount*2));
     }

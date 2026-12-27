@@ -402,7 +402,7 @@ void App::islandPlayer(){
             if(interactive){
                 auto& n=node(a,buttonBox,name);
                 press=n.press.unit();over=n.hover.unit();
-                if(keyboard&&n.key==focus)canvas.box(buttonBox,diameter*.5f,foreground,1.5f);
+                if(keyboard&&n.key==focus)focusLayer(buttonBox,diameter*.5f,foreground,1.5f);
             }
             canvas.box(buttonBox,diameter*.5f,foreground.alpha((.11f*over+.09f*press)*knobs));
             canvas.rotatingIcon(icon,buttonBox,size*(1-.1f*press),foreground.alpha(knobs),0,true);

@@ -77,6 +77,12 @@ bool App::previewContent(Preview& p){
         groupLibrary(tab,duplicates,&page);
     };
     switch(a.type){
+#if YADA_NEW_YEAR
+    case A::YearList:
+        if(dest.page!=Page::Home||!dest.music)return false;
+        page.kind=K::Mix;page.title=L"New Year Mix";page.ids=yearMix();break;
+    case A::YearSong:
+#endif
     case A::Select:case A::Quick:case A::SpeedDial:case A::Jump:case A::More:case A::Like:
         return track(song(a.arg));
     case A::Play:case A::IslandPlay:case A::Expand:return track(active());

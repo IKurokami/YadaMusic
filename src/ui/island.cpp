@@ -362,7 +362,14 @@ void App::drawIsland(){
         if(previewing)canvas.previewGlass(r,corner,theme,mx,my);
         else if(!open)islandGlass(r,corner);
         else canvas.glass(r,tint.alpha(std::lerp(.26f,.57f,reveal)),lens);
-        if(keyboard&&focus==search.key)canvas.box(r.inset(-1.5f),corner+1,theme.accent,2);
+        if(season::festive()){
+            // Let the glass contour take over as the user pulls the island.
+            if(!previewing&&!pages.landing()){
+                float fill=(1-reveal)*(1-islandPull.pressure.unit());
+                canvas.box(r,corner,theme.high.alpha(.62f*fill));
+            }
+        }
+        if(keyboard&&focus==search.key)focusLayer(r,corner-.5f,theme.accent,2,-1.5f);
     }
     Canvas::GlassItems lit(canvas);
     canvas.mask(stretching?islandPanel:r,corner,1-IslandMotion::ease(pull/.32f));
@@ -406,7 +413,7 @@ void App::drawIsland(){
                 i.inkFocus=std::max(n.hover.unit(),keyboard&&focus==n.key?1.f:0.f);
                 i.activeLyric.x+=1.4f*n.press.unit();
                 i.drawnWidth=canvas.text(line,i.activeLyric,14,{},570);
-                if(keyboard&&focus==n.key)canvas.box(r.inset(2),corner-2,theme.accent,1.6f);
+                if(keyboard&&focus==n.key)focusLayer(r,corner,theme.accent,1.6f,2);
                 i.indicator={left,top.cy()-11,16,22};
                 i.renderedLine=i.index;
             }else if(!stretching||coming){
@@ -424,7 +431,7 @@ void App::drawIsland(){
                 if(!coming&&canPulse())label=L"Show osu! difficulties";
 #endif
                 auto& n=node(coming?A::ShowUpcoming:A::IslandLyrics,{left,top.y,right-left,top.h},label);
-                if(keyboard&&focus==n.key)canvas.box(r.inset(2),corner-2,theme.accent,1.6f);
+                if(keyboard&&focus==n.key)focusLayer(r,corner,theme.accent,1.6f,2);
                 float x=left+42;
                 float offset=(1-amount)*8;
                 canvas.text(track->title,{x,top.cy()-19+offset,right-x,21},14,mix(theme.ink,theme.accent,n.hover.unit()),700);

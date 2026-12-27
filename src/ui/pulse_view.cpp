@@ -117,7 +117,7 @@ void App::osuFilters(Rect r,bool popupOnly){
         if(osuGlassReady())canvas.panelGlass(revealed,9,theme,mx,my,open);
         canvas.mask(revealed,std::min(9.f,revealed.h*.5f),open);
         canvas.box(body,9,base.alpha(.76f));
-        canvas.box(body.inset(.5f),9,white.alpha(.2f),1);
+        if(!season::festive())canvas.box(body.inset(.5f),9,white.alpha(.2f),1);
         for(int j=0;j<rows;++j){
             int i=first+j;
             Rect item{body.x+4,body.y+4+j*32,body.w-8,32};
@@ -140,7 +140,7 @@ void App::osuFilters(Rect r,bool popupOnly){
     float focusAmount=motion.search.step(typing&&!modal&&!searchFocus,clock,.22f,.24f,snap,moving);
     if(osuGlassReady())canvas.panelGlass(r,21,theme,mx,my);
     canvas.box(r,21,Color::rgb(0x12131e).alpha(.42f));
-    canvas.box(r.inset(.5f),20.5f,white.alpha(.16f),1);
+    if(!season::festive())canvas.box(r.inset(.5f),20.5f,white.alpha(.16f),1);
     auto fieldBg=Color::rgb(0x15161d);
     if(!previewScope)for(int k=0;k<4;++k)cells[k].x+=90*(escape.at(4+k)-travel);
     float searchMove=previewScope?0:110*(escape.at(1)-travel);
@@ -345,7 +345,7 @@ void App::osuView(){
         }
         float border=19*std::clamp(elastic,0.f,1.3f);
         if(highlight>0){
-            canvas.box(row.inset(-1),11,ink.alpha(highlight));
+            canvas.box(season::festive()?row:row.inset(-1),11,ink.alpha(highlight));
             if(border>6)canvas.rotatingIcon(ic::keyboard_arrow_down,{row.x,row.y,border,row.h},
                 16,scrim.alpha(highlight),-90*(1-highlight));
         }
@@ -439,7 +439,7 @@ void App::osuDifficulties(Rect r,Id id,float reveal,bool closingGroup){
         auto light=map.stars>=6.5?Color::rgb(0xffdd77):tint;
         auto on=map.stars>=6.5?light:panelShade;
         float bright=hover;
-        if(lift>0)canvas.box(row.inset(-2),12,light.alpha(.37f*lift));
+        if(!season::festive())if(lift>0)canvas.box(row.inset(-2),12,light.alpha(.37f*lift));
         canvas.box(row,11,tint);
         canvas.circle(row.x+7,row.cy(),4.6f,on);
         canvas.circle(row.x+7,row.cy(),3.6f,tint);

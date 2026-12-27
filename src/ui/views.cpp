@@ -45,12 +45,12 @@ float App::collectionIntro(float x,float y,float w){
         float angle=13.f-i*13+dx*8*depth-52*(1-u)+12*h-19*p;
         auto photo=art.inset(2.f*i+3*p).move(-i*(spread*u+4*h)+5*depth*dx,4*dy*depth-5*h*depth+9*(1-u));
         auto form=(i==0&&liked)?shape::Form::Cookie:shape::Form::SoftSquare;
-        canvas.form(photo.inset(-3),tint,form,1-p*.24f,angle);
+        if(!season::festive())canvas.form(photo.inset(-3),tint,form,1-p*.24f,angle);
         canvas.maskForm(photo,form,1-p*.24f,angle);
         cover(items[i],photo.inset(-12).move(-3*dx,-3*dy),0);
         canvas.unmask();
     }
-    if(keyboard&&focus==stack.key)canvas.box(sleeves.inset(5),26,ink,2);
+    if(keyboard&&focus==stack.key)focusLayer(sleeves,31,ink,2,5);
     canvas.unmask();
     return box.b()+15;
 }

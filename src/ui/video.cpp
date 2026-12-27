@@ -94,7 +94,7 @@ void App::videoToggleControls(Rect slot,Color ink,Color sub){
         bool paleInk=ink.g>.5f;
         canvas.box(slot,slot.h*.5f,(paleInk?black:white).alpha(.46f));
         canvas.gradient(slot,slot.h*.5f,ink.alpha(.055f),ink.alpha(.15f+.04f*over),true);
-        canvas.box(slot.inset(.5f),slot.h*.5f,ink.alpha(.15f),1);
+        if(!season::festive())canvas.box(slot.inset(.5f),slot.h*.5f,ink.alpha(.15f),1);
 
         // Draw the magnified glyphs through a single moving glass lens.
         // The reflection follows the pointer independently of the spring.
@@ -113,13 +113,13 @@ void App::videoToggleControls(Rect slot,Color ink,Color sub){
         float height=slot.h-2*pad-press+wave;
         auto thumb=slot.center(width,height).move(travel+.65f*dx,.55f*dy-.6f*wave);
         float radius=height*.5f;
-        canvas.box(thumb.move(0,1.3f).inset(-.75f),radius+.75f,black.alpha(.16f));
+        if(!season::festive())canvas.box(thumb.move(0,1.3f).inset(-.75f),radius+.75f,black.alpha(.16f));
         canvas.gradient(thumb,radius,white,mix(white,theme.tint,.14f),true);
-        canvas.box(thumb.inset(.45f),radius,white.alpha(.82f),.9f);
+        if(!season::festive())canvas.box(thumb.inset(.45f),radius,white.alpha(.82f),.9f);
         float shine=thumb.cx()-dx*width*.14f;
-        canvas.line(shine-width*.13f,thumb.y+1,shine+width*.13f,thumb.y+1,1,white);
+        if(!season::festive())canvas.line(shine-width*.13f,thumb.y+1,shine+width*.13f,thumb.y+1,1,white);
         canvas.mask(thumb,radius);glyphs(true);canvas.unmask();
-        if(keyboard&&focus==n.key)canvas.box(slot.inset(-2),slot.h*.5f+2,ink,1.5f);
+        if(keyboard&&focus==n.key)focusLayer(slot,slot.h*.5f,ink,1.5f,-2);
         return;
     }
     button({A::VideoMode,0,2},slot,on?ic::slideshow:ic::album,

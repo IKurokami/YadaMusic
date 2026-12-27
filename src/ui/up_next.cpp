@@ -188,7 +188,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
                 auto fill=earlier?mix(theme.surface,theme.low,.55f):theme.low;
                 auto lift=rowIndex==held?1.f:rowIndex==trayRows.raised?trayRows.emphasis.unit():0.f;
                 if(lift>0){
-                    canvas.box(row.move(0,4*lift).inset(-2*lift),17,Color::rgb(0x080816).alpha(.18f*lift));
+                    if(!season::festive())canvas.box(row.move(0,4*lift).inset(-2*lift),17,Color::rgb(0x080816).alpha(.18f*lift));
                     fill=mix(fill,theme.tint,lift);
                 }
                 int base=sections.offset(rowIndex)?sections.split:0;

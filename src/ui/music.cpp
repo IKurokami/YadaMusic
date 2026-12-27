@@ -33,6 +33,9 @@ void App::loadMusic(bool append,bool refresh){
     if(append&&(page->busy||page->result->more.empty()))return;
     if(!append)loading={};
     if(refresh)noArt.clear();
+#if YADA_NEW_YEAR
+    if(refresh&&dest.page==Page::Home)page->season.searched=false;
+#endif
     auto q=page->query;
     // A new visit reflects likes and playlist changes from another device.
     // A source toggle or Back can still reuse the page already on screen.
@@ -345,6 +348,14 @@ void App::pruneMusic(bool afterWrite){
     for(auto& batch:musicBatches)if(!batch.ids.empty())borrowed.push_back(batch.ids);
     if(shuffling)borrowed.push_back(shuffleInput());
     if(!quick.empty())borrowed.push_back(quick);
+#if YADA_NEW_YEAR
+    auto protectMix=[&](const Destination& d){
+        if(d.page==Page::Home&&d.music&&!d.music->season.remote.empty())
+            borrowed.push_back(d.music->season.remote);
+    };
+    protectMix(dest);
+    for(const auto& d:backstack)protectMix(d);
+#endif
     if(!dest.members.empty())borrowed.push_back(dest.members);
     for(auto& d:backstack)if(!d.members.empty())borrowed.push_back(d.members);
     for(auto* p=&peek;p;p=p->parent.get())

@@ -550,7 +550,7 @@ void App::roomPlayer(Rect area,float s,float open){
     if(entry&&duration>0&&(!t.guest()||room.can(lan::SkipSongs))){
         auto& control=node(A::Seek,seek,L"Seek");
         control.range=true;control.lo=0;control.hi=duration;control.value=pos;
-        if(keyboard&&control.key==focus)canvas.box(seek,10*a,theme.accent,1.5f);
+        if(keyboard&&control.key==focus)focusLayer(seek,10*a,theme.accent,1.5f);
     }
     float progress=duration>0?float(std::clamp(pos/duration,0.,1.)):0;
     canvas.wave(seek,progress,reduce?0:3*a*playingShape,float(std::fmod(clock*32,32.)),theme.accent,theme.ink.alpha(.23f));

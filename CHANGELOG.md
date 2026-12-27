@@ -1,5 +1,18 @@
 # YadaMusic changelog
 
+## Windows v2.4.1 · December 27, 2026
+
+[Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.1)
+
+- **January 1 only.** Gold fireworks, seasonal artwork and a New Year Mix appear on Home when your Windows calendar reaches January 1. The regular theme returns on January 2, even if you leave the player open.
+- **An offline greeting.** If you haven’t heard ABBA’s “Happy New Year” in this profile, the player can welcome you once. Both editions include a 16.36-second excerpt for computers without a local copy of the song.
+- **While music is playing**, Full lowers the current song, plays the greeting on the second deck and brings the first song back up. Lite queues the greeting after the current song.
+- **Settings → General → New Year welcome** controls the music independently of the theme. It starts on. You can turn it off before January 1.
+
+The installer, portable ZIP and automatic update all carry the same FLAC excerpt. A local recording takes priority. The bundled excerpt stays out of the saved music library and queue.
+
+![New Year welcome in General settings on Windows](media/v241-welcome.png)
+
 ## Windows v2.4.0 · December 27, 2026
 
 [Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.0) · [Full benchmarks](docs/MEMORY_BENCHMARKS.md)

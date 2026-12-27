@@ -139,6 +139,9 @@ void App::context(Action a){
         }
         else if(peek.id&&!peek.browsing())previewAction(peek.command(A::More));
         break;
+#if YADA_NEW_YEAR
+    case A::YearList:
+#endif
     case A::Suggestion:case A::Collection:case A::TunerArtist:case A::Mix:case A::Daily:case A::MusicShelf:
         if(auto n=keyboard?byKey(focus):at(mx,my);n&&n->action==a)openPreview(*n,true);
         break;
@@ -147,6 +150,9 @@ void App::context(Action a){
             if(auto n=keyboard?byKey(focus):at(mx,my);n&&n->action==a)openPreview(*n,true);
         }else musicAction({A::MusicMore,a.arg,a.slot});
         break;
+#if YADA_NEW_YEAR
+    case A::YearSong:
+#endif
     case A::Quick:case A::SpeedDial:case A::Select:case A::Jump:case A::More:case A::Like:chosen=a.arg;show(Dialog::More);break;
     case A::Expand:if(current){chosen=current;show(Dialog::More);}break;
     default:break;
@@ -405,6 +411,16 @@ void App::performAction(Action a){
         picks.step(id?1:-1);break;
     }
     case A::Daily:open({Page::Daily,Tab::Songs,L"Daily mix",daily});break;
+#if YADA_NEW_YEAR
+#if YADA_FULL
+    case A::YearPreview:previewWelcome();break;
+#endif
+    case A::YearWelcome:
+        welcome.enabled=!welcome.enabled;
+        if(!welcome.enabled)endWelcome();
+        persist();yearTick();break;
+    case A::YearPlay:case A::YearList:case A::YearSong:case A::YearFind:yearAction(a);break;
+#endif
     case A::AllPicks:open({Page::Collection,Tab::Songs,L"Quick picks",quick});break;
     case A::Mix:case A::ShuffleAll:
         if(!together.guest()||!suggestCollection(items,true))start(items,0,true);

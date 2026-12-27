@@ -478,7 +478,11 @@ void App::overlay(DialogLayer& layer,size_t level){
         canvas.box(ack,15,mix(theme.surface,theme.red,.08f+.04f*n.hover.unit()));
         state(n,ack,15,theme.red);
         Rect box{ack.x+15,ack.cy()-10,20,20};
-        canvas.box(box,5,theme.red,checked?0.f:1.7f);
+        if(season::festive()){
+            canvas.box(box,5,checked?theme.red:theme.red.alpha(.24f));
+        }else{
+            canvas.box(box,5,theme.red,checked?0.f:1.7f);
+        }
         if(checked)canvas.icon(ic::check,box,17,theme.surface);
         canvas.text(n.label,{ack.x+46,ack.y,wide-54,ack.h},14.5f,theme.red,665);
         connected({x,body.b()-45,wide,45},{

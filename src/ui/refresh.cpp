@@ -41,8 +41,10 @@ void App::refreshMusic(){
     if(animate&&!reduce&&canvas.hasPage(mainRect)){
         // Capture the native, unshifted pane. The sky displaces its
         // composite only, so the last visible row is never lost to clipping.
-        photosIn(accessible,mainRect,pullRefresh.photos);
-        pullRefresh.origin=mainRect;
+        if(!season::festive()){
+            photosIn(accessible,mainRect,pullRefresh.photos);
+            pullRefresh.origin=mainRect;
+        }
         canvas.swapPage(pullRefresh.before);
     }
     loadMusic(false,true);
@@ -83,6 +85,9 @@ void App::advanceRefresh(){
 
 #if YADA_FULL
 void App::drawRefresh(){
+#if YADA_NEW_YEAR
+    if(season::festive()){drawNewYearRefresh();return;}
+#endif
     auto& f=pullRefresh;
     Rect view=mainRect;
     float open=f.drop.unit();

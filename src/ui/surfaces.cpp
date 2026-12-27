@@ -160,7 +160,7 @@ void App::pageLayer(){
         canvas.box(r,0,Color::rgb(0x090a16).alpha(.18f*(1-u)));
         auto front=r.move(r.w*u,0);
         float radius=std::min(32.f,r.w*u*.5f);
-        for(int i=3;i>0;--i)canvas.box(front.move(-i*3.f,0),radius,Color::rgb(0x07080e).alpha(.045f));
+        if(!season::festive())for(int i=3;i>0;--i)canvas.box(front.move(-i*3.f,0),radius,Color::rgb(0x07080e).alpha(.045f));
         if(boundary<r.r()){
             canvas.mask(front,radius);canvas.drawPage(front,pop);canvas.unmask();
         }
@@ -295,7 +295,7 @@ void App::controlContent(Rect target,float t){
         float u=n.hover.get(),p=n.press.unit();
         canvas.form(gearButton.inset(1.5f*p),theme.accent,shape::Form::Cookie,1-.72f*p,-15+52*u);
         canvas.rotatingIcon(ic::settings,gearButton,24-2*p,theme.onAccent,65*u+29*p,true);
-        if(keyboard&&focus==n.key)canvas.box(gearButton.inset(-2),25,theme.accent,2);
+        if(keyboard&&focus==n.key)focusLayer(gearButton,23,theme.accent,2,-2);
     }
     button(A::CloseControls,{x+inner-44,y+1,44,44},ic::close,L"Close control center",theme.high,theme.ink);
     y+=61;

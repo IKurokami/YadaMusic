@@ -1,6 +1,9 @@
 #include "ui/app.h"
 #include "audio/read_cancellation.h"
 #include <ctime>
+#if YADA_NEW_YEAR
+#include "ui/year_welcome.h"
+#endif
 namespace pm {
 Source App::playSource(const Track& track){
     Source source{track.id,track.path,track.gain};
@@ -17,6 +20,9 @@ Source App::playSource(const Track& track){
 Source App::nextSong(){
     if(together.guest())return {};
     auto next=playback.next();
+#if YADA_NEW_YEAR
+    if(current==midnight::clipId&&next&&*next==playback.cursor)return {};
+#endif
     if(next)if(auto t=song(playback.queue[*next])){auto src=playSource(*t);src.remix=initialMix(t->id);src.repeatOne=playback.repeat==2;return src;}
     return {};
 }
@@ -177,6 +183,9 @@ void App::markPlayed(){
         island.announceUntil=now()+2;SetTimer(hwnd,13,2010,nullptr);
     }
     ++t->plays;t->last=std::time(nullptr);
+#if YADA_NEW_YEAR
+    heardWelcome(*t);
+#endif
     if(t->music()&&libraryOrder.updateMusic(*t))invalidateOrder();
     saveTrack(current);
     invalidateOrder(4);invalidateOrder(5);
@@ -186,6 +195,10 @@ void App::markPlayed(){
     request();
 }
 void App::switched(bool count){
+#if YADA_NEW_YEAR
+    if(previousCover==midnight::clipId&&current!=midnight::clipId)
+        playback.eraseTrack(midnight::clipId);
+#endif
 #if YADA_FULL
     if(pulse.track&&pulse.track!=current){leavePulse(false);pulse.track=0;}
     if(!together.guest()&&pulse.maps.contains(current)){
@@ -316,6 +329,9 @@ void App::togglePlayback(){
     if(playing){
         // Pause always wins, including between a decoder failure and the
         // delivery of its window message, or during the retry delay.
+#if YADA_NEW_YEAR
+        welcome.paused=true;
+#endif
         cancelRecovery();playing=false;audio->pause(true);
         if(audio->current==current)position=audio->position.load();
     }else if(primedGeneration&&primedGeneration==audio->generation&&audio->current==current&&SUCCEEDED(audio->error)){
@@ -369,6 +385,12 @@ void App::skipLoaded(int delta,bool natural){
     if(playback.queue.empty())return;
     if(delta<0&&position>3&&!natural){seek(0);return;}
     if(natural){
+#if YADA_NEW_YEAR
+        if(current==midnight::clipId&&playback.next()==playback.cursor){
+            if(playback.cursor+1<playback.queue.size()){moveTo(playback.cursor+1);return;}
+            playing=false;readyToPlay=false;position=0;mediaUpdate();request();return;
+        }
+#endif
         if(auto next=playback.next()){moveTo(*next,0,playing);return;}
         cancelRecovery();readyToPlay=false;
         if(playing&&extendingRadio){

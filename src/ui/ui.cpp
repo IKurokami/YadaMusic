@@ -77,6 +77,15 @@ void UI::toggle(Rect r,Control& n){
     canvas.box(thumb,d*.5f,mix(theme.sub,theme.onAccent,t));
     if(t>.12f)canvas.rotatingIcon(ic::check,thumb,d*.68f,theme.accent.alpha(t),-75*(1-t),true);
 }
+void UI::focusLayer(Rect bounds,float radius,Color ink,float width,float inset){
+    if(season::festive()){
+        (void)width;(void)inset;
+        // Keep the focus indication inside the control, including connected groups.
+        canvas.box(bounds,radius,ink.alpha(.22f));
+    }else{
+        canvas.box(bounds.inset(inset),radius-inset,ink,width);
+    }
+}
 void UI::state(Control& n,Rect r,float radius,Color c,bool overlay){
     float alpha=n.hover.unit()*.09f+n.press.unit()*.08f;
     if(overlay&&alpha>0)canvas.box(r,radius,c.alpha(alpha));
@@ -86,8 +95,8 @@ void UI::state(Control& n,Rect r,float radius,Color c,bool overlay){
         canvas.circle(n.rippleX+r.x,n.rippleY+r.y,std::hypot(r.w,r.h)*(1-std::pow(1-t,3.f)),c.alpha(.17f*(1-t)));canvas.unmask();
     }
     if(n.key==focus&&keyboard){
-        if(previewControls)canvas.box(r.inset(2),std::max(1.f,radius-2),c,2);
-        else canvas.box(r.inset(-2),radius+2,theme.accent,2);
+        if(previewControls)focusLayer(r,std::max(3.f,radius),c,2,2);
+        else focusLayer(r,radius,season::festive()?c:theme.accent,2,-2);
     }
 }
 Control& UI::button(Action a,Rect r,wchar_t glyph,View name,Color bg,Color ink,float size,float radius,bool filled,bool selected){
@@ -153,7 +162,7 @@ void UI::slider(Action a,Rect r,View name,float value,float low,float high,Color
         canvas.box({r.x,r.cy()-3,x-r.x,6},3,c);
         canvas.circle(x,r.cy(),6+n.hover.get()+n.press.get(),c);
     }
-    if(n.key==focus&&keyboard)canvas.box(r,10,theme.accent,2);
+    if(n.key==focus&&keyboard)focusLayer(r,10,theme.accent,2);
 }
 void UI::drawFader(const Fader& f,float level){
     auto r=f.track;
@@ -164,8 +173,10 @@ void UI::drawFader(const Fader& f,float level){
         canvas.box({r.x,r.b()-amount,r.w,amount},0,Color::rgb(0xffffff).alpha(.94f));
     }else if(f.kind==Fader::Recessed){
         float rad=r.w*.5f;
-        canvas.box(r.inset(-1.5f),rad+1.5f,Color::rgb(0x04050a).alpha(.30f*f.opacity));
-        canvas.box(r.move(.8f,.8f),rad,Color::rgb(0xffffff).alpha(.18f*f.opacity),.9f);
+        if(!season::festive()){
+            canvas.box(r.inset(-1.5f),rad+1.5f,Color::rgb(0x04050a).alpha(.30f*f.opacity));
+            canvas.box(r.move(.8f,.8f),rad,Color::rgb(0xffffff).alpha(.18f*f.opacity),.9f);
+        }
         canvas.mask(r,rad,f.opacity);
         canvas.box(r,0,Color::rgb(0x05060c).alpha(.56f+.10f*f.emphasis));
         float amount=r.h*level;

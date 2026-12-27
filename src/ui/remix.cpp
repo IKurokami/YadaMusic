@@ -403,8 +403,10 @@ void App::jogArt(Rect photo){
     float energy=animate?remixLevel:.35f;
     auto art=photo;
     if(live.preset==1&&animate)art=art.inset(2+2*std::sin(float(clock*.785398)));
-    if(live.preset==2)for(int i=1;i<=6;i++)
-        canvas.box(photo.inset(-i*(.5f+energy)),photo.w*.5f+i,theme.accent.alpha(.12f));
+    if(!season::festive()){
+        if(live.preset==2)for(int i=1;i<=6;i++)
+            canvas.box(photo.inset(-i*(.5f+energy)),photo.w*.5f+i,theme.accent.alpha(.12f));
+    }
     cover(current,art,photo.w*.5f,true);
     if(live.water)canvas.box(art,photo.w*.5f,Color::rgb(0x047ecd).alpha(.37f));
     if(live.vintage){
@@ -419,7 +421,12 @@ void App::jogArt(Rect photo){
         Rect badge{art.cx()-17,art.cy()-17,34,34};canvas.box(badge,20,theme.accent);
         canvas.icon(ic::mic,badge,24,theme.onAccent,true);
     }
-    if(live.overrideBass&&live.bass>0)canvas.box(art,photo.w*.5f,theme.accent,2+5*energy);
+    if(season::festive()){
+        if((live.overrideBass&&live.bass>0)||live.preset==2)
+            canvas.box(art,photo.w*.5f,theme.accent.alpha(.06f+.15f*energy));
+    }else{
+        if(live.overrideBass&&live.bass>0)canvas.box(art,photo.w*.5f,theme.accent,2+5*energy);
+    }
     node(A::MixCover,photo,L"Drag horizontally for speed, vertically for reverb");
 }
 

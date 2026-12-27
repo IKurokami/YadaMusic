@@ -35,7 +35,7 @@ void App::volumeBar(Rect hit,float s){
     if(fader.recording&&pressed==control.key){
         fader.kind=Fader::Panel;fader.track=screen(track);
     }else drawFader({Fader::Panel,track},volumeFill.unit());
-    if(focused)canvas.box(track.inset(-4),thickness*.5f+4,theme.ink,1.5f);
+    if(focused)focusLayer(track,thickness*.5f,theme.ink,1.5f,-4);
 }
 void App::seekBar(Rect r){
     auto pos=scrub>=0?scrub:position;
@@ -45,7 +45,7 @@ void App::seekBar(Rect r){
     // seek bar belongs to the underlying player and must stay behind it.
     if(recordFrame&&upNext.lift.unit()<=.001f)waveBounds=r;
     else canvas.wave(r,length>0?float(pos/length):0.f,amp,float(std::fmod(clock*38,32.)),theme.accent,theme.onTint.alpha(.22f));
-    if(n.key==focus&&keyboard)canvas.box(r,10,theme.accent,2);
+    if(n.key==focus&&keyboard)focusLayer(r,10,theme.accent,2);
     if((hot==n.key||n.key==pressed)&&length>0&&upNext.lift.unit()<=.001f){
         auto x=std::clamp(mx,r.x+4,r.r()-4);
         Rect tip{x-28,r.y-26,56,27};
@@ -358,7 +358,7 @@ void App::player(Rect bottom,Rect side,Rect full){
     if(visibility>0){
         if(visibility<1)canvas.mask(visibleCrop,0,visibility);
         if(!heroSurface)state(artworkButton,visibleCrop,radius,theme.ink);
-        else if(keyboard&&focus==artworkButton.key)canvas.box(hitArt.inset(2),16,theme.accent,2);
+        else if(keyboard&&focus==artworkButton.key)focusLayer(hitArt,18,theme.accent,2,2);
         if(!onCover&&hover>.01f){
             auto badgeAnchor=dissolve>.5f?hitArt:artRect;
             bool insideVolume=dissolve>.5f||(videoShowing()&&open>.05f);
@@ -443,7 +443,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         }
         auto& songTitle=node({together.temporary.contains(current)?A::FindRecording:A::OpenAlbum,current},titleBox,t->title);
         titleLine(songTitle,t->title,titleBox.move(shift,0),font,mix(ink,theme.accent,songTitle.hover.unit()*.72f).alpha(opacity),700+int(60*open));
-        if(keyboard&&focus==songTitle.key)canvas.box(titleBox,9,theme.accent,2);
+        if(keyboard&&focus==songTitle.key)focusLayer(titleBox,9,theme.accent,2);
         auto subtitle=mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset?
             std::format(L"{:.2f}× · {} · {}",resolveSpeed(fx,mixState).ratio(),mixTitle(),t->artist):t->artist;
         if(together.status.live)subtitle=roomCredit(playback.cursor,subtitle,false);
@@ -459,7 +459,7 @@ void App::player(Rect bottom,Rect side,Rect full){
             compact.x+=19;compact.w=std::max(0.f,compact.w-19);
             titleLine(by,activeSong->addedBy,compact,13.5f+open,byInk,620);
         }else titleLine(by,subtitle,byBox.move(shift*.55f,0),14+1.5f*open,byInk,520);
-        if(keyboard&&focus==by.key)canvas.box(byBox,9,theme.accent,2);
+        if(keyboard&&focus==by.key)focusLayer(byBox,9,theme.accent,2);
     });
     layer(detail*enter(w,97,198),[&]{
         auto y=titleRect.y+7-4*compact;
@@ -584,7 +584,7 @@ void App::recessedVolume(Rect hit,float opacity){
     if(fader.recording&&held){
         fader.track=screen(track);fader.kind=level.kind;fader.opacity=opacity;fader.emphasis=u;
     }else drawFader(level,volumeFill.unit());
-    if(keyboard&&focus==sliderControl.key)canvas.box(track.inset(-3),width*.5f+3,theme.ink,1.5f);
+    if(keyboard&&focus==sliderControl.key)focusLayer(track,width*.5f,theme.ink,1.5f,-3);
 }
 void App::coverGlass(Rect crop,float radius,float open,bool onStage,float visibility){
     if(videoShowing()&&open>.05f){

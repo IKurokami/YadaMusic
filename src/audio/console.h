@@ -56,7 +56,13 @@ struct Performance {
         return p;
     }
 };
+#if YADA_NEW_YEAR
+namespace midnight {struct Plan;}
+#endif
 struct DjMix {
+#if YADA_NEW_YEAR
+    std::shared_ptr<const midnight::Plan> celebration;
+#endif
     Id token{};
     Performance side[2];
     Source second;
