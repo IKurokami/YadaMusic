@@ -800,6 +800,7 @@ void App::performAction(Action a){
         break;
     case A::AutoUpdate:
         if(!updates::toggle())showToast(L"Could not change automatic updates");
+        else updates::schedule(hwnd);
         break;
     case A::CheckUpdate:
         if(!updates::root().empty()){

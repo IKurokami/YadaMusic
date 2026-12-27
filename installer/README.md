@@ -7,10 +7,12 @@ has its own installation and update preference. Both editions and the portable
 player use the existing YadaMusic profile. Uninstalling from Windows keeps that profile.
 
 **Settings → About** includes **Automatic updates** and **Check for updates**.
-On launch the native launcher starts the player first. When automatic checks
-are enabled and the last attempt was at least 12 hours ago, it starts a
-low-priority worker. Manual checks bypass the timer. There is no service or
-scheduled task. Portable ZIP builds do not include the launcher or the worker.
+The installed player checks after launch and every six hours while running,
+including in the tray. A resume or clock change recalculates the time left
+since the last attempt. Manual checks bypass the wait and restart the interval.
+The background worker applies changes for the next launch without interrupting
+playback. Quit the tray player before reopening to use a staged version.
+There is no service or scheduled task. Portable ZIP builds omit the updater.
 
 Early 2.3.x installers may show an SslProtocolType error before reaching GitHub.
 Run the latest Setup for your edition once to repair it. Keep YadaUpdate.exe.config

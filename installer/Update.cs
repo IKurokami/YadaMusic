@@ -239,7 +239,16 @@ internal static class Update
             using (var gate = new FileStream(Path.Combine(Root, "update.lock"), FileMode.OpenOrCreate,
                 FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose))
             {
-                File.WriteAllText(Path.Combine(Root, "checked"), "");
+                // Older launchers may also spawn --auto. Recheck under the lock
+                // so only one worker contacts the feed for this installation.
+                var stamp = Path.Combine(Root, "checked");
+                if (automatic)
+                {
+                    if (File.Exists(Disabled) || Current.Name != File.ReadAllText(Active).Trim()) return 0;
+                    var elapsed = DateTime.UtcNow - File.GetLastWriteTimeUtc(stamp);
+                    if (elapsed >= TimeSpan.Zero && elapsed < TimeSpan.FromHours(6)) return 0;
+                }
+                File.WriteAllText(stamp, "");
                 message = Check();
             }
         }

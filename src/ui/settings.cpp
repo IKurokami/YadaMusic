@@ -570,7 +570,7 @@ void App::preferences(){
         addRow(4,A::Notices,ic::library_books,L"Open-source licences",L"GPLv3 and third-party notices · Opens a text file",
                L"Open-source licences",L"license licence gpl credits third party");
         if(!updates::root().empty()){
-            addRow(4,A::AutoUpdate,ic::sync,L"Automatic updates",L"Check on launch and apply on next start",
+            addRow(4,A::AutoUpdate,ic::sync,L"Automatic updates",L"Check every 6 hours, even in the tray. Apply on next start",
                    L"Automatic updates",L"auto update download",updates::automatic());
             addRow(4,A::CheckUpdate,ic::refresh,L"Check for updates",L"Download changed files only",
                    L"Check for updates",L"latest version release");
@@ -709,7 +709,7 @@ void App::preferences(){
         if(!updates::root().empty()){
             y+=gap;
             headingRow(L"Updates",2,YADA_LYRIC_EFFECTS?L"Full":L"Lite");
-            row(A::AutoUpdate,ic::sync,L"Automatic updates",L"Check on launch and apply on next start",
+            row(A::AutoUpdate,ic::sync,L"Automatic updates",L"Check every 6 hours, even in the tray. Apply on next start",
                 L"Automatic updates",updates::automatic());
             row(A::CheckUpdate,ic::refresh,L"Check for updates",L"Download changed files only",L"Check for updates");
         }

@@ -1,5 +1,20 @@
 # YadaMusic changelog
 
+## Windows v2.4.2 · December 27, 2026
+
+[Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.2)
+
+### Background updates
+
+- **Six-hour checks.** Installed Full and Lite players check for updates every six hours while running, including in the system tray. On launch, the player checks whether six hours have passed since the last attempt.
+- **After sleep.** If your PC slept through a scheduled check, YadaMusic checks when Windows wakes up. A clock change also recalculates the next check.
+- **Manual checks.** Select **Settings → About → Check for updates** at any time. A manual check starts a fresh six-hour interval. Turn off **Automatic updates** to stop background checks.
+- **Uninterrupted playback.** The updater downloads changed files in the background. The new version starts the next time you fully quit and reopen YadaMusic. If closing the window sends it to the tray, choose **Exit** from the tray menu first.
+
+**Upgrading from 2.4.1?** The six-hour schedule starts when you first run 2.4.2. To get it now, open **Settings → About → Check for updates**, then quit and reopen the player when the update is ready. Portable ZIPs require a manual download.
+
+![YadaMusic Full 2.4.2 showing automatic updates in Settings → About](media/v242-updates.png)
+
 ## Windows v2.4.1 · December 27, 2026
 
 [Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.1)

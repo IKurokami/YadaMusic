@@ -3,6 +3,7 @@
 #include "ui/year_welcome.h"
 #endif
 #include "ui/shortcut_key.h"
+#include "ui/updates.h"
 #include "cadence.h"
 #include "startup.h"
 #include "memory_report.h"
@@ -96,6 +97,7 @@ void App::shutdown(){
     if(trayActive)setTray(false);
     if(hwnd&&!trayProperty.empty())RemovePropW(hwnd,trayProperty.c_str());
     if(footprint::log&&initialized)canvas.recordMemory("beforeClose");
+    KillTimer(hwnd,updates::timer);
     KillTimer(hwnd,memoryTimer);KillTimer(hwnd,diagnosticTimer);
     filePicker.shutdown();
     stopRoomScan();
@@ -371,6 +373,7 @@ int App::run(HINSTANCE instance,int show){
     collectingArtwork=!cfg.preview;
     render();
     collectingArtwork=false;
+    if(!cfg.hidden&&!cfg.preview&&!cfg.exercise&&!cfg.seconds)updates::schedule(hwnd);
     if(initialized&&footprint::log){
         canvas.recordMemory("firstFrame");
         SetTimer(hwnd,diagnosticTimer,1300,nullptr);
@@ -989,21 +992,24 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case devicesMessage:
         if(restored&&!closing)SetTimer(hwnd,devicesTimer,180,nullptr);
         return 0;
-#if YADA_NEW_YEAR
     case WM_TIMECHANGE:
-        if(loaded){syncSeason();yearTick();}
-        break;
     case WM_POWERBROADCAST:
-        // Windows can suspend the midnight timer. Recheck local time
-        // after resume, leaving time for the audio endpoint to return.
-        if(w==PBT_APMRESUMEAUTOMATIC&&loaded&&!closing){
-            syncSeason();
-            SetTimer(hwnd,yearTimer,1100,nullptr);
+        if(!closing&&(msg==WM_TIMECHANGE||w==PBT_APMRESUMEAUTOMATIC)){
+            if(!cfg.hidden&&!cfg.preview&&!cfg.exercise&&!cfg.seconds)updates::schedule(hwnd);
+#if YADA_NEW_YEAR
+            if(loaded){
+                syncSeason();
+                if(msg==WM_TIMECHANGE)yearTick();
+                else SetTimer(hwnd,yearTimer,1100,nullptr);
+            }
+#endif
         }
         break;
-#endif
     case WM_TIMER:
         switch(w){
+        case updates::timer:
+            if(!closing&&updates::tick(hwnd))shellWorker.enqueue(updates::launch);
+            break;
 #if YADA_NEW_YEAR
         case seasonTimer:syncSeason();break;
         case yearTimer:yearTick();break;

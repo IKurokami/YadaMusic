@@ -32,8 +32,12 @@ function Exercise-Update([string]$edition) {
     [IO.File]::WriteAllText("$payload\YadaMusic.exe",'new')
     [IO.File]::WriteAllText("$payload\added.dll",'added')
 
-    function Invoke-Check([int]$expected,[string]$version) {
-        & $exe --auto
+    $stamp = "$root\checked"
+    function Invoke-Check([int]$expected,[string]$version,[switch]$KeepTime,[switch]$Manual) {
+        if (!$KeepTime -and [IO.File]::Exists($stamp)) {
+            [IO.File]::SetLastWriteTimeUtc($stamp,[DateTime]::UtcNow.AddHours(-6))
+        }
+        if ($Manual) { & $exe } else { & $exe --auto }
         if ($LASTEXITCODE -ne $expected -or [IO.File]::ReadAllText("$root\active.txt") -ne $version -or
             (Test-Path "$root\versions\.stage")) { throw "Unexpected update result for $edition" }
     }
@@ -42,6 +46,16 @@ function Exercise-Update([string]$edition) {
     & "$PSScriptRoot\feed.ps1" $payload $feed $other '1.1.0' $rsa
     [IO.File]::Copy("$feed\YadaMusic-$other.manifest",$manifest)
     Invoke-Check 1 '1.0.0'
+    # The intentionally wrong feed fails whenever a worker actually fetches it.
+    [IO.File]::SetLastWriteTimeUtc($stamp,[DateTime]::UtcNow.AddMinutes(-359))
+    $prior = [IO.File]::GetLastWriteTimeUtc($stamp)
+    Invoke-Check 0 '1.0.0' -KeepTime
+    if ([IO.File]::GetLastWriteTimeUtc($stamp) -ne $prior) { throw 'Early check moved the deadline' }
+    Invoke-Check 1 '1.0.0' -Manual -KeepTime
+    if ([IO.File]::GetLastWriteTimeUtc($stamp) -le $prior) { throw 'Manual check did not reset the deadline' }
+    Invoke-Check 0 '1.0.0' -KeepTime
+    [IO.File]::SetLastWriteTimeUtc($stamp,[DateTime]::UtcNow.AddHours(1))
+    Invoke-Check 1 '1.0.0' -KeepTime
     & "$PSScriptRoot\feed.ps1" $payload $feed $edition '1.1.0' $rsa
     $good = [IO.File]::ReadAllText("$feed\YadaMusic-$edition.manifest")
     [IO.File]::WriteAllText($manifest,$good.Replace('1.1.0','1.2.0'))
@@ -69,6 +83,11 @@ function Exercise-Update([string]$edition) {
         [IO.File]::ReadAllText("$next\YadaMusic.exe") -ne 'new' -or
         [IO.File]::ReadAllText("$base\YadaMusic.exe") -ne 'old' -or
         [IO.File]::ReadAllText("$root\previous.txt") -ne '1.0.0') { throw 'Bad version switch' }
+    # A still-running player must not postpone the new version's next check.
+    [IO.File]::SetLastWriteTimeUtc($stamp,[DateTime]::UtcNow.AddHours(-7))
+    $prior = [IO.File]::GetLastWriteTimeUtc($stamp)
+    Invoke-Check 0 '1.1.0' -KeepTime
+    if ([IO.File]::GetLastWriteTimeUtc($stamp) -ne $prior) { throw 'Stale player moved the deadline' }
     $exe = "$next\YadaUpdate.exe"
     Invoke-Check 0 '1.1.0'
     & "$PSScriptRoot\feed.ps1" $payload $latest $edition '1.0.0' $rsa

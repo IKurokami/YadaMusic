@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(YadaMusic VERSION 2.4.1 LANGUAGES C CXX RC)
+project(YadaMusic VERSION 2.4.2 LANGUAGES C CXX RC)
 if(NOT MSVC OR NOT WIN32)
     message(FATAL_ERROR "YadaMusic requires MSVC and the Windows SDK")
 endif()
