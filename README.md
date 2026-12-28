@@ -33,7 +33,7 @@ The [Windows installer build](installer/README.md) adds Start Menu shortcuts, Wi
 
 **Taskbar Now Playing** brings playback controls to the Windows 11 taskbar in both Full and Lite. Hover over the cover to open the player from the taskbar edge. Seek, change volume or browse Up next while your other window stays in view. Vertical taskbars keep just the cover and controls.
 
-This optional feature starts off and needs a separate Windhawk mod. In Windhawk, choose **Create a New Mod**, replace the template with the [standalone source](https://raw.githubusercontent.com/IKurokami/windhawk-mods/04370f7bc4c273aea501d652f72d13a1e765901d/mods/yadamusic-taskbar.wh.cpp) and choose **Compile Mod**. In YadaMusic, turn on **Settings → General → Startup and closing → Taskbar Now Playing**. If you already use mod 0.2.0, keep it installed.
+This optional feature starts off and needs a separate Windhawk mod. In Windhawk, choose **Create a New Mod**, replace the template with the [standalone source](https://raw.githubusercontent.com/IKurokami/windhawk-mods/90997d782794e30bf705f3c89ec1d8ad8543197b/mods/yadamusic-taskbar.wh.cpp) and choose **Compile Mod**. In YadaMusic, turn on **Settings → General → Startup and closing → Taskbar Now Playing**. If you use a local copy of the mod, update that copy to 0.2.1 for more reliable startup when Explorer loads slowly. Enable only one copy.
 
 [Setup and supported Windows builds](windhawk/README.md) · [Full changelog](CHANGELOG.md)
 

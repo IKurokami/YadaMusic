@@ -5,6 +5,10 @@
 #include <cstdio>
 #include <cassert>
 
+namespace {
+void reportSlotError(const wchar_t* message){std::fprintf(stderr,"Taskbar: %ls\n",message);}
+}
+
 void drain(const Frame& root){
     for(int pass=0;pass<10;++pass){
         root.Measure({640,480});

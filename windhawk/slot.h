@@ -79,9 +79,11 @@ void publish(U epoch,const Message& m){
     }
     if(used<queue.size()){queue[used++]=m;SetEvent(changed.h);}
 }
+void reportSlotError(const wchar_t* message);
 bool authorized(HANDLE pipe){
     ULONG pid{};
-    auto getClient=reinterpret_cast<BOOL (WINAPI*)(HANDLE,PULONG)>(
+    // The Windhawk 1.7.3 MinGW import library lacks this entry point.
+    auto getClient=reinterpret_cast<decltype(&GetNamedPipeClientProcessId)>(
         GetProcAddress(GetModuleHandleW(L"kernel32.dll"),"GetNamedPipeClientProcessId"));
     if(!getClient||!getClient(pipe,&pid))return false;
     ipc::Handle app(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid));
@@ -92,7 +94,10 @@ bool authorized(HANDLE pipe){
     return base&&!_wcsicmp(base+1,L"YadaMusic.exe");
 }
 void serve(HANDLE pipe){
-    if(!authorized(pipe))return;
+    if(!authorized(pipe)){
+        reportSlotError(L"Rejected an unauthorized taskbar client");
+        return;
+    }
     ipc::Channel link{pipe,stop.h};
     bool welcomed=false,active=false,hover=false;
     link.run(changed.h,[&](const Message& m){
@@ -244,18 +249,18 @@ struct Slot {
         theme=host.ActualThemeChanged(winrt::auto_revoke,[this](auto&&,auto&&)noexcept{schedule();});
         rootChanged=root.Changed(winrt::auto_revoke,[this](auto&&,auto&&)noexcept{schedule();});
         if(auto stack=panel.try_as<c::StackPanel>()){
-            if((stack.Orientation()==c::Orientation::Vertical)!=vertical)throw E_NOTIMPL;
+            if((stack.Orientation()==c::Orientation::Vertical)!=vertical)winrt::throw_hresult(E_NOTIMPL);
             stack.Children().InsertAt(0,host);
         }else{
             // Leave the shell's original indexes, bindings and spans untouched.
             auto grid=panel.as<c::Grid>();
             auto n=vertical?grid.RowDefinitions().Size():grid.ColumnDefinitions().Size();
-            if(!n)throw E_NOTIMPL;
+            if(!n)winrt::throw_hresult(E_NOTIMPL);
             for(auto item:grid.Children()){
                 auto child=item.as<Frame>();
                 int end=vertical?c::Grid::GetRow(child)+c::Grid::GetRowSpan(child):
                                  c::Grid::GetColumn(child)+c::Grid::GetColumnSpan(child);
-                if(end>int(n))throw E_NOTIMPL;
+                if(end>int(n))winrt::throw_hresult(E_NOTIMPL);
             }
             if(vertical){
                 row=c::RowDefinition();row.Height({1,x::GridUnitType::Auto});
@@ -283,7 +288,7 @@ struct Slot {
             auto b=child.TransformToVisual(panel).TransformBounds({0,0,size.Width,size.Height});
             float dx=std::min(b.X+b.Width,rect.X+rect.Width)-std::max(b.X,rect.X);
             float dy=std::min(b.Y+b.Height,rect.Y+rect.Height)-std::max(b.Y,rect.Y);
-            if(std::min(dx,dy)*scale>1)throw E_BOUNDS;
+            if(std::min(dx,dy)*scale>1)winrt::throw_hresult(E_BOUNDS);
         }
         Message m(Op::Layout);
         m.slot=index;m.serial=serial;m.surface=uintptr_t(handle.h);
@@ -298,7 +303,7 @@ struct Slot {
         HIGHCONTRASTW hc{sizeof(hc)};
         if(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON))
             m.flags|=ipc::HighContrast;
-        if(!m.valid())throw E_BOUNDS;
+        if(!m.valid())winrt::throw_hresult(E_BOUNDS);
         if(memcmp(&last,&m,sizeof(m))){last=m;publish(epoch,m);}
     }
     void sync()noexcept{
@@ -341,7 +346,11 @@ struct Slot {
                 return;
             }
             report(root);
-        }catch(...){clear();rejected=true;OutputDebugStringW(L"YadaMusic: Unsupported taskbar layout or composition surface");}
+        }catch(...){
+            clear();
+            rejected=true;
+            reportSlotError(L"Unsupported taskbar layout or composition surface");
+        }
     }
 };
 
