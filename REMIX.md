@@ -76,9 +76,15 @@ Bấm **Ctrl + R** để vào Remix, sau đó **Ctrl + /** để xem hoặc đ�
 
 ![Phím tắt DJ · Full 2.3.0](media/v230-full-keys.png)
 
+## Tách giọng trong Auto Remix
+
+Trên bản Full, chọn **Mashup** hoặc **Vinahouse** rồi bấm **AI vocals**. Chọn **All vocals** để giảm cả giọng chính lẫn bè hoặc **Lead only** để cố giữ giọng bè. Đọc cảnh báo rồi chọn **Enable**. Lần đầu tải tối đa khoảng 83 MB. AI chạy trên máy và dùng thêm RAM cùng GPU hoặc CPU.
+
+Khi có hai bài trong hàng đợi, hệ thống giảm giọng của đoạn nhạc lấy từ bài B ở điểm drop và ở đầu đoạn chuyển bài. Giọng B trở lại dần khi B tiếp quản. Bấm **Turn off** hoặc chuyển sang **Manual** để tắt. Nếu đang ở phòng Karaoke, chủ phòng điều chỉnh giọng hát ngay trong phòng.
+
 ## Phòng Karaoke
 
-Chọn **Karaoke room → Create karaoke room** hoặc mở **Ctrl + T** và chọn mạng. Chủ phòng dùng **Next singer** để chuyển lượt và **Reduce vocals** để giảm giọng ở giữa bản stereo. **Open lyrics** mở lời bài hát.
+Chọn **Karaoke room → Create karaoke room** hoặc mở **Ctrl + T** và chọn mạng. Chủ phòng dùng **Next singer** để chuyển lượt và **Reduce vocals** để chọn một trong hai chế độ AI kể trên. Tính năng mặc định tắt ở mỗi phòng mới. Chỉ máy chủ phòng tải mô hình và xử lý nhạc nền. **Open lyrics** mở lời bài hát.
 
 Micro mặc định tắt. **Local mic off** cho phép chủ phòng nghe giọng trên máy khi nhạc đang phát. Bấm **Local mic on** để tắt. **Share mic** hoặc **Ctrl + Shift + M** bật chia sẻ giọng với những người trong phòng Karaoke. Chọn **Mute my mic** để ngừng chia sẻ. Khi đang chia sẻ, **Hear myself** chỉ đổi việc nghe giọng trên máy. Xem [hướng dẫn kết nối](LISTEN_TOGETHER.md).
 

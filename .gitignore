@@ -40,6 +40,7 @@ target/
 /docs/*
 !/docs/DDJ-FLX4.md
 !/docs/deck-export.md
+!/docs/Vocals.md
 !/docs/Brand.md
 !/docs/MEMORY_ARCHITECTURE.md
 !/docs/MEMORY_BENCHMARKS.md

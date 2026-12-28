@@ -17,13 +17,16 @@
 #include <fstream>
 #include <dcomp.h>
 #include "taskbar/edge.h"
+#include "taskbar/context_menu.h"
 #include "taskbar/labels.h"
 #include "ui/taskbar_flight.h"
 #include "taskbar/backdrop.h"
 
 
+#include "ui/cover_frame.h"
 namespace pm {
 #include "ui/taskbar_panel.inl"
+#include "ui/desktop_launch.inl"
 App::App(Config c,double start):cfg(std::move(c)){
 #if YADA_NEW_YEAR
     SYSTEMTIME local{};GetLocalTime(&local);
@@ -80,7 +83,7 @@ void App::showPlayer(){
     request();
 }
 void App::trayEvent(LPARAM event){
-    if(!trayActive)return;
+    if(taskbarHover.menu||(!trayActive&&event!=WM_CONTEXTMENU))return;
     if(event==WM_LBUTTONUP||event==WM_LBUTTONDBLCLK){showPlayer();return;}
     if(event!=WM_RBUTTONUP&&event!=WM_CONTEXTMENU)return;
     auto menu=CreatePopupMenu();
@@ -94,9 +97,19 @@ void App::trayEvent(LPARAM event){
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
     AppendMenuW(menu,MF_STRING,5,L"Exit");
     SetMenuDefaultItem(menu,1,FALSE);
-    POINT point{};GetCursorPos(&point);SetForegroundWindow(hwnd);
-    auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,hwnd,nullptr);
+    // TrackPopupMenu pumps messages. Keep both tray and slot hover suppressed
+    // until the menu closes and the pointer starts a new visit.
+    taskbarHover.menu=true;
+    updateTaskbarPanel(true);
+    POINT point{};GetCursorPos(&point);
+    int choice;
+    {
+        taskbar::ContextMenu popupGuard(hwnd,menu);
+        choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,point.x,point.y,0,hwnd,nullptr);
+    }
     DestroyMenu(menu);PostMessageW(hwnd,WM_NULL,0,0);
+    taskbarHover.dismiss(taskbarPlayer.anchor());
+    taskbarHover.menu=false;
     switch(choice){
     case 1:showPlayer();break;
     case 2:skip(-1);break;
@@ -107,7 +120,7 @@ void App::trayEvent(LPARAM event){
 }
 void App::shutdown(){
     if(closing.exchange(true))return;operations.request_stop();
-    taskbarPanel.reset();
+    desktopLaunch.reset();taskbarPanel.reset();
     taskbarPlayer.enable(hwnd,false);
 #if YADA_NEW_YEAR
     welcome.cancel.request_stop();
@@ -215,6 +228,7 @@ bool App::canSwitchGraphics(){
         (!canScroll||!scroll.active())&&(!dialogDepth||!menuScroll().active());
 }
 void App::resetGraphics(){
+    desktopLaunch.reset();
     guide.release();
     pullRefresh={};
     for(auto& d:backstack)d.preview.Reset();
@@ -309,6 +323,7 @@ int App::run(HINSTANCE instance,int show){
     audio=std::make_unique<Audio>(hwnd);
     startup::log.audio=startup::ticks();
 #if YADA_FULL
+    audio->vocalEngine=std::make_shared<vocals::Engine>(cfg.root/L"sing",[window=hwnd]{PostMessageW(window,WM_APP+58,0,0);});
     if(!cfg.preview&&!cfg.hidden)
         audio->tempoStorage={cfg.root/L"tempo-cache.db",[this](Call work){tempoWorker.enqueue(std::move(work));}};
     if(!cfg.deckProject.empty()){
@@ -599,7 +614,8 @@ int App::run(HINSTANCE instance,int show){
             // Avoid asking WARP to animate at 144-360 Hz during startup.
             // A new input still pre-empts this animation deadline in wait().
             // The drawer gets display cadence even while Home is still loading.
-            double minimum=guide.active&&!reduce&&!canvas.software?0.:
+            double minimum=desktopLaunch?1./120.:
+                guide.active&&!reduce&&!canvas.software?0.:
                 canvas.starting()&&!pulse.live()?(idle?1./30.:1./60.):
                 (pullRefresh.active()||islandPull.shown()||pages.landing())&&!reduce?(canvas.software?1./30.:1./120.):
                 roomInFlight()&&dialogs.front().animating()?0.:
@@ -740,15 +756,15 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         if(!taskbarEnabled||!loaded||closing||!taskbarPlayer.visible())return 0;
         if(w==taskbar::Hover)updateTaskbarPanel();
-        else if(w==taskbar::Open)showPlayer();
-        else if(w==taskbar::Menu){if(trayActive)trayEvent(WM_CONTEXTMENU);else showPlayer();}
+        else if(w==taskbar::Open)openFromTaskbar();
+        else if(w==taskbar::Menu)trayEvent(WM_CONTEXTMENU);
         else if(current){
             if(w==taskbar::Previous)return handle(mediaMessage,4,0);
             if(w==taskbar::Next)return handle(mediaMessage,3,0);
             if(w==taskbar::Toggle)return handle(mediaMessage,(playing||playPending)?2:1,0);
         }
         return 0;
-    case trayMessage:trayEvent(l);return 0;
+    case trayMessage:if(trayActive&&!taskbarHover.menu)trayEvent(l);return 0;
     case restoreMessage:
         if(trayActive)showPlayer();
         else if(initialized){
@@ -775,11 +791,22 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case WM_SHOWWINDOW:
         if(w&&trayActive&&initialized)setTray(false);
         if(!w){closePreview(true);if(initialized)syncVideo();}request();break;
-    case WM_ACTIVATE:if(LOWORD(w)==WA_INACTIVE&&initialized)dismissIsland();break;
+    case WM_INPUT:taskbar::ContextMenu::input(l);break;
+    case WM_ACTIVATE:
+        if(LOWORD(w)==WA_INACTIVE){
+            taskbar::ContextMenu::cancel();
+            if(initialized)dismissIsland();
+        }
+        break;
     case WM_NCLBUTTONDOWN:case WM_NCRBUTTONDOWN:
         if(initialized)dismissIsland();
         break;
-    case WM_ACTIVATEAPP:if(!w&&initialized){releaseDeckKeys();cancelContact();}break;
+    case WM_ACTIVATEAPP:
+        if(!w){
+            taskbar::ContextMenu::cancel();
+            if(initialized){releaseDeckKeys();cancelContact();}
+        }
+        break;
     case WM_KILLFOCUS:releaseDeckKeys();compareMix(false);break;
     case WM_GETMINMAXINFO:{
         if(immersive)return 0;
@@ -833,6 +860,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         return 0;
     case WM_SIZE:
+        if(desktopLaunch&&(w==SIZE_MINIMIZED||desktopLaunch->window))desktopLaunch.reset();
         if(canvas.starting()&&metrics.presents){
             lastInteraction=now();
             graphicsIdleAt=lastInteraction+graphicsQuietPeriod;
@@ -900,7 +928,9 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         });
         return 0;
     }
-    case WM_CANCELMODE:releaseDeckKeys();cancelContact();return 0;
+    case WM_CANCELMODE:
+        // DefWindowProc must also cancel the native popup and release capture.
+        releaseDeckKeys();cancelContact();break;
     case WM_CAPTURECHANGED:
         if(guide.down&&!touching){guide.grid.release(1);guide.down=guide.dragging=false;guide.open.to(1);}
         endDeckContact(false);
@@ -1090,6 +1120,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         break;
     case WM_TIMER:
+        if(w==DesktopLaunch::timeout){desktopLaunch.reset();request();return 0;}
         switch(w){
         case updates::timer:
             if(!closing&&updates::tick(hwnd))shellWorker.enqueue(updates::launch);
@@ -1155,6 +1186,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     case dispatchMessage:drain();return 0;
 #if YADA_FULL
+    case WM_APP+58:if(!closing&&audio){syncVocals();request();}return 0;
     case Audio::micChanged:
         if(audio&&!closing&&audio->mic.status()==Microphone::Status{unsigned(w),Microphone::State(l)}){
             const bool failed=Microphone::State(l)==Microphone::State::Failed;
@@ -1217,6 +1249,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     case WM_ENDSESSION:if(w)shutdown();return 0;
     case WM_CLOSE:
+        desktopLaunch.reset();
         if(closing||finishingQueue||filePicker.cancel())return 0;
         if(cfg.hidden&&cfg.preview&&initialized&&loaded&&active()){
             wchar_t folder[MAX_PATH]{};

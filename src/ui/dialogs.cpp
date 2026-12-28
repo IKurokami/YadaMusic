@@ -125,6 +125,11 @@ void App::overlay(DialogLayer& layer,size_t level){
     float height=0;
     switch(showing){
     case Dialog::DeckLibrary:headline=L"DJ library";height=514;w=std::min(620.f,canvas.w()-32.f);break;
+#if YADA_FULL
+    case Dialog::VocalSettings:
+        headline=vocal.forRoom?L"Karaoke vocals":L"Auto Remix vocals";
+        height=410;w=std::min(456.f,canvas.w()-24);break;
+#endif
     case Dialog::VoiceLevels:headline=L"Voice levels";height=510;break;
     case Dialog::AudioDevices:case Dialog::Endpoint:
         headline=deviceTitle(layer);height=showing==Dialog::AudioDevices?(fullEdition?510.f:306.f):448.f;
@@ -186,7 +191,7 @@ void App::overlay(DialogLayer& layer,size_t level){
         anchor.y=top;
     }
     if(rows)w=popover::menuWidth(full,anchor,w,height);
-    const bool confirmation=showing==Dialog::ResetProfile||showing==Dialog::RemoveFolder;
+    const bool confirmation=showing==Dialog::VocalSettings||showing==Dialog::ResetProfile||showing==Dialog::RemoveFolder;
     auto target=popover::place(full,confirmation?Rect{}:anchor,w,height,level>0);
     auto origin=dialogSource.w>0?dialogSource.center(std::min(92.f,dialogSource.w),std::min(48.f,dialogSource.h)):
         target.box.center(88,48);
@@ -272,6 +277,36 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::DeckLibrary:deckLibrary(layer,{x,y,wide,body.b()-y},active);break;
 #endif
 #if YADA_FULL
+    case Dialog::VocalSettings:{
+        using Mode=vocals::Mode;
+        bool lead=vocal.pick==Mode::Lead;
+        bool enabled=(vocal.forRoom?vocal.room:vocal.mix)!=Mode::Off;
+        float bottom=body.b()-44;
+        float gap=std::clamp((bottom-y-16)/258.f,.64f,1.f);
+        Rect intro{x+4,y,wide-8,48*gap};
+        View effect=vocal.forRoom?L"Everyone hears the backing track. Your microphone and the original file stay unchanged.":
+            L"Keep A’s voice over B’s beat. Bring B’s voice back as the next song takes over.";
+        node({A::Text,706},intro,effect);
+        canvas.text(effect,intro,14*gap,theme.ink,550,Left,0,true);
+        y+=54*gap;
+        connected({x,y,wide,45*gap},{
+            {{A::Vocal,1},0,L"All vocals",!lead,Tone::Soft,true},
+            {{A::Vocal,2},0,L"Lead only",lead,Tone::Soft,true}});
+        y+=50*gap;
+        View note=lead?L"Keep harmonies and backing singers where possible.":L"Reduce both lead and backing vocals.";
+        canvas.text(note,{x+5,y,wide-10,39*gap},13*gap,theme.sub,510,Left,0,true);
+        y+=41*gap;
+        Rect warning{x,y,wide,bottom-y-10};
+        canvas.box(warning,15,mix(theme.surface,theme.red,.075f));
+        Str message=std::format(L"AI runs on this PC. First use downloads up to {} MB. It uses extra GPU or CPU and RAM. Some vocals may remain. Original audio plays while AI catches up.",lead?69:83);
+        node({A::Text,707},warning,message);
+        canvas.text(message,warning.inset(11*gap),14*gap,theme.ink,520,Left,0,true);
+        float buttonWidth=(wide-(enabled?12:6))/(enabled?3:2);
+        if(enabled)pill({A::Vocal,4},{x,bottom,buttonWidth,44},0,L"Turn off",theme.low,theme.red);
+        pill(A::Cancel,{body.r()-2*buttonWidth-6,bottom,buttonWidth,44},0,L"Cancel",theme.low,theme.sub);
+        pill({A::Vocal,3},{body.r()-buttonWidth,bottom,buttonWidth,44},0,enabled?L"Apply":L"Enable",theme.accent,theme.onAccent);
+        break;
+    }
     case Dialog::VoiceLevels:voiceLevelsPanel(layer,{x,y,wide,body.b()-y});break;
 #endif
     case Dialog::AudioDevices:case Dialog::Endpoint:

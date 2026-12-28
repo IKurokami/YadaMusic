@@ -172,6 +172,10 @@ void App::leaveRoom(){
     cancelMusicBatch(true);
     resetShuffle();
     audio->roomVocals=false;
+#if YADA_FULL
+    vocal.room=vocals::Mode::Off;
+    if(vocal.forRoom&&dialog()==Dialog::VocalSettings)hide(true);
+#endif
     if(std::exchange(t.monitorStarted,false))audio->mic.enable(false);
     t.boost={};t.monitorPercent=100;
     audio->micGain=decks.mic*.01f;
@@ -203,6 +207,9 @@ void App::leaveRoom(){
     t.paletteReady=false;
     t.status={};t.invite.clear();t.copied=0;t.hosting=t.upcoming=t.manual=t.avatarOpen=false;
     t.shared=true;t.peoplePage=0;resetRoomOrder();
+#if YADA_FULL
+    syncVocals();
+#endif
     t.ledger={};t.activity.clear();
     t.decoding.clear();t.downloading.clear();t.sendFx=t.sendRemix=false;
     t.rows={};t.visibleKeys.clear();
@@ -275,6 +282,9 @@ void App::roomTick(){
             if(dialog()==Dialog::VoiceLevels&&t.sharingMic)request();
             if(t.status.music.karaoke!=karaoke||(showTiming&&t.status.latency!=state.latency))request();
             t.status=std::move(state);
+#if YADA_FULL
+            if(arrived)syncVocals();
+#endif
             if(t.hosting){
                 if(!t.published&&!t.preparing)t.ledger.sync(playback.queue,roomActor());
                 {
@@ -465,7 +475,7 @@ void App::roomAction(Action a){
         if(t.hosting&&t.room)t.room->nextSinger();
         break;
     case T::ReduceVocals:
-        if(t.hosting&&t.room)t.room->setVocalReduction(!t.status.music.karaoke.reduceVocals);
+        if(t.hosting&&t.room&&t.karaoke())vocalDialog(true);
         break;
     case T::VoiceChat:
         if(t.hosting&&t.room){

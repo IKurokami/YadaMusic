@@ -11,7 +11,7 @@ bool ownedFile(View name){
                    L"catalog-cache.db",L"catalog-cache.db-wal",L"catalog-cache.db-shm",
                    L"catalog-cache.db-journal",L"YadaMusic Full licences.txt",L"YadaMusic Lite licences.txt"})
         if(name==file)return true;
-    for(View file:{L"google.dat",L"ytm-session.dat"}){
+    for(View file:{L"google.dat",L"ytm-session.dat",L"lyrics-session.dat"}){
         if(name==file)return true;
         if(name.starts_with(file)&&name.ends_with(L".part")){
             auto part=name.substr(file.size());
@@ -51,7 +51,9 @@ bool collect(const fs::path& dir,bool browser,std::vector<fs::path>& files){
         if(!browser){
             bool lyric=name.ends_with(L".lrc")&&digits(View(name).substr(0,name.size()-4));
             bool stream=dir.filename()==L"cache"&&name.starts_with(L"vocal-")&&name.ends_with(L".sse");
-            if(!lyric&&!stream){empty=false;continue;}
+            bool sing=dir.filename()==L"sing"&&(name==L"onnxruntime.dll"||name==L"DirectML.dll"||
+                name==L"Kim_Vocal_2.onnx"||name==L"UVR_MDXNET_KARA_2.onnx");
+            if(!lyric&&!stream&&!sing){empty=false;continue;}
         }
         auto flags=GetFileAttributesW(path.c_str());
         if(flags==INVALID_FILE_ATTRIBUTES||flags&FILE_ATTRIBUTE_REPARSE_POINT)return false;
@@ -80,8 +82,8 @@ ResetResult resetProfile(const fs::path& root)try{
     for(auto& item:fs::directory_iterator(root)){
         const auto& path=item.path();
         auto name=path.filename().wstring();
-        bool browser=name==L"YouTubeMusic.WebView2";
-        if(browser||name==L"cache"||name==L"lyrics"){
+        bool browser=name==L"YouTubeMusic.WebView2"||name==L"Portato.WebView2";
+        if(browser||name==L"cache"||name==L"lyrics"||name==L"sing"){
             if(!collect(path,browser,files))return ResetResult::Unsafe;
         }else if(ownedFile(name)){
             auto flags=GetFileAttributesW(path.c_str());

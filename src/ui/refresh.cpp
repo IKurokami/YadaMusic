@@ -124,9 +124,10 @@ void App::drawRefresh(){
     auto field=view.center(width,width*.53f).move(0,h*.48f);
     if(t<0)photosIn(visible,view,f.photos);
     else if(t>=WingFlight::burst)photosIn(visible,view,f.targets);
+    float glance=f.exitProgress(clock);
     bool drawn=canvas.stardust({view,field,age,t,offset,cy,wingScale,open,
                                motion,mainRect,f.origin,theme.bg,
-                               f.photos,f.targets},f.before,paneCorners(mainRect));
+                               f.photos,f.targets,glance,f.side},f.before,paneCorners(mainRect));
     if(drawn&&offset>1){
         GlassContour sky{};
         sky.horizon=true;
@@ -137,7 +138,7 @@ void App::drawRefresh(){
         canvas.box(view,0,canvas.pageColor());
         canvas.drawPage(view.move(0,offset));
         canvas.box({view.x,view.y,view.w,offset},0,Color::rgb(0x0b1836));
-        auto route=WingFlight::at(t,view.w,offset);
+        auto route=WingFlight::at(t,view.w,offset,glance,f.side);
         canvas.clip({view.x,view.y,view.w,offset});
         Starship::silhouette(canvas.context(),cx+route.x,cy+route.y,wingScale*route.zoom,route.turn);
         canvas.unclip();
@@ -146,17 +147,22 @@ void App::drawRefresh(){
     // The pull, release and refresh messages share one baseline. Retire
     // the current line before starting the latest requested string.
     if(open<.72f||offset<82){f.prompt={};f.leavingAt=0;return;}
-    if(t>=1.95f)return;
-    if(f.prompt!=label&&!f.leavingAt){
+    if(t>=WingFlight::fire)return;
+    if(f.interrupted()){
+        if(f.prompt.empty()||clock-f.interruptedAt>=.135)return;
+        if(!f.leavingAt)f.leavingAt=f.interruptedAt;
+    }else if(f.prompt!=label&&!f.leavingAt){
         if(clock-f.promptAt<.055)f.prompt={};
         else if(!f.prompt.empty())f.leavingAt=clock;
     }
+    if(f.interrupted()&&clock-f.leavingAt>=.156)return;
     if(f.prompt.empty()||(f.leavingAt&&clock-f.leavingAt>=.156)){
         f.prompt=label;f.leavingAt=0;
         f.promptAt=clock+(!f.running()&&!f.armed()?.135:.042);
     }
     float opacity=smooth((offset-83)/31)*smooth((open-.746f)/.13f);
     float exit=f.leavingAt?float((clock-f.leavingAt)/.156):0;
+    if(f.interrupted())exit=std::max(exit,float((clock-f.interruptedAt)/.135));
     exit=std::max(exit,(t-1.71f)/.234f);
     if(opacity>0&&clock>f.promptAt){
         canvas.clip(view);

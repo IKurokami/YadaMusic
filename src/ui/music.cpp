@@ -1,5 +1,7 @@
 #include "ui/app.h"
 #include "ui/music_site.h"
+#include "lyric_sources.h"
+#include "ui/portato.h"
 
 
 namespace pm {
@@ -164,6 +166,26 @@ void App::suggestMusic(){
         }catch(...){/* Suggestions are optional. The user's edit and local matches stay usable. */}
     },true);
 }
+void App::startLyricVerification(){
+    if(closing||cfg.preview||cfg.hidden||!syncSources||now()<verifyLyricsAfter)return;
+    verifyLyricsAfter=now()+180;
+    openPortato(hwnd,cfg.root,[this](Str proof){
+        if(proof.empty()||closing||!syncSources)return;
+        auto stop=operations.get_token();
+        accountWorker.enqueue([this,stop,proof=std::move(proof)]{
+            try{
+                if(!verifyLyrics(cfg.root,proof,stop)||stop.stop_requested())return;
+                post([this]{
+                    if(closing||!syncSources||!active()||!active()->music()||textWaiting||lyrics.rich||
+                       lyrics.source==L"Imported file")return;
+                    auto src=lyricChoice(current);
+                    if(src==LyricSource::Auto||src==LyricSource::Portato||src==LyricSource::Better||
+                       src==LyricSource::Bini||src==LyricSource::Legato)lookupMusicLyrics(*active());
+                });
+            }catch(...){/* Keep the fallback clock. Never log verification data. */}
+        });
+    });
+}
 void App::lookupMusicLyrics(const Track& track,bool manual){
     auto source=lyricChoice(track.id);
     if(source==LyricSource::Auto&&!track.music()){
@@ -193,24 +215,33 @@ void App::lookupMusicLyrics(const Track& track,bool manual){
             try{
                 auto original=parseLyrics(provider->lyrics(t.path.substr(4),token));
                 original.source=L"YouTube Music";
-                if(lyricRank(original)<lyricRank(result))result=std::move(original);
+                if(fitsLyrics(original,t)&&lyricRank(original)<lyricRank(result))result=std::move(original);
             }catch(...){unavailable=true;}
         }
         if(token.stop_requested())return;
         bool needLength=extra&&!cachedTimed&&!result.timed&&t.duration<=0&&
             (source==LyricSource::Auto||source==LyricSource::Lrclib||source==LyricSource::Better||
              (source==LyricSource::Custom&&api.contains(L"{duration}")));
-        post([this,id=t.id,token,needLength,cachedTimed,source,manual,result=std::move(result),unavailable]()mutable{
+        const bool verify=extra&&t.music()&&!result.rich&&
+            (source==LyricSource::Auto||source==LyricSource::Portato||source==LyricSource::Better||
+             source==LyricSource::Bini||source==LyricSource::Legato)&&needsLyricVerification(cfg.root);
+        post([this,id=t.id,token,needLength,source,manual,verify,result=std::move(result),unavailable]()mutable{
             if(token.stop_requested()||current!=id)return;
             textWaiting=lookup=false;
             lyricsNeedLength=needLength;
+            if(verify&&!lyrics.rich)startLyricVerification();
             if(needLength&&active()&&active()->duration>0){lookupMusicLyrics(*active(),manual);return;}
-            if(result.lines.empty()){
+            if(result.lines.empty()&&lyrics.lines.empty()){
                 auto name=source==LyricSource::Auto?Str(L"Online lyrics"):Str(lyricSourceName(source));
                 lyricStatus=unavailable?name+L" unavailable":source==LyricSource::Auto?Str(L"No lyrics found"):L"No match on "+name;
                 if(manual&&!needLength)showToast(lyricStatus);
-            }else if(lyrics.lines.empty()||source!=LyricSource::Auto||
-                     (result.timed&&(cachedTimed||!lyrics.timed||result.wordTimed())))setLyrics(std::move(result));
+            }else if(!result.lines.empty()&&(source!=LyricSource::Auto||
+                     (lyrics.source!=L"Imported file"&&lyricRank(result)<lyricRank(lyrics)&&
+                      (manual||!lyrics.timed||lyricRank(result)<6)))){
+                // A second line-only response would restart the scroll
+                // without adding any word timing.
+                setLyrics(std::move(result));
+            }
             request();
         });
     },true);

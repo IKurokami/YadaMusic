@@ -85,7 +85,10 @@ struct TempoStorage {
     fs::path file;
     std::function<void(std::function<void()>)> submit;
 };
+namespace vocals { class Engine; }
 struct Audio {
+    std::shared_ptr<vocals::Engine> vocalEngine;
+    std::atomic<bool> autoVocals{};
     TempoStorage tempoStorage;
     static constexpr UINT changed=WM_APP+10,finished=WM_APP+11,failed=WM_APP+12,ready=WM_APP+13,started=WM_APP+14;
     static constexpr UINT micChanged=WM_APP+15;

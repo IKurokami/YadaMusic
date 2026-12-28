@@ -119,7 +119,7 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         case Tone::Role:case Tone::Soft:bg=theme.high;break;
         case Tone::Row:bg=theme.surface.alpha(.76f);ink=theme.sub;break;
         case Tone::Transport:bg=theme.accent;ink=theme.onAccent;break;
-        case Tone::Play:bg=theme.alt;ink=theme.onAlt;selected=mix(bg,theme.panel,.15f);onSelected=ink;break;
+        case Tone::Play:bg=theme.alt;ink=theme.onAlt;selected=theme.selectedPlay();onSelected=ink;break;
         default:break;
         }
         if(vertical){selected=theme.tint;onSelected=theme.onTint;}

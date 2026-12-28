@@ -14,6 +14,7 @@ inline Color mix(Color a,Color b,float t){
 struct Theme {
     Color bg,surface,low,high,muted,ink,sub,accent,onAccent,tint,onTint,alt,onAlt,player,panel,red;
     static Theme make(uint32_t seed,bool dark);
+    Color selectedPlay() const {return mix(alt,panel,.15f);}
     Theme blend(const Theme& other,float t) const;
 };
 }

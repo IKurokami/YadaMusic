@@ -30,11 +30,17 @@ float roundBox(float2 p,float2 dimensions,float radius) {
 float distanceAt(float2 pos,float2 p,float radius) {
     float a=roundBox(p,bounds.zw,radius);
     if(optics.y<=0)return a;
-    float b=roundBox(pos-other.xy,other.zw,min(other.z,other.w));
+    // Grow the volume shoulder out of the rim. A capsule already inside
+    // the artwork must never contribute an internal edge or a normal.
+    bool rail=optics.w>.5 && optics.w<1.5;
+    float2 center=other.xy;
+    if(rail)center.x=lerp(bounds.x+bounds.z-other.z-optics.y,other.x,saturate(interaction.z));
+    float b=roundBox(pos-center,other.zw,min(other.z,other.w));
     // Keep the SDF exact outside the join. Evaluating b+(a-b) there
     // lets rounding on the moving fader perturb the opposite rim's normal.
     float overlap=saturate(1.-abs(a-b)/optics.y);
-    return min(a,b)-.25*optics.y*overlap*overlap;
+    float joined=min(a,b)-.25*optics.y*overlap*overlap;
+    return rail?lerp(a,joined,smoothstep(0.,.55,interaction.z)):joined;
 }
 // Sample within the part of the backdrop copied for this lens.
 SamplerState linearClamp : register(s0);
@@ -198,7 +204,8 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         float2 reflection=float2(bounds.x+bounds.z-(11.+27.*across)*dp,
             pos.y+(pos.y-other.y)*(.08-.21*across));
         sourcePos=lerp(sourcePos,reflection,side);
-        if(other.z>0)sourcePos.x=min(sourcePos.x,bounds.x+bounds.z-7.5*dp);
+        float pull=smoothstep(0.,.72,interaction.z)*shoulder;
+        sourcePos.x=lerp(sourcePos.x,min(sourcePos.x,bounds.x+bounds.z-7.5*dp),pull);
         float2 fringe=normal*dp*(.65*bevel+.45*side);
         float3 original=scene.Load(int3(int2(pos-sampleBox.xy),0)).rgb;
         float3 refracted=float3(readAt(sourcePos+fringe).r,readAt(sourcePos).g,readAt(sourcePos-fringe).b);

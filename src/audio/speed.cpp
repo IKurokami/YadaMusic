@@ -43,12 +43,13 @@ unsigned PlaybackReader::decoded(float* dest,unsigned frames){
         n=std::min(frames,unsigned((preview.size()-previewOffset)/2));
         std::copy_n(preview.data()+previewOffset,2*n,dest);
         previewOffset+=2*n;cursor+=n;
-        if(previewOffset==preview.size())std::vector<float>().swap(preview);
+        if(previewOffset==preview.size()){std::vector<float>().swap(preview);previewOffset=0;}
     }
 #endif
     n+=Reader::pull(dest+2*n,frames-n);
 #ifndef YADA_AUDIO_ONLY
     if(monitor&&n)monitor(start,dest,n);
+    if(separated&&n)separated->apply(dest,n,cursor-n,vocalDepth);
 #endif
     if(trace)trace->push(cursor-n,dest,n);
     return n;

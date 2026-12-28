@@ -209,6 +209,7 @@ std::string snapshot(const Music& m,const std::vector<Member>& people,const std:
                 {"pos",m.position},{"rate",m.rate},{"duration",m.duration},{"sound",soundInfo(m.sound)},{"filters",filters}};
     if(m.queued)state["queued"]=std::min(*m.queued,maxQueue);
     if(m.karaoke.singer)state["karaoke"]={{"singer",m.karaoke.singer},{"reduceVocals",m.karaoke.reduceVocals}};
+    if(m.karaoke.singer&&m.karaoke.reduceVocals&&m.karaoke.leadOnly)state["karaoke"]["leadOnly"]=true;
     if(m.karaoke.interactive){
         if(m.karaoke.voiceChat)state["karaoke"]["voiceChat"]=true;
         auto& turns=state["karaoke"]["turns"]=Json::array();
@@ -251,6 +252,7 @@ unsigned readSnapshot(Status& s,std::string_view bytes){
         auto singer=unsigned(bounded(k->at("singer"),1,INT_MAX));
         require(s.member(singer));
         m.karaoke={singer,k->at("reduceVocals").get<bool>()};
+        m.karaoke.leadOnly=m.karaoke.reduceVocals&&k->value("leadOnly",false);
         if(auto turns=k->find("turns");turns!=k->end()){
             require(turns->is_array()&&turns->size()<=maxTurns);
             m.karaoke.interactive=true;

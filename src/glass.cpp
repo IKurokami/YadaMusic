@@ -122,7 +122,8 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     D3D11_BOX source{UINT(region.x*s),UINT(region.y*s),0,
         std::min(width,UINT(std::ceil(region.r()*s))),std::min(height,UINT(std::ceil(region.b()*s))),1};
     const bool taskbarLens=l.material==Lens::Material::Taskbar;
-    g.reserve(d3.Get(),source.right-source.left,source.bottom-source.top,taskbarLens);
+    const UINT headroom=l.material==Lens::Material::Cover?UINT(std::ceil(6*s)):0;
+    g.reserve(d3.Get(),source.right-source.left+headroom,source.bottom-source.top,taskbarLens);
     auto shape=[s](Rect v){return Surface::Row{v.cx()*s,v.cy()*s,v.w*s*.5f,v.h*s*.5f};};
     auto radius=[&](float value){return std::min({value,r.w*.5f,r.h*.5f})*s;};
     Surface values{shape(r),shape(l.joined),

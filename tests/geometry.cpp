@@ -345,6 +345,12 @@ int wmain(int argc,wchar_t** argv) try {
     for(float button:{44.f,54.f,64.f}){
         Rect from{TitleBar{width}.right()-button,16,button,44};
         auto to=controls::destination(width,height);
+        VERIFY(CoverFrame::volumeReveal(CoverFrame::landed)==0);
+        VERIFY(CoverFrame::volumeReveal(1)==1);
+        for(int j=1;j<=1000;++j){
+            auto delta=CoverFrame::volumeReveal(j*.001f)-CoverFrame::volumeReveal((j-1)*.001f);
+            VERIFY(delta>=0&&delta<.018f);
+        }
         auto r=controls::surface(from,to,0);
         VERIFY(r.x==from.x&&r.y==from.y&&r.w==from.w&&r.h==from.h);
         for(int i=1;i<=100;i++){

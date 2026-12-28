@@ -5,6 +5,10 @@
 namespace pm {
 struct CoverFrame {
     static constexpr float pad=6,shoulder=44;
+    static constexpr float landed=.91f;
+    static float volumeReveal(float p){
+        return flow::smooth(std::clamp((p-landed)/(1.f-landed),0.f,1.f));
+    }
     static Rect fit(Rect room,float aspect){
         auto h=std::min(std::max(1.f,room.h-2*pad),std::max(1.f,room.w-pad-shoulder)/aspect);
         auto photo=room.center(h*aspect,h);

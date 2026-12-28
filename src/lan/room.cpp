@@ -1134,7 +1134,7 @@ std::unique_ptr<Room> Room::host(const Network& network,Str name,AudioPipe& sour
     ptr->model.host=true;
     ptr->local={1,displayName(name),std::move(photo),allAccess,shape%shapeCount};
 #ifndef YADA_LISTEN_ONLY
-    if(mode==RoomMode::Karaoke)ptr->model.music.karaoke={ptr->local.id,true,true};
+    if(mode==RoomMode::Karaoke)ptr->model.music.karaoke={ptr->local.id,false,true};
 #else
     if(mode!=RoomMode::Listen)throw std::invalid_argument("Only listening rooms are available in Lite");
 #endif
@@ -1288,11 +1288,12 @@ bool Room::nextSinger(){
     auto& s=impl->model;
     return s.host&&s.live&&s.music.karaoke.singer&&impl->rotateSinger();
 }
-bool Room::setVocalReduction(bool enabled){
+bool Room::setVocalReduction(bool enabled,bool leadOnly){
     std::scoped_lock guard(impl->mutex);
     auto& s=impl->model;
     if(!s.host||!s.live||!s.music.karaoke.singer)return false;
     s.music.karaoke.reduceVocals=enabled;
+    s.music.karaoke.leadOnly=enabled&&leadOnly;
     impl->dirty=true;
     return true;
 }

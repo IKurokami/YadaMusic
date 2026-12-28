@@ -22,6 +22,25 @@ int main()try{
     // colour outside the panel, the highlight and the setting survive a
     // nested menu. Zero restores the exact unmodified frame.
     c.resize(960,580,96);
+    // The first nonzero shoulder must not move the entire right rim.
+    auto cover=[&](float energy){
+        c.begin(Color::rgb(0x192234),false);
+        for(int x=120;x<476;x+=4)c.box({float(x),90,2,338},0,Color::rgb(0xffe448));
+        Lens l{28,energy,0,0,-500,-500,{475,155,28,209},26,Lens::Material::Cover};
+        if(!energy)l.softness=0;
+        c.glass({120,90,356,338},Color::rgb(0x577994),l);
+        c.capture(file);check(c.end());return Frame(file);
+    };
+    {
+        auto idle=cover(0),first=cover(.0001f),shown=cover(1),again=cover(0);
+        unsigned pulse=0,extent=0;
+        for(unsigned y=90;y<428;++y)for(unsigned x=450;x<510;++x){
+            auto i=y*idle.w+x;
+            pulse+=idle.pixels[i]!=first.pixels[i];extent+=idle.pixels[i]!=shown.pixels[i];
+            if(idle.pixels[i]!=again.pixels[i])throw std::runtime_error("Unstable volume rim");
+        }
+        if(pulse>32||extent<2000)throw std::runtime_error("Volume shoulder popped or did not open");
+    }
     auto itemFrame=[&](int dim,bool solid=false){
         c.glassDim=dim;c.solidMaterials=solid;
         auto palette=Theme::make(0x497aba,true);

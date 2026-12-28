@@ -209,6 +209,7 @@ void App::performAction(Action a){
     case A::FindRecording:findRoomRecording(id);return;
 #if YADA_FULL
     case A::VersionAction:versionAction(a);request();break;
+    case A::Vocal:vocalAction(a);break;
     case A::Deck:deckAction(a);break;
     case A::DeckLibrary:
         if(together.guest())break;
@@ -558,8 +559,7 @@ void App::performAction(Action a){
         if(upNext.open)toggleUpNext(false);
         panelLyrics.enabled=!panelLyrics.enabled;
         panelLyrics.manualUntil=0;
-        if(panelLyrics.enabled&&active()&&active()->music()&&lyrics.needsLookup()&&!textWaiting)
-            lookupMusicLyrics(*active());
+        ensurePanelLyrics();
         persist();break;
 #if YADA_FULL
     case A::VideoMode:

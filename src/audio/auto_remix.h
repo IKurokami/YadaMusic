@@ -7,6 +7,7 @@ namespace pm::automix {
 struct Part {
     Map map;
     std::vector<float> cue;
+    std::shared_ptr<vocals::Track> separatedCue;
     // Eight source beats for the B layer. Preserve the full B intro for
     // the later handoff, even when a drop fires multiple times on A.
     void intro(const std::vector<float>& pcm,std::stop_token stop){
@@ -190,7 +191,7 @@ struct Layer {
         p.tempo=tempo(opt,bpm,token).rate;
         return p;
     }
-    float low[2]{},other[2]{},wet{},previousNoise{},envelope{};
+    float low[2]{},other[2]{},wet{},previousNoise{},envelope{},cueMix{};
     unsigned seed=137;
     bool render(float* pcm,unsigned n,double at,double rate,const AutoRemix& opt,const Part* next=nullptr){
         auto& m=part.map;
@@ -221,10 +222,16 @@ struct Layer {
                 size_t frames=next->cue.size()/2;
                 size_t k=std::min(frames-1,size_t((int(offset)%8+slice)*frames/8));
                 float a=next->cue[2*k],b=next->cue[2*k+1];
+                auto& ai=next->separatedCue;
+                float target=ai&&ai->ready()?1.f:0.f;
+                cueMix+=std::clamp(target-cueMix,-1.f/960,1.f/960);
+                if(ai&&cueMix>0){
+                    a-=cueMix*ai->sample(k,0);b-=cueMix*ai->sample(k,1);
+                }
                 other[0]+=.019f*(a-other[0]);other[1]+=.019f*(b-other[1]);
                 float edge=float(std::min({1.,phase*90,(1-phase)*65,(1-slice)*65}));
                 float amount=wet*burst*edge*(vina?.38f:.88f);
-                float center=(a+b)*.5f;
+                float center=(a+b)*.5f*(1-(ai?cueMix:0));
                 l+=amount*(a-.74f*center+.52f*other[0]-.63f*low[0]-.15f*l);
                 r+=amount*(b-.74f*center+.52f*other[1]-.63f*low[1]-.15f*r);
             }

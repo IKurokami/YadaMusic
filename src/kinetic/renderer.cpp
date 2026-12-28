@@ -251,7 +251,11 @@ Surface& Painter::render(const Frame& frame){
         {L"inDur"_k,entry},{L"outDur"_k,leaving},
         {L"layout"_k,layout},{L"enter"_k,enter},{L"hold"_k,hold},{L"exit"_k,exit},
         {L"treat"_k,treat},{L"cam"_k,cam},{L"bg"_k,bg}});
-    bool whole=joined(frame.text);
+    // The focus and bubble presets can crop a later word or draw only
+    // a decoration at its onset. Keep the complete shaped run for synced
+    // vocals, with the same entrance, exit and per-word DirectWrite mask.
+    bool whole=joined(frame.text)||(lyricsOnly&&frame.wordTimed&&!frame.karaoke.tokens.empty()&&
+        (layout==L"tyLineFocus"_v||layout==L"bubble"_v));
     auto params=whole?record():def[L"plan"_k]({randomStream(seed),cut,st});
     if(layout==L"center"_v){
         // Avoid a stretched face or widely spaced words during fast verses.

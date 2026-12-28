@@ -175,6 +175,7 @@ public:
         Rect origin,previousOrigin;
         Color border;
         std::span<const Rect> before,after;
+        float peek{},side{};
     };
     Color pageColor()const{return page.base;}
     bool stardust(const Stardust&,Pane& previous,groups::Corners);

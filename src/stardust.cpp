@@ -73,10 +73,10 @@ bool Canvas::stardust(const Stardust& f,Pane& previous,groups::Corners corners){
     data.border=f.border;
     data.orbit={galaxy.cx()-r.x,galaxy.cy()-r.y,galaxy.w*.5f,galaxy.h*.5f};
     data.timing={f.age,f.time,f.offset,float(n)};
-    data.theme={page.base.r,page.base.g,page.base.b,1};
+    data.theme={page.base.r,page.base.g,page.base.b,f.peek};
     data.corners={corners.top.leading,corners.top.trailing,corners.bottom.leading,corners.bottom.trailing};
     data.craft={f.bodyY-r.y,f.scale,f.open,f.motion};
-    auto route=WingFlight::at(f.time,r.w,f.offset);
+    auto route=WingFlight::at(f.time,r.w,f.offset,f.peek,f.side);
     data.course={route.x,route.y,std::cos(route.turn),std::sin(route.turn)};
     data.craft[1]*=route.zoom;
     D3D11_MAPPED_SUBRESOURCE map{};
@@ -113,7 +113,7 @@ bool Canvas::stardust(const Stardust& f,Pane& previous,groups::Corners corners){
     g->VSSetShaderResources(0,2,textures);g->PSSetShaderResources(0,3,textures);
     g->VSSetSamplers(0,1,optics.linear.GetAddressOf());
     g->PSSetSamplers(0,1,optics.linear.GetAddressOf());
-    bool flying=f.time>.42f&&f.time<3.47f;
+    bool flying=f.time>.42f&&f.time<3.47f&&f.peek<.60f;
     g->DrawInstanced(4,1+(flying?count+n:0),0,0);
     ID3D11ShaderResourceView* empty[3]{};
     g->VSSetShaderResources(0,2,empty);g->PSSetShaderResources(0,3,empty);

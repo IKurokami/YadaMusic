@@ -303,7 +303,7 @@ void App::deckSurface(float x,float& y,float w){
     float deckHeight=std::clamp(scroller.h-strip-barH-18,436.f,645.f);
     float zoom=std::clamp((scroller.h-strip-barH-18)/deckHeight,.83f,1.f);
     float manualHeight=strip+6+(w>=940?deckHeight*zoom:w>=638?deckHeight*2+6:deckHeight*3+12)+9+48+53;
-    float autoHeight=(stackAuto?368.f:184.f)+78+55+(stackAuto?50*flow::smooth(vinaAmount):0);
+    float autoHeight=(stackAuto?368.f:184.f)+78+105+(stackAuto?50*flow::smooth(vinaAmount):0);
     float panelHeight=std::lerp(manualHeight,autoHeight,automaticAmount);
     if(feedback.automatic.active()||feedback.vinahouse.active())panelHeight=std::round(panelHeight*2)*.5f;
 
@@ -435,6 +435,9 @@ void App::deckSurface(float x,float& y,float w){
         }
         if(stackAuto)y+=50*flow::smooth(vinaAmount);
         pill({A::Nav,Id(Page::Queue)},{x+w-156,y,156,42},ic::queue_music,L"Play queue",theme.high,theme.ink);
+        bool enabled=vocal.mix!=vocals::Mode::Off;
+        pill({A::Vocal,0},{x,y+50,w,42},ic::graphic_eq,vocalLabel(false),
+            enabled?theme.tint:theme.low,enabled?theme.onTint:theme.ink);
     });
     deckPanel(false,[&](float y){
         float h=deckHeight;

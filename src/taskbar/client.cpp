@@ -2,6 +2,8 @@
 #include "taskbar/transition.h"
 #include "taskbar/protocol.h"
 #include "taskbar/labels.h"
+#include "taskbar/style.h"
+#include "groups.h"
 #include <dcomp.h>
 #include <d2d1_1helper.h>
 #include <cmath>
@@ -44,6 +46,34 @@ struct Highlight {
         from=value;target=next;start=now;moving=animate;
         if(!animate){value={};if(next!=Status)value[next]=1;}
         return true;
+    }
+};
+struct TransportMotion {
+    using Clock=Highlight::Clock;
+    struct Frame {
+        std::array<Color,4> colors{};
+        float selected{};
+    } value,from,to;
+    Clock::time_point start{};
+    std::array<unsigned,4> target{};
+    bool moving{};
+    void sample(Clock::time_point now){
+        float t=std::clamp(std::chrono::duration<float>(now-start).count()/.20f,0.f,1.f);
+        float ease=1-(1-t)*(1-t)*(1-t);
+        for(size_t i=0;i<value.colors.size();++i)value.colors[i]=mix(from.colors[i],to.colors[i],ease);
+        value.selected=std::lerp(from.selected,to.selected,ease);
+        moving=t<1;
+    }
+    void sync(const Song& song,Clock::time_point now,bool animate){
+        animate=animate&&!song.reduce;
+        if(animate&&target==song.transport&&to.selected==float(song.playing))return;
+        if(moving)sample(now);
+        from=value;start=now;
+        moving=animate&&target[0]!=target[1]&&song.transport[0]!=song.transport[1];
+        target=song.transport;
+        for(size_t i=0;i<target.size();++i)to.colors[i]=Color::rgb(target[i]);
+        to.selected=float(song.playing);
+        if(!moving)value=to;
     }
 };
 struct Graphics {
@@ -94,7 +124,7 @@ struct Graphics {
         dc->DrawBitmap(cover.Get(),art,opacity,D2D1_INTERPOLATION_MODE_LINEAR,RectF(x,y,x+len,y+len));
         dc->PopLayer();
     }
-    void draw(const Message& box,const Song& song,const Highlight::Levels& hot={},Lift lift={}){
+    void draw(const Message& box,const Song& song,const TransportMotion::Frame& style,const Highlight::Levels& hot,Lift lift){
         using namespace D2D1;
         artwork(song);
         const bool dark=box.flags&ipc::Dark;
@@ -166,17 +196,18 @@ struct Graphics {
                 float focus=hot[main?Toggle:(i?Next:Previous)];
                 float depth=std::min(cell.w,cell.h)*.5f;
                 int pair=main?2:0;
-                auto fill=ColorF(main?0xffb4a7:0xd3baff),ink=ColorF(main?0x511b14:0x390071);
+                auto fill=accent,ink=ColorF(dark?0x11131b:0xffffff);
                 if(song.transport[pair]!=song.transport[pair+1]){
-                    fill=ColorF(song.transport[pair]);ink=ColorF(song.transport[pair+1]);
+                    auto color=[](Color c){return ColorF(c.r,c.g,c.b);};
+                    fill=color(style.colors[pair]);ink=color(style.colors[pair+1]);
                 }
                 if(box.flags&ipc::HighContrast){
                     fill=fg;auto bg=GetSysColor(COLOR_WINDOW);
                     ink=ColorF(GetRValue(bg)/255.f,GetGValue(bg)/255.f,GetBValue(bg)/255.f);
                 }
-                fill.r=std::lerp(fill.r,ink.r,.11f*focus);
-                fill.g=std::lerp(fill.g,ink.g,.11f*focus);
-                fill.b=std::lerp(fill.b,ink.b,.11f*focus);
+                fill.r=std::lerp(fill.r,ink.r,.085f*focus);
+                fill.g=std::lerp(fill.g,ink.g,.085f*focus);
+                fill.b=std::lerp(fill.b,ink.b,.085f*focus);
                 brush->SetColor(fill);
                 float rx=cell.w*.5f,ry=cell.h*.5f;
                 if(!lift.slot){
@@ -184,11 +215,12 @@ struct Graphics {
                     else ry+=std::min(minor*.035f*focus,std::max(0.f,rx-ry));
                 }
                 auto rect=RectF(x-rx,y-ry,x+rx,y+ry);
+                // A lone Play button keeps the same interior corners as in the full group.
+                auto outline=groups::buttonEnds(main?1:i,3,depth,vertical,focus,0,main?style.selected:0.f);
                 for(int end=0;end<2;++end){
-                    bool outer=main||(!end&&i==0)||(end&&i==ui.count-1);
                     auto cut=vertical?RectF(x-rx-1,end?y:y-ry-1,x+rx+1,end?y+ry+1:y):
                                       RectF(end?x:x-rx-1,y-ry-1,end?x+rx+1:x,y+ry+1);
-                    float radius=depth*(outer?1.f:.28f+.24f*focus);
+                    float radius=end?outline.trailing:outline.leading;
                     dc->PushAxisAlignedClip(cut,D2D1_ANTIALIAS_MODE_ALIASED);
                     dc->FillRoundedRectangle(RoundedRect(rect,radius,radius),brush.Get());
                     dc->PopAxisAlignedClip();
@@ -223,6 +255,7 @@ struct Surface {
     Lift lift{};
     Message box;
     Highlight hover;
+    TransportMotion transport;
     ipc::Handle handle;
     ComPtr<IDXGISwapChain1> swap;
     void layout(Graphics& g,HANDLE explorer,const Message& next,const Song& song){
@@ -231,6 +264,8 @@ struct Surface {
         bool redraw=create||resize||box.flags!=next.flags||box.dpi!=next.dpi;
         if(!create&&box.surface!=next.surface)throw E_INVALIDARG;
         if(create||resize||!(next.flags&ipc::Visible)||((box.flags^next.flags)&ipc::Vertical))hover={};
+        if(create||!(next.flags&ipc::Visible)||!(box.flags&ipc::Visible))
+            transport.sync(song,Highlight::Clock::now(),false);
         box=next;
         if(create){
             swap.Reset();
@@ -255,7 +290,7 @@ struct Surface {
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
         require(g.dc->CreateBitmapFromDxgiSurface(buffer.Get(),&props,&target));
         g.dc->SetTarget(target.Get());
-        try{g.draw(box,song,hover.value,lift);}catch(...){g.dc->SetTarget(nullptr);throw;}
+        try{g.draw(box,song,transport.value,hover.value,lift);}catch(...){g.dc->SetTarget(nullptr);throw;}
         g.dc->SetTarget(nullptr);target.Reset();buffer.Reset();
         require(swap->Present(1,0));
     }
@@ -269,8 +304,9 @@ struct Client::Worker {
     std::mutex mutex;
     Song pending;
     Lift motion{};
-    Anchor panelAnchor{};
+    Anchor panelAnchor{},clicked{};
     U hoverSlot{},attachedSlot{};
+    unsigned long long visit{};
     void point(const Message& b,const Message* pointer,bool layout=false){
         if(!pointer&&attachedSlot!=b.slot)return;
         bool inside=layout?hoverSlot==b.slot:pointer&&!(pointer->flags&ipc::Leave);
@@ -279,6 +315,12 @@ struct Client::Worker {
         if(inside)attachedSlot=b.slot;
         Anchor next{};
         next.slot=b.slot;
+        if(pointer&&inside){
+            // A toggle or Explorer restart may replace the worker.
+            static std::atomic<unsigned long long> nextVisit{};
+            visit=++nextVisit;
+        }
+        next.visit=visit;
         next.inside=inside;next.lost=!pointer&&!layout;
         if(next.lost)attachedSlot=0;
         else{
@@ -368,9 +410,10 @@ struct Client::Worker {
                 return true;
             }
             const auto now=ipc::Deadline::Clock::now();
-            for(auto& [id,s]:slots)if(s.hover.moving){
-                s.hover.sample(now);
-                if(s.hover.moving)timer.at=now+std::chrono::milliseconds(14);
+            for(auto& [id,s]:slots)if(s.hover.moving||s.transport.moving){
+                if(s.hover.moving)s.hover.sample(now);
+                if(s.transport.moving)s.transport.sample(now);
+                if(s.hover.moving||s.transport.moving)timer.at=now+std::chrono::milliseconds(14);
                 s.paint(*graphics,song);
             }
             return true;
@@ -412,9 +455,22 @@ struct Client::Worker {
                 s.hover.select(target,ipc::Deadline::Clock::now(),animate&&!song.reduce);
                 if(s.hover.moving)timer.after(1);
                 else s.paint(*graphics,song);
-            }else if(inside&&hit!=Status){
-                auto cmd=m.flags&ipc::RightClick?Menu:hit;
-                if(cmd==Open||cmd==Menu)point(b,nullptr);
+            }else if(inside){
+                auto cmd=tapCommand(hit,(m.flags&ipc::RightClick)!=0);
+                if(cmd==Status)return true;
+                if(cmd==Open||cmd==Menu||song.title.empty()){
+                    // Keep tap geometry even when Leave invalidates the hover
+                    // slot before the app handles Open (including touch).
+                    RECT bounds{b.x,b.y,b.x+LONG(b.width),b.y+LONG(b.height)};
+                    {
+                        std::lock_guard lock(mutex);
+                        if(panelAnchor.inside&&panelAnchor.slot==b.slot)bounds=panelAnchor.bounds;
+                        clicked={bounds,b.dpi,controls.vertical,false,false,b.slot};
+                    }
+                    // Keep the current pointer visit through the context menu.
+                    // Only leaving and entering again can start a new dwell.
+                    if(cmd!=Menu)point(b,nullptr);
+                }
                 PostMessageW(owner,message,song.title.empty()&&cmd!=Menu?Open:cmd,0);
             }
             return true;
@@ -428,9 +484,14 @@ struct Client::Worker {
             }
             if(!ready)return true;
             if(changed&&!size(Op::Resize))return false;
+            auto now=Highlight::Clock::now();
             for(auto& [id,s]:slots){
                 auto lift=current.slot==id?current:Lift{};
                 if(!changed&&lift==s.lift)continue;
+                if(changed){
+                    s.transport.sync(song,now,(s.box.flags&ipc::Visible)!=0);
+                    if(s.transport.moving)timer.after(1);
+                }
                 s.lift=lift;s.paint(*graphics,song);
             }
             return true;
@@ -472,10 +533,10 @@ void Client::expand(const Lift& next){
     worker->motion=visible;SetEvent(worker->wake.h);
 }
 bool Client::visible()const{return worker&&worker->state==Worker::Showing;}
-Anchor Client::anchor()const{
+Anchor Client::anchor(bool click)const{
     if(!worker)return {};
     std::lock_guard lock(worker->mutex);
-    return worker->panelAnchor;
+    return click?worker->clicked:worker->panelAnchor;
 }
 const wchar_t* Client::status()const{
     if(!worker)return L"Show a mini player with the YadaMusic Windhawk mod";

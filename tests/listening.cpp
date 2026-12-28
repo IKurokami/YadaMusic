@@ -312,7 +312,7 @@ void karaoke(){
     auto host=Room::host(networks(true).front(),L"Host",source,{},0,false,RoomMode::Karaoke);
     REQUIRE(eventually([&]{return host->status().live;}));
     auto start=host->status();
-    REQUIRE(start.music.karaoke.singer==start.me&&start.music.karaoke.reduceVocals);
+    REQUIRE(start.music.karaoke.singer==start.me&&!start.music.karaoke.reduceVocals);
     REQUIRE(!host->nextSinger());
 
     auto first=Room::join(start.invite,L"Mai",0,true,&a);
@@ -330,7 +330,11 @@ void karaoke(){
             return true;
         });
     };
-    REQUIRE(turn(start.me,true));
+    REQUIRE(turn(start.me,false));
+    REQUIRE(host->setVocalReduction(true,true)&&turn(start.me,true));
+    REQUIRE(eventually([&]{return first->status().music.karaoke.leadOnly&&second->status().music.karaoke.leadOnly;}));
+    REQUIRE(host->setVocalReduction(true,false));
+    REQUIRE(eventually([&]{return !first->status().music.karaoke.leadOnly&&!second->status().music.karaoke.leadOnly;}));
     // Even full sound and playback access cannot configure karaoke. A turn
     // can still pass to someone with no control permissions.
     REQUIRE(host->setAccess(mai,0)&&host->setAccess(minh,allAccess));

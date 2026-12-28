@@ -2,11 +2,77 @@
 // Standalone Windows integration test. No Explorer access or Windhawk installation.
 #include "taskbar/client.cpp"
 #include "taskbar/edge.h"
+#include "taskbar/context_menu.h"
 #include <cstdio>
 #include <fstream>
 #include <cassert>
 using namespace pm::taskbar;
 namespace wire=::yada::wire;
+
+// Use a separate non-input desktop. Never display the test popup on the
+// user's desktop, move the cursor, or synthesize system input.
+void checkContextMenu(){
+    auto name=L"YadaMenuTest-"+std::to_wstring(GetCurrentProcessId());
+    auto desktop=CreateDesktopW(name.c_str(),nullptr,nullptr,0,GENERIC_ALL,nullptr);
+    if(!desktop){puts("Isolated popup test skipped (desktop unavailable)");return;}
+    std::thread test([desktop]{
+        if(!SetThreadDesktop(desktop)){puts("Isolated popup test skipped (desktop inaccessible)");return;}
+        auto owner=CreateWindowW(L"STATIC",nullptr,WS_POPUP,0,0,1,1,nullptr,nullptr,nullptr,nullptr);
+        assert(owner);
+        static thread_local HMENU menu;
+        static thread_local int step,scenario;
+        menu=CreatePopupMenu();
+        assert(menu&&AppendMenuW(menu,MF_STRING,1,L"Open")&&AppendMenuW(menu,MF_STRING,2,L"Exit"));
+        for(scenario=0;scenario<5;++scenario){
+            step=0;
+            RAWINPUTDEVICE existing{HID_USAGE_PAGE_GENERIC,HID_USAGE_GENERIC_MOUSE,0,owner};
+            if(scenario==4)assert(RegisterRawInputDevices(&existing,1,sizeof(existing)));
+            UINT before{};
+            GetRegisteredRawInputDevices(nullptr,&before,sizeof(RAWINPUTDEVICE));
+            {
+                ContextMenu tracking(owner,menu);
+                UINT during{};
+                GetRegisteredRawInputDevices(nullptr,&during,sizeof(RAWINPUTDEVICE));
+                if(scenario==4)assert(during==before);
+                else if(GetForegroundWindow()!=owner)assert(during==before+1);
+                auto timer=SetTimer(owner,1,25,[](HWND window,UINT,UINT_PTR,DWORD){
+                    RECT rect{};
+                    assert(GetMenuItemRect(nullptr,menu,0,&rect));
+                    POINT inside{(rect.left+rect.right)/2,(rect.top+rect.bottom)/2};
+                    POINT outside{rect.left-100,rect.top-100};
+                    ++step;
+                    if(step==1){
+                        ContextMenu::mouseEvent(RI_MOUSE_RIGHT_BUTTON_UP,outside);
+                        ContextMenu::mouseEvent(RI_MOUSE_LEFT_BUTTON_DOWN,inside);
+                    }else if(step==2){
+                        if(scenario==0)ContextMenu::mouseEvent(RI_MOUSE_LEFT_BUTTON_DOWN,outside);
+                        if(scenario==1)ContextMenu::mouseEvent(RI_MOUSE_RIGHT_BUTTON_DOWN,outside);
+                        if(scenario==2)SendMessageW(window,WM_CANCELMODE,0,0);
+                        if(scenario>=3)ContextMenu::cancel();
+                    }else EndMenu();
+                });
+                assert(timer);
+                auto choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,100,100,0,owner,nullptr);
+                KillTimer(owner,timer);
+                assert(!choice&&step==2);
+            }
+            UINT after{};
+            GetRegisteredRawInputDevices(nullptr,&after,sizeof(RAWINPUTDEVICE));
+            assert(before==after);
+            if(scenario==4){
+                RAWINPUTDEVICE original{};
+                assert(GetRegisteredRawInputDevices(&original,&after,sizeof(original))==1);
+                assert(original.hwndTarget==owner&&original.dwFlags==0);
+                existing.dwFlags=RIDEV_REMOVE;existing.hwndTarget=nullptr;
+                assert(RegisterRawInputDevices(&existing,1,sizeof(existing)));
+            }
+        }
+        DestroyMenu(menu);DestroyWindow(owner);
+        puts("Native popup outside clicks, cancellation, reopening and input cleanup passed");
+    });
+    test.join();
+    CloseDesktop(desktop);
+}
 
 void checkPipe(){
     using namespace wire;
@@ -59,6 +125,30 @@ void checkHover(){
     m.x=m.y=0;assert(m.valid());
     m.flags=RightClick;assert(!m.valid());
 
+    HoverGate gate;
+    Anchor anchor{{40,30,320,78},96,false,true,false,1,1};
+    assert(gate.permits(anchor));
+    // A pointer returning mid-collapse must leave again. Layout notifications
+    // and motion over the stationary slot keep the same visit.
+    gate.dismiss(anchor);
+    anchor.bounds.left+=4;anchor.dpi=144;
+    assert(!gate.permits(anchor));
+    anchor.inside=false;
+    assert(!gate.permits(anchor));
+    anchor.inside=true;++anchor.visit;
+    assert(gate.permits(anchor));
+    gate.menu=true;
+    ++anchor.visit;
+    assert(!gate.permits(anchor));
+    gate.dismiss(anchor);gate.menu=false;
+    assert(!gate.permits(anchor));
+    anchor.slot=2;++anchor.visit;
+    assert(gate.permits(anchor));
+    for(auto hit:{Open,Previous,Toggle,Next,Status}){
+        assert(tapCommand(hit,true)==Menu);
+        assert(tapCommand(hit,false)==hit);
+    }
+    puts("Return during collapse, context menu and fresh hover passed");
     Highlight hover;
     using namespace std::chrono_literals;
     auto now=Highlight::Clock::now();
@@ -94,9 +184,80 @@ void checkDeadline(){
     assert(calls==2);
 }
 
+void checkTransport(Graphics& g){
+    using namespace std::chrono_literals;
+    pm::Theme palette{};
+    palette.accent=pm::Color::rgb(0x29bcab);palette.onAccent=pm::Color::rgb(0x05171e);
+    palette.alt=pm::Color::rgb(0xbfa0ee);palette.onAlt=pm::Color::rgb(0x051534);
+    palette.panel=pm::Color::rgb(0x212324);
+    Song song{L"Now Playing",L"YadaMusic"};
+    auto set=[&](bool playing){
+        song.playing=playing;song.transport=transportColors(palette,playing);
+    };
+    auto now=Highlight::Clock::now();
+    TransportMotion motion;
+    set(false);motion.sync(song,now,false);
+    assert(song.transport[2]==0xbfa0ee&&motion.value.selected==0);
+    set(true);motion.sync(song,now,true);
+    motion.sample(now+60ms);
+    float mid=motion.value.selected;
+    assert(mid>0&&mid<1);
+    set(false);motion.sync(song,now+60ms,true);
+    assert(motion.value.selected==mid);
+    motion.sample(now+300ms);
+    assert(!motion.moving&&motion.value.selected==0);
+    // Only the palette changes while the song and playback state stay fixed.
+    palette.accent=pm::Color::rgb(0x4593df);
+    set(false);motion.sync(song,now+300ms,true);
+    assert(motion.moving);
+    motion.sample(now+540ms);
+    assert(!motion.moving&&motion.value.colors[0].r==palette.accent.r);
+    song.reduce=true;
+    for(bool vertical:{false,true})for(unsigned length:{96u,280u}){
+        wire::Message box(wire::Op::Layout);
+        box.slot=1;box.dpi=96;box.flags=wire::Visible|wire::Dark;
+        box.width=length;box.height=48;
+        if(vertical){std::swap(box.width,box.height);box.flags|=wire::Vertical;}
+        Controls bar(float(box.width),float(box.height),vertical);
+        auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+        ComPtr<ID2D1Bitmap1> frame,readback;
+        auto size=D2D1::SizeU(box.width,box.height);
+        require(g.dc->CreateBitmap(size,nullptr,0,&props,&frame));
+        props.bitmapOptions=D2D1_BITMAP_OPTIONS_CPU_READ|D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+        require(g.dc->CreateBitmap(size,nullptr,0,&props,&readback));
+        for(bool play:{true,false}){
+            set(play);motion.sync(song,now+600ms,true);
+            assert(!motion.moving&&motion.value.selected==float(play));
+            g.dc->SetTarget(frame.Get());
+            g.draw(box,song,motion.value,{},{});
+            g.dc->SetTarget(nullptr);
+            require(readback->CopyFromBitmap(nullptr,frame.Get(),nullptr));
+            D2D1_MAPPED_RECT pixels{};
+            require(readback->Map(D2D1_MAP_OPTIONS_READ,&pixels));
+            auto pixel=[&](float x,float y){
+                return reinterpret_cast<const unsigned*>(pixels.bits+unsigned(y)*pixels.pitch)[unsigned(x)];
+            };
+            for(auto part:{Back,Play,Forward}){
+                auto b=bar.placement(part,float(box.width),float(box.height),true);
+                if(!b.w)continue;
+                auto fill=pixel(b.x+b.w*.5f,b.y+3);
+                assert(fill==(0xff000000u|song.transport[part==Play?2:0]));
+                if(part==Play){
+                    auto corner=pixel(b.x+3,b.y+3);
+                    assert(play?corner==0:(corner>>24)>200);
+                }
+            }
+            require(readback->Unmap());
+        }
+    }
+    puts("Taskbar palette, interrupted play/pause, reduced motion and button pixels passed");
+}
+
 void checkRendering(){
     using namespace wire;
     Graphics g;
+    checkTransport(g);
     HANDLE h{};
     require(DCompositionCreateSurfaceHandle(COMPOSITIONOBJECT_ALL_ACCESS,nullptr,&h));
     Handle owner(h);
@@ -143,6 +304,7 @@ void checkRendering(){
                 assert(shown.hit(x,y)==moving.hit(x,y));
                 Lift lifted{1,1.f};
                 assert(lifted.hit(x,y)==Status);
+                assert(tapCommand(lifted.hit(x,y),true)==Menu);
             }
             assert(shown.boxes[Play].w>0&&shown.boxes[Play].h>0);
         }
@@ -209,6 +371,7 @@ void crossProcess(){
     puts("Presentation to the XAML surface of a separate process passed");
 }
 int main(){
+    checkContextMenu();
     if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED)))return 1;
     try{
         checkPipe();puts("Pipe handshake, version rejection and cancellation passed");

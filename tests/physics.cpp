@@ -400,6 +400,69 @@ void viewportMotion(){
     VERIFY(reveal(0,0)==0&&reveal(1,20)==1);
     puts("Viewport motion, no dead strips, nested hit testing and staggered reveals passed.");
 }
+#if YADA_FULL
+void interruptedFlight(){
+    auto saved=season::active.exchange(false);
+    for(int hz:{30,60,120,165}){
+        for(double age:{.001,.17,.7,1.68,1.94,1.949999,1.95,1.96,2.12,2.23,2.75,3.54}){
+            RefreshMotion f;
+            f.launch(10);
+            bool busy=age==1.68;
+            for(int j=0;j<age*hz;++j)VERIFY(f.advance(10.+j/double(hz),1./hz,busy,false));
+            double tap=10.+age;
+            auto phase=f.phase(tap),open=f.drop.get();
+            auto original=f;
+            VERIFY((phase>=WingFlight::fire)==(age>=1.95));
+            f.interrupt(tap,.82f);
+            if(phase>=WingFlight::fire){
+                // Same frames and finish time as a flight with no taps.
+                VERIFY(!f.interrupted());
+                for(int i=1;i<=2*hz;++i){
+                    double time=tap+double(i)/hz;
+                    f.interrupt(time,-1);
+                    bool active=f.advance(time,1./hz,false,false);
+                    VERIFY(active==original.advance(time,1./hz,false,false));
+                    VERIFY(!f.interrupted()&&f.phase(time)==original.phase(time));
+                    VERIFY(f.drop.x==original.drop.x&&f.drop.v==original.drop.v);
+                }
+                VERIFY(!f.active());
+                continue;
+            }
+            VERIFY(f.interrupted()&&f.phase(tap)==phase&&f.drop.get()==open);
+            f.interrupt(tap+.05,-.8f);
+            VERIFY(f.interruptedAt==tap&&f.side==.82f);
+            float high=0;
+            int frames=0;
+            while(f.advance(tap+double(++frames)/hz,1./hz,busy,false)){
+                double time=tap+double(frames)/hz;
+                float next=f.phase(time);
+                VERIFY(next>=phase&&std::isfinite(f.drop.x));
+                VERIFY(next<WingFlight::fire);
+                phase=next;
+                high=std::max(high,f.drop.unit());
+                VERIFY(frames<hz);
+            }
+            VERIFY(!f.active()&&!f.interrupted());
+            VERIFY(std::abs(double(frames)/hz-.62)<1.01/hz);
+            VERIFY(high>.74f);
+        }
+    }
+    auto front=WingFlight::at(.8f,560,150,0,1);
+    auto right=WingFlight::at(.8f,560,150,.33f,1);
+    auto left=WingFlight::at(.8f,560,150,.33f,-1);
+    auto retreat=WingFlight::at(.8f,560,150,.8f,1);
+    VERIFY(!front.x&&!front.turn&&front.zoom==1);
+    VERIFY(right.y>0&&right.turn>0&&left.turn==-right.turn&&right.x==-left.x);
+    VERIFY(retreat.y<-130&&retreat.zoom<.55f);
+    RefreshMotion reduced;
+    reduced.launch(5);
+    reduced.interrupt(5.1,0);
+    VERIFY(!reduced.advance(5.15,.016,true,true)&&!reduced.active());
+    season::active=saved;
+    puts("Interrupted B-2 refresh, repeated taps, slow loads and uninterrupted shots passed.");
+}
+#endif
+
 void inputSurfaces(){
     RefreshMotion pull;
     pull.pull(18);VERIFY(!pull.release(4000));
@@ -915,6 +978,9 @@ int main(){
     }
     railMotion();
     inputSurfaces();
+#if YADA_FULL
+    interruptedFlight();
+#endif
     liftPaths();
     viewportMotion();
     for(float scale:{1.f,.8f,.55f}){

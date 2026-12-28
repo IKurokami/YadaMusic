@@ -737,6 +737,8 @@ void App::updateTheme(bool immediate){
     previous=theme;
     seed=dynamic&&seeds.contains(current)?seeds[current]:0x5364b7;
     desired=Theme::make(seed,dark);
+    // Cover decoding and theme changes can finish after the last media event.
+    publishTaskbar();
     palette.jump(immediate||reduce?1:0);palette.to(1);if(immediate||reduce)theme=desired;request();
 }
 void App::rebuild(){

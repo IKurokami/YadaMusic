@@ -1,5 +1,6 @@
 #include "ui/app.h"
 #include "audio/read_cancellation.h"
+#include "lyric_sources.h"
 #include <ctime>
 #if YADA_NEW_YEAR
 #include "ui/year_welcome.h"
@@ -43,6 +44,7 @@ void App::prepareResume(){
         // Pressing Play on an empty library normally opens the import UI.
         const bool offerFiles=!t&&loaded&&playPending&&!cfg.autoplay&&cfg.paths.empty();
         playPending=false;
+        publishTaskbar();
         if(offerFiles)show(Dialog::Add);
         return;
     }
@@ -320,6 +322,7 @@ void App::togglePlayback(){
 #endif
     if((!current&&waiting)||(active()&&active()->music()&&!resumeHandled&&accountBusy)){
         playPending=!playPending;
+        publishTaskbar();
         if(!playPending)metrics.playIntent=0;
         if(!current)showToast(playPending?L"Loading playback…":L"Playback cancelled");
         request();
@@ -447,10 +450,15 @@ void App::chooseLyrics(Id id,LyricSource source){
     if(active()&&(id==current||(!id&&!lyricOverrides.contains(current))))readLines(true);
     request();
 }
+void App::ensurePanelLyrics(){
+    if(!panelLyrics.enabled||!active()||textWaiting)return;
+    if(lyrics.lines.empty())readLines();
+    else if(active()->music()&&lyrics.needsLookup())lookupMusicLyrics(*active());
+}
 void App::readLines(bool manual){
     lyricRequest.request_stop();lyricRequest=std::stop_source{};
     setLyrics({});textWaiting=lookup=lyricsNeedLength=false;lyricStatus.clear();
-    if(!manual&&trayActive)return;
+    if(!manual&&trayActive&&!(taskbarPanel&&panelLyrics.enabled))return;
 #if YADA_FULL
     if(!manual&&canPulse())return;
 #endif
@@ -462,10 +470,10 @@ void App::readLines(bool manual){
            (source==LyricSource::Custom&&(lyricApi.empty()||(!t->music()&&!lyricApi.contains(L"{title}")))))
             source=LyricSource::Files;
         textWaiting=true;
-        lyricWorker.enqueueInteractive([this,t=*t,source,manual,token=lyricRequest.get_token()]{
+        lyricWorker.enqueueInteractive([this,t=*t,source,manual,allowCache=syncSources&&cacheMb>0,token=lyricRequest.get_token()]{
             if(token.stop_requested())return;
             Lyrics text;
-            try{text=readLyrics(t,cfg.root,source,token);}catch(...){/* Missing or unreadable local metadata. */}
+            try{text=readPlayerLyrics(t,cfg.root,source,allowCache,token);}catch(...){/* Missing or unreadable local metadata. */}
             if(token.stop_requested())return;
             post([this,text=std::move(text),id=t.id,source,manual,token]()mutable{
                 if(token.stop_requested()||current!=id)return;
@@ -482,7 +490,8 @@ void App::readLines(bool manual){
                     return;
                 }
                 if(lyrics.needsLookup()&&(source!=LyricSource::Auto||
-                   (track->music()&&(manual||playing||coverLyrics||dest.page==Page::Lyrics||showPanelLyrics()))))
+                   (track->music()&&(manual||playing||coverLyrics||dest.page==Page::Lyrics||showPanelLyrics()||
+                    (taskbarPanel&&panelLyrics.enabled)))))
                     lookupMusicLyrics(*track,manual);
             });
         },true);

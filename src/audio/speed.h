@@ -1,5 +1,6 @@
 #pragma once
 #include "audio/decoder.h"
+#include "audio/vocals.h"
 #include "audio/dsp.h"
 #include "audio/beat.h"
 
@@ -23,6 +24,8 @@ public:
     // Replay the preview through the normal decode path, once, from frame zero.
     std::vector<float> preview;
     size_t previewOffset{};
+    std::shared_ptr<vocals::Track> separated;
+    float vocalDepth{};
     void bufferIntro(unsigned frames);
     std::shared_ptr<DeckTrace> trace;
     PlaybackReader(Source src,double from=0,std::stop_token token={});

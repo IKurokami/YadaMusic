@@ -87,6 +87,7 @@ struct Karaoke {
     bool interactive{}; // Registration and two-way voice supported by the host.
     bool voiceChat{}; // Low-latency open group voice chat inside karaoke.
     std::map<unsigned,Singers> turns;
+    bool leadOnly{};
     bool operator==(const Karaoke&)const=default;
 };
 struct Music {
@@ -275,7 +276,7 @@ public:
     bool reserveTurn();
     bool sing(unsigned key,Turn action,unsigned selected=0);
     bool nextSinger();
-    bool setVocalReduction(bool);
+    bool setVocalReduction(bool,bool leadOnly=false);
     bool setVoiceChat(bool);
     // Empty IDs follow Windows. Switching inputs preserves mute.
     void setDevices(std::wstring musicId,std::wstring voiceId,std::wstring micId);

@@ -1577,7 +1577,7 @@ int wmain(int argc,wchar_t** argv)try{
             invoke(L"Allow listener");find(L"Linh");
             awaitRoom([&]{
                 auto s=singer->status();
-                return s.live&&s.music.karaoke.singer&&s.music.karaoke.reduceVocals;
+                return s.live&&s.music.karaoke.singer&&!s.music.karaoke.reduceVocals;
             },"Guest did not receive karaoke backing track state");
             find(L"Share mic");expectHidden(L"Mute my mic");
             invoke(L"Voice levels");roomButtons({L"My audio",L"Singers"},L"My audio");
@@ -1656,12 +1656,12 @@ int wmain(int argc,wchar_t** argv)try{
             puts("Karaoke picker, solo, duet, self-mute default and hold from row controls passed.");
             if(singer->nextSinger()||singer->setVocalReduction(false))
                 throw std::runtime_error("Guest changed the karaoke session");
-            invoke(L"Reduce vocals");
+            invoke(L"Reduce vocals");find(L"All vocals");invoke(L"Lead only");invoke(L"Cancel");
             awaitRoom([&]{return !singer->status().music.karaoke.reduceVocals;},"Reduction stayed on");
             invoke(L"Next singer");find(L"Current singer · Linh");
             awaitRoom([&]{auto s=singer->status();return s.music.karaoke.singer==s.me;},"Turn did not sync");
             singer.reset();find(singerLabel.c_str());
-            invoke(L"Reduce vocals");invoke(L"End room");find(L"Create room");
+            invoke(L"Reduce vocals");invoke(L"Cancel");invoke(L"End room");find(L"Create room");
         }
         {
             lan::AudioPipe source,input,voices;

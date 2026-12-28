@@ -9,6 +9,38 @@
 #include "ui/room_motion.h"
 #include <numbers>
 namespace pm {
+void App::advanceLyricClock(){
+    // Never advance lyrics from wall time during a cold start, stall or
+    // seek. Otherwise follow the same smoothed media clock in every view.
+    bool buffered=playing&&!cfg.preview&&audio->current==current&&audio->playing&&audio->firstAudioMs>0;
+    auto underruns=audio->underruns.load();
+    auto rate=together.guest()?together.status.music.rate:audio->playbackRate.load();
+    if(playing&&mediaRate!=rate)mediaUpdate();
+    double lyricPosition=position;
+    bool interpolate=together.guest()?playing:buffered&&lastUnderrun==underruns;
+#if YADA_FULL
+    if(together.status.music.karaoke.interactive&&!pulse.active()){
+        auto& room=together.status;
+        bool guest=together.guest();
+        auto sample=guest?room.presentation:audio->presentation();
+        if(sample.wall>0)sample.wall+=.001*room.latency.audience;
+        if(auto entry=room.music.current();entry&&sample.wall>0&&(guest||audio->current==current)){
+            bool predict=guest&&playing&&sample.wall>=room.updated-.05;
+            lyricPosition=together.timeline.position(entry->key,sample,clock,rate,predict);
+            if(length>0)lyricPosition=std::min(length,lyricPosition);
+            // The timestamp already interpolates the song. Keep drawing the
+            // final queued syllables after the play button changes to paused.
+            interpolate=false;
+            moving|=!playing&&clock<sample.wall;
+        }else{
+            together.timeline={};
+            if(playing)lyricPosition=std::max(0.,position-.001*((guest?room.latency.music:0)+room.latency.audience)*rate);
+        }
+    }
+#endif
+    lyricClock.tick(lyricPosition,interpolate,clock,rate);
+    lastUnderrun=underruns;
+}
 void App::render(){
     if(!initialized||IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd)))return;
     auto& trace=startup::log;
@@ -52,36 +84,7 @@ void App::render(){
     if(decks.engaged)deckTick();
 #endif
     tick(palette,slowEffect);theme=previous.blend(desired,palette.unit());
-    // Never advance lyrics from wall time during a cold start, stall or
-    // seek. Otherwise follow the same smoothed media clock in every view.
-    bool buffered=playing&&!cfg.preview&&audio->current==current&&audio->playing&&audio->firstAudioMs>0;
-    auto underruns=audio->underruns.load();
-    auto rate=together.guest()?together.status.music.rate:audio->playbackRate.load();
-    if(playing&&mediaRate!=rate)mediaUpdate();
-    double lyricPosition=position;
-    bool interpolate=together.guest()?playing:buffered&&lastUnderrun==underruns;
-#if YADA_FULL
-    if(together.status.music.karaoke.interactive&&!pulse.active()){
-        auto& room=together.status;
-        bool guest=together.guest();
-        auto sample=guest?room.presentation:audio->presentation();
-        if(sample.wall>0)sample.wall+=.001*room.latency.audience;
-        if(auto entry=room.music.current();entry&&sample.wall>0&&(guest||audio->current==current)){
-            bool predict=guest&&playing&&sample.wall>=room.updated-.05;
-            lyricPosition=together.timeline.position(entry->key,sample,clock,rate,predict);
-            if(length>0)lyricPosition=std::min(length,lyricPosition);
-            // The timestamp already interpolates the song. Keep drawing the
-            // final queued syllables after the play button changes to paused.
-            interpolate=false;
-            moving|=!playing&&clock<sample.wall;
-        }else{
-            together.timeline={};
-            if(playing)lyricPosition=std::max(0.,position-.001*((guest?room.latency.music:0)+room.latency.audience)*rate);
-        }
-    }
-#endif
-    lyricClock.tick(lyricPosition,interpolate,clock,rate);
-    lastUnderrun=underruns;
+    advanceLyricClock();
     morph.to(playing);amplitude.to(playing&&!reduce&&scrub<0);
     tick(morph,fast);tick(amplitude,slowEffect);
     // All volume surfaces follow the same value. Pointer drags are direct,
@@ -447,9 +450,12 @@ void App::render(){
         bool previewPending=peek.key||!cfg.previewItems.empty()||cfg.previewStepAt>0;
         bool loadingLocal=importing||grouping||!pending.empty()||cfg.previewScroll>0;
         if(settled||wait>(dest.music||scanning||waitingRoom||previewPending?12.:loadingLocal?6.:2.8)){
+            if(cfg.hidden&&cfg.preview&&GetEnvironmentVariableW(L"YADAMUSIC_LAUNCH_SNAPSHOT",nullptr,0))
+                drawDesktopLaunch();
             canvas.capture(cfg.snapshot);cfg.snapshot.clear();PostMessageW(hwnd,WM_CLOSE,0,0);
         }
     }
+    if(desktopLaunch)drawDesktopLaunch();
     auto draw=now()-clock;
     double presentStart{};
     startup::once(trace.submit);
@@ -458,6 +464,7 @@ void App::render(){
         cancelGesture();sidebar={};
         resetGraphics();return;
     }
+    if(desktopLaunch){canvas.occluded=false;moving=true;playbackOnly=false;}
     auto stamp=now();
     if(!cfg.preview){
         artworkBudget.retire(unsigned(metrics.presents),current);

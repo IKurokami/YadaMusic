@@ -29,7 +29,7 @@ enum class Act {
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource,
     LyricSettings,LyricTheme,PanelLyrics,DeckLibrary,VideoMode,
     LyricSources,LyricScope,PickLyrics,LyricApi,SaveLyricApi,QueueSwipe,
-    ResetProfile,AcknowledgeReset,ConfirmReset,AutoUpdate,CheckUpdate,StartInTray,CloseToTray,PlayOnStartup,Setup,GlassEnabled,ManageFolders,ForgetFolderSongs,ConfirmFolder,TaskbarPlayer,
+    ResetProfile,AcknowledgeReset,ConfirmReset,AutoUpdate,CheckUpdate,StartInTray,CloseToTray,PlayOnStartup,Setup,GlassEnabled,ManageFolders,ForgetFolderSongs,ConfirmFolder,TaskbarPlayer,Vocal,
 #if YADA_NEW_YEAR
     YearPlay,YearList,YearSong,YearFind,YearWelcome,
 #if YADA_FULL

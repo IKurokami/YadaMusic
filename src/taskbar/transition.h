@@ -29,6 +29,9 @@ struct Lift {
     }
     bool operator==(const Lift&)const=default;
 };
+// While controls are airborne the entire reserved slot still owns its menu.
+inline Command tapCommand(Command hit,bool right){return right?Menu:hit;}
+
 struct Controls {
     float step,first,edge,lead,textLeft{},textRight{};
     bool vertical,labels{};

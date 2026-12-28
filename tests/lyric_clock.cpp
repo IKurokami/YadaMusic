@@ -2,6 +2,7 @@
 // The default suite uses only synthetic lyrics. --live also compares a
 // public recording to the ytm-rs e7ccea1 reference without shipping lyrics.
 #include "lyric_source.h"
+#include "lyric_sources.h"
 #include "audio/audio.h"
 #include "innertube/youtube.h"
 #include "innertube/innertube.h"
@@ -115,6 +116,13 @@ data: {"provider":"golyrics","results":{"lyrics":"<tt xmlns:ttm='urn:ttm'><body>
     VERIFY(nearValue(initial.karaoke(10.165).ink(initial.tokens[0]).opacity,.802403));
     VERIFY(!initial.karaoke(10.01).ink(initial.tokens[1]).visible()&&initial.karaoke(10.435).ink(initial.tokens[2]).complete());
     VERIFY(!parseLyrics(L"Plain text").timed);
+    auto portato=R"test(data: {"provider":"qq","results":{"lyrics":"{\"lyrics\":\"[1200,2500]La(1200,450) la(2100,450)\"}"}}
+
+)test";
+    auto selected=parseLyricStream(low+portato+low,t);
+    VERIFY(selected.rich&&selected.source==L"Portato"&&selected.lines[0].tokens.size()==2);
+    VERIFY(nearValue(selected.lines[0].tokens[1].start,2.1));
+    VERIFY(parseLyricStream(rich+low+portato,t,S::Portato).source==L"Portato");
     auto qrc=parseQrc(L"[1200,2500]La(1200,450) la(2100,450)",t);
     VERIFY(qrc.wordTimed()&&qrc.lines[0].tokens.size()==2&&nearValue(qrc.lines[0].end,2.55));
     auto wrapped=parseLyricStream(R"test(data: {"provider":"golyrics","results":{"lyrics":"{\"ttml\":\"<tt><body><p begin='2' end='3'><span begin='2' end='2.5'>sky</span></p></body></tt>\"}"}})test",t);
@@ -127,12 +135,35 @@ data: {"provider":"golyrics","results":{"lyrics":"<tt xmlns:ttm='urn:ttm'><body>
     fs::create_directories(tmp.dir/L"cache");
     VERIFY(writeText(lyricPath(tmp.dir,t.id),L"[00:12.00]low"));
     VERIFY(readLyrics(t,tmp.dir).needsLookup());
+    VERIFY(readPlayerLyrics(t,tmp.dir,S::Portato,true,{}).lines.empty());
+    auto response=tmp.dir/L"cache"/L"vocal-a-b_cde1234.sse";
+    VERIFY(writeText(response,wide(portato)));
+    auto own=readPlayerLyrics(t,tmp.dir,S::Auto,true,{});
+    VERIFY(own.rich&&own.source==L"Portato"&&!own.needsLookup());
+    VERIFY(readPlayerLyrics(t,tmp.dir,S::Portato,true,{}).rich);
+    VERIFY(readPlayerLyrics(t,tmp.dir,S::Auto,false,{}).source==L"LRCLIB");
+    VERIFY(readPlayerLyrics(t,tmp.dir,S::Lrclib,true,{}).source==L"LRCLIB");
+    const auto other=tmp.dir/L"other-profile";
+    VERIFY(fs::create_directory(other));
+    VERIFY(readPlayerLyrics(t,other,S::Auto,true,{}).lines.empty());
+    fs::last_write_time(response,fs::file_time_type::clock::now()-std::chrono::hours(24*29));
+    VERIFY(readPlayerLyrics(t,tmp.dir,S::Auto,true,{}).needsLookup());
+    VERIFY(!fitsLyrics(parseLyrics(L"[0:0.001]a\n[0:0.002]b\n[0:0.003]c\n[0:0.004]d\n[0:0.005]e\n[0:0.006]f\n[0:0.007]g\n[0:0.008]h"),t));
+    auto plain=parseLyrics(L"text only");plain.source=L"Better Lyrics";
+    VERIFY(lyricRank(plain)>lyricRank(readLyrics(t,tmp.dir,S::Lrclib)));
+    auto stray=parseLyrics(L"[00:01]<00:01>first<00:02>\n[00:03]second\n[00:05]third");
+    stray.source=L"Better Lyrics";
+    VERIFY(lyricRank(stray)>lyricRank(selected));
+
+    VERIFY(writeText(tmp.dir/L"cache"/L"better-81.json",LR"({"ttml":"<tt><body><p begin='1' end='2'><span begin='1' end='2'>test</span></p></body></tt>"})"));
+    Track direct=t;direct.title=L"Test";direct.artist=L"Fixture";
+    VERIFY(syncedLyrics(direct,{},tmp.dir,8,S::Better).rich);
     VERIFY(writeText(tmp.dir/L"cache"/L"vocal-a-b_cde1234.sse",wide(rich)));
     VERIFY(betterLyrics(t,{},tmp.dir,8).wordTimed());
     VERIFY(betterLyrics(t,{},tmp.dir,8,S::Better).wordTimed());
     fs::create_directory(tmp.dir/L"lyrics");
     VERIFY(writeText(tmp.dir/L"lyrics"/L"81.lrc",L"[00:04]Keep me"));
-    auto imported=readLyrics(t,tmp.dir);
+    auto imported=readPlayerLyrics(t,tmp.dir,S::Auto,true,{});
     VERIFY(!imported.needsLookup()&&imported.lines.size()==1&&imported.lines[0].text==L"Keep me");
     std::stop_source stop;stop.request_stop();
     VERIFY(syncedLyrics(t,stop.get_token(),tmp.dir,8).lines.empty());

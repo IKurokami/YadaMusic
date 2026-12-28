@@ -1,5 +1,16 @@
 # YadaMusic changelog
 
+## Windows v2.5.2 · December 28, 2026
+
+[Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.5.2) · [Windhawk setup](windhawk/README.md) · [Vocal reduction](docs/Vocals.md)
+
+- **Full and Lite** · The taskbar menu closes when you click outside. Moving the pointer back during collapse no longer reopens the panel. Move out and back in to open it again.
+- **Now Playing** · The compact controls follow the player colors and play state. Opening the desktop player from the taskbar animates the cover and controls into place. The glass volume control has a smoother entrance.
+- **Lyrics** · The taskbar and desktop share the lyrics toggle. Automatic keeps imported lyrics and prefers timed words over timed lines or plain text. Word highlighting depends on the available timestamps and motion settings.
+- **Full only** · Karaoke hosts and Auto Remix users can choose **Lead only** or **All vocals**. Vocal reduction starts off. The first use downloads up to 83 MB and processes audio on your PC. Some vocals may remain.
+- **Full only** · Interrupting a refresh before the B-2 fires now sends it back offscreen. Once it fires, the animation finishes.
+- **Windhawk** · The [external catalog](https://github.com/ramensoftware/windhawk-mods/pull/9392#issuecomment-8146874327) lists companion mod 0.2.1 for Windhawk 2.0 beta 1 and later. Enable **Show external mods** in Settings to find it while review is pending.
+
 ## Windows v2.5.1 · December 28, 2026
 
 [Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.5.1) · [Windhawk setup and screenshots](windhawk/README.md)

@@ -45,7 +45,7 @@ Trong **Settings → Library → Lyrics sources**, chọn **Default** để đ�
 | **Embedded tags** | Đọc thẻ lời trong tệp âm thanh, chẳng hạn `LYRICS` hoặc `UNSYNCEDLYRICS`, nếu bộ đọc nhận ra thẻ. |
 | **LRCLIB**, **Unison**, **Better Lyrics** | Dùng với cả nhạc trên máy và YouTube Music. Với tệp trên máy, [Unison](https://github.com/better-lyrics/unison/#looking-up-lyrics) tìm bằng tên bài và nghệ sĩ. [Better Lyrics](https://docs.betterlyrics.org/reference/get-lyrics) có thể chỉ trả những bài dịch vụ đã lưu sẵn khi không có khóa API. |
 | **Lyrics.ovh** | [Tra theo nghệ sĩ và tên bài](https://github.com/NTag/lyrics.ovh), thường cho lời dạng văn bản. |
-| **YouTube Music**, **BiniLyrics**, **Legato**, **Portato** | Chỉ cho bài trên YouTube Music. BiniLyrics, Legato, Portato và Better Lyrics trên YouTube Music dùng chung dịch vụ tổng hợp của ytm-rs. |
+| **YouTube Music**, **BiniLyrics**, **Legato**, **Portato** | Chỉ cho bài trên YouTube Music. BiniLyrics, Legato và Portato dùng bản lưu phù hợp hoặc dịch vụ tổng hợp sau khi xác minh. |
 | **Custom API** | Gọi máy chủ do bạn cấu hình. |
 
 Khi chọn đích danh một nguồn, ứng dụng chỉ hiển thị kết quả của nguồn đó. Nếu nguồn không có bản phù hợp, bạn có thể đổi nguồn hoặc quay lại **Automatic**. Đổi nguồn giữ nguyên tệp đã nhập, thời điểm đang phát và độ lệch đồng bộ của bài. Khi nguồn mặc định không hỗ trợ loại bài đang nghe, ứng dụng vẫn đọc được tệp lời cục bộ.
@@ -60,9 +60,21 @@ Khi chọn đích danh một nguồn, ứng dụng chỉ hiển thị kết qu�
 [00:13.00]Cơn gió nhỏ
 ```
 
-Với bài trên YouTube Music, **Automatic** ưu tiên [nguồn có thời gian từng từ như ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/src/lyrics.rs). Bản lưu cũ chỉ có mốc câu được kiểm tra lại tự động. Dữ liệu từ kênh Better Lyrics có mốc từ được lưu tối đa 28 ngày trong giới hạn bộ nhớ đệm.
+Với bài trên YouTube Music, **Automatic** giữ bản bạn đã nhập. Khi bật **Sync lyrics**, YadaMusic dùng phiên xác minh và bộ nhớ đệm riêng của hồ sơ hiện tại để lấy lời Portato. Ứng dụng không đọc bộ nhớ đệm hay phiên đăng nhập của Aeri.
+
+Ứng dụng ưu tiên bản có mốc từng chữ, rồi đến mốc câu và cuối cùng là văn bản. Nếu thiếu bản từng chữ, ứng dụng có thể tra Better Lyrics, Unison, LRCLIB và YouTube Music. Một kết quả chỉ có mốc câu đến muộn sẽ không làm danh sách đang chạy cuộn lại. Bản có mốc từ từ Better Lyrics được lưu tối đa 28 ngày trong giới hạn bộ nhớ đệm.
+
+Nút micro trên **Now Playing** trong ứng dụng và trên Taskbar dùng chung lựa chọn hiển thị lời. Bạn có thể cuộn riêng từng bảng và bấm **Follow** để trở lại câu đang hát. Khi có mốc từ, chữ sáng theo thời điểm hát. Bản chỉ có mốc câu dùng hiệu ứng hiện chữ lần lượt. **Reduce motion** tắt hiệu ứng tô chữ.
+
+### Xác minh nguồn lời tự động
+
+Khi bật **Sync lyrics**, nếu **Automatic** chưa có lời từng chữ hoặc nguồn được chọn cần xác minh, YadaMusic có thể tải [trang xác minh của dịch vụ lời](https://lyrics.api.dacubeking.com/challenge) trong WebView2. Nếu dịch vụ yêu cầu thao tác, hãy hoàn thành trong cửa sổ **Verify lyrics**. Bạn có thể đóng cửa sổ để giữ nguồn dự phòng trong chế độ tự động. Trong thời gian phiên còn hợp lệ, các bài khác dùng lại phiên này. Dịch vụ có thể thiếu một bài hoặc một bản thu cụ thể.
+
+WebView2 có thư mục riêng `Portato.WebView2`. Phiên YadaMusic được mã hóa theo người dùng Windows trong `lyrics-session.dat`. YadaMusic chỉ gửi phiên này đến `https://lyrics.api.dacubeking.com/v2/lyrics`. Xóa toàn bộ dữ liệu YadaMusic cũng xóa phiên và thư mục này. Tắt **Sync lyrics** để dừng các lần tra cứu bổ sung.
 
 ### Dùng máy chủ riêng
+
+Nếu bạn có dịch vụ tổng hợp tương thích với Aeri, đặt biến môi trường `YADAMUSIC_LYRICS_SERVER` thành địa chỉ gốc HTTPS hoặc HTTP trên `127.0.0.1` trước khi mở ứng dụng. YadaMusic gửi POST tới `/v2/lyrics` và đọc kết quả dạng SSE. Để trống để bỏ qua bước này. Dịch vụ này tách biệt với **Custom API** dùng GET.
 
 Chọn **Custom API** khi chưa có địa chỉ, hoặc **Edit API** để sửa. Nhập mẫu HTTPS cho yêu cầu GET, ví dụ `https://example.org/lyrics/{artist}/{title}?duration={duration}`. Đây là địa chỉ minh họa. Thay bằng máy chủ của bạn. Ứng dụng cũng chấp nhận HTTP trên `127.0.0.1` cho máy chủ chạy trên cùng máy tính.
 
@@ -70,7 +82,7 @@ Mẫu cần `{title}` hoặc `{videoId}` sau tên máy chủ. Các trường tù
 
 ### Quyền riêng tư
 
-**Settings → Library → Sync lyrics** cho phép tra cứu dịch vụ bổ sung. Khi bật, tùy nguồn đã chọn, ứng dụng có thể gửi mã video, tên bài, nghệ sĩ, album và thời lượng tới [dịch vụ lời của ytm-rs](https://github.com/grapedjuice/ytm-rs/blob/e7ccea1a48cab076272944c3f7ec4c24a2244f0d/PRIVACY.md), Unison, LRCLIB, Better Lyrics hoặc Lyrics.ovh. Với nhạc trên máy, việc tự gửi truy vấn chỉ diễn ra khi bạn đã chọn nguồn trực tuyến cụ thể. **Automatic** không tự gọi Lyrics.ovh hay Custom API. Tắt **Sync lyrics** để dừng truy vấn bổ sung. Lời gốc của YouTube Music vẫn hoạt động. Muốn chỉ đọc tệp, chọn **Local files**. Dùng **Clear cached lyrics, pages and artwork** để dọn bộ nhớ đệm.
+**Settings → Library → Sync lyrics** cho phép tra cứu dịch vụ bổ sung. Khi bật, tùy nguồn đã chọn, ứng dụng có thể gửi mã video, tên bài, nghệ sĩ, album và thời lượng tới dịch vụ Better Lyrics trực tiếp hoặc máy chủ tổng hợp đã cấu hình, Unison, LRCLIB, Better Lyrics hoặc Lyrics.ovh. Với nhạc trên máy, việc tự gửi truy vấn chỉ diễn ra khi bạn đã chọn nguồn trực tuyến cụ thể. **Automatic** không tự gọi Lyrics.ovh hay Custom API. Tắt **Sync lyrics** để dừng truy vấn bổ sung. Lời gốc của YouTube Music vẫn hoạt động. Muốn chỉ đọc tệp, chọn **Local files**. Dùng **Clear cached lyrics, pages and artwork** để dọn bộ nhớ đệm.
 
 Với **Custom API**, ứng dụng chỉ điền thông tin bài theo các trường có trong mẫu, không đính kèm cookie hoặc tài khoản. Địa chỉ được lưu dạng văn bản trong hồ sơ cục bộ. Không đưa mật khẩu hoặc khóa bí mật vào địa chỉ.
 

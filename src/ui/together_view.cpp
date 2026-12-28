@@ -411,7 +411,8 @@ void App::roomPlayer(Rect area,float s,float open){
         connected(controls,{
             {{A::Listen,T::Lyrics},ic::lyrics,L"Open lyrics",false,Tone::Filled,true,.9f,!entry,false,L"Lyrics"},
             {reduction,reduced?ic::check:ic::graphic_eq,
-             t.hosting?L"Reduce vocals":reduced?L"Vocals reduced":L"Reduction off",reduced,Tone::Track,true,1.1f,
+             t.hosting?vocalLabel(true):reduced?(m.karaoke.leadOnly?L"Lead reduced":L"Vocals reduced"):L"Reduction off",
+             reduced,Tone::Track,true,1.1f,
              false,false,t.hosting?L"Reduce":reduced?L"Reduced":L"Original"}
         },false,13*a);
     }else{

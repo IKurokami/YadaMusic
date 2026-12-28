@@ -331,8 +331,10 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     auto visibleCrop=crop.move(0,motion.dy);
     if(!onCover&&dissolve<=.5f){
         auto count=visible.size();
-        if(visibility>0&&cardAlpha>.05f&&!(renderingTaskbarPanel&&flying==current))
-            coverGlass(visibleCrop,radius,open,false,visibility*cardAlpha);
+        // Reveal the glass shoulder after the sleeve lands, in either direction.
+        float rail=renderingTaskbarPanel&&transfer?CoverFrame::volumeReveal(transfer->p):1.f;
+        if(visibility>0&&rail>0&&cardAlpha>.05f&&!(renderingTaskbarPanel&&flying==current))
+            coverGlass(visibleCrop,radius,open,false,visibility*cardAlpha*rail);
         if(carrying)visible.resize(count);
     }else if(onCover){
         // D3D samples the original artwork before text and outside D2D layers.
@@ -433,6 +435,12 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     float captionFade=1-enter(open,.13f,.36f)+enter(open,.55f,.84f);
     float dockFade=1-enter(travel.vertical,.21f,.31f)+enter(travel.vertical,.48f,.77f);
     float readability=enter(captionWidth,40,80)*std::lerp(dockFade,captionFade,enter(grown,0,.12f));
+    if(renderingTaskbarPanel||desktopLaunch||cfg.preview){
+        launchParts[0]=artRect;
+        launchParts[1]=titleRect;launchParts[2]=artistRect;
+        launchParts[1].w=launchParts[2].w=std::max(0.f,captionWidth);
+        for(int i=0;i<3;++i)launchParts[3+i]={buttons.x+i*buttons.w/3,buttons.y,buttons.w/3,buttons.h};
+    }
     const float secondary=transfer?enter(transfer->p,.925f,.995f):1.f;
     if(transfer){
         transfer->title=titleRect;transfer->artist=artistRect;
@@ -605,16 +613,20 @@ void App::coverGlass(Rect crop,float radius,float open,bool onStage,float visibi
     auto fit=enter(crop.w,65,195)*(onStage?1.f:open);
     auto pad=std::lerp(3.f,CoverFrame::pad,fit);
     auto centre=crop.r()+std::lerp(12.f,19.f,fit);
-    auto opacity=onStage?stage.controls.unit()*open:1.f;
-    if(onStage)centre=std::lerp(crop.r()-26.f,centre,opacity);
+    auto stageMix=onStage?enter(stage.reveal.unit(),0.f,.36f):0.f;
+    auto opacity=std::lerp(1.f,stage.controls.unit()*open,stageMix);
+    const float shoulder=opacity*visibility;
+    const float targetCentre=centre;
+    centre=std::lerp(crop.r()-26.f,targetCentre,shoulder);
     auto height=std::min(crop.h*.73f,209.f);
     auto hitWidth=std::lerp(22.f,36.f,fit);
-    auto hit=Rect{centre-hitWidth*.5f,crop.cy()-height*.5f-5,hitWidth,height+10};
+    auto hit=Rect{targetCentre-hitWidth*.5f,crop.cy()-height*.5f-5,hitWidth,height+10};
     auto& sliderControl=node(A::Volume,hit,L"Volume");
     sliderControl.range=sliderControl.vertical=sliderControl.hideTooltip=true;
     sliderControl.value=muted?0:volume;
     sliderControl.lo=0;sliderControl.hi=1;
     sliderControl.track={hit.x,hit.y+1,hit.w,height+8};
+    if(shoulder<=.47f)sliderControl.disabled=true;
     bool held=pressed==sliderControl.key;
     bool over=hot==sliderControl.key||(keyboard&&focus==sliderControl.key);
     volumeWidth.to(held||over);
@@ -622,18 +634,20 @@ void App::coverGlass(Rect crop,float radius,float open,bool onStage,float visibi
     auto u=volumeWidth.unit();
     auto width=std::lerp(3.5f+fit*1.5f,11.f+fit*10.f,u);
     auto bowl=std::lerp(18.f+fit*10.f,22.f+fit*14.f,u);
-    Rect chamber{centre-bowl*.5f,crop.cy()-height*.5f-6,bowl,height+12};
+    Rect chamber{targetCentre-bowl*.5f,crop.cy()-height*.5f-6,bowl,height+12};
     // The glass follows the outer contour and blends into the fader.
     // It is sampled before the fill so that the level always reads true.
     if(!flying||flying!=current){
         // The same clear lens surrounds the actual artwork at every size.
         // Only its right shoulder retracts when the lyrics controls sleep.
-        Lens surface{radius+pad,opacity,0,0,-500,-500,chamber,(15+11*fit)*opacity,Lens::Material::Cover};
+        // Keep the capture bounds and reflection scale stable during reveal.
+        Lens surface{radius+pad,shoulder,0,0,-500,-500,chamber,15+11*fit,Lens::Material::Cover};
+        if(canvas.solidMaterials)surface.joined.x=centre-bowl*.5f;
         surface.opacity=visibility;
         auto rim=CoverFrame::rim(crop,surface,onStage?stage.reveal.unit():0.f,playerRect.y,pad);
         canvas.glass(rim,theme.player,surface);
     }
-    opacity*=visibility;
+    opacity=enter(shoulder,.47f,1.f);
     if(opacity<=.001f)return;
     Rect track{centre-width*.5f,crop.cy()-height*.5f,width,height};
     Fader level{Fader::Cover,track,opacity,u};

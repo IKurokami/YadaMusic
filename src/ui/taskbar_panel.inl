@@ -22,7 +22,9 @@ struct App::TaskbarPanel final: UI {
     ComPtr<IDWriteFactory> labelFonts;
     ID3D11Device* device{};
     UpNext queue;
-    PanelLyrics lines;
+    PanelLyricView lines;
+    std::array<Rect,6> parts{};
+    unsigned lyricRevision{};
     RowMotion rows;
     Rect bounds{},art{};
     Spring side{1},expandedSize{},lyricsStage{},swipe{},volumeHover{},volumeLevel{},wave{},coverIn{1};
@@ -33,8 +35,7 @@ struct App::TaskbarPanel final: UI {
     bool coverDrag{};
     double seekPreview=-1;
     explicit TaskbarPanel(App& owner):app(owner){
-        lines.enabled=app.panelLyrics.enabled;
-        lines.reveal.jump(lines.enabled);
+        lines.reveal.jump(app.panelLyrics.enabled);
         volumeLevel.jump(app.muted?0:app.volume);
     }
     ~TaskbarPanel()override{
@@ -62,8 +63,16 @@ struct App::TaskbarPanel final: UI {
         return CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_NOREDIRECTIONBITMAP,
             wc.lpszClassName,L"YadaMusic Now playing",WS_POPUP,0,0,0,0,nullptr,nullptr,wc.hInstance,this)!=nullptr;
     }
+    void collapse(){
+        // Once the closing spring starts it owns the rest of this flight.
+        // Dwell, pointer tracking and synthetic mouse moves cannot reverse it.
+        dismissed=true;
+        KillTimer(hwnd,Dwell);KillTimer(hwnd,Leave);
+        reveal.to(0);wake();
+    }
     void retire(){
         if(dead)return;
+        if(dismissed)app.taskbarHover.dismiss(app.taskbarPlayer.anchor());
         resetMini();
         dead=true;
         if(hwnd){
@@ -90,11 +99,12 @@ struct App::TaskbarPanel final: UI {
             return;
         }
         if(anchor.inside&&PtInRect(&anchor.bounds,pt))return;
-        over=false;anchor.inside=false;reveal.to(0);
+        over=false;anchor.inside=false;collapse();
     }
     void enter(taskbar::Anchor next){
-        if(dead||dismissed)return;
+        if(dead)return;
         if(next.lost){retire();return;}
+        if(dismissed)return;
         if(mounted&&next.inside&&(!EqualRect(&anchor.bounds,&next.bounds)||anchor.dpi!=next.dpi||
             anchor.vertical!=next.vertical)){
             MONITORINFO info{sizeof(info)};
@@ -179,6 +189,11 @@ struct App::TaskbarPanel final: UI {
     }
     unsigned tries{};
     void open(){
+        if(dead||dismissed||mounted)return;
+        if(app.taskbarHover.menu||(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON)?VK_LBUTTON:VK_RBUTTON)&0x8000)){
+            app.taskbarHover.dismiss(app.taskbarPlayer.anchor());
+            return retire();
+        }
         POINT cursor{};
         MONITORINFO info{sizeof(info)};
         if(!anchor.inside||!app.active()||!GetCursorPos(&cursor)||!PtInRect(&anchor.bounds,cursor)||
@@ -192,6 +207,7 @@ struct App::TaskbarPanel final: UI {
             SetTimer(hwnd,Dwell,100,nullptr);return;
         }
         mounted=true;
+        app.ensurePanelLyrics();
         reveal.to(1);stamp=now()-1./pacing.frequency();
         paint();
         if(!dead)SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_SHOWWINDOW|SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE);
@@ -203,7 +219,11 @@ struct App::TaskbarPanel final: UI {
         app.exchangeControls(*this);
         swap(app.panel,side);swap(app.expand,expandedSize);swap(app.expanded,full);
         swap(app.stage.reveal,lyricsStage);swap(app.coverLyrics,coverMode);
-        swap(app.upNext,queue);swap(app.panelLyrics,lines);swap(app.trayRows,rows);
+        swap(app.upNext,queue);swap(app.trayRows,rows);
+        // Only geometry and gesture state belong to this surface. The
+        // persisted enabled flag stays on the player throughout the draw.
+        swap(static_cast<PanelLyricView&>(app.panelLyrics),lines);
+        swap(app.launchParts,parts);
         swap(app.playerRect,bounds);swap(app.artRect,art);swap(app.artSwipe,swipe);
         swap(app.volumeWidth,volumeHover);swap(app.volumeFill,volumeLevel);
         swap(app.amplitude,wave);swap(app.nowArt,coverIn);
@@ -237,6 +257,11 @@ struct App::TaskbarPanel final: UI {
             a.nowArt.jump(a.previousCover?std::abs(a.artSwipe.get()):1);
             a.artSwipe.jump(0);a.nowArt.to(1);a.scrub=-1;
         }
+        if(lyricRevision!=a.lyricRevision||!a.panelLyrics.enabled){
+            lyricRevision=a.lyricRevision;
+            a.panelLyrics.manualUntil=0;
+            if(a.panelLyrics.enabled)a.panelLyrics.scroll.reset();
+        }
         a.tick(a.nowArt,{305,.89});
         if(!a.nowArt.active())a.previousCover=0;
         if(a.playing&&a.audio->current==a.current&&!a.together.guest()){
@@ -249,7 +274,7 @@ struct App::TaskbarPanel final: UI {
         }
         if(!IsWindowVisible(a.hwnd)||IsIconic(a.hwnd)||a.canvas.occluded){
             a.theme=a.desired;
-            a.lyricClock.tick(a.position,a.playing,a.clock,a.mediaRate);
+            a.advanceLyricClock();
         }
         if(a.recordFrame)a.recordFrame=false;
         a.amplitude.to(a.playing&&!a.reduce&&a.scrub<0);a.tick(a.amplitude,slowEffect);
@@ -267,7 +292,7 @@ struct App::TaskbarPanel final: UI {
         imageKey=a.current|0x8000000000000000ull;
         if(!a.canvas.imageSize(imageKey))imageKey=a.canvas.imageSize(a.current)?a.current:0;
         backdrop();
-        lifting=imageKey&&!a.videoShowing()&&reveal.unit()<.992f&&a.panelLyrics.reveal.unit()<.05f;
+        lifting=imageKey&&!a.videoShowing()&&reveal.unit()<CoverFrame::landed&&a.panelLyrics.reveal.unit()<.05f;
         a.flying=lifting?a.current:0;
         const Rect r=a.playerRect;
         a.hitClip=r;
@@ -286,7 +311,7 @@ struct App::TaskbarPanel final: UI {
                   compactBar.edge*dpi/scale,compactBar.edge*dpi/scale};
         // Interpolate one physical image across two adjacent render targets.
         // Only the thin portion still inside the taskbar is drawn by the worker.
-        float t=std::clamp(p/.992f,0.f,1.f);
+        float t=std::clamp(p/CoverFrame::landed,0.f,1.f);
         float size=std::lerp(from.w,art.w,t*t*(2-t));
         auto sleeveRect=mix(from,art,t).center(size,std::lerp(from.h,art.h,t*t*(2-t)));
         float curve=4*t*(1-t);
@@ -300,6 +325,10 @@ struct App::TaskbarPanel final: UI {
         if(!compactBar.vertical){
             sleeveRect.x=std::lerp(from.x,art.x,t)-curve*(1-t)*18;
         }
+        // The sleeve is composed outside the moving panel. Meet the in-panel
+        // artwork at its translated position, not its final screen position.
+        auto follow=flow::smooth(std::clamp((t-.55f)/.45f,0.f,1.f));
+        sleeveRect=sleeveRect.move(edge.dx(p)*follow,edge.dy(p)*follow);
         if(lifting){
             int x=std::lround((sleeveRect.x-ox)*scale),y=std::lround((sleeveRect.y-oy)*scale);
             int len=std::lround(sleeveRect.w*scale);
@@ -431,8 +460,11 @@ struct App::TaskbarPanel final: UI {
             return;
         }
         check(chain->Present(0,0));
-        const bool motion=reveal.active()||moving||pressed;
-        pacing.submitted(currentTime,true,motion?0.:app.playing&&!reduce?1./30.:.3);
+        // Sweeping ink needs frame updates but should not force an idle
+        // hover panel to render at the monitor's maximum refresh rate.
+        const bool singing=app.panelLyrics.enabled&&app.lyrics.timed&&app.playing&&!reduce;
+        const bool motion=reveal.active()||pressed||lines.reveal.active()||lines.scroll.active()||(moving&&!singing);
+        pacing.submitted(currentTime,true,motion?0.:singing?1./60.:app.playing&&!reduce?1./30.:.3);
         wakePending=false;
     }
     // Exercise the production composition pass using an invisible --snapshot window.
@@ -452,6 +484,21 @@ struct App::TaskbarPanel final: UI {
         };
         save(.56f,L"-opening");
         save(1,L"");
+        if(app.lyrics.rich&&fs::is_directory(dir/L"lyrics")){
+            // Offline --snapshot check. Exercise both toggle directions on
+            // the same panel, without interacting with the Windows taskbar.
+            const bool initial=app.panelLyrics.enabled;
+            if(!initial)action({A::PanelLyrics});
+            lines.reveal.jump(1);
+            save(1,L"-lyrics");
+            if(!app.panelLyrics.enabled||lines.bounds.h<50)throw std::runtime_error("Taskbar lyrics unavailable");
+            app.action({A::PanelLyrics});
+            lines.reveal.jump(0);
+            save(1,L"-art");
+            if(app.panelLyrics.enabled||lines.bounds.h>0)throw std::runtime_error("Taskbar lyrics still visible");
+            if(initial)app.action({A::PanelLyrics});
+            lines.reveal.jump(initial);
+        }
         if(edge.side==taskbar::Edge::Bottom&&fs::is_directory(dir/L"motion")){
             reveal.jump(0);
             std::ofstream log(dir/L"motion"/L"geometry.txt");
@@ -478,8 +525,7 @@ struct App::TaskbarPanel final: UI {
         save(1,L"-queue");
     }
     void showMain(Action a){
-        retire();
-        app.showPlayer();
+        app.openFromTaskbar();
         if(a.type==A::Expand){
             app.expanded=true;app.request();
         }else app.action(a);
@@ -489,7 +535,7 @@ struct App::TaskbarPanel final: UI {
         switch(a.type){
         case A::None:case A::Text:return;
         case A::Expand:
-            if(a.arg==1){dismissed=true;reveal.to(0);wake();return;}
+            if(a.arg==1){collapse();return;}
             return showMain(a);
         case A::QueueSheet:
             queue.open=!queue.open;queue.recenter=queue.open;
@@ -498,10 +544,8 @@ struct App::TaskbarPanel final: UI {
             queue.filters.to(queue.filters.goal()+a.slot*queue.filters.page()*.75);break;
         case A::PanelLyrics:
             queue.open=false;queue.lift.to(0);
-            lines.enabled=!lines.enabled;lines.manualUntil=0;
-            if(lines.enabled&&app.lyrics.lines.empty()&&!app.textWaiting)app.readLines();
-            if(lines.enabled&&app.active()->music()&&app.lyrics.needsLookup()&&!app.textWaiting)
-                app.lookupMusicLyrics(*app.active());
+            lines.manualUntil=0;
+            app.action(a);
             break;
         case A::Continue:lines.manualUntil=0;break;
         case A::SeekLyric:lines.manualUntil=0;app.action(a);break;
@@ -529,13 +573,12 @@ struct App::TaskbarPanel final: UI {
     void dragThumb(int,float)override{}
     float startX{},startY{};
     void input(UINT msg,float x,float y){
-        if(!mounted||dead)return;
+        if(!mounted||dead||dismissed)return;
         if(msg==WM_MOUSELEAVE){
             over=false;pointer(msg,x,y);
             if(!anchor.inside&&!pressed)SetTimer(hwnd,Leave,205,nullptr);
             wake();return;
         }
-        if(dismissed)return;
         if(!over){over=true;KillTimer(hwnd,Leave);reveal.to(1);}
         if(msg==WM_LBUTTONDOWN){startX=x;startY=y;dragLift=queue.lift.get();}
         auto held=byKey(pressed);
@@ -584,7 +627,7 @@ struct App::TaskbarPanel final: UI {
             if(queue.open){
                 if(queue.chips.has(x,y))queue.filters.wheel(-delta*58,false);
                 else queue.list.wheel(-delta*102,false);
-            }else if(lines.enabled&&lines.bounds.has(x,y)){
+            }else if(app.panelLyrics.enabled&&lines.bounds.has(x,y)){
                 lines.manualUntil=now()+3;lines.scroll.wheel(-delta*85,false);
             }else app.setVolume(std::clamp(app.volume+delta*.035f,0.f,1.f));
             wake();return 0;
@@ -611,9 +654,10 @@ void App::updateTaskbarPanel(bool dismiss){
         }
         return;
     }
+    if(taskbarHover.menu)return;
     auto a=taskbarPlayer.anchor();
     if(!taskbarPanel){
-        if(!a.inside||!active())return;
+        if(!taskbarHover.permits(a)||!active())return;
         taskbarPanel=std::make_unique<TaskbarPanel>(*this);
         if(!taskbarPanel->create()){taskbarPanel.reset();return;}
     }

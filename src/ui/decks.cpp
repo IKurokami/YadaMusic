@@ -148,7 +148,7 @@ void App::endDeckContact(bool commit){
                 opt.depth=AutoRemix{}.depth;opt.drops=true;
                 if(mode==AutoRemix::Vinahouse)opt.drums=opt.bass=true;
             }
-            syncNext();applyFx();persist();
+            syncVocals();syncNext();applyFx();persist();
         }else if(commit&&elapsed<.30){
             feedback.tab=0;
             deckAction(c.button);
@@ -459,7 +459,7 @@ void App::chooseAutoMix(AutoRemix::Mode mode){
     if(together.guest()||mode==fx.automatic.mode)return;
     if(!fx.automatic.mode)clearDecks(!guide.active);
     fx.automatic.mode=mode;
-    syncNext();
+    syncVocals();syncNext();
     applyFx();persist();
 }
 void App::deckAction(Action a,bool readShift){

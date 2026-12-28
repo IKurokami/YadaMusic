@@ -31,9 +31,9 @@ struct Probe {
     void render(const kinetic::Frame& frame,Rect area,std::vector<uint32_t>& pixels){
         canvas.begin(Color::rgb(0x151520));
         auto report=renderer.drawLyrics(canvas,area,frame);
-        check(canvas.context()->Flush());
+        // Read back the completed frame without presenting a hidden swap chain.
+        check(canvas.context()->EndDraw());
         check(readback->CopyFromBitmap(nullptr,target.Get(),nullptr));
-        check(canvas.end());
         if(!report.drawn||!report.glyphs)throw std::runtime_error("Missing lyric frame");
         pixels.resize(size_t(area.w)*size_t(area.h));
         D2D1_MAPPED_RECT map{};

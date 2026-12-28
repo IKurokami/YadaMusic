@@ -1,0 +1,18 @@
+[package]
+name = "YadaSing"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+anyhow = "1"
+sha2 = "0.10.9"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+ureq = "3"
+rubato = "5.1.0"
+realfft = "3.5"
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml"] }
+
+[profile.release]
+strip = true

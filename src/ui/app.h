@@ -1,6 +1,7 @@
 #pragma once
 #include "ui/ui.h"
 #include "taskbar/client.h"
+#include "audio/vocals.h"
 #include "audio/devices.h"
 #include "audio/sound_check.h"
 #include "ui/identity.h"
@@ -52,7 +53,7 @@ constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
     return {};
 }
-enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,VoiceLevels,LyricSettings,DeckLibrary,LyricSources,LyricApi,ResetProfile,RemoveFolder};
+enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,VoiceLevels,LyricSettings,DeckLibrary,LyricSources,LyricApi,ResetProfile,RemoveFolder,VocalSettings};
 enum class SettingsTab {General,Playback,Library,Privacy,About};
 enum class LyricTheme {Classic,AppleMusic};
 struct Carousel {
@@ -218,6 +219,7 @@ class App final:public UI,private PageContent {
     bool startInTray{},closeToTray{},playOnStartup{};
     bool trayActive{},trayExit{};
     taskbar::Client taskbarPlayer;
+    taskbar::HoverGate taskbarHover;
     struct TaskbarPanel;
     std::unique_ptr<TaskbarPanel> taskbarPanel;
     void updateTaskbarPanel(bool dismiss=false);
@@ -229,6 +231,11 @@ class App final:public UI,private PageContent {
     Str trayProperty;
     bool setTray(bool enable);
     void showPlayer();
+    struct DesktopLaunch;
+    std::shared_ptr<DesktopLaunch> desktopLaunch;
+    std::array<Rect,6> launchParts{};
+    void openFromTaskbar();
+    void drawDesktopLaunch();
     void trayEvent(LPARAM event);
     Metrics metrics;
     Canvas::Hardware pendingGraphics;
@@ -253,6 +260,7 @@ class App final:public UI,private PageContent {
     std::stop_source mediaArtRequest;
     std::shared_ptr<const std::string> mediaCover;
     void mediaArtwork(const Track*);
+    void publishTaskbar();
     std::unique_ptr<MusicSite> site;
     MusicSite& musicSite();
     enum class WebState {Closed,Opening,Ready,Failed} webState=WebState::Closed;
@@ -472,6 +480,19 @@ class App final:public UI,private PageContent {
     void drawMixer(Rect);
     void deckAction(Action,bool readShift=true);
     void chooseAutoMix(AutoRemix::Mode mode);
+#if YADA_FULL
+    struct {
+        vocals::Mode room{},mix{},pick{};
+        bool forRoom{};
+        unsigned session{};
+    } vocal;
+    void vocalDialog(bool room);
+    void syncVocals();
+    void vocalAction(Action a);
+    View vocalLabel(bool room) const;
+#else
+    View vocalLabel(bool)const{return L"Reduce vocals";}
+#endif
     void deckAdjust(Action,double,bool);
     bool deckPointer(UINT,float,float);
     void endDeckContact(bool);
@@ -1226,13 +1247,17 @@ class App final:public UI,private PageContent {
     Spring appleReveal{1};
     bool wasApple{};
     Rect lastArtRect{},lastMainRect{};
-    struct PanelLyrics {
-        bool enabled{};
+    struct PanelLyricView {
         Rect bounds{};
         Spring reveal;
         ScrollMotion scroll;
         double manualUntil{};
-    } panelLyrics;
+    };
+    struct PanelLyrics:PanelLyricView {bool enabled{};} panelLyrics;
+    void ensurePanelLyrics();
+    double verifyLyricsAfter{};
+    void startLyricVerification();
+    void advanceLyricClock();
     bool showPanelLyrics()const;
     void panelLyricView(Rect);
 #if YADA_FULL

@@ -97,6 +97,9 @@ void Audio::close(){
     if(producer.joinable())producer.join();
     if(consumer.joinable())consumer.join();
     if(interrupter.joinable())interrupter.join();
+#ifndef YADA_AUDIO_ONLY
+    vocalEngine.reset();
+#endif
 }
 void Audio::interruptReads(){
     for(;;){
@@ -396,6 +399,38 @@ void Audio::decode(){
                     }
                 }else if(pair&&!b)overview[1].store(nullptr);
 #endif
+#ifndef YADA_AUDIO_ONLY
+                auto engine=vocalEngine.get();
+                bool available=engine&&engine->session();
+                bool karaoke=available&&roomVocals.load();
+                bool cleanMix=available&&pair&&autoVocals.load();
+                auto prepareVocals=[&](PlaybackReader* src,bool enabled,bool incoming){
+                    if(!src)return;
+                    if(!enabled){
+                        // Keep the last completed window only for the 20 ms release.
+                        src->vocalDepth=0;
+                        if(src->separated&&!src->separated->audible())src->separated.reset();
+                        return;
+                    }
+                    if(!src->separated)src->separated=std::make_shared<vocals::Track>();
+                    src->separated->prepare(*engine,*src,incoming);
+                    src->vocalDepth=1;
+                };
+                prepareVocals(a,karaoke,false);
+                if(b&&warm->layer){
+                    auto& part=warm->layer->part;
+                    if((cleanMix||karaoke)&&!part.cue.empty()){
+                        if(!part.separatedCue)part.separatedCue=std::make_shared<vocals::Track>();
+                        part.separatedCue->cue(*engine,part.cue);
+                    }else part.separatedCue.reset();
+                }
+                // Give the incoming intro time to separate before the beat match.
+                try{prepareVocals(b,(karaoke||cleanMix)&&left<(fade+18)*rate,true);}
+                catch(const MediaError&){
+                    // A failed prefetch must not stop the currently playing track.
+                    warm.reset();b=nullptr;attempted=true;
+                }
+#endif
                 out.serial=serial;out.occurrence=occurrence;out.id=a->source.id;out.start=a->frame()/rate;
                 out.length=a->info.duration;
                 auto readA=[&](float* data,unsigned n){return a->pull(data,n,speed);};
@@ -421,7 +456,7 @@ void Audio::decode(){
                 float gain=fx.normalize?std::pow(10.f,a->source.gainDb/20):1.f;
 #if !defined(YADA_AUDIO_ONLY)
                 if(live)pa=live->side[0].color(pa);
-                const bool backing=roomVocals.load(std::memory_order_relaxed);
+                const bool backing=roomVocals.load(std::memory_order_relaxed)&&!engine;
                 pa=roomBacking(pa,backing);
 #endif
                 out.processed=out.speed!=1||gain!=1;
@@ -477,6 +512,11 @@ void Audio::decode(){
                         unsigned start=unsigned(std::max(0.,left-overlap));
                         unsigned count=0;
                         double bStart=b->frame()/rate;
+                        // Hand the lead to B in the second half of the transition.
+                        if(cleanMix&&!karaoke){
+                            auto t=std::clamp(float((1-left/overlap-.42)/.55),0.f,1.f);
+                            b->vocalDepth=1-t*t*(3-2*t);
+                        }
                         try{count=b->pull(extra.data(),out.count-start,second);}
                         catch(...){warm.reset();b=nullptr;}
                         if(b){
@@ -551,6 +591,7 @@ void Audio::decode(){
                     liveGrid={};ending={};
 #endif
                     earlyPreview=false;overview[1].store(nullptr);
+                    if(warm->layer)warm->layer->part.separatedCue.reset();
 #endif
                     active=std::move(warm);a=active->reader.get();candidate={};attempted=false;
                     {std::scoped_lock lock(mutex);incoming=a->source.remix;}

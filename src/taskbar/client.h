@@ -14,6 +14,18 @@ struct Anchor {
     unsigned dpi{};
     bool vertical{},inside{},lost{};
     unsigned slot{};
+    // Stable across layout notifications, new on a physical pointer entry.
+    unsigned long long visit{};
+};
+struct HoverGate {
+    unsigned long long ignored{};
+    bool menu{};
+    void dismiss(const Anchor& cursor){
+        ignored=cursor.inside?cursor.visit:0;
+    }
+    bool permits(const Anchor& cursor)const{
+        return !menu&&cursor.inside&&(!ignored||cursor.visit!=ignored);
+    }
 };
 struct Song {
     std::wstring title,artist;
@@ -35,7 +47,7 @@ public:
     void expand(const Lift& lift);
     void reconnect();
     bool visible()const;
-    Anchor anchor()const;
+    Anchor anchor(bool click=false)const;
     const wchar_t* status()const;
 };
 }

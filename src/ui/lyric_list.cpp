@@ -110,7 +110,7 @@ void App::lyricColumn(Rect area,float center,float font,bool side){
         const float spacing=-row.font*.018f;
         // Use the exact layout measured above, including variable font
         // spacing, wrapped lines, ligatures and combining accents.
-        bool sweep=!side&&!reduce&&lyrics.timed&&(i==head.displayed||i==head.overlapping)&&
+        bool sweep=!reduce&&lyrics.timed&&(i==head.displayed||i==head.overlapping)&&
                    !line.tokens.empty()&&canvas.context();
         canvas.text(line.text,box,row.font,ink.alpha(sweep?opacity*.42f:opacity),weight,Left,row.face,true,spacing);
         if(sweep){

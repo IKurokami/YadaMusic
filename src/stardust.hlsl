@@ -5,7 +5,7 @@ cbuffer Flight : register(b0) {
     float4 extent;      // size, DIP per pixel, sleeve count
     float4 orbit;       // centre, projected radii
     float4 timing;      // elapsed, animation phase, horizon, particle budget
-    float4 theme;       // native pane surface
+    float4 theme;       // native pane RGB, interrupted flight progress
     float4 craft;       // centre y, scale, reveal, continuous clock
     float4 course;      // translation in DIPs, inverse screen rotation
     float4 oldMap, newMap, corners;
@@ -178,6 +178,13 @@ float4 backdrop(float2 p,float3 tint){
         col+=power*(float3(.063,.58,1.14)*(ray*exp2(-dx*.43)+bloom+.77*glare)
                        +ray*exp2(-sq(dx*.79)));
     }
+    // Return the live pane under the retreating wing. Sample at the same
+    // moving origin as the original covers so the rows never jump.
+    [branch]if(theme.w>0 && p.y>=height){
+        float2 src=p-float2(0,height);
+        float3 fresh=nextPage.SampleLevel(linearClamp,uv(src,newMap),0).rgb;
+        col=lerp(col,fresh,ramp(.04,.59,theme.w));
+    }
     return premul(col,maskAt(p));
 }
 struct Varying {
@@ -293,7 +300,7 @@ Varying vsMain(uint corner:SV_VertexID,uint instance:SV_InstanceID){
 }
 float4 psMain(Varying v):SV_Target{
     [branch]if(v.id==0)return backdrop(v.p,v.radiance.rgb);
-    float inside=maskAt(v.p)*saturate(v.p.y-height+.5);
+    float inside=maskAt(v.p)*saturate(v.p.y-height+.5)*(1-ramp(.03,.58,theme.w));
     [branch]if(v.id<=(uint)extent.w){
         float f=flightTime(v.local,(float)(v.id-1));
         float2 src=v.p-float2(0,outbound?0:height);

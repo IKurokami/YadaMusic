@@ -1,4 +1,4 @@
-#include "online.h"
+#include "lyric_sources.h"
 #include "audio/ffmpeg_reader.h"
 #include <sstream>
 #include <shlwapi.h>
@@ -660,10 +660,9 @@ Lyrics readLyrics(const Track& t,const fs::path& dir,LyricSource source,std::sto
     }
     if(!chosen.lines.empty()||stop.stop_requested()||(source!=LyricSource::Auto&&source!=LyricSource::Lrclib))return chosen;
     auto cached=parseLyrics(readText(lyricPath(dir,t.id)));
-    if(!cached.lines.empty()){
-        cached.source=L"LRCLIB";
-        cached.refreshTiming=source==LyricSource::Auto&&t.music()&&!cached.wordTimed();
-    }
+    if(!fitsLyrics(cached,t))return {};
+    cached.source=L"LRCLIB";
+    cached.refreshTiming=source==LyricSource::Auto&&t.music()&&lyricRank(cached)>=6;
     return cached;
 }
 void trimCache(const fs::path& dir,size_t limitMb){

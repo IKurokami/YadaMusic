@@ -1,4 +1,5 @@
 #include "ui/windows.h.inl"
+#include "taskbar/style.h"
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Media.h>
 #include <winrt/Windows.Storage.Streams.h>
@@ -109,8 +110,8 @@ void App::mediaArtwork(const Track* track){
     artworkWorkers[lane].enqueueInteractive([this,id,lane,online,background,source=std::move(source),
                                             token=mediaArtRequest.get_token()]{
         std::string jpeg;
+        Pixels image;
         try{
-            Pixels image;
             if(!token.stop_requested()){
                 if(background)image=artworkFile(source,512);
                 else if(online)image=fetchSharedArtwork(source,512,token,[&](View url){
@@ -120,32 +121,40 @@ void App::mediaArtwork(const Track* track){
             }
             if(!token.stop_requested()&&image.width)jpeg=roomJpeg(image,false);
         }catch(...){}
-        post([this,id,lane,token,jpeg=std::move(jpeg)]()mutable{
+        post([this,id,lane,token,hasImage=image.width!=0,pigment=image.seed,jpeg=std::move(jpeg)]()mutable{
             --artworkLoads[lane];
-            if(token.stop_requested()||id!=current||jpeg.empty())return;
-            mediaCover=std::make_shared<const std::string>(std::move(jpeg));
-            mediaUpdate();
+            if(token.stop_requested()||id!=current)return;
+            if(!jpeg.empty())mediaCover=std::make_shared<const std::string>(std::move(jpeg));
+            // While in the tray there may be no visible cover requesting a palette.
+            // Prefer the UI's existing seed if its artwork finished first.
+            if(taskbarEnabled&&hasImage&&seeds.try_emplace(id,pigment).second&&dynamic&&seed!=pigment)
+                updateTheme();
+            if(mediaCover)mediaUpdate();
         });
     },true);
+}
+void App::publishTaskbar(){
+    if(!taskbarEnabled||cfg.hidden||cfg.preview)return;
+    auto t=active();
+    taskbar::Song snapshot;
+    if(t){
+        snapshot.title=t->title;snapshot.artist=t->artist;
+        if(t->id==mediaArtId)snapshot.cover=mediaCover;
+        snapshot.playing=playing||playPending;
+    }
+    snapshot.reduce=reduce;
+    snapshot.transport=taskbar::transportColors(desired.accent.a?desired:theme,snapshot.playing);
+    taskbarPlayer.publish(std::move(snapshot));
 }
 void App::mediaUpdate()try{
     if(playing&&reduce)SetTimer(hwnd,3,300,nullptr);
     mediaRate=together.guest()?together.status.music.rate:playing?audio->playbackRate.load():resolveSpeed(fx,mixState).ratio();
     if(cfg.hidden)return;
     auto t=active();
-    if(!t&&taskbarEnabled)taskbarPlayer.publish({});
-    if(!t&&!mediaRequested)return;
+    if(!t&&!mediaRequested){publishTaskbar();return;}
     mediaArtwork(t);
     if(trayActive&&playing&&!together.guest()&&audio->current==current)position=audio->position.load();
-    if(t&&taskbarEnabled){
-        auto rgb=[](Color c){
-            auto channel=[](float f){return unsigned(std::clamp(f,0.f,1.f)*255+.5f);};
-            return (channel(c.r)<<16)|(channel(c.g)<<8)|channel(c.b);
-        };
-        const auto& palette=desired.accent.a?desired:theme;
-        taskbarPlayer.publish({t->title,t->artist,mediaCover,playing||playPending,reduce,
-            {rgb(palette.accent),rgb(palette.onAccent),rgb(mix(palette.alt,palette.panel,playing?.15f:0.f)),rgb(palette.onAlt)}});
-    }
+    publishTaskbar();
     MediaKeys::Info info;
     if(t)info={t->id,t->title,t->artist,t->album,mediaCover};
     // Full snapshots can replace one another during seeks and rate drags.

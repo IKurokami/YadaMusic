@@ -27,7 +27,9 @@ The room can hold up to 128 active or upcoming registrations. Guests need **Requ
 
 Choose a song and select **Open lyrics** or the artwork to sing along. Each device uses its own lyrics for the track. If lyrics are missing, use the usual lyrics search or import controls. Press **Ctrl + T** to return to the room without interrupting playback.
 
-**Reduce vocals** starts on. The host can switch it off or back on for everyone, even between songs. It reduces sounds in the center of the stereo mix, so some instruments can get quieter and some vocals can remain. Mono recordings are unchanged. This room setting leaves song drafts, saved versions and personal settings intact. Ending the room removes the extra reduction.
+**Reduce vocals** starts off in every karaoke room. The host can select **All vocals** to reduce the lead and backing voices, or **Lead only** to preserve harmonies where possible. Review the warning and select **Enable**. Open the same control to switch models, cancel preparation or select **Turn off**. Leaving the room clears this choice. Guests hear the processed mix without installing a model. Microphone audio is separate.
+
+Full downloads the chosen model and shared runtime on first use (up to 83 MB). Processing runs on the host PC and uses additional GPU or CPU time and memory. Some voices may remain. While processing catches up or after an error, the original music is audible. Karaoke takes priority over the Auto Remix vocal setting. [How vocal separation works](docs/Vocals.md)
 
 ### Route karaoke audio
 

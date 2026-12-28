@@ -108,6 +108,11 @@ inline Corners clipCorners(Corners c,float rowTop,float rowBottom,float viewTop,
     }
     return c;
 }
+inline Ends buttonEnds(int index,int count,float full,bool vertical,float hover,float down,float checked){
+    float base=std::min(inner,full*(vertical?.34f:.28f));
+    float seam=std::clamp(std::lerp(base+1.8f*hover,pressed,down),2.f,inner+1);
+    return ends(index,count,full,seam,checked);
+}
 // The distance transferred across each seam is antisymmetric, so the outside
 // frame never moves. Only immediate neighbors lend width. Simultaneous inputs
 // share the lender's available padding instead of shifting its hit target away.
@@ -162,9 +167,7 @@ inline void distribute(float main,float cross,bool vertical,std::span<const Stat
         float full=std::min(cross,width)*.5f;
         // Selected items round all 4 corners smoothly into a full pill.
         // Unselected inside edges soften on hover and tighten under pressure.
-        float base=std::min(inner,full*(vertical?.34f:.28f));
-        float seam=std::clamp(std::lerp(base+1.8f*a.hover,pressed,a.down),2.f,inner+1);
-        auto outline=ends(int(i),int(count),full,seam,std::clamp(a.checked,0.f,1.f));
+        auto outline=buttonEnds(int(i),int(count),full,vertical,a.hover,a.down,a.checked);
         cells[i]={x,width,outline.leading,outline.trailing};
         x+=width+gaps[i];
     }

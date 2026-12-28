@@ -356,7 +356,14 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
             if(end){
                 if(drag.swipeRow&&queueSwipe.motion.open())queueSwipe.motion.close();
                 if(caught&&pullRefresh.running()&&drag.horizontal==T::Ignore&&
-                   drag.vertical==T::Ignore&&eventTime-drag.started<420)pullRefresh={};
+                   drag.vertical==T::Ignore&&eventTime-drag.started<420){
+#if YADA_FULL
+                    if(!reduce&&!season::festive())
+                        pullRefresh.interrupt(clock,(x-mainRect.cx())/std::max(1.f,mainRect.w*.5f));
+                    else
+#endif
+                        pullRefresh={};
+                }
                 if(drag.hold.from>=0)KillTimer(hwnd,queueHoldTimer);
                 releaseCandidates(T::None);drag={};
                 if(caught&&GetCapture()==hwnd)ReleaseCapture();

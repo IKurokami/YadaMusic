@@ -2,6 +2,9 @@
 #pragma once
 #include "motion.h"
 #include "season.h"
+#if YADA_FULL
+#include "wing_flight.h"
+#endif
 
 namespace pm {
 // Distances are logical pixels. Only explicit travel past the top counts.
@@ -16,6 +19,27 @@ struct RefreshMotion {
     float distance{};
     double wheelEnd{},started{},landing{};
     bool latched{};
+#if YADA_FULL
+    double interruptedAt{};
+    float interruptedPhase{},side{},exitHeight{};
+    bool interrupted()const{return interruptedAt!=0;}
+    float exitProgress(double time)const{
+        if(!interrupted())return 0;
+        return std::clamp(float((time-interruptedAt)/.62),0.f,1.f);
+    }
+    void interrupt(double time,float tap){
+        if(!running()||interrupted())return;
+        // Continue from the last presented frame. A second tap must never
+        // restart the gesture or pass through to a song underneath it.
+        float current=phase(time);
+        if(current>=WingFlight::fire)return;
+        interruptedPhase=current;
+        interruptedAt=time;
+        exitHeight=std::clamp(drop.get(),.79f,1.f);
+        drop.to(exitHeight);
+        side=std::clamp(tap,-1.f,1.f);
+    }
+#endif
     bool running()const{return started>0;}
     bool active()const{return running()||distance>0||drop.active()||drop.x>0;}
     bool armed()const{return latched;}
@@ -45,16 +69,44 @@ struct RefreshMotion {
         distance=0;latched=false;wheelEnd=0;drop.to(0);
     }
     void launch(double time){
+#if YADA_FULL
+        interruptedAt=0;
+#endif
         distance=0;latched=false;wheelEnd=0;started=time;landing=0;drop.to(1);
     }
-    float returning(double time)const{
-        return landing?std::clamp(float((time-landing)/returnTime()),0.f,1.f):0.f;
+    double returning(double time)const{
+        // Keep the normalized clock in double precision until phase() is
+        // evaluated. Rounding it first can move the beam back one frame.
+        return landing?std::clamp((time-landing)/returnTime(),0.,1.):0.;
     }
     float phase(double time)const{
         if(!running())return -1.f;
+#if YADA_FULL
+        if(interrupted()){
+            float u=exitProgress(time);
+            // Decelerate the existing scene without crossing into the beam.
+            float coast=std::min(.14f,(WingFlight::fire-interruptedPhase)*.5f);
+            return std::min(std::nextafter(WingFlight::fire,0.f),
+                            interruptedPhase+coast*(1-(1-u)*(1-u)*(1-u)));
+        }
+#endif
         return float(std::min(std::max(0.,time-started),scatterTime())+returnTime()*returning(time));
     }
     bool advance(double time,double elapsed,bool busy,bool reduce){
+#if YADA_FULL
+        if(interrupted()){
+            float u=exitProgress(time);
+            if(reduce||season::festive()||u>=1){*this={};return false;}
+            // Preserve the pull velocity for the glance. Once the nose
+            // turns back, close the horizon with zero speed at both ends.
+            if(u<.47f)drop.step(std::clamp(elapsed,0.,1./30.),{450,1},false,.002);
+            else{
+                float q=(1-u)/.53f;
+                drop.jump(exitHeight*q*q*(3-2*q));
+            }
+            return true;
+        }
+#endif
         if(running()&&!busy&&!landing)landing=std::max(time,started+scatterTime());
         if(running()&&reduce&&!busy){*this={};return false;}
         if(running()&&returning(time)>=1){*this={};return false;}

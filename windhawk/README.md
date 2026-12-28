@@ -2,14 +2,24 @@
 
 Experimental Windows 11 x64 integration for desktop Full and Lite. The app and bridge are built separately. The toggle is off by default. Requires [YadaMusic 2.5.1 or later](https://github.com/IKurokami/YadaMusic/releases/latest).
 
-For an existing local installation, replace the source of that mod and compile it again. Enable only one copy. Version 0.2.1 waits for delayed taskbar initialization after sign-in or an Explorer restart. Hover requires 0.2.0 or later. Older clients retain taps and playback controls. The original setting persists across app launches.
-
 ## Set up the player
 
-1. In Windhawk, choose **Create a New Mod**. Replace the template with the [standalone source for 0.2.1](https://raw.githubusercontent.com/IKurokami/windhawk-mods/90997d782794e30bf705f3c89ec1d8ad8543197b/mods/yadamusic-taskbar.wh.cpp) or your own generated `out/shell/yadamusic-taskbar.wh.cpp`. Use the generated file, which contains all dependencies from this repository. Choose **Compile Mod** and check that Windhawk shows it as enabled. Keep Windhawk responsible for installation and loading.
-2. Open one matching YadaMusic build. In **Settings → General → Startup and closing**, enable **Taskbar Now Playing**. Allow the first symbol resolution to finish. A running instance reconnects automatically and may take up to 30 seconds after the mod starts.
-3. Start a track. Click the artwork or title to restore YadaMusic. Use the transport icons for previous, pause/resume and next. A horizontal slot prioritizes readable metadata and play/pause. Long labels fade at the edge. A vertical or very narrow slot displays only artwork and transport controls. Hover for 210 ms to reveal Now Playing from the nearest taskbar edge. Move into the panel to drag the timeline, adjust volume, swipe the cover, like the song, shuffle, repeat, toggle panel lyrics or open Up next. Click the chevron to dismiss it. Clicking the cover expands the player in the main window. Menus, the sleep timer and links to other pages also open in the main window. While running in the tray, right-click the player for the existing tray menu.
-4. Turning off the setting or exiting releases the slot. Disabling the mod in Windhawk also releases it. The usual tray icon remains available in tray mode until the bridge reports a visible slot.
+1. On a [supported Windows 11 x64 build](#compatibility-and-limits), open [Windhawk](https://windhawk.net/) **2.0 beta 1 or newer**. In **Settings**, turn on **Show external mods**.
+2. In **Explore**, search for **YadaMusic Taskbar Now Playing** by **IKurokami**. This [external listing is awaiting review](https://github.com/ramensoftware/windhawk-mods/pull/9392#issuecomment-8146874327). Check the [source](https://raw.githubusercontent.com/IKurokami/windhawk-mods/90997d782794e30bf705f3c89ec1d8ad8543197b/mods/yadamusic-taskbar.wh.cpp) before you install it. Enable only one copy. If you already run local mod **0.2.1**, you can keep it.
+3. In YadaMusic Full or Lite, enable **Settings → General → Startup and closing → Taskbar Now Playing**. Start a song. The first connection can take up to 30 seconds.
+4. Hover over the cover near the system tray to open Now Playing. Click the microphone to show lyrics or the cover to open the app. Right-click anywhere on the compact player and choose **Exit** to quit. Click outside the menu to dismiss it.
+
+The mod reserves space in the taskbar. YadaMusic draws the controls. Turning off the setting, quitting the player or disabling the mod releases that space. If you use tray mode, the tray icon remains available until the slot appears.
+
+### Manual installation
+
+If the listing is missing or you use an older Windhawk version, choose **Create a New Mod**. Replace the entire template with the [standalone source for 0.2.1](https://raw.githubusercontent.com/IKurokami/windhawk-mods/90997d782794e30bf705f3c89ec1d8ad8543197b/mods/yadamusic-taskbar.wh.cpp) or your generated file `out/shell/yadamusic-taskbar.wh.cpp`. Choose **Compile Mod**, enable the mod and follow steps 3 and 4 above. To upgrade a local copy, replace its source and recompile. Disable the local copy before switching to the catalog version. Version 0.2.1 waits for the taskbar to load after sign-in or an Explorer restart.
+
+### Using the panel
+
+Hover over the cover for 210 ms. Move into the panel to seek, adjust volume, swipe the cover, like the song, shuffle, repeat or open Up next. Click **Follow** to resume scrolling after browsing lyrics. Vertical and narrow slots hide the song title. To reopen a closing panel, move the pointer out and back in once the animation ends.
+
+### Troubleshooting
 
 If the switch says **Waiting for the YadaMusic Windhawk mod**, check the mod compilation log, the Windows build, the filename `YadaMusic.exe`, and that only one player is connected in the session. **Waiting for a compatible taskbar layout** indicates that the handshake succeeded but a visible slot hasn't been reported. **Taskbar surface unavailable** means the graphics or connection worker failed and is retrying. Please report the Windows build, status, taskbar orientation, scaling and Windhawk log if this happens. Never copy the DLL into Explorer manually.
 
