@@ -3,6 +3,21 @@
 #include "ui/decks.h"
 #include "groups.h"
 namespace pm {
+void UI::exchangeControls(UI& other)noexcept{
+    using std::swap;
+    swap(frame,other.frame);swap(nodes,other.nodes);swap(serial,other.serial);
+    swap(visible,other.visible);swap(accessible,other.accessible);
+    swap(mx,other.mx);swap(my,other.my);swap(scale,other.scale);
+    swap(dirty,other.dirty);swap(moving,other.moving);swap(touching,other.touching);
+    swap(keyboard,other.keyboard);swap(modal,other.modal);swap(focus,other.focus);
+    swap(hot,other.hot);swap(pressed,other.pressed);swap(scope,other.scope);
+    swap(invoking,other.invoking);swap(previewScope,other.previewScope);
+    swap(previewControls,other.previewControls);swap(fader,other.fader);
+    swap(dt,other.dt);swap(clock,other.clock);swap(lastFrame,other.lastFrame);
+    swap(hoverStart,other.hoverStart);swap(hitClip,other.hitClip);
+    swap(offsetX,other.offsetX);swap(offsetY,other.offsetY);swap(pose,other.pose);
+    swap(recordArea,other.recordArea);swap(dimming,other.dimming);
+}
 void UI::paintStart(){
     clock=now();dt=lastFrame?std::clamp(clock-lastFrame,0.,.25):0;
     // The first frame after an idle period starts a new interaction.
@@ -268,7 +283,7 @@ void UI::pointer(int msg,float x,float y){
         keyboard=false;
         auto cmd=target?target->action.type:A::None;
         if(cmd!=A::Search&&cmd!=A::Suggestion&&cmd!=A::ClearSearch&&cmd!=A::DismissSearch&&cmd!=A::SubmitSearch&&cmd!=A::ForgetSearch&&cmd!=A::SearchSource){
-            lostFocus();if(IsWindowVisible(hwnd))SetFocus(hwnd);
+            lostFocus();if(acceptsFocus()&&IsWindowVisible(hwnd))SetFocus(hwnd);
         }
         if(target&&target->disabled)return;
         pressed=focus=hot;startX=x;startY=y;

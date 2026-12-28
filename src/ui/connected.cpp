@@ -1,4 +1,5 @@
 #include "ui/ui.h"
+#include "ui/taskbar_flight.h"
 #include "groups.h"
 namespace pm {
 void UI::groupCell(Rect b,groups::Ends ends,Color bg,Control* control,Color ink,bool vertical){
@@ -56,7 +57,7 @@ void UI::groupTile(Rect b,groups::Corners corners,Color bg,Control& control,Colo
     }
 }
 
-void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float font,float opening){
+void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float font,float opening,taskbar::Flight* flight){
     if(parts.empty()||parts.size()>groups::capacity||group.w<1||group.h<1)return;
     std::array<Control*,groups::capacity> controls{};
     std::array<groups::State,groups::capacity> springs{};
@@ -98,10 +99,15 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         float hover=springs[i].hover,press=springs[i].down;
         Rect b=vertical?Rect{group.x,group.y+cell.start,group.w,cell.size}:Rect{group.x+cell.start,group.y,cell.size,group.h};
         b.y+=p.offsetY;
+        if(flight){
+            b=flight->move(taskbar::Back+unsigned(i),b);
+            cell.leading=std::min(cell.leading,.5f*std::min(b.w,b.h));
+            cell.trailing=std::min(cell.trailing,.5f*std::min(b.w,b.h));
+        }
         bool preview=p.action.type==A::Peek;
         auto cellMotion=motion(b,opening,float(i),vertical?flow::Axis::Y:flow::Axis::None,!vertical&&!preview);
         n.zoom=pose.scale;n.unclipped=screen(b);n.bounds=n.unclipped.intersect(hitClip);
-        if(n.bounds.h<=0||n.bounds.w<=0)continue;
+        if(n.bounds.h<=0||n.bounds.w<=0||b.w<1||b.h<1)continue;
         Color bg=theme.low,ink=theme.ink,selected=theme.accent,onSelected=theme.onAccent;
         switch(p.tone){
         case Tone::Filled:bg=theme.accent;ink=theme.onAccent;break;

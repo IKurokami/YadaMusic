@@ -103,6 +103,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
     // separate the lip from the panel, including at fractional DPI.
     grip.hideTooltip=true;
     auto bg=mix(theme.surface,theme.high,.33f*(1-u)*freeEdge);
+    if(renderingTaskbarPanel&&!canvas.solidMaterials)bg=bg.alpha(.28f+.51f*u);
     auto top=std::clamp(sheet.y-playerRect.y,0.f,radius),bottom=radius*freeEdge;
     // Bleed under the parent clip so fractional DPI never antialiases a
     // shared edge twice. The free-standing tray retains its own outline.

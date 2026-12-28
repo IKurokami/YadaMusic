@@ -91,7 +91,7 @@ struct Lens {
     float pointerX=-500, pointerY=-500;
     Rect joined{};
     float softness=0;
-    enum class Material { Clear, Cover, Preview, Slider, Folder } material=Material::Clear;
+    enum class Material { Clear, Cover, Preview, Slider, Folder, Taskbar } material=Material::Clear;
     float rimExtension=0;
     float opacity=1;
     float angle=0;
@@ -251,6 +251,17 @@ public:
     float dpi=96;
     bool software=false,occluded=false;
     ID2D1DeviceContext* context()const{return dc.Get();}
+    ID3D11Device* nativeDevice()const{return d3.Get();}
+    // Borrow the existing render context and glass pipeline for another surface.
+    struct Auxiliary {
+        ComPtr<ID2D1Bitmap1> bitmap;
+        ComPtr<ID3D11Texture2D> texture;
+        ComPtr<ID3D11RenderTargetView> view;
+        UINT width{},height{};
+        float dpi{};
+        void init(Canvas&,UINT,UINT,float);
+        void exchange(Canvas&)noexcept;
+    };
     bool hasLyricFont(int selection);
     int lyricFace(View text,View language,int selection,bool japanese);
     float w()const{return width*96.f/dpi;}

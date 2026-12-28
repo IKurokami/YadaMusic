@@ -1,5 +1,14 @@
 # YadaMusic changelog
 
+## Windows v2.5.1 · December 28, 2026
+
+[Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.5.1) · [Windhawk setup and screenshots](windhawk/README.md)
+
+- Full and Lite can show a compact player next to the system tray on compatible Windows 11 x64 taskbars. The feature is off by default and requires the separate YadaMusic Windhawk mod.
+- The compact view shows cover art and playback buttons. Track and artist names fade at the edge when space is tight and disappear on a vertical taskbar.
+- Hover to expand Now Playing from the taskbar edge. The cover, track details and controls move together. The panel supports seeking, volume, shuffle, repeat and the queue.
+- YadaMusic remembers the setting, reconnects when the bridge returns and releases the space on exit. Unsupported Windows builds and layouts leave the feature inactive.
+
 ## Windows v2.5.0 · December 28, 2026
 
 [Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.5.0)

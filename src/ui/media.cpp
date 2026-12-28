@@ -133,9 +133,19 @@ void App::mediaUpdate()try{
     mediaRate=together.guest()?together.status.music.rate:playing?audio->playbackRate.load():resolveSpeed(fx,mixState).ratio();
     if(cfg.hidden)return;
     auto t=active();
+    if(!t&&taskbarEnabled)taskbarPlayer.publish({});
     if(!t&&!mediaRequested)return;
     mediaArtwork(t);
     if(trayActive&&playing&&!together.guest()&&audio->current==current)position=audio->position.load();
+    if(t&&taskbarEnabled){
+        auto rgb=[](Color c){
+            auto channel=[](float f){return unsigned(std::clamp(f,0.f,1.f)*255+.5f);};
+            return (channel(c.r)<<16)|(channel(c.g)<<8)|channel(c.b);
+        };
+        const auto& palette=desired.accent.a?desired:theme;
+        taskbarPlayer.publish({t->title,t->artist,mediaCover,playing||playPending,reduce,
+            {rgb(palette.accent),rgb(palette.onAccent),rgb(mix(palette.alt,palette.panel,playing?.15f:0.f)),rgb(palette.onAlt)}});
+    }
     MediaKeys::Info info;
     if(t)info={t->id,t->title,t->artist,t->album,mediaCover};
     // Full snapshots can replace one another during seeks and rate drags.

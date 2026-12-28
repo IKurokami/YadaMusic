@@ -1,5 +1,6 @@
 #pragma once
 #include "ui/ui.h"
+#include "taskbar/client.h"
 #include "audio/devices.h"
 #include "audio/sound_check.h"
 #include "ui/identity.h"
@@ -216,6 +217,13 @@ class App final:public UI,private PageContent {
     bool resetRequested{};
     bool startInTray{},closeToTray{},playOnStartup{};
     bool trayActive{},trayExit{};
+    taskbar::Client taskbarPlayer;
+    struct TaskbarPanel;
+    std::unique_ptr<TaskbarPanel> taskbarPanel;
+    void updateTaskbarPanel(bool dismiss=false);
+    bool renderingTaskbarPanel{};
+    bool taskbarEnabled{};
+    void syncTrayIcon();
     static constexpr UINT trayMessage=WM_APP+53,restoreMessage=WM_APP+54;
     UINT taskbarCreated{};
     Str trayProperty;
@@ -1693,8 +1701,8 @@ class App final:public UI,private PageContent {
     void stats();
     void bookmarks();
     void lyricView();
-    void player(Rect bottom,Rect side,Rect full);
-    void transport(Rect r);
+    void player(Rect bottom,Rect side,Rect full,taskbar::Flight* flight=nullptr);
+    void transport(Rect r,taskbar::Flight* flight=nullptr);
     void seekBar(Rect r);
     void cover(Id,Rect,float radius,bool full=false);
     void queueCover(Id,int size,bool full);

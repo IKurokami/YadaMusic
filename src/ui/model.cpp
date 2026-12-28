@@ -210,6 +210,8 @@ bool App::available(Id id){return song(id)!=nullptr;}
 void App::restore(ResumeState lib){
     versions=VersionIndex(std::move(lib.pinned));
     settings=std::move(lib.settings);
+    taskbarEnabled=settings[L"taskbarPlayer"]==L"1";
+    if(taskbarEnabled&&!cfg.hidden&&!cfg.preview)taskbarPlayer.enable(hwnd,true);
     restoreDevices();
 #if YADA_FULL
     deckKeys.load(settings[L"djKeys1"]);
@@ -398,6 +400,7 @@ void App::hydrate(Hydration lib){
         panel.jump(sidePlayer(dest.page));
     }
     libraryDirty=loaded=true;
+    if(taskbarEnabled&&!cfg.hidden&&!cfg.preview)mediaUpdate();
     startup::log.hydrated=startup::ticks();
     if(readyToPlay)syncNext();
     if(playedEarly)extendRadio();
@@ -608,6 +611,7 @@ void App::persist(Id changedBookmark){
     set(L"yearWelcome",welcome.enabled);
 #endif
     set(L"closeToTray",closeToTray);set(L"playOnStartup",playOnStartup);
+    set(L"taskbarPlayer",taskbarEnabled);
     set(L"compactHome",compactHome);set(L"saveSearches",saveSearches);
 #if YADA_LYRIC_EFFECTS
     set(L"lyricMotion",stage.style);

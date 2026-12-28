@@ -336,6 +336,16 @@ void App::performAction(Action a){
         break;
     }
     case A::CloseToTray:closeToTray=!closeToTray;persist();break;
+    case A::TaskbarPlayer:
+        taskbarEnabled=!taskbarEnabled;
+        if(!taskbarEnabled)updateTaskbarPanel(true);
+        settings[L"taskbarPlayer"]=taskbarEnabled?L"1":L"0";
+        if(!cfg.hidden&&!cfg.preview){
+            taskbarPlayer.enable(hwnd,taskbarEnabled);
+            mediaUpdate();
+            syncTrayIcon();
+        }
+        persist();request();break;
     case A::PlayOnStartup:playOnStartup=!playOnStartup;persist();break;
     case A::SaveSearches:saveSearches=!saveSearches;persist();break;
     case A::ForgetSearch:island.history.clear();island.dirty=true;persist();showToast(L"Recent searches cleared");break;

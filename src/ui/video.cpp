@@ -3,9 +3,11 @@
 
 namespace pm {
 bool App::videoSurfaceOpen()const{
-    if(!current||pulse.active()||IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd)))return false;
+    if(!current||pulse.active())return false;
     auto it=tracks.find(current);
     if(it==tracks.end()||!it->second.music())return false;
+    if(taskbarPanel||renderingTaskbarPanel)return true;
+    if(IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd)))return false;
     if(coverLyrics)return true;
     if(appleLyrics())return true;
     if(expanded)return true;
@@ -66,7 +68,7 @@ void App::syncVideo(){
             canvas.uploadVideo(w,h,bgra,stride,frameSerial);
         });
     }
-    if(IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd)))return;
+    if(!renderingTaskbarPanel&&(IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd))))return;
     float targetAspect=videoShowing()?std::clamp(videoStatus.aspect,1.f,16.f/9.f):1.f;
     videoAspect.to(targetAspect);
     tick(videoAspect,{310,.94});

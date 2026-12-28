@@ -361,7 +361,7 @@ void App::preferences(){
         canvas.icon(ico,{x+4,r.y,indent-4,r.h},compact?20.f:23.f,iconInk,on);
         bool swatches=a.type==A::Dynamic&&dynamic;
         float width=w-indent-(toggleValue?84:58)-(swatches?65:0);
-        bool single=detail.empty()||(compact&&!searching&&dest.settings==SettingsTab::General);
+        bool single=detail.empty()||(compact&&!searching&&dest.settings==SettingsTab::General&&a.type!=A::TaskbarPlayer);
         canvas.text(title,{x+indent,single?r.y:r.cy()-23,width,single?r.h:25},compact?14.5f:16.f,reset?theme.red:theme.ink,640);
         if(!single)canvas.text(detail,{x+indent,r.cy()+2,width,compact?19.f:22.f},compact||w<550?12.5f:13.5f,theme.sub,500);
         if(swatches){
@@ -478,6 +478,8 @@ void App::preferences(){
                L"Compact sections on your personalised Home",L"home layout density compact sections",compactHome);
         addRow(0,A::StartInTray,ic::bedtime,L"Start in system tray",L"Open without showing the player",
                L"Start in system tray",L"startup background hidden window",startInTray);
+        addRow(0,A::TaskbarPlayer,ic::music_note,L"Taskbar Now Playing",taskbarPlayer.status(),
+               L"Taskbar Now Playing",L"windhawk shell taskbar mini player",taskbarEnabled);
         addRow(0,A::CloseToTray,ic::close,L"Close to system tray",L"Keep music playing when you close the window",
                L"Close to system tray",L"minimise minimize background exit",closeToTray);
         addRow(0,A::PlayOnStartup,ic::play_arrow,L"Play on startup",L"Resume your last song automatically",
@@ -615,12 +617,14 @@ void App::preferences(){
             L"Compact sections on your personalised Home",compactHome);
         y+=gap;
 #if YADA_NEW_YEAR && YADA_FULL && !defined(NDEBUG)
-        headingRow(L"Startup and closing",5);
+        headingRow(L"Startup and closing",6);
 #else
-        headingRow(L"Startup and closing",3+YADA_NEW_YEAR);
+        headingRow(L"Startup and closing",4+YADA_NEW_YEAR);
 #endif
         row(A::StartInTray,ic::bedtime,L"Start in system tray",L"Open without showing the player",
             L"Start in system tray",startInTray);
+        row(A::TaskbarPlayer,ic::music_note,L"Taskbar Now Playing",taskbarPlayer.status(),
+            L"Taskbar Now Playing",taskbarEnabled);
         row(A::CloseToTray,ic::close,L"Close to system tray",L"Keep music playing when you close the window",
             L"Close to system tray",closeToTray);
         row(A::PlayOnStartup,ic::play_arrow,L"Play on startup",L"Resume your last song automatically",

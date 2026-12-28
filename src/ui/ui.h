@@ -7,6 +7,7 @@
 #include "audio/audio.h"
 
 namespace pm {
+namespace taskbar { struct Flight; }
 enum class Act {
     None,Nav,Back,Minimize,Maximize,Close,Search,ClearSearch,Import,Files,Directory,Play,Previous,Next,Seek,Volume,Mute,
     Select,Like,More,Shuffle,Repeat,CycleTheme,Expand,Lyrics,Queue,PlayAll,Mix,Quick,Rotate,Daily,Collection,Tab,Sort,Order,Scroll,
@@ -28,7 +29,7 @@ enum class Act {
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource,
     LyricSettings,LyricTheme,PanelLyrics,DeckLibrary,VideoMode,
     LyricSources,LyricScope,PickLyrics,LyricApi,SaveLyricApi,QueueSwipe,
-    ResetProfile,AcknowledgeReset,ConfirmReset,AutoUpdate,CheckUpdate,StartInTray,CloseToTray,PlayOnStartup,Setup,GlassEnabled,ManageFolders,ForgetFolderSongs,ConfirmFolder,
+    ResetProfile,AcknowledgeReset,ConfirmReset,AutoUpdate,CheckUpdate,StartInTray,CloseToTray,PlayOnStartup,Setup,GlassEnabled,ManageFolders,ForgetFolderSongs,ConfirmFolder,TaskbarPlayer,
 #if YADA_NEW_YEAR
     YearPlay,YearList,YearSong,YearFind,YearWelcome,
 #if YADA_FULL
@@ -76,6 +77,7 @@ struct Control {
     unsigned frame{};
 };
 class UI {
+    friend class App; // The shared player can be rendered into a second UI surface.
     unsigned frame{};
     std::unordered_map<size_t,Control> nodes;
     int serial{};
@@ -194,7 +196,7 @@ protected:
             canvas.unclip();
         }
     }
-    void connected(Rect r,std::span<const Part> parts,bool vertical=false,float size=14,float opening=1);
+    void connected(Rect r,std::span<const Part> parts,bool vertical=false,float size=14,float opening=1,taskbar::Flight* flight=nullptr);
     void connected(Rect r,std::initializer_list<Part> parts,bool vertical=false,float size=14,float opening=1){
         connected(r,std::span<const Part>{parts.begin(),parts.size()},vertical,size,opening);
     }
@@ -208,6 +210,8 @@ protected:
     void pill(Action,Rect,wchar_t,View,Color,Color,bool selected=false,float font=14);
     void slider(Action,Rect,View,float value,float low,float high,Color color,Color rest,bool vertical=false);
     void paintStart();
+    void exchangeControls(UI& other)noexcept;
+    virtual bool acceptsFocus()const{return true;}
     void retain(Control& n){n.frame=frame;visible.push_back(&n);}
     void paintEnd();
     void blockBelow();

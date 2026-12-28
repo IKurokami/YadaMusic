@@ -15,9 +15,15 @@
 #include <wtsapi32.h>
 #include <roapi.h>
 #include <fstream>
+#include <dcomp.h>
+#include "taskbar/edge.h"
+#include "taskbar/labels.h"
+#include "ui/taskbar_flight.h"
+#include "taskbar/backdrop.h"
 
 
 namespace pm {
+#include "ui/taskbar_panel.inl"
 App::App(Config c,double start):cfg(std::move(c)){
 #if YADA_NEW_YEAR
     SYSTEMTIME local{};GetLocalTime(&local);
@@ -27,6 +33,16 @@ App::App(Config c,double start):cfg(std::move(c)){
     playback.lookup=[this](Id id){return song(id);};
 }
 App::~App(){shutdown();}
+void App::syncTrayIcon(){
+    if(!trayActive||closing)return;
+    if(!taskbarPlayer.visible()){
+        if(!setTray(true))showPlayer();
+        return;
+    }
+    NOTIFYICONDATAW data{};
+    data.cbSize=sizeof(data);data.hWnd=hwnd;data.uID=2;
+    Shell_NotifyIconW(NIM_DELETE,&data);
+}
 bool App::setTray(bool enable){
     NOTIFYICONDATAW data{};
     data.cbSize=sizeof(data);data.hWnd=hwnd;data.uID=2;
@@ -41,7 +57,7 @@ bool App::setTray(bool enable){
     data.hIcon=reinterpret_cast<HICON>(GetClassLongPtrW(hwnd,GCLP_HICONSM));
     if(!data.hIcon)data.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
     wcscpy_s(data.szTip,YADA_FULL?L"YadaMusic Full":L"YadaMusic Lite");
-    if(!Shell_NotifyIconW(NIM_ADD,&data)&&!Shell_NotifyIconW(NIM_MODIFY,&data))return false;
+    if(!taskbarPlayer.visible()&&!Shell_NotifyIconW(NIM_ADD,&data)&&!Shell_NotifyIconW(NIM_MODIFY,&data))return false;
     stopSoundCheck();
     trayActive=true;
     SetPropW(hwnd,trayProperty.c_str(),HANDLE(1));
@@ -91,6 +107,8 @@ void App::trayEvent(LPARAM event){
 }
 void App::shutdown(){
     if(closing.exchange(true))return;operations.request_stop();
+    taskbarPanel.reset();
+    taskbarPlayer.enable(hwnd,false);
 #if YADA_NEW_YEAR
     welcome.cancel.request_stop();
 #endif
@@ -220,6 +238,7 @@ void App::resetGraphics(){
     request();
 }
 int App::run(HINSTANCE instance,int show){
+    taskbar::DesktopHost taskbarHost;
 #if YADA_FULL
     if(!cfg.deckProject.empty()){
         cfg.width=1536;cfg.height=864;cfg.dpi=120;cfg.hidden=cfg.preview=true;
@@ -482,7 +501,7 @@ int App::run(HINSTANCE instance,int show){
         HANDLE event=cadence.wait(canvas.waitable(),drawable,moving&&!dirty);
         // A shell dialog has its own STA and modal loop. Wait for its
         // thread alongside the frame clock, including when minimized.
-        HANDLE events[3];
+        HANDLE events[4];
         DWORD n=0;
         auto picked=filePicker.completion();
         if(picked)events[n++]=picked;
@@ -491,8 +510,12 @@ int App::run(HINSTANCE instance,int show){
         auto memoryEvent=underPressure?highMemory.h:lowMemory.h;
         const auto memoryIndex=n;
         if(memoryEvent)events[n++]=memoryEvent;
+        auto panelEvent=taskbarPanel?taskbarPanel->wait():nullptr;
+        const auto panelIndex=n;
+        if(panelEvent)events[n++]=panelEvent;
         if(event)events[n++]=event;
         DWORD timeout=drawable&&!event?0:INFINITE;
+        if(taskbarPanel&&taskbarPanel->scheduled()&&!panelEvent)timeout=0;
         // A completed gesture may leave a completely static window. Wake
         // once the input grace period expires even without another frame.
         if(timeout&&canSwitchGraphics()){
@@ -521,6 +544,8 @@ int App::run(HINSTANCE instance,int show){
                 KillTimer(hwnd,memoryTimer);
                 trimPending=SetTimer(hwnd,memoryTimer,50,nullptr)!=0;
             }
+        }else if(panelEvent&&result==WAIT_OBJECT_0+panelIndex){
+            taskbarPanel->pacing.received(panelEvent);
         }else if(event&&result==WAIT_OBJECT_0+n-1)cadence.received(event);
         bool mail=false;
         int processed=0;
@@ -583,6 +608,7 @@ int App::run(HINSTANCE instance,int show){
                 ambient||listeningIdle||(idle&&playbackOnly&&dest.page!=Page::Remix)?1./30.:0.;
             cadence.submitted(stamp,moving,minimum);
         }
+        if(taskbarPanel&&!closing)taskbarPanel->drawIfReady();
         if(mail&&!closing)drain();
         if(startupWheel&&loaded&&canScroll&&!libraryDirty&&!closing){
             auto delta=std::exchange(startupWheel,0);
@@ -699,11 +725,29 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(canvas.starting()&&(msg!=WM_MOUSEMOVE||pressed||lastInteraction-metrics.start<2.))
             graphicsIdleAt=lastInteraction+graphicsQuietPeriod;
     }
-    if(taskbarCreated&&msg==taskbarCreated&&trayActive){
-        if(!setTray(true))showPlayer();
+    static const UINT bridgeReady=RegisterWindowMessageW(L"YadaMusic.NowPlaying.Ready.v1");
+    if(bridgeReady&&msg==bridgeReady){taskbarPlayer.reconnect();return 0;}
+    if(taskbarCreated&&msg==taskbarCreated){
+        taskbarPlayer.reconnect();
+        if(trayActive&&!setTray(true))showPlayer();
         return 0;
     }
     switch(msg){
+    case taskbar::message:
+        if(w==taskbar::Status){
+            if(!taskbarPlayer.visible()||(taskbarPanel&&taskbarPanel->dead))updateTaskbarPanel(true);
+            syncTrayIcon();request();return 0;
+        }
+        if(!taskbarEnabled||!loaded||closing||!taskbarPlayer.visible())return 0;
+        if(w==taskbar::Hover)updateTaskbarPanel();
+        else if(w==taskbar::Open)showPlayer();
+        else if(w==taskbar::Menu){if(trayActive)trayEvent(WM_CONTEXTMENU);else showPlayer();}
+        else if(current){
+            if(w==taskbar::Previous)return handle(mediaMessage,4,0);
+            if(w==taskbar::Next)return handle(mediaMessage,3,0);
+            if(w==taskbar::Toggle)return handle(mediaMessage,(playing||playPending)?2:1,0);
+        }
+        return 0;
     case trayMessage:trayEvent(l);return 0;
     case restoreMessage:
         if(trayActive)showPlayer();
@@ -1174,6 +1218,16 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case WM_ENDSESSION:if(w)shutdown();return 0;
     case WM_CLOSE:
         if(closing||finishingQueue||filePicker.cancel())return 0;
+        if(cfg.hidden&&cfg.preview&&initialized&&loaded&&active()){
+            wchar_t folder[MAX_PATH]{};
+            auto n=GetEnvironmentVariableW(L"YADAMUSIC_TASKBAR_SNAPSHOT",folder,MAX_PATH);
+            if(n&&n<MAX_PATH){
+                TaskbarPanel(*this).snapshot(folder,{{880,814,1160,862},96,false},L"bottom");
+                TaskbarPanel(*this).snapshot(folder,{{880,-48,1160,0},96,false},L"top");
+                TaskbarPanel(*this).snapshot(folder,{{-48,170,0,450},96,true},L"left");
+                TaskbarPanel(*this).snapshot(folder,{{1295,170,1343,450},96,true},L"right");
+            }
+        }
         if(closeToTray&&!trayExit&&!resetRequested&&!cfg.hidden&&!cfg.preview&&!cfg.seconds){
             if(trayActive)return 0;
             if(setTray(true)){

@@ -42,6 +42,30 @@ float3 readAt(float2 pos) {
     float2 px=clamp(pos-sampleBox.xy,.5,animation.yz-.5);
     return scene.SampleLevel(linearClamp,px*sampleBox.zw,0).rgb;
 }
+// The popup has no opaque scene behind it. Refract its artwork and return
+// premultiplied color so Windows can still composite the desktop underneath.
+float4 taskbarLens(float2 pos,float d,float2 normal){
+    float dp=optics.z;
+    float depth=max(0.,-d/dp);
+    float bevel=exp2(-depth*.115);
+    float2 mouse=(pos-interaction.xy)/dp;
+    float nearPointer=exp2(-dot(mouse,mouse)/16600.)*interaction.z;
+    float2 q=pos-normal*dp*(bevel*17.+nearPointer*4.)-mouse*nearPointer*.055*dp;
+    // Restrict trilinear reads to complete texels, including the coarser LOD.
+    float lod=clamp(log2(18.*dp)-bevel*2.4,1.,5.);
+    float grid=exp2(ceil(lod));
+    float2 uv=clamp(q-sampleBox.xy,grid*.5,(floor(animation.yz/grid)-.5)*grid)*sampleBox.zw;
+    float3 color=scene.SampleLevel(linearClamp,uv,lod).rgb;
+    float light=smoothstep(.38,.68,tint.g);
+    float3 body=lerp(color,tint.rgb,lerp(.61,.75,light)-.18*bevel);
+    float facing=saturate(dot(normal,float2(-.5,-.87)));
+    float rim=exp2(-depth*1.25);
+    float shine=rim*(.13+.32*facing+.18*nearPointer)+bevel*(.026+.057*facing)+.06*nearPointer;
+    body*=1.-animation.x*lerp(.55,.14,light);
+    body=lerp(body,1.,shine);
+    float alpha=saturate(tint.a+.07*light+.1*bevel+.11*animation.x);
+    return float4(body*alpha,alpha);
+}
 float2 foldedOffset(float2 p,float2 halfSize,float scale) {
     float2 edge=max(0,(halfSize-abs(p))/scale);
     float2 u=pow(saturate(1-edge/107.),4.44);
@@ -111,7 +135,8 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     bool landing=outline.z>0.;
     bool horizon=indent.w>0.;
     float reach=1.;
-    bool folder=optics.w>3.5;
+    bool taskbar=optics.w>4.5;
+    bool folder=optics.w>3.5&&!taskbar;
     if(folder){
         // The tab and the pocket form one continuous refracting surface.
         // Compute the gradient after shaping the lip so the bend follows it.
@@ -142,6 +167,7 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         d=max(d,notch*optics.z-p.y-halfSize.y);
     }
     float2 dd=float2(ddx(d),ddy(d));
+    [branch] if(taskbar)return taskbarLens(pos,d,dd);
     [branch] if(!folder && optics.w>2.5)return sliderLens(pos,p,d,dd);
     float aa=max(.45,abs(dd.x)+abs(dd.y));
     clip(.5-d);

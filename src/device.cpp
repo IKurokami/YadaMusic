@@ -10,6 +10,24 @@
 #include <wincodec.h>
 namespace pm {
 using namespace D2D1;
+void Canvas::Auxiliary::init(Canvas& c,UINT x,UINT y,float density){
+    width=x;height=y;dpi=density;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width=x;desc.Height=y;desc.MipLevels=desc.ArraySize=desc.SampleDesc.Count=1;
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;
+    check(c.d3->CreateTexture2D(&desc,nullptr,&texture));
+    check(c.d3->CreateRenderTargetView(texture.Get(),nullptr,&view));
+    ComPtr<IDXGISurface> surface;check(texture.As(&surface));
+    auto props=BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+        PixelFormat(desc.Format,D2D1_ALPHA_MODE_PREMULTIPLIED),density,density);
+    check(c.dc->CreateBitmapFromDxgiSurface(surface.Get(),&props,&bitmap));
+}
+void Canvas::Auxiliary::exchange(Canvas& c)noexcept{
+    std::swap(width,c.width);std::swap(height,c.height);std::swap(dpi,c.dpi);
+    bitmap.Swap(c.target);texture.Swap(c.optics.back);view.Swap(c.optics.windowView);
+    c.dc->SetTarget(c.target.Get());c.dc->SetDpi(c.dpi,c.dpi);
+}
 void Canvas::FontJob::prepare(){
     started=startup::ticks();
     check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory5),
@@ -657,22 +675,40 @@ void Canvas::endVideoFrame(HANDLE output,ComPtr<ID3D11Texture2D>& staging){
     if(!ok)throw std::runtime_error("Video output closed");
 }
 // Validation only. Read the completed back buffer before Present discards its contents.
-void Canvas::capture(const fs::path& file){
-    check(dc->Flush());
-    ComPtr<ID3D11Texture2D> buffer,staging;
-    check(swap->GetBuffer(0,IID_PPV_ARGS(&buffer)));
+void captureTexture(ID3D11Device* d3,ID3D11Texture2D* buffer,const fs::path& file,bool premultiplied){
+    ComPtr<ID3D11Texture2D> staging;
     D3D11_TEXTURE2D_DESC desc{};buffer->GetDesc(&desc);desc.Usage=D3D11_USAGE_STAGING;
     desc.BindFlags=0;desc.MiscFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     check(d3->CreateTexture2D(&desc,nullptr,&staging));
-    ComPtr<ID3D11DeviceContext> ctx;d3->GetImmediateContext(&ctx);ctx->CopyResource(staging.Get(),buffer.Get());
+    ComPtr<ID3D11DeviceContext> ctx;d3->GetImmediateContext(&ctx);ctx->CopyResource(staging.Get(),buffer);
     ComPtr<IWICImagingFactory> codec;check(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&codec)));
     ComPtr<IWICStream> stream;check(codec->CreateStream(&stream));check(stream->InitializeFromFilename(file.c_str(),GENERIC_WRITE));
     ComPtr<IWICBitmapEncoder> enc;check(codec->CreateEncoder(GUID_ContainerFormatPng,nullptr,&enc));check(enc->Initialize(stream.Get(),WICBitmapEncoderNoCache));
     ComPtr<IWICBitmapFrameEncode> frame;check(enc->CreateNewFrame(&frame,nullptr));check(frame->Initialize(nullptr));
     check(frame->SetSize(desc.Width,desc.Height));
     WICPixelFormatGUID format=GUID_WICPixelFormat32bppBGRA;check(frame->SetPixelFormat(&format));
+    std::vector<BYTE> pixels;
+    if(premultiplied)pixels.resize(size_t(desc.Width)*desc.Height*4);
     D3D11_MAPPED_SUBRESOURCE map{};check(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&map));
-    auto written=frame->WritePixels(desc.Height,map.RowPitch,map.RowPitch*desc.Height,static_cast<BYTE*>(map.pData));
+    auto data=static_cast<BYTE*>(map.pData);
+    auto stride=map.RowPitch;
+    if(premultiplied){
+        // Composition stores premultiplied colors. PNG needs straight alpha.
+        for(UINT y=0;y<desc.Height;++y)for(UINT x=0;x<desc.Width;++x){
+            auto src=data+y*stride+x*4;
+            auto dst=pixels.data()+(y*desc.Width+x)*4;
+            int alpha=dst[3]=src[3];
+            for(int ch=0;ch<3;++ch)dst[ch]=alpha?BYTE(std::min(255,(src[ch]*255+alpha/2)/alpha)):0;
+        }
+        stride=desc.Width*4;data=pixels.data();
+    }
+    auto written=frame->WritePixels(desc.Height,stride,stride*desc.Height,data);
     ctx->Unmap(staging.Get(),0);check(written);check(frame->Commit());check(enc->Commit());
+}
+void Canvas::capture(const fs::path& file){
+    check(dc->Flush());
+    ComPtr<ID3D11Texture2D> buffer;
+    check(swap->GetBuffer(0,IID_PPV_ARGS(&buffer)));
+    captureTexture(d3.Get(),buffer.Get(),file,false);
 }
 }

@@ -1,10 +1,11 @@
 #include "ui/app.h"
+#include "ui/taskbar_flight.h"
 #include "startup.h"
 #include "ui/cover_frame.h"
 #include "ui/lift.h"
 #include "ui/dock_motion.h"
 namespace pm {
-void App::transport(Rect r){
+void App::transport(Rect r,taskbar::Flight* transfer){
     bool pause=playing||playPending;
     bool noSkip=together.guest()&&!together.status.can(lan::SkipSongs);
     bool noPlay=together.guest()&&!together.status.can(lan::PlayPause);
@@ -19,7 +20,7 @@ void App::transport(Rect r){
             buttons[i].offsetY=(pulse.flight.at(4+i)-pulse.flight.at(9))*66;
     }
 #endif
-    connected(r,buttons);
+    connected(r,buttons,false,14,1,transfer);
 }
 void App::volumeBar(Rect hit,float s){
     // Keep both the pointer mapping and the surrounding layout still.
@@ -120,7 +121,7 @@ float enter(float value,float start,float end){
     return t*t*(3-2*t);
 }
 }
-void App::player(Rect bottom,Rect side,Rect full){
+void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     auto r=playerRect;auto t=active();if(!t)return;
     auto tint=theme.player;
     auto ink=theme.onTint;
@@ -132,7 +133,8 @@ void App::player(Rect bottom,Rect side,Rect full){
     float open=std::lerp(travel.vertical,1.f,grown);
     // Shield the controls from the moving page until the glass dock lands.
     float opaque=std::max(enter(open,.19f,.96f),enter(split,.01f,.27f)*(1-grown));
-    auto corners=paneCorners(presentedPage(),1,immersive?0.f:paneRadius*(1-lyricMix));
+    auto corners=renderingTaskbarPanel?groups::Corners{{0,0},{0,0}}:
+        paneCorners(presentedPage(),1,immersive?0.f:paneRadius*(1-lyricMix));
     // Crossfade the mini-player lens into the large player's own surface.
     // At full size the background never samples the scene behind it.
     const bool panelBackground=!immersive&&!onCover;
@@ -144,7 +146,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         canvas.glass(r,theme.surface.alpha(.51f),glass);
     }
     canvas.mask(r,corners);hitClip=r;
-    if(opaque>0){
+    if(opaque>0&&(!renderingTaskbarPanel||canvas.solidMaterials)){
         if(panelBackground)canvas.box(r,0,(dark?theme.surface:theme.panel).alpha(opaque));
         canvas.gradient(r,0,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
     }
@@ -235,7 +237,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         float top=r.y+16-11*(1-open);
         button({A::Expand,1},{r.x+17,top,38,38},large?ic::close_fullscreen:ic::keyboard_arrow_down,
             large?L"Collapse player":L"Minimize player",theme.surface.alpha(.68f),ink,22);
-        bool switchable=!large&&split>.5f&&dest.page!=Page::Lyrics;
+        bool switchable=!large&&split>.5f&&(renderingTaskbarPanel||dest.page!=Page::Lyrics);
         const Part tools[]{
             {A::PanelLyrics,ic::mic,panelLyrics.enabled?L"Show artwork in Now Playing":L"Show lyrics in Now Playing",panelLyrics.enabled,Tone::Track},
             {A::Timer,stopAt?ic::bedtime:ic::timer,L"Sleep timer",stopAt>0,Tone::Track},
@@ -329,7 +331,8 @@ void App::player(Rect bottom,Rect side,Rect full){
     auto visibleCrop=crop.move(0,motion.dy);
     if(!onCover&&dissolve<=.5f){
         auto count=visible.size();
-        if(visibility>0&&cardAlpha>.05f)coverGlass(visibleCrop,radius,open,false,visibility*cardAlpha);
+        if(visibility>0&&cardAlpha>.05f&&!(renderingTaskbarPanel&&flying==current))
+            coverGlass(visibleCrop,radius,open,false,visibility*cardAlpha);
         if(carrying)visible.resize(count);
     }else if(onCover){
         // D3D samples the original artwork before text and outside D2D layers.
@@ -430,7 +433,12 @@ void App::player(Rect bottom,Rect side,Rect full){
     float captionFade=1-enter(open,.13f,.36f)+enter(open,.55f,.84f);
     float dockFade=1-enter(travel.vertical,.21f,.31f)+enter(travel.vertical,.48f,.77f);
     float readability=enter(captionWidth,40,80)*std::lerp(dockFade,captionFade,enter(grown,0,.12f));
-    layer(readability,[&]{
+    const float secondary=transfer?enter(transfer->p,.925f,.995f):1.f;
+    if(transfer){
+        transfer->title=titleRect;transfer->artist=artistRect;
+        transfer->title.w=transfer->artist.w=captionWidth;
+        transfer->font=font;transfer->buttons=buttons;
+    }else layer(readability,[&]{
         auto opacity=nowArt.unit();
         auto titleBox=titleRect;auto byBox=artistRect;
         titleBox.w=byBox.w=captionWidth;
@@ -461,7 +469,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         }else titleLine(by,subtitle,byBox.move(shift*.55f,0),14+1.5f*open,byInk,520);
         if(keyboard&&focus==by.key)focusLayer(byBox,9,theme.accent,2);
     });
-    layer(detail*enter(w,97,198),[&]{
+    layer(secondary*detail*enter(w,97,198),[&]{
         auto y=titleRect.y+7-4*compact;
         bool remote=together.temporary.contains(current);
         if(w>258)connected({titleRect.r()-86,y,86,42},{
@@ -494,9 +502,9 @@ void App::player(Rect bottom,Rect side,Rect full){
         connected({r.r()-92-helpSlot,cy-20,82,40},tools);
         shortcutButton({r.r()-50,cy-20+shiftControl(11),40,40});
     });
-    if(!fullTray)layer((dockVisible+detail)*enter(sliderRect.w,46,112),[&]{seekBar(sliderRect);});
+    if(!fullTray)layer(secondary*(dockVisible+detail)*enter(sliderRect.w,46,112),[&]{seekBar(sliderRect);});
     float timing=enter(buttons.y-sliderRect.b(),17,30);
-    layer(detail*timing*enter(sliderRect.w,147,205)*(1-enter(compact,0,.35f)),[&]{
+    layer(secondary*detail*timing*enter(sliderRect.w,147,205)*(1-enter(compact,0,.35f)),[&]{
         float x=sliderRect.x,y=sliderRect.b();
         canvas.text(timeText(scrub>=0?scrub:position),{x,y,62,21},12.5f,sub,620);
         Str formatLabel=t->format;
@@ -529,18 +537,18 @@ void App::player(Rect bottom,Rect side,Rect full){
         }
         canvas.text(timeText(length),{sliderRect.r()-62,y,62,21},12.5f,sub,620,Right);
     });
-    layer(enter(buttons.w,100,144),[&]{transport(buttons);});
+    if(!transfer)layer(enter(buttons.w,100,144),[&]{transport(buttons);});
     if(!metrics.presents)startup::once(startup::log.controls);
     const Part shuffle{A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled,Tone::Track};
     const Part repeat{A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,
         playback.repeat==0?L"Repeat off":playback.repeat==1?L"Repeat all":L"Repeat one",playback.repeat!=0,Tone::Track};
-    layer(enter(compact,.82f,1),[&]{
+    layer(secondary*enter(compact,.82f,1),[&]{
         canvas.text(timeText(scrub>=0?scrub:position),{sliderRect.x-43,sliderRect.y,43,sliderRect.h},12,sub,620);
         canvas.text(timeText(length),{sliderRect.r(),sliderRect.y,43,sliderRect.h},12,sub,620,Right);
         connected({buttons.x-53,buttons.y,46,46},{shuffle});
         connected({buttons.r()+7,buttons.y,46,46},{repeat});
     });
-    layer(detail*enter(extra.w,163,228)*(1-enter(compact,0,.22f)),[&]{
+    layer(secondary*detail*enter(extra.w,163,228)*(1-enter(compact,0,.22f)),[&]{
         auto group=extra.move(0,std::max(23*(1-detail),buttons.b()+9-extra.y));
         canvas.box(group,25,theme.surface.alpha(.58f));
         connected(group.inset(4),{
@@ -560,7 +568,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         area.h=std::max(61.f,r.b()-topY);
         float hideTray=lines*(1-upNext.lift.unit());
         area=area.move(0,(1-enter(open,.86f,1))*65+hideTray*68);
-        if(hideTray<.999f)queueSheet(area,firstControl,pinnedSideQueue);
+        if(hideTray<.999f)layer(secondary,[&]{queueSheet(area,firstControl,pinnedSideQueue);});
         else upNext.travel=std::max(1.f,area.h-61);
     }
     if(onCover)canvas.unmask();

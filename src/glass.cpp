@@ -121,7 +121,8 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     auto region=area.inset(-22.f).intersect({0,0,w(),h()});
     D3D11_BOX source{UINT(region.x*s),UINT(region.y*s),0,
         std::min(width,UINT(std::ceil(region.r()*s))),std::min(height,UINT(std::ceil(region.b()*s))),1};
-    g.reserve(d3.Get(),source.right-source.left,source.bottom-source.top);
+    const bool taskbarLens=l.material==Lens::Material::Taskbar;
+    g.reserve(d3.Get(),source.right-source.left,source.bottom-source.top,taskbarLens);
     auto shape=[s](Rect v){return Surface::Row{v.cx()*s,v.cy()*s,v.w*s*.5f,v.h*s*.5f};};
     auto radius=[&](float value){return std::min({value,r.w*.5f,r.h*.5f})*s;};
     Surface values{shape(r),shape(l.joined),
@@ -143,6 +144,7 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     check(dc->EndDraw());
     c->OMSetRenderTargets(0,nullptr,nullptr);
     c->CopySubresourceRegion(g.copy.Get(),0,0,0,0,src,0,&source);
+    if(taskbarLens)c->GenerateMips(g.input.Get());
     D3D11_VIEWPORT vp{std::floor(area.x*s),std::floor(area.y*s),std::ceil(area.w*s)+1,std::ceil(area.h*s)+1,0,1};
     c->RSSetViewports(1,&vp);c->RSSetState(nullptr);
     c->OMSetRenderTargets(1,&dst,nullptr);c->OMSetDepthStencilState(nullptr,0);c->OMSetBlendState(nullptr,nullptr,~0u);
