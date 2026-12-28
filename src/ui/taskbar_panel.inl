@@ -8,7 +8,7 @@ struct App::TaskbarPanel final: UI {
     taskbar::Edge edge;
     enum : UINT_PTR { Dwell=81,Leave };
     Cadence pacing;
-    bool dismissed{},over{},dead{},drawing{},mounted{},wakePending{},systemReduce{};
+    bool dismissed{},over{},dead{},drawing{},mounted{},wakePending{};
     Spring reveal{};
     double stamp{};
     Canvas::Auxiliary surface;
@@ -182,9 +182,6 @@ struct App::TaskbarPanel final: UI {
         D2D1_IMAGE_BRUSH_PROPERTIES brush{bounds.raw(),D2D1_EXTEND_MODE_CLAMP,
             D2D1_EXTEND_MODE_CLAMP,D2D1_INTERPOLATION_MODE_LINEAR};
         check(c.context()->CreateImageBrush(surface.bitmap.Get(),&brush,nullptr,&playerBrush));
-        BOOL enabled=TRUE;
-        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0);
-        systemReduce=!enabled;
         pacing.refresh(hwnd,true);
     }
     unsigned tries{};
@@ -416,7 +413,7 @@ struct App::TaskbarPanel final: UI {
         if(dead||!mounted||drawing)return;
         if(!app.active()||app.closing||device!=app.canvas.nativeDevice())return retire();
         auto currentTime=now();
-        reduce=app.reduce||systemReduce;
+        reduce=app.reduce;
         reveal.step(std::clamp(currentTime-stamp,.001,.035),reveal.goal?Token{318,.94}:Token{470,.99},reduce);
         stamp=currentTime;
         if(!capture&&!dismissed&&reveal.active()&&!pressed){

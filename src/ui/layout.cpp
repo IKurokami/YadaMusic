@@ -540,6 +540,8 @@ void App::composePage(){
 #if YADA_FULL
     if(dest.page==Page::Osu&&pulse.frame>0)surface=presentedPage();
 #endif
+    dest.previewWidth=surface.w;
+    dest.previewHeight=dest.previewBottom=surface.h;
     canvas.beginPage(surface,theme.surface);
     // The composited page already has a rounded mask. A second inset
     // scissor left flat strips at the top and bottom while scrolling.
@@ -1011,6 +1013,17 @@ void App::beginScroll(float y,float bottomInset,float sideInset){
 }
 void App::endScroll(float bottom){
     translate();canvas.unclip();hitClip=mainRect;contentBottom=bottom;
+    // A short list has no content below its last row. Preserve the entire
+    // pane for layouts with fixed footers, secondary columns or overlays.
+    switch(dest.page){
+    case Page::Library:case Page::Liked:case Page::Playlists:case Page::History:
+    case Page::Queue:case Page::Collection:case Page::Daily:case Page::Stats:
+    case Page::Bookmarks:case Page::Duplicates:
+        if(!dest.music&&scroll.get()>=0)
+            dest.previewBottom=std::min(mainRect.h,bottom-mainRect.y+32);
+        break;
+    default:break;
+    }
     maxScroll=std::max(0.f,contentBottom-scroller.b()+22);
     float before=scroll.get();
     scroll.bounds(maxScroll,scroller.h,reduce);

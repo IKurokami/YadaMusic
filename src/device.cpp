@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "overview.h"
 #include "startup.h"
 #include "memory_report.h"
 #if defined(YADA_GPU_DIAGNOSTICS)
@@ -606,13 +607,20 @@ void Canvas::drawPage(Rect r,bool previous,float alpha){
     bool native=std::abs(r.w-p.source.w)<.001f&&std::abs(r.h-p.source.h)<.001f&&
         std::abs(r.x*dpi/96-std::round(r.x*dpi/96))<.001f&&std::abs(r.y*dpi/96-std::round(r.y*dpi/96))<.001f;
     dc->DrawBitmap(p.bitmap.Get(),r.raw(),alpha,
-        native?D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR:D2D1_INTERPOLATION_MODE_CUBIC,p.source.raw());
+        native?D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR:
+        r.w<p.source.w*.55f?D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR:D2D1_INTERPOLATION_MODE_CUBIC,p.source.raw());
 }
 ComPtr<ID2D1Bitmap1> Canvas::previewPage(){
-    // Keep the live swipe surface at native resolution. The twenty older
-    // history cards together should need at most 20 MiB, even at high DPI.
     if(!prior.bitmap||prior.source.w<1||prior.source.h<1)return {};
-    float scale=std::min({dpi/96.f,640.f/prior.source.w,408.f/prior.source.h});
+    // Size the snapshot against the actual card in physical pixels. Keep
+    // some extra detail for zooming, with a fixed ceiling on high-DPI screens.
+    const float aspect=prior.source.w/prior.source.h;
+    const bool wide=overview::spread(w(),h());
+    const float cardWidth=wide?std::min(w()*.53f,(h()-110.f)*aspect):
+        std::min({prior.source.w*.92f,w()*.65f,(h()-230.f)*aspect});
+    const float wanted=std::max(320.f,cardWidth*1.2f);
+    const float scale=std::min({dpi/96.f,wanted*dpi/(96.f*prior.source.w),
+        std::sqrt(655360.f/(prior.source.w*prior.source.h))});
     auto size=SizeU(UINT(std::ceil(prior.source.w*scale)),UINT(std::ceil(prior.source.h*scale)));
     auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
         PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),dpi,dpi);
@@ -620,7 +628,9 @@ ComPtr<ID2D1Bitmap1> Canvas::previewPage(){
     if(FAILED(dc->CreateBitmap(size,nullptr,0,&prop,&bitmap)))return {};
     dc->SetTarget(bitmap.Get());
     auto dest=bitmap->GetSize();
-    drawPage({0,0,dest.width,dest.height},true);
+    dc->DrawBitmap(prior.bitmap.Get(),RectF(0,0,dest.width,dest.height),1,
+        scale<dpi/96.f?D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC:D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+        prior.source.raw());
     dc->SetTarget(recording?scene.Get():target.Get());
     return bitmap;
 }

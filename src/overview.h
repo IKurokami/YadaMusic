@@ -37,6 +37,7 @@ inline float smooth(float v){
     v=std::clamp(v,0.f,1.f);
     return v*v*(3-2*v);
 }
+inline bool spread(float width,float height){return width>=980&&height>=560;}
 // Recents always groups to the right, even when the player was below the
 // page. Expand borders in screen units after scaling the face.
 inline groups::Corners cardCorners(groups::Corners page,float progress,float scale,float outset=0){

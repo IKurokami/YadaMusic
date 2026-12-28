@@ -797,7 +797,13 @@ void App::performAction(Action a){
     case A::GlassEnabled:
         if(!highContrast){glassEnabled=!glassEnabled;canvas.solidMaterials=!glassEnabled;}
         break;
-    case A::Reduced:userReduced=!userReduced;reduce=systemReduced||userReduced;break;
+    case A::Reduced:
+        motionExplicit=true;
+        userReduced=reduce=!reduce;
+        cachedFrame=false;
+        persist();
+        if(playing||taskbarEnabled)mediaUpdate();
+        break;
     case A::ClearCache:files.enqueue([this]{trimCache(cfg.root/L"cache",0);provider->clearCache();
         post([this]{noArt.clear();showToast(L"Online cache cleared");});});break;
     case A::ResetProfile:

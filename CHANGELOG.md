@@ -1,5 +1,14 @@
 # YadaMusic changelog
 
+## Windows v2.5.3 · December 28, 2026
+
+[Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.5.3) · [Setup preview](media/v253-setup.png) · [Recent pages](media/v253-recent.png)
+
+- **Setup** · Preview the actual player in Light and Dark on the welcome screen. Choose **System** to follow the Windows app theme, or pick a fixed appearance. The previews work offline.
+- **Motion** · Turn off **Reduce motion** in Setup or **Settings → General** to keep YadaMusic animations on even when Windows animation effects are off. The choice applies to the player and taskbar panel and survives a restart. Until you choose, YadaMusic follows Windows.
+- **Recent pages** · Open Recent with **Ctrl+M**. Previews use the shape of each page and leave less empty space between windows. Short lists stay short. Arrow keys follow the layout, and the remaining pages move into place when you close one. Narrow windows keep the stack.
+- **Taskbar** · Opening the desktop player from Taskbar Now Playing now brings the player forward as the animation ends, including when another window was covering it.
+
 ## Windows v2.5.2 · December 28, 2026
 
 [Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.5.2) · [Windhawk setup](windhawk/README.md) · [Vocal reduction](docs/Vocals.md)

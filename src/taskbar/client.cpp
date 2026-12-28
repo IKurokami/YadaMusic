@@ -450,9 +450,7 @@ struct Client::Worker {
                 auto target=inside&&!(m.flags&ipc::Leave)?hit:Status;
                 auto& s=it->second;
                 if(target==s.hover.target)return true;
-                BOOL animate=TRUE;
-                SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
-                s.hover.select(target,ipc::Deadline::Clock::now(),animate&&!song.reduce);
+                s.hover.select(target,ipc::Deadline::Clock::now(),!song.reduce);
                 if(s.hover.moving)timer.after(1);
                 else s.paint(*graphics,song);
             }else if(inside){

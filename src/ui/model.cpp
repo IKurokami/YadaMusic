@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/setup_layout.h"
 #include "startup.h"
 #if YADA_NEW_YEAR
 #include "ui/year_welcome.h"
@@ -242,7 +243,10 @@ void App::restore(ResumeState lib){
     dynamic=num(L"dynamic",1)!=0;themeMode=cfg.dark?2:cfg.light?1:std::clamp(num(L"theme",0),0,2);
     canvas.glassDim=std::clamp(num(L"glassDim",num(L"glassBlur",0)),0,100);
     glassEnabled=num(L"liquidGlass",1)!=0;
-    userReduced=num(L"reduced",0)!=0;cacheMb=std::clamp(num(L"cache",64),0,1024);
+    userReduced=num(L"reduced",0)!=0;
+    // Older profiles wrote zero even when the user never touched this switch.
+    motionExplicit=userReduced||num(L"motionExplicit",0)!=0;
+    cacheMb=std::clamp(num(L"cache",64),0,1024);
     quality=yt::Quality(std::clamp(num(L"musicQuality",0),0,2));
     autoplayRadio=num(L"autoplayRadio",1)!=0;
     syncSources=num(L"syncSources",1)!=0;
@@ -627,7 +631,7 @@ void App::persist(Id changedBookmark){
 #endif
     set(L"glassDim",canvas.glassDim);
     set(L"liquidGlass",glassEnabled);
-    set(L"reduced",userReduced);set(L"cache",cacheMb);set(L"mini",mini);
+    set(L"reduced",userReduced);set(L"motionExplicit",motionExplicit);set(L"cache",cacheMb);set(L"mini",mini);
     set(L"sort",sort);set(L"descending",descending);
     auto resumeId=local?local->current:current;
     auto resumeMs=int((local?local->position:position)*1000);
@@ -726,14 +730,21 @@ void App::persist(Id changedBookmark){
     else files.enqueueLatest(std::move(save));
 }
 void App::updateTheme(bool immediate){
-    BOOL animations=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
-    systemReduced=!animations;reduce=systemReduced||userReduced;
+    // Once the user chooses, Windows setting changes and artwork updates
+    // must preserve both possible overrides, including full motion.
+    reduce=userReduced;
+    if(!motionExplicit){
+        BOOL animations=TRUE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
+        reduce=!animations;
+    }
     HIGHCONTRASTW hc{sizeof(hc)};
     highContrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
     canvas.solidMaterials=highContrast||!glassEnabled;
     DWORD light=1,size=sizeof(light);
     RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
-    dark=themeMode==2||(themeMode==0&&light==0);
+    SetupLayout::systemDark=light==0;
+    dark=themeMode==2||(themeMode==0&&SetupLayout::systemDark);
     previous=theme;
     seed=dynamic&&seeds.contains(current)?seeds[current]:0x5364b7;
     desired=Theme::make(seed,dark);

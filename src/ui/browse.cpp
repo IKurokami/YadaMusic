@@ -48,7 +48,10 @@ void App::empty(wchar_t icon,View label,View sub,Action act,View command){
     canvas.rotatingIcon(icon,r,d*.44f,theme.onTint,-32*(1-enter),true);
     canvas.text(label,b.center(b.w,38).move(0,compact?-2.f:16.f),compact?21.f:25.f,theme.ink,710,Mid);
     canvas.text(sub,b.center(b.w,43).move(0,compact?30.f:58.f),14.5f,theme.sub,470,Mid,0,true);
-    if(act)pill(act,b.center(168,42).move(0,compact?79.f:115.f),ic::add,command,theme.accent,theme.onAccent);
+    const auto actionBox=b.center(168,42).move(0,compact?79.f:115.f);
+    if(act)pill(act,actionBox,ic::add,command,theme.accent,theme.onAccent);
+    const float bottom=act?actionBox.b():b.cy()+(compact?52.f:80.f);
+    dest.previewBottom=std::min(mainRect.h,bottom-mainRect.y+32);
 }
 void App::heading(View name,wchar_t icon){
     float x=mainRect.x+27,y=mainRect.y+22;

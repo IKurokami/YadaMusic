@@ -348,7 +348,7 @@ void App::preferences(){
         auto reveal=motion(r,entryProgress(3));
         auto& n=node(a,r,name,on);
         n.connected=true;
-        n.disabled=(a.type==A::Reduced&&systemReduced)||(a.type==A::GlassEnabled&&highContrast);
+        n.disabled=(a.type==A::GlassEnabled&&highContrast);
         if(toggleValue)n.status=on?L"On":L"Off";
         else n.status=detail;
         float hover=n.hover.unit(),p=n.press.unit();
@@ -470,8 +470,8 @@ void App::preferences(){
                L"Use colours from album art",L"dynamic palette color colour cover artwork",dynamic);
         addRow(0,A::GlassEnabled,ic::bubble_chart,L"Liquid Glass",highContrast?L"Managed by Windows":L"Use translucent surfaces",
                L"Use Liquid Glass",L"transparency materials",glassEnabled&&!highContrast);
-        addRow(0,A::Reduced,ic::speed,L"Reduce motion",systemReduced?L"Managed by Windows":L"Limit movement and transitions",
-               systemReduced?L"Reduced motion by Windows":L"Reduce motion",L"animation accessibility transition speed",reduce);
+        addRow(0,A::Reduced,ic::speed,L"Reduce motion",motionHint(),
+               L"Reduce motion",L"animation accessibility transition speed",reduce);
         addLevel(0,A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",
                  L"glass dimming brightness preview text icons transparency opacity",float(canvas.glassDim),100,L"%");
         addRow(0,A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
@@ -610,8 +610,8 @@ void App::preferences(){
         row(A::Dynamic,ic::palette,L"Album colours",L"Match the player to the current cover",L"Use colours from album art",dynamic);
         row(A::GlassEnabled,ic::bubble_chart,L"Liquid Glass",highContrast?L"Managed by Windows":L"Use translucent surfaces",
             L"Use Liquid Glass",glassEnabled&&!highContrast);
-        row(A::Reduced,ic::speed,L"Reduce motion",systemReduced?L"Managed by Windows":L"Limit movement and transitions",
-            systemReduced?L"Reduced motion by Windows":L"Reduce motion",reduce);
+        row(A::Reduced,ic::speed,L"Reduce motion",motionHint(),
+            L"Reduce motion",reduce);
         level(A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",float(canvas.glassDim),100,L"%");
         row(A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
             L"Compact sections on your personalised Home",compactHome);
@@ -759,8 +759,10 @@ void App::stats(){
         canvas.unmask();
     }
     canvas.text(L"Most played",{x,y+115,w,34},21,theme.ink,710);
-    if(items.empty())canvas.text(L"Play a song to start your history.",{x,y+158,w,30},15,theme.sub);
-    else list(y+160,items,false,true);
+    if(items.empty()){
+        canvas.text(L"Play a song to start your history.",{x,y+158,w,30},15,theme.sub);
+        dest.previewBottom=std::min(mainRect.h,y+188-mainRect.y+32);
+    }else list(y+160,items,false,true);
 }
 void App::bookmarks(){
     heading(L"Audio bookmarks",ic::arrow_back);

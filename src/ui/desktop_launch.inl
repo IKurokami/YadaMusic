@@ -3,7 +3,33 @@
 // shell hooks or frame transport. All geometry below is in physical pixels.
 struct App::DesktopLaunch {
     static constexpr UINT_PTR timeout=0x6d21;
-    HWND owner{},window{};
+    HWND owner{},window{},foregroundAtClick{};
+    static void raisePlayer(HWND player){
+        if(!IsWindowVisible(player)||IsIconic(player))return;
+        constexpr UINT flags=SWP_NOSIZE|SWP_NOMOVE|SWP_NOOWNERZORDER;
+        // Explorer forwards the click over IPC. It does not always grant
+        // activation to the receiving process. Keep visibility and keyboard
+        // focus separate and never leave the player permanently on top.
+        SetWindowPos(player,HWND_TOP,0,0,0,0,flags);
+        if(GetForegroundWindow()==player||SetForegroundWindow(player))return;
+        if(GetWindowLongPtrW(player,GWL_EXSTYLE)&WS_EX_TOPMOST)return;
+        if(SetWindowPos(player,HWND_TOPMOST,0,0,0,0,flags|SWP_NOACTIVATE)){
+            if(!SetWindowPos(player,HWND_NOTOPMOST,0,0,0,0,flags|SWP_NOACTIVATE))
+                SetWindowPos(player,HWND_NOTOPMOST,0,0,0,0,flags);
+        }
+    }
+    void reveal(){
+        if(!cloaked)return;
+        BOOL off=FALSE;
+        if(SUCCEEDED(DwmSetWindowAttribute(owner,DWMWA_CLOAK,&off,sizeof(off))))cloaked=false;
+    }
+    void handoff(){
+        reveal();
+        // Do not take focus back if the user switched to another app
+        // during the flight. The animation layer is still visible here.
+        auto front=GetForegroundWindow();
+        if(!front||front==foregroundAtClick||front==owner)raisePlayer(owner);
+    }
     taskbar::Anchor source{};
     RECT viewport{};
     Rect origin{},destination{},player{};
@@ -51,6 +77,7 @@ struct App::DesktopLaunch {
             for(size_t i=0;i<from.size();++i)from[i]=pixels(pane->parts[i],pane->scale);
         }
         owner=a.hwnd;
+        foregroundAtClick=GetForegroundWindow();
         if(!SetTimer(owner,timeout,1200,nullptr))throw std::runtime_error("Launch timeout unavailable");
         if(!IsWindowVisible(owner)||IsIconic(owner)){
             BOOL yes=TRUE;
@@ -191,9 +218,7 @@ struct App::DesktopLaunch {
     }
 };
 void App::openFromTaskbar(){
-    BOOL animate=TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animate,0);
-    if(!desktopLaunch&&!reduce&&animate&&active()&&!cfg.hidden&&!guide.active){
+    if(!desktopLaunch&&!reduce&&active()&&!cfg.hidden&&!guide.active){
         try{
             auto launch=std::make_shared<DesktopLaunch>();
             launch->start(*this);desktopLaunch=std::move(launch);
@@ -202,6 +227,8 @@ void App::openFromTaskbar(){
     }
     if(taskbarPanel)taskbarPanel->retire();
     showPlayer();
+    if(!cfg.hidden&&(!desktopLaunch||!desktopLaunch->cloaked))
+        DesktopLaunch::raisePlayer(hwnd);
 }
 void App::drawDesktopLaunch(){
     if(cfg.hidden&&cfg.preview&&!desktopLaunch){
@@ -236,6 +263,7 @@ void App::drawDesktopLaunch(){
             return;
         }
     }catch(...){/* Always restore the real window on device loss or an unsupported compositor. */}
+    if(launch==desktopLaunch&&!closing)launch->handoff();
     desktopLaunch.reset();
     request();
 }

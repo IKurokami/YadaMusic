@@ -1,8 +1,10 @@
 #include <windows.h>
 1 ICON "../assets/YadaMusic.ico"
+211 RCDATA "../assets/setup-light.png"
+212 RCDATA "../assets/setup-dark.png"
 1 VERSIONINFO
- FILEVERSION 2,5,2,0
- PRODUCTVERSION 2,5,2,0
+ FILEVERSION 2,5,3,0
+ PRODUCTVERSION 2,5,3,0
  FILETYPE VFT_APP
 BEGIN
  BLOCK "StringFileInfo"
@@ -16,8 +18,8 @@ BEGIN
 #endif
    VALUE "OriginalFilename", "YadaMusic.exe"
    VALUE "ProductName", "YadaMusic for Windows"
-   VALUE "FileVersion", "2.5.2"
-   VALUE "ProductVersion", "2.5.2"
+   VALUE "FileVersion", "2.5.3"
+   VALUE "ProductVersion", "2.5.3"
    VALUE "LegalCopyright", "GPL-3.0-or-later"
   END
  END

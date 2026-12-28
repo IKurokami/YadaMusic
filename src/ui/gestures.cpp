@@ -129,7 +129,8 @@ bool App::gestureStart(float x,float y){
         horizontal=T::Drawer;
     }else if(pages.recent){
         if(!pages.count())return true;
-        if(y>canvas.h()-std::clamp(canvas.h()*.115f,56.f,100.f)){
+        if(y>canvas.h()-(pages.wide?12.f:std::clamp(canvas.h()*.115f,56.f,100.f))){
+            // Wide previews can reach the bottom margin.
             // Keep the bottom gesture available with no painted handle.
             // A tap, a reversal or a small movement must leave Recents alone.
             horizontal=T::PanCards;vertical=T::Overview;
@@ -138,6 +139,10 @@ bool App::gestureStart(float x,float y){
             pages.snapAt=0;
             horizontal=T::PanCards;vertical=T::RemoveCard;
             drag.slot=int(target.arg);
+        }else if(!n&&pages.wide){
+            // Start a sideways swipe anywhere between windows. A tap still
+            // dismisses the switcher, but only once the pointer is released.
+            horizontal=T::PanCards;vertical=T::Ignore;drag.interrupted=true;
         }else if(!n){toggleOverview(false);return true;}
         else return false;
     }else if(shade.active){
@@ -265,7 +270,10 @@ void App::cancelGesture(){
         case T::QueueSheet:toggleUpNext(upNext.open);break;
         case T::Overview:toggleOverview(last.initial>.5f);break;
         case T::Quick:pages.quick.to(0);break;
-        case T::PanCards:stepRecent(0);break;
+        case T::PanCards:
+            if(pages.wide)pages.panX.to(0);
+            else stepRecent(0);
+            break;
         case T::RemoveCard:
             if(pages.canDismiss(last.slot)){
                 pages.order[last.slot].tether.pull(0);
@@ -354,6 +362,8 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         if(axis==gesture::Axis::Pending){
             bool caught=drag.interrupted;
             if(end){
+                if(caught&&pages.recent&&drag.horizontal==T::PanCards&&drag.vertical==T::Ignore)
+                    toggleOverview(false);
                 if(drag.swipeRow&&queueSwipe.motion.open())queueSwipe.motion.close();
                 if(caught&&pullRefresh.running()&&drag.horizontal==T::Ignore&&
                    drag.vertical==T::Ignore&&eventTime-drag.started<420){
@@ -419,7 +429,10 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
             break;
         case T::Quick:
             pages.swapping=true;pages.sign=dx>0?1:-1;pages.quick.jump(0);break;
-        case T::PanCards:drag.initial=pages.offset.get();break;
+        case T::PanCards:
+            drag.initial=pages.wide?pages.panX.get():pages.offset.get();
+            pages.snapAt=0;
+            break;
         case T::RemoveCard:{
             auto& card=pages.order[drag.slot];
             drag.initial=card.dismiss.get();
@@ -499,6 +512,11 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         break;
     case T::Quick:pages.quick.jump(std::clamp(pages.sign*dx/mainRect.w,0.f,1.f));break;
     case T::PanCards:{
+        if(pages.wide){
+            pages.panX.jump(drag.initial+.38f*dx/(1+std::abs(dx)/175.f));
+            pages.panY.to(std::clamp(dy*.14f,-17.f,17.f));
+            break;
+        }
         float pos=drag.initial+dx/pages.stride;
         float limit=float(pages.count()-1);
         float edge=std::clamp(pos,0.f,std::max(0.f,limit));
@@ -588,6 +606,11 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
         break;
     case T::PanCards:{
         if(!pages.count())break;
+        if(pages.wide){
+            pages.panX.to(0);
+            pages.panX.v=std::clamp(last.velocity*.11,-190.,190.);
+            break;
+        }
         auto projected=pages.offset.x+last.velocity*.14/pages.stride;
         pages.offset.to(std::clamp(std::round(projected),0.,double(pages.count()-1)));
         pages.offset.v=std::clamp(last.velocity/pages.stride,-3.5,3.5);break;
@@ -682,6 +705,7 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
     if(!modal)closePreview();
     if(pages.recent){
         if(!pages.count())return;
+        if(pages.wide){focus=0;keyboard=true;}
         if(!fine)stepRecent(delta<0?1:-1);
         else{
             pages.offset.to(std::clamp(pages.offset.goal-delta/260.,0.,double(pages.count()-1)));

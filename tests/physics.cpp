@@ -1,6 +1,7 @@
 #include "scroll.h"
 #include "groups.h"
 #include "overview.h"
+#include "mission_layout.h"
 #include "ui/flow.h"
 #include "ui/dock_motion.h"
 #include "ui/gesture.h"
@@ -999,6 +1000,50 @@ int main(){
         VERIFY(start.top.trailing==34*scale&&start.bottom.leading==8*scale);
         VERIFY(mid.top.trailing==21*scale&&mid.bottom.leading==21*scale);
         for(auto row:{end.top,end.bottom})VERIFY(row.leading==34*scale&&row.trailing==8*scale);
+    }
+    VERIFY(!overview::spread(979,890)&&!overview::spread(1440,559));
+    VERIFY(overview::spread(980,560));
+    for(float width:{980.f,1280.f,1920.f,3440.f}){
+        for(float height:{560.f,780.f,1440.f}){
+            for(int count=1;count<=21;++count){
+                std::vector<overview::WindowBox> inputs;
+                for(int i=0;i<count;++i)inputs.push_back({.5f,.5f,500*(i%2?1.35f:2.2f),500});
+                auto slots=overview::arrange(width,height,inputs);
+                VERIFY(int(slots.size())==count);
+                for(int i=0;i<count;++i){
+                    const float ratio=i%2?1.35f:2.2f;
+                    auto a=slots[i];
+                    VERIFY(a.x>=0&&a.y>=79&&a.x+a.w<=width&&a.y+a.h<=height-11);
+                    VERIFY(a.w>0&&a.h>0&&std::abs(a.w/a.h-ratio)<.001f);
+                    for(int j=0;j<i;++j){
+                        auto b=slots[j];
+                        VERIFY(a.x+a.w+5<=b.x||b.x+b.w+5<=a.x||a.y+a.h+5<=b.y||b.y+b.h+5<=a.y);
+                    }
+                }
+            }
+        }
+    }
+    {
+        overview::WindowBox slot{10,20,400,220};
+        const auto fullPage=slot.fit(1200,660,1200,660);
+        const auto shortList=slot.fit(1200,240,1200,660);
+        const auto smallPage=slot.fit(600,330,1200,660);
+        VERIFY(fullPage.w==400&&fullPage.h==220&&shortList.w==fullPage.w&&shortList.h==80);
+        VERIFY(smallPage.w==200&&smallPage.h==110);
+        const auto native=slot.fit(115,85,240,140);
+        VERIFY(native.w==115&&native.h==85);
+        // Two wide pages, four near-square lists, captured with different
+        // player positions. The old fixed columns left the middle empty.
+        std::vector<overview::WindowBox> pages{{.5f,.5f,1750,872},{.5f,.5f,1740,882},
+            {.5f,.5f,795,746},{.5f,.5f,790,740},{.5f,.5f,795,746},{.5f,.5f,795,746}};
+        for(float w:{1330.f,1872.f}){
+            float h=w==1330?858.f:1080.f,area=0;
+            auto boxes=overview::arrange(w,h,pages);
+            VERIFY(boxes.size()==6);
+            for(auto b:boxes)area+=b.w*b.h;
+            VERIFY(area>.64f*(h-80)*w);
+            VERIFY(std::ranges::any_of(boxes,[&](auto b){return b.x<w*.49f&&b.x+b.w>w*.51f;}));
+        }
     }
     for(float lag:{-.7f,0.f,.7f}){
         auto prev=overview::pose(-2,lag,1);

@@ -109,6 +109,9 @@ struct Destination {
     ComPtr<ID2D1Bitmap1> preview;
     SettingsTab settings=SettingsTab::General;
     std::vector<Rect> items;
+    // Logical size before thumbnail downsampling, and the last occupied
+    // vertical coordinate relative to the top of this page.
+    float previewWidth{},previewHeight{},previewBottom{};
 };
 struct Config {
     Paths paths;
@@ -433,7 +436,11 @@ class App final:public UI,private PageContent {
     static constexpr UINT_PTR primeTimer=18;
     void prepareResume();
     void releasePrime();
-    bool dark=false,dynamic=true,systemReduced=false,userReduced=false,muted=false;
+    bool dark=false,dynamic=true,motionExplicit=false,userReduced=false,muted=false;
+    View motionHint()const{
+        if(reduce)return L"Turn off to animate even if Windows animations are off";
+        return motionExplicit?L"Animations on, independent of Windows":L"Following Windows animation settings";
+    }
     int themeMode=0,cacheMb=64;
     float volume=.68f;
     PlaybackQueue playback;
@@ -1306,6 +1313,8 @@ class App final:public UI,private PageContent {
         Spring dismiss,sway,trail,badge,caption,close;
         std::vector<RecentItem> items;
         Rect face{};
+        // Untransformed window pose. A drag only affects the rendered face.
+        Spring windowX,windowY,windowW,windowH;
         IslandLanding flight;
         overview::StackMotion stack;
         overview::Tether tether;
@@ -1325,6 +1334,12 @@ class App final:public UI,private PageContent {
     };
     struct Navigation {
         Spring drawer,overview,offset,trail,panY,quick{1},home{1};
+        bool wide=false;
+        Spring panX;
+        int arranged=0;
+        float arrangedW=0,arrangedH=0;
+        Rect selectedFace{};
+        float selectedLift{};
         IslandLanding landingMotion;
         Rect launchCard{};
         Rect sheet{},grip{};
@@ -1384,7 +1399,7 @@ class App final:public UI,private PageContent {
             return !fullEdition&&target==Remix?target+delta:target;
         }
         enum Command:Id {Skip,Back,Next,Grip,Glass,Motion,SignIn,Import,Output,Input,Donate,Restart,Pause,
-                         LaunchTray,CloseTray,LaunchPlay,Compact,Gain,ManualMix,AutoMashup,AutoVina,PreviewFolder,TestSound,RemoveFolder};
+                         LaunchTray,CloseTray,LaunchPlay,Compact,Gain,ManualMix,AutoMashup,AutoVina,PreviewFolder,TestSound,RemoveFolder,LookSystem,LookLight,LookDark};
         bool active{},closing{},down{},dragging{};
         int step{},from{};
         Spring open,fan;

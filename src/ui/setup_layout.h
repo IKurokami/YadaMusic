@@ -4,6 +4,7 @@
 
 namespace pm {
 struct SetupLayout {
+    inline static thread_local bool systemDark=false;
     float width,left,buttonH,bottom,barY;
     SetupLayout(float w,float h,float top):
         width(std::min(w-48,448.f)),left((w-width)/2),buttonH(h<555?38.f:45.f),

@@ -1120,7 +1120,11 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         break;
     case WM_TIMER:
-        if(w==DesktopLaunch::timeout){desktopLaunch.reset();request();return 0;}
+        if(w==DesktopLaunch::timeout){
+            auto launch=desktopLaunch;
+            if(launch&&!closing)launch->handoff();
+            desktopLaunch.reset();request();return 0;
+        }
         switch(w){
         case updates::timer:
             if(!closing&&updates::tick(hwnd))shellWorker.enqueue(updates::launch);

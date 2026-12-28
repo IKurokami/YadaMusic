@@ -2076,6 +2076,20 @@ int wmain(int argc,wchar_t** argv)try{
         if(compactSettings?first.right>=last.left:first.bottom>=last.top)
             throw std::runtime_error("Settings section layout did not adapt to the pane");
         invoke(L"Light");invoke(L"Dark");invoke(L"System");
+        auto motionOn=[&]{
+            BSTR value{};
+            check(find(L"Reduce motion")->get_CurrentItemStatus(&value));
+            bool on=value&&View(value)==L"On";
+            SysFreeString(value);
+            return on;
+        };
+        if(motionOn())invoke(L"Reduce motion");
+        invoke(L"Run setup again");find(L"Skip setup");Sleep(530);
+        invoke(L"Reduce motion");invoke(L"Skip setup");
+        find(L"Run setup again");
+        if(!motionOn())throw std::runtime_error("Setup motion state missing from Settings");
+        invoke(L"Reduce motion");
+        if(motionOn())throw std::runtime_error("Settings failed to restore animations");
         invoke(L"Reduce motion");
         focus(L"Reduce motion");key(VK_TAB);
         for(int percent:{100,0,37})slider(L"Liquid Glass dimming in percent",percent);

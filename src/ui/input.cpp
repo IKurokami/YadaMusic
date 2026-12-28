@@ -312,7 +312,31 @@ void App::key(UINT vk,bool ctrl,bool shift){
         if(vk==VK_TAB){quickSwitch(shift?-1:1);return;}
     }
     if(pages.recent&&!drag.active){
-        if(vk==VK_RIGHT||vk==VK_LEFT){stepRecent(vk==VK_LEFT?1:-1);focus=0;return;}
+        if(pages.wide&&(vk==VK_LEFT||vk==VK_RIGHT||vk==VK_UP||vk==VK_DOWN)){
+            const int rank=int(std::round(pages.offset.goal)),from=pages.slot(rank);
+            if(from>=0){
+                auto origin=pages.order[from].face;
+                float best=1.e9f;
+                int next=rank;
+                for(int i=0;i<int(pages.order.size());++i){
+                    if(!pages.canDismiss(i)||i==from)continue;
+                    auto b=pages.order[i].face;
+                    float dx=b.cx()-origin.cx(),dy=b.cy()-origin.cy();
+                    float along=vk==VK_LEFT?-dx:vk==VK_RIGHT?dx:vk==VK_UP?-dy:dy;
+                    // A staggered window above this one may have a closer
+                    // centre than the actual neighbour to the left.
+                    const bool horizontal=vk==VK_LEFT||vk==VK_RIGHT;
+                    float halfSpan=.5f*(horizontal?origin.w+b.w:origin.h+b.h);
+                    if(along<=0||along<halfSpan-1.f)continue;
+                    float side=horizontal?dy:dx;
+                    float score=along+side*side/along;
+                    if(score<best){best=score;next=pages.rank(i);}
+                }
+                stepRecent(next-rank);
+            }
+            focus=0;keyboard=true;return;
+        }
+        if(vk==VK_RIGHT||vk==VK_LEFT){stepRecent(vk==VK_LEFT?1:-1);focus=0;keyboard=true;return;}
         if(vk==VK_DELETE&&shift){clearRecent();return;}
         if(vk==VK_DELETE||vk==VK_UP){forgetRecent(pages.slot(int(std::round(pages.offset.goal))));return;}
         if(vk==VK_RETURN&&(!focus||!keyboard)){chooseRecent(pages.slot(int(std::round(pages.offset.goal))));return;}
