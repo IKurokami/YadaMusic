@@ -19,14 +19,12 @@ class PlaybackReader final : public Reader {
     void configure(PlaybackSpeed value);
 public:
     RemixProcessor remix;
-    bool observe{};
     std::function<void(double,const float*,unsigned)> monitor;
     // Replay the preview through the normal decode path, once, from frame zero.
     std::vector<float> preview;
     size_t previewOffset{};
     void bufferIntro(unsigned frames);
     std::shared_ptr<DeckTrace> trace;
-    Onsets head,tailBeats;
     PlaybackReader(Source src,double from=0,std::stop_token token={});
     ~PlaybackReader();
     double frame()const{return double(cursor)-lookahead.size()/2+fraction;}

@@ -18,7 +18,10 @@ inline Tempo tempo(const AutoRemix& opt,double bpm,Id token=0){
     out.minimum=int(std::ceil(base*.85));
     out.maximum=int(std::floor(base*1.35));
     if(opt.manual(token)){
-        out.target=std::clamp(opt.manualBpm,out.minimum,out.maximum);
+        // A slow song uses double time only on the Vinahouse grid.
+        double from=opt.manualMode==AutoRemix::Vinahouse&&bpm<79?2.:1.;
+        int target=int(std::round(opt.manualBpm*out.grid/from));
+        out.target=std::clamp(target,out.minimum,out.maximum);
         out.rate=out.target/base;
     }else if(dance){
         // Energize slower material but never slow a fast track to fit a preset.

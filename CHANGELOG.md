@@ -1,5 +1,22 @@
 # YadaMusic changelog
 
+## Windows v2.5.0 · December 28, 2026
+
+[Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.5.0)
+
+- **First-time setup.** Choose appearance and startup options, import music and test the output volume. Full also lets you choose a microphone and default Remix mode. Press **Esc** to go back or **Skip** to leave setup. Reopen it from **Settings → General → Run setup again**.
+- **Music folders.** Hold **Ctrl** to select several folders. **Library → Folders** includes empty folders and folders with music in subfolders. Select an existing folder again to scan for new songs. Tiles slide into place as the grid changes.
+- **Removing a folder.** Open **Add music → Manage music folders** or **Settings → Library → Music folders**. Clear the preselected checkbox to keep songs in your library and playlists. Files on disk and songs covered by another added folder stay intact.
+- **Auto Remix in Full.** Mashup and Vinahouse show when tempo analysis is running. The player reuses the analysis across modes and saves it locally for later sessions. New profiles start in Mashup. Existing choices carry over.
+- **Playback.** Removed automatic Crossfade and its Classic and Beat mix options. Choose **Manual** for sequential playback in Full. The crossfader remains available for live mixing.
+
+<p align="center">
+  <a href="media/v250-folders.png"><img src="media/v250-folders.png" width="49%" alt="Choosing local music folders in YadaMusic 2.5.0"></a>
+  <a href="media/v250-devices.png"><img src="media/v250-devices.png" width="49%" alt="Testing an audio output and selecting an input in Full"></a>
+</p>
+
+Installed editions check every six hours by default. To update now, open **Settings → About → Check for updates**. Once the download finishes, quit completely and reopen YadaMusic. If the player stays in the tray, choose **Exit** there. For portable builds, extract the new ZIP into a fresh folder.
+
 ## Windows v2.4.2 · December 27, 2026
 
 [Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.4.2)

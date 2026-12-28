@@ -188,7 +188,7 @@ void App::applyRoomSound(const lan::Sound& s,bool equalizer,bool remix){
 #if YADA_FULL
         fx=s.fx;
 #else
-        fx.normalize=s.fx.normalize;fx.fade=s.fx.fade;
+        fx.normalize=s.fx.normalize;
         fx.studio.eq.enabled=s.fx.studio.eq.enabled;
         fx.studio.eq.bands=s.fx.studio.eq.bands;fx.studio.eq.preset=s.fx.studio.eq.preset;
 #endif

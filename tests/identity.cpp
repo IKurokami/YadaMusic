@@ -29,6 +29,28 @@ int main()try{
     if(!window)return 2;
     const auto file=fs::temp_directory_path()/std::format(L"yada-motion-{}-{}.png",GetCurrentProcessId(),GetTickCount64());
     Canvas canvas;canvas.init(window);canvas.resize(800,320,96);
+    // Run the two setup shaders against opaque D2D layers on the same
+    // device. Returning to D2D must not leave a stale shader input bound.
+    {
+        Canvas::Layer start,end;
+        Rect bounds{0,0,800,320};
+        auto setupFrame=[&](float progress,bool finish){
+            canvas.begin(Color::rgb(0xff0000));
+            if(!start.bitmap){
+                canvas.beginLayer(start,Color::rgb(0xffffff));canvas.endLayer(start);
+                canvas.beginLayer(end,Color::rgb(0x000000));canvas.endLayer(end);
+            }
+            if(!canvas.revealSetup(start,end,progress,finish,false))
+                throw std::runtime_error("Unable to render the setup shader");
+            canvas.capture(file);check(canvas.end());
+            return Frame(file);
+        };
+        auto a=setupFrame(0,false),b=setupFrame(1,false);
+        auto burn=setupFrame(.44f,false),wave=setupFrame(.44f,true);
+        if(changed(a,b,bounds)!=800*320||changed(a,burn,bounds)<10000||
+           changed(b,burn,bounds)<10000||changed(burn,wave,bounds)<10000||
+           changed(a,setupFrame(0,true),bounds)||changed(b,setupFrame(1,true),bounds))return 8;
+    }
     const Rect card{16,16,466,148},disc{298,5,178,178},badge{24,208,64,64},cover{508,32,256,256};
     auto render=[&](float mx,float my,float rms,bool reduce,double position=0.){
         yada::Motion motion;

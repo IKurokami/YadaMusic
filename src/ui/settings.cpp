@@ -14,6 +14,8 @@ constexpr Section sections[]={
     {L"About",L"YadaMusic for Windows",L"About YadaMusic and shortcuts",ic::info}
 };
 static_assert(std::size(sections)==size_t(SettingsTab::About)+1);
+constexpr View setupTitle=L"Run setup again";
+constexpr View setupDetail=L"Review appearance, sign-in, music folders and audio devices";
 constexpr View resetTitle=L"Delete all app data";
 constexpr View resetDetail=L"Sign out and reset YadaMusic on this PC";
 
@@ -346,7 +348,7 @@ void App::preferences(){
         auto reveal=motion(r,entryProgress(3));
         auto& n=node(a,r,name,on);
         n.connected=true;
-        n.disabled=a.type==A::Reduced&&systemReduced;
+        n.disabled=(a.type==A::Reduced&&systemReduced)||(a.type==A::GlassEnabled&&highContrast);
         if(toggleValue)n.status=on?L"On":L"Off";
         else n.status=detail;
         float hover=n.hover.unit(),p=n.press.unit();
@@ -457,6 +459,8 @@ void App::preferences(){
         addRow(0,{A::Nav,Id(Page::Accounts)},ic::person,L"YouTube Music account",
                account.signedIn()?View(account.channels[account.active].name):View(L"Sign in or manage accounts"),
                L"Manage YouTube Music accounts",L"account sign in login profile channel");
+        addRow(0,{A::Setup,Guide::Restart},ic::auto_awesome,setupTitle,setupDetail,setupTitle,
+               L"onboarding welcome first run tutorial wizard restart intro drawer setup");
         add(0,L"Appearance theme",L"System, Light or Dark",L"appearance theme mode color colour dark light system",[&]{
             Rect modes{x,y,w,44.f};
             if(screen(modes).intersect(scroller).h>0)themePicker(modes);
@@ -464,6 +468,8 @@ void App::preferences(){
         });
         addRow(0,A::Dynamic,ic::palette,L"Album colours",L"Match the player to the current cover",
                L"Use colours from album art",L"dynamic palette color colour cover artwork",dynamic);
+        addRow(0,A::GlassEnabled,ic::bubble_chart,L"Liquid Glass",highContrast?L"Managed by Windows":L"Use translucent surfaces",
+               L"Use Liquid Glass",L"transparency materials",glassEnabled&&!highContrast);
         addRow(0,A::Reduced,ic::speed,L"Reduce motion",systemReduced?L"Managed by Windows":L"Limit movement and transitions",
                systemReduced?L"Reduced motion by Windows":L"Reduce motion",L"animation accessibility transition speed",reduce);
         addLevel(0,A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",
@@ -493,15 +499,7 @@ void App::preferences(){
 #endif
         addRow(1,A::Normalize,ic::graphic_eq,L"ReplayGain",L"Balance volume across tracks with loudness tags",
                L"Normalise volume with ReplayGain",L"normalize loudness volume balance audio",fx.normalize);
-        addLevel(1,A::Fade,ic::instant_mix,L"Crossfade",L"Crossfade in seconds",
-                 L"fade transition blend gapless seconds",float(fx.fade),15,L"s");
 #if YADA_FULL
-        add(1,L"Remix Transition",L"Classic or Beat mix",L"beat mix bpm dj remix transition classic",[&]{
-            connected({x,y,w,44},{
-                {{A::MixEdit,Studio::Classic},ic::alt_route,L"Classic",!fx.beatMix,Tone::Soft,true},
-                {{A::MixEdit,Studio::MatchBeats},ic::graphic_eq,L"Beat mix",fx.beatMix,Tone::Soft,true}});
-            y+=47;
-        });
         addRow(1,{A::Nav,Id(Page::Remix),1},ic::graphic_eq,L"Sound Studio",L"EQ, bass and effects",
                L"Open Sound Studio",L"eq equalizer bass treble effect studio remix");
 #else
@@ -525,6 +523,8 @@ void App::preferences(){
         addRow(1,A::AutoplayRadio,ic::radio,L"Autoplay related music",L"Start a radio station when the queue ends",
                L"Start song radio and autoplay related music",L"radio autoplay queue related continue",autoplayRadio);
         // Library
+        addRow(2,A::ManageFolders,ic::folder_open,L"Music folders",L"Add or remove folders",
+               L"Manage music folders",L"manage folders remove local directories");
         addRow(2,A::Import,ic::library_add,L"Add music",L"Files, folders or links",
                L"Add music from files, folders or links",L"import local files folders songs links");
         addRow(2,{A::MusicWeb,0},ic::download,L"Downloads",L"YouTube Music",
@@ -598,11 +598,16 @@ void App::preferences(){
         Rect card{x,y,w,compact?100.f:136.f};
         if(screen(card).b()>scroller.y)accountCard(card,compact);
         y=card.b()+gap;
-        headingRow(L"Appearance",4);
+        rows={1};
+        row({A::Setup,Guide::Restart},ic::auto_awesome,setupTitle,setupDetail,setupTitle);
+        y+=gap;
+        headingRow(L"Appearance",5);
         Rect modes{x,y,w,compact?40.f:std::clamp(scroller.h*.19f,102.f,134.f)};
         if(screen(modes).intersect(scroller).h>0)themePicker(modes);
         y=modes.b()+(compact?6:12);
         row(A::Dynamic,ic::palette,L"Album colours",L"Match the player to the current cover",L"Use colours from album art",dynamic);
+        row(A::GlassEnabled,ic::bubble_chart,L"Liquid Glass",highContrast?L"Managed by Windows":L"Use translucent surfaces",
+            L"Use Liquid Glass",glassEnabled&&!highContrast);
         row(A::Reduced,ic::speed,L"Reduce motion",systemReduced?L"Managed by Windows":L"Limit movement and transitions",
             systemReduced?L"Reduced motion by Windows":L"Reduce motion",reduce);
         level(A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",float(canvas.glassDim),100,L"%");
@@ -630,23 +635,11 @@ void App::preferences(){
     }break;
     case SettingsTab::Playback:{
         pill(A::Devices,{x+w-158,y,156,compact?29.f:36.f},ic::headphones,L"Audio devices",theme.tint,theme.onTint,false,13);
-        headingRow(L"Sound",2);
+        headingRow(L"Sound",1);
         row(A::Normalize,ic::graphic_eq,L"ReplayGain",L"Balance volume across tracks with loudness tags",
             L"Normalise volume with ReplayGain",fx.normalize);
-        level(A::Fade,ic::instant_mix,L"Crossfade",L"Crossfade in seconds",float(fx.fade),15,L"s");
         y+=gap;
 #if YADA_FULL
-        headingRow(L"Remix Transition",1);
-        connected({x,y,w,44},{
-            {{A::MixEdit,Studio::Classic},ic::alt_route,L"Classic",!fx.beatMix,Tone::Soft,true},
-            {{A::MixEdit,Studio::MatchBeats},ic::graphic_eq,L"Beat mix",fx.beatMix,Tone::Soft,true}});
-        y+=47;
-        View hint=!fx.fade?L"Increase crossfade to blend songs.":fx.beatMix?
-            L"Matches the beat when possible. Otherwise uses Classic.":L"Fades out one song as the next starts.";
-        Rect line{x+5,y,w-10,32};
-        canvas.text(hint,line,13.5f,theme.sub,520);
-        node({A::Text,5},line,hint);
-        y+=line.h+gap*.5f;
         tiles(0,2,{A::Nav,Id(Page::Remix),1},ic::graphic_eq,L"Sound Studio",L"EQ, bass and effects",L"Open Sound Studio");
 #else
         tiles(0,2,{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Equalizer",L"10 bands and 8 presets",L"Open equalizer");
@@ -670,12 +663,13 @@ void App::preferences(){
             L"Start song radio and autoplay related music",autoplayRadio);
     }break;
     case SettingsTab::Library:
-        headingRow(L"Music library",1);
+        headingRow(L"Music library",2);
         tiles(0,4,A::Import,ic::library_add,L"Add music",L"Files, folders or links",L"Add music from files, folders or links");
         tiles(1,4,{A::MusicWeb,0},ic::download,L"Downloads",L"YouTube Music",L"Downloads in YouTube Music");
         tiles(2,4,{A::Nav,Id(Page::Bookmarks)},ic::bookmark,L"Audio bookmarks",L"Saved moments",L"Audio bookmarks");
         tiles(3,4,{A::Nav,Id(Page::Stats)},ic::bar_chart,L"Listening stats",L"Plays, songs and likes",L"Listening stats");
         y+=5;
+        row(A::ManageFolders,ic::folder_open,L"Music folders",L"Add or remove folders",L"Manage music folders");
         row({A::Nav,Id(Page::Duplicates)},ic::library_music,L"Find duplicate songs",L"Review matching tracks in your library",L"Find duplicate songs");
         y+=gap;
         headingRow(L"Search and lyrics",3);

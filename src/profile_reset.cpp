@@ -7,6 +7,7 @@ bool digits(View s){
 }
 bool ownedFile(View name){
     for(View file:{L"start-in-tray",L"library.db-wal",L"library.db-shm",L"library.db-journal",
+                   L"tempo-cache.db",L"tempo-cache.db-journal",L"tempo-cache.db-wal",L"tempo-cache.db-shm",
                    L"catalog-cache.db",L"catalog-cache.db-wal",L"catalog-cache.db-shm",
                    L"catalog-cache.db-journal",L"YadaMusic Full licences.txt",L"YadaMusic Lite licences.txt"})
         if(name==file)return true;

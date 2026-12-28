@@ -2,6 +2,8 @@
 // Generation and idle lifetime follow ytm-rs audio.rs. Only the control worker
 // opens, starts, stops and releases the shared-mode Windows audio endpoints.
 #include "audio/dsp.h"
+#include "audio/decoder.h"
+#include "audio/sound_check.h"
 #include "lan/audience.h"
 #include <miniaudio.h>
 #include <cmath>
@@ -13,6 +15,86 @@ Audio::Presentation Audio::presentation()const noexcept{
     Presentation p{stampEnd.load(),stampWall.load()};
     if(stampGeneration!=generation||version!=stampVersion)return {};
     return p;
+}
+
+static bool openPlayback(ma_device& target,View id,void* context,ma_device_data_proc callback,
+                         ma_device_notification_proc notify){
+    ma_device_id selected{};
+    auto config=ma_device_config_init(ma_device_type_playback);
+    if(!id.empty()){
+        if(id.size()>=std::size(selected.wasapi)||id.contains(L'\0'))return false;
+        std::copy(id.begin(),id.end(),selected.wasapi);
+        config.playback.pDeviceID=&selected;
+        config.wasapi.noAutoStreamRouting=MA_TRUE;
+    }
+    config.playback.format=ma_format_f32;
+    config.playback.channels=2;
+    config.playback.shareMode=ma_share_mode_shared;
+    config.sampleRate=Audio::rate;
+    config.periodSizeInMilliseconds=10;
+    config.periods=3;
+    config.wasapi.usage=ma_wasapi_usage_pro_audio;
+    config.noFixedSizedCallback=MA_TRUE;
+    config.noClip=MA_TRUE;
+    config.pUserData=context;
+    config.dataCallback=callback;
+    config.notificationCallback=notify;
+    const ma_backend backends[]{ma_backend_wasapi};
+    return ma_device_init_ex(backends,1,nullptr,&config,&target)==MA_SUCCESS;
+}
+
+// Keep the test out of the queue, the recording path and the listening room.
+// Decode once on the device worker. The callback never allocates or waits.
+struct SoundCheck::Stream {
+    SoundCheck& owner;
+    ma_device device{};
+    bool opened{};
+    std::vector<float> pcm;
+    size_t offset{};
+    float gain{};
+    explicit Stream(SoundCheck& test):owner(test){}
+    ~Stream(){if(opened)ma_device_uninit(&device);}
+    void mix(float* out,unsigned frames){
+        auto count=size_t(frames)*2;
+        std::fill_n(out,count,0.f);
+        if(owner.state!=Playing)return;
+        if(offset==pcm.size()){owner.state=Done;return;}
+        float target=owner.volume.load();
+        auto n=std::min(count,pcm.size()-offset);
+        for(size_t i=0;i<n;i+=2){
+            gain+=(target-gain)*.006f;
+            out[i]=pcm[offset++]*gain;
+            out[i+1]=pcm[offset++]*gain;
+        }
+    }
+    bool load(View id){
+        Reader reader({0,(exeDir()/L"assets"/L"SoundCheck.mp3").native()});
+        // Bound memory even if a portable install has a damaged sample.
+        pcm.resize(13*Audio::rate*2);
+        pcm.resize(2*reader.pull(pcm.data(),13*Audio::rate));
+        if(pcm.empty()||owner.state!=Loading)return false;
+        opened=openPlayback(device,id,this,[](ma_device* d,void* out,const void*,ma_uint32 frames){
+            static_cast<Stream*>(d->pUserData)->mix(static_cast<float*>(out),frames);
+        },[](const ma_device_notification* note){
+            if(note->type!=ma_device_notification_type_stopped)return;
+            auto& test=static_cast<Stream*>(note->pDevice->pUserData)->owner;
+            State expected=Playing;
+            test.state.compare_exchange_strong(expected,Failed);
+        });
+        State expected=Loading;
+        return opened&&owner.state.compare_exchange_strong(expected,Playing)&&ma_device_start(&device)==MA_SUCCESS;
+    }
+};
+void SoundCheck::start(const std::wstring& id){
+    if(state!=Loading)return;
+    try{
+        stream=std::make_shared<Stream>(*this);
+        if(stream->load(id))return;
+    }catch(const MediaError&){
+        // A missing asset or unavailable decoder is local to the preview.
+    }catch(const std::exception&){}
+    if(state!=Cancelled)state=Failed;
+    close();
 }
 
 struct Audio::Endpoint {
@@ -59,34 +141,13 @@ struct Audio::Endpoint {
         closeAux();
     }
     bool init(ma_device& target,View id,ma_device_data_proc callback){
-        ma_device_id selected{};
-        auto config=ma_device_config_init(ma_device_type_playback);
-        if(!id.empty()){
-            if(id.size()>=std::size(selected.wasapi)||id.contains(L'\0'))return false;
-            std::copy(id.begin(),id.end(),selected.wasapi);
-            config.playback.pDeviceID=&selected;
-            config.wasapi.noAutoStreamRouting=MA_TRUE;
-        }
-        config.playback.format=ma_format_f32;
-        config.playback.channels=2;
-        config.playback.shareMode=ma_share_mode_shared;
-        config.sampleRate=rate;
-        config.periodSizeInMilliseconds=10;
-        config.periods=3;
-        config.wasapi.usage=ma_wasapi_usage_pro_audio;
-        config.noFixedSizedCallback=MA_TRUE;
-        config.noClip=MA_TRUE;
-        config.pUserData=this;
-        config.dataCallback=callback;
-        config.notificationCallback=[](const ma_device_notification* note){
+        return openPlayback(target,id,this,callback,[](const ma_device_notification* note){
             if(note->type!=ma_device_notification_type_stopped)return;
             auto* endpoint=static_cast<Endpoint*>(note->pDevice->pUserData);
             if(note->pDevice==&endpoint->aux)endpoint->auxInterrupted=true;
             else endpoint->interrupted=true;
             SetEvent(endpoint->audio.control);
-        };
-        const ma_backend backends[]{ma_backend_wasapi};
-        return ma_device_init_ex(backends,1,nullptr,&config,&target)==MA_SUCCESS;
+        });
     }
     bool prepare(View id){
         if(!open)open=init(device,id,[](ma_device* d,void* out,const void*,ma_uint32 frames){

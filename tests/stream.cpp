@@ -226,6 +226,12 @@ int wmain(int argc,wchar_t** argv)try{
             auto serial=engine.generation.load();
             Effects fx;fx.studio=studioPreset(2);
             engine.update(fx);
+#ifdef YADA_AUDIO_ONLY
+            // Lite ignores studio presets while continuing the same stream.
+            const double before=engine.position;
+            for(int i=0;i<200&&engine.position<before+.15;++i)Sleep(10);
+            VERIFY(engine.position>=before+.15&&engine.playbackRate==1.&&engine.generation==serial&&engine.current==track.id);
+#else
             for(int i=0;i<200&&engine.playbackRate!=1.25;++i)Sleep(10);
             VERIFY(engine.playbackRate==1.25&&engine.generation==serial&&engine.current==track.id);
             auto draft=track.remix;draft.choice={presetParams(1),true,true};
@@ -239,6 +245,7 @@ int wmain(int argc,wchar_t** argv)try{
             draft.compare=false;engine.remix(draft);VERIFY(awaitRate(.85));
             draft.token=9;draft.choice.params.speed=150;engine.remix(draft);Sleep(220);
             VERIFY(awaitRate(.85));
+#endif
             engine.update({});
             Source first{42,{},0,[&](std::stop_token){
                 return StreamLease{base+L"/audio.m4a",L"mp4",origin->firstSize(),now()+60};
@@ -322,16 +329,19 @@ int wmain(int argc,wchar_t** argv)try{
             second.resolve=[&](auto token){++opens;return openSecond(token);};
             first.remix={42,21,{presetParams(1),true}};
             second.remix={43,22,{presetParams(2),true}};
-            fx={};fx.beatMix=true;fx.fade=1;engine.update(fx);
+            fx={};engine.update(fx);
             engine.load(first,second,duration-2.);
             for(int i=0;i<100&&opens<2;i++)Sleep(10);
             VERIFY(opens==2);
             second.remix.choice.params.speed=130;
             engine.setNext(42,second);
-            bool classic=false;
-            for(int i=0;i<500&&engine.current==42;++i){classic|=engine.transition==1;Sleep(10);}
-            printf("Remix stream Classic %d opens %d rate %.2f B at %.3f\n",classic,opens.load(),engine.playbackRate.load(),engine.position.load());
-            VERIFY(classic&&opens==2&&engine.current==43&&engine.playbackRate==1.30&&engine.position>1.);
+            for(int i=0;i<500&&engine.current==42;++i){VERIFY(!engine.transition);Sleep(10);}
+            VERIFY(opens==2&&engine.current==43&&engine.position<.3);
+#ifdef YADA_AUDIO_ONLY
+            VERIFY(engine.playbackRate==1.);
+#else
+            VERIFY(engine.playbackRate==1.30);
+#endif
             puts("Prefetch retry, queue replacement and terminal refusal passed");
         }
         engine.close();

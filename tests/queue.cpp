@@ -4,6 +4,7 @@
 #include "models/bookmarks.h"
 #include "models/ordering.h"
 #include "models/grouping.h"
+#include "models/folder_sources.h"
 #include "models/station.h"
 #include "models/room_queue.h"
 #include "models/room_picker.h"
@@ -74,6 +75,11 @@ int main(){
         Track other;other.id=5;other.path=L"https://example.invalid/stream";list.append(other);
         list.append(b);other.id=6;other.path=L"two.flac";list.append(other);
         VERIFY(list.firstFile(1)==6);
+        auto retained=list;
+        retained.removeIf([](Id id){return id==1||id==5;});
+        VERIFY(retained.firstFile(0)==6);
+        retained.clearHistory();
+        VERIFY((retained.ids()==Ids{6}));
         list.clearHistory();list.remove(1);
         VERIFY(list.firstFile(0)==6&&!list.firstFile(6));
         list.clear();VERIFY(!list.firstFile(0));
@@ -220,6 +226,20 @@ int main(){
         tracks[i].artist=std::to_wstring((i-1)/6);
         tracks[i].album=std::to_wstring(i%3);
     }
+    {
+        // Folder removal drops all matching occurrences while retaining the
+        // selected occurrence and the boundary before automatic tracks.
+        PlaybackQueue batch;
+        batch.queue={9,1,9,2,3,2,4,5};
+        batch.original={4,1,2,2,3,5,9,9};
+        batch.shuffled=true;batch.cursor=2;batch.manualEnd=6;
+        batch.eraseTracks([](Id id){return id==1||id==2;});
+        VERIFY((batch.queue==Ids{9,9,3,4,5}));
+        VERIFY((batch.original==Ids{4,3,5,9,9}));
+        VERIFY(batch.cursor==1&&batch.manualEnd==3);
+        batch.eraseTracks([](Id){return true;});
+        VERIFY(batch.queue.empty()&&batch.original.empty()&&!batch.cursor&&!batch.manualEnd);
+    }
     PlaybackQueue order;
     {
         // Grouping on a worker must use only the captured columns, preserve
@@ -265,6 +285,12 @@ int main(){
         VERIFY(albums.size()==2&&albums.front().title==L"Unknown"&&albums.back().title==L"Set");
         auto folders=group(K::Folders).groups;
         VERIFY(folders.size()==2&&folders[0].title==L"C:\\test"&&folders[1].title==L"Streams"&&folders[1].ids==Ids({12,13}));
+        folders.push_back({L"C:\\Test\\Album",{14}});
+        folders.push_back({L"C:\\Test2",{15}});
+        includeFolderSources(folders,L"C:\\Test\\\nC:\\Empty\\\nC:\\test\\\nC:\\Test\\Album\\\n");
+        VERIFY(folders.size()==5&&folders[0].title==L"C:\\Test"&&folders[0].ids==Ids({11,14}));
+        VERIFY(folders[1].title==L"C:\\Empty"&&folders[1].ids.empty());
+        VERIFY(folders[2].ids==Ids({14})&&folders[3].title==L"Streams"&&folders[4].ids==Ids({15}));
         VERIFY(group(K::Duplicates).items==Ids({11,12}));
         auto duplicates=group(K::Duplicates,true).groups;
         VERIFY(duplicates.size()==1&&duplicates[0].title==L"Song"&&duplicates[0].ids==Ids({11,12}));

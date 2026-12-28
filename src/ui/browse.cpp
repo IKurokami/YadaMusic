@@ -254,9 +254,10 @@ void App::collections(float y){
             }
             canvas.unmask();
         }else if(!ids.empty())albumCard(n,ids.front(),{},art,rad,0);else{
-            canvas.box(art,rad,theme.tint);canvas.icon(ic::queue_music,art,54,theme.onTint);
+            canvas.box(art,rad,theme.tint);canvas.icon(dest.tab==Tab::Folders?ic::folder:ic::queue_music,art,54,theme.onTint);
         }
         auto label=dest.tab==Tab::Folders?fs::path(g.title).filename().wstring():g.title;
+        if(label.empty()&&dest.tab==Tab::Folders)label=g.title;
         titleLine(n,label,{r.x+pad+2,r.y+pad+artSide+7,artSide-4,22},15.5f,theme.ink,670);
         canvas.text(std::format(L"{} {}",ids.size(),ids.size()==1?L"song":L"songs"),{r.x+pad+2,r.y+pad+artSide+30,artSide-4,20},13,theme.sub);
     }

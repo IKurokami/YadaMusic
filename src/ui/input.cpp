@@ -8,10 +8,16 @@ void App::importDialog(bool folders,bool lyric){
     auto kind=lyric?Lyrics:folders?Folders:Songs;
     // A song can finish while the dialog is open. Keep the original
     // destination for the imported lyrics, even after an automatic skip.
-    filePicker.open(hwnd,FilePicker::choose(kind),[this,lyric,id=current](std::optional<Paths> paths){
+    filePicker.open(hwnd,FilePicker::choose(kind),[this,lyric,id=current,folders](std::optional<Paths> paths){
         if(!paths){showToast(L"File picker unavailable");return;}
         if(paths->empty())return;
-        if(!lyric){scan(std::move(*paths),false);return;}
+        if(!lyric){
+            if(folders){
+                addGuideFolders(std::move(*paths));
+                return;
+            }
+            scan(std::move(*paths),false);return;
+        }
         if(id&&song(id))files.enqueue([this,id,track=*song(id),path=std::move(paths->front())]{
             auto data=readText(path);auto value=parseLyricFile(data,track);
             auto ext=suffix(path);

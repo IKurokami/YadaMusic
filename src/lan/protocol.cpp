@@ -46,7 +46,7 @@ Json soundInfo(const Sound& s){
     // Their speed modes only represent 1.05x and above.
     auto speed=playbackSpeed(g.rendered());
     bool fast=speed.ratio()>=1.05;
-    auto f=Json::array({g.eq.enabled,fx.normalize,fx.fade,fx.beatMix,g.bass,g.eq.bands,
+    auto f=Json::array({g.eq.enabled,fx.normalize,0,false,g.bass,g.eq.bands,
         fast?int(speed.mode):0,fast?speed.percent:125,g.eq.preset,g.eq.enhance,mixInfo(g),g.intensity,s.global});
     auto r=mixInfo(p);
     if(p.preset>7)r[0]=0;
@@ -81,7 +81,8 @@ Sound readSound(const Json& j){
     Sound s;
     auto& fx=s.fx;auto& g=fx.studio;
     g.eq.enabled=f.at(0).get<bool>();fx.normalize=f.at(1).get<bool>();
-    fx.fade=bounded(f.at(2),0,15);fx.beatMix=f.at(3).get<bool>();
+    // Legacy clients reserve slots 2 and 3 for the retired transition controls.
+    (void)bounded(f.at(2),0,15);(void)f.at(3).get<bool>();
     auto bass=f.at(4).get<float>();require(bass>=0&&bass<=12);
     g.bass=int(std::round(bass));
     readBands(f.at(5),g.eq);

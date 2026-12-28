@@ -476,6 +476,18 @@ void Store::remove(Id id){
         Query q(sql,statement);q.bind(1,id);q.run();
     }tx.commit();
 }
+void Store::removeLocal(const Ids& ids){
+    if(ids.empty())return;
+    BatchWrite tx(sql);
+    // Walk playlist entries once, even for a library with thousands of files.
+    exec("CREATE TEMP TABLE IF NOT EXISTS removed_local(id INTEGER PRIMARY KEY); DELETE FROM removed_local");
+    Query add(sql,"INSERT INTO removed_local VALUES(?)");
+    for(auto id:ids){add.bind(1,id);add.run();}
+    exec("DELETE FROM entries WHERE id IN removed_local;"
+         "DELETE FROM songs WHERE id IN removed_local;"
+         "DELETE FROM removed_local");
+    tx.commit();
+}
 void Store::clearHistory(){
     exec("UPDATE songs SET last=0,plays=0 WHERE plays<>0 OR last<>0");
 }

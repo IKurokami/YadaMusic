@@ -301,7 +301,6 @@ void App::remixAction(Action a,bool final,bool fromDeck){
         case Studio::Water:p.water=!p.water;break;
         case Studio::Tape:p.vintage=!p.vintage;break;
         case Studio::Vocals:p.karaoke=!p.karaoke;break;
-        case Studio::Classic:case Studio::MatchBeats:fx.beatMix=a.arg==Studio::MatchBeats;applyFx();return;
         default:return;
         }
     }else if(a.type==A::Band&&a.arg<p.eq.bands.size()){
@@ -634,21 +633,13 @@ void App::studioRack(float x,float& y,float w){
                            appliedPercent(p.strength,live.karaoke?live.strength:0,w/cols));
         y+=((count+cols-1)/cols)*69+4;
     }
-    // Transitions and normalization belong to the queue, outside of a song version.
-    if(!global){y+=8;return;}
-    canvas.text(L"Playback",{x,y,w,39},18,theme.ink,690);y+=41;
-    const bool stack=w<716;
-    float fadeW=stack?w:w*.38f;
-    studioFader({x,y,fadeW,66},A::Fade,L"Crossfade",fx.fade,0,15,fx.fade?std::format(L"{} s",fx.fade):Str(L"Off"),
-                groups::grid(0,0,1,1,22,8));
-    float start=stack?x:x+fadeW+10;
-    if(stack)y+=64;
-    connected({start,y+12,x+w-start,42},{
-        {{A::MixEdit,Studio::Classic},0,L"Classic",!fx.beatMix,Tone::Soft,true},
-        {{A::MixEdit,Studio::MatchBeats},0,L"Beat mix",fx.beatMix,Tone::Soft,true},
-        {A::Normalize,0,L"ReplayGain",fx.normalize,Tone::Soft,true}
-    });
-    y+=82;
+    if(global){
+        y+=10;
+        pill(A::Normalize,{x,y,w,44},ic::graphic_eq,L"ReplayGain",
+             fx.normalize?theme.accent:theme.low,fx.normalize?theme.onAccent:theme.ink,fx.normalize);
+        y+=50;
+    }
+    y+=8;
 }
 
 void App::versionRack(float x,float& y,float w){

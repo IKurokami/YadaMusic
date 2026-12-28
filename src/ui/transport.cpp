@@ -447,7 +447,7 @@ void App::player(Rect bottom,Rect side,Rect full){
         auto subtitle=mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset?
             std::format(L"{:.2f}× · {} · {}",resolveSpeed(fx,mixState).ratio(),mixTitle(),t->artist):t->artist;
         if(together.status.live)subtitle=roomCredit(playback.cursor,subtitle,false);
-        if(playing&&audio->transition)subtitle=(fullEdition&&audio->transition==2?L"Beat mix · ":L"Crossfade · ")+subtitle;
+        if(playing&&audio->transition)subtitle=L"Auto Remix · "+subtitle;
         auto& by=node({together.temporary.contains(current)?A::FindRecording:A::OpenArtist,current},byBox,subtitle);
         auto byInk=mix(sub,theme.accent,by.hover.unit()).alpha(opacity);
         auto activeSong=together.status.music.current();

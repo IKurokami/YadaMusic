@@ -239,6 +239,7 @@ void App::restore(ResumeState lib){
     playback.repeat=std::clamp(num(L"repeat",0),0,2);playback.shuffled=num(L"shuffle",0)!=0;
     dynamic=num(L"dynamic",1)!=0;themeMode=cfg.dark?2:cfg.light?1:std::clamp(num(L"theme",0),0,2);
     canvas.glassDim=std::clamp(num(L"glassDim",num(L"glassBlur",0)),0,100);
+    glassEnabled=num(L"liquidGlass",1)!=0;
     userReduced=num(L"reduced",0)!=0;cacheMb=std::clamp(num(L"cache",64),0,1024);
     quality=yt::Quality(std::clamp(num(L"musicQuality",0),0,2));
     autoplayRadio=num(L"autoplayRadio",1)!=0;
@@ -303,9 +304,8 @@ void App::restore(ResumeState lib){
 #endif
     }
 #if YADA_FULL
-    fx.beatMix=num(L"beatMix",0)!=0;
     auto& remix=fx.automatic;
-    remix.mode=AutoRemix::Mode(std::clamp(num(L"autoMix",0),0,2));
+    remix.mode=AutoRemix::Mode(std::clamp(num(L"autoMix",AutoRemix::Mashup),0,2));
     remix.depth=std::clamp(num(L"autoDepth",80),0,100);
     remix.drops=num(L"autoDrops",1)!=0;
     remix.drums=num(L"autoDrums",1)!=0;
@@ -316,9 +316,8 @@ void App::restore(ResumeState lib){
     auto tone=global.eq;
     global=studioPreset(0);
     global.eq.enabled=tone.enabled;global.eq.bands=tone.bands;global.eq.preset=tone.preset;
-    fx.beatMix=false;
 #endif
-    fx.normalize=num(L"normalize",0)!=0;fx.fade=std::clamp(num(L"fade",0),0,15);
+    fx.normalize=num(L"normalize",0)!=0;
     eq.curve=num(L"eqCurve",0)!=0;
     audio->volume=cfg.hidden||muted?0:volume;audio->update(fx);
     volumeFill.jump(muted?0:volume);
@@ -434,6 +433,25 @@ void App::hydrate(Hydration lib){
     else if(cfg.drawer)toggleDrawer(true);
     else if(cfg.overview)toggleOverview(true);
     if(!trayActive&&!textWaiting&&lyrics.lines.empty())readLines();
+    // Never steal focus from file launches, automation or a pending dialog.
+    // An older profile keeps its existing preferences and selected channel.
+    guide.paused=_wtoi(settings[L"setupDraft"].c_str())>0;
+    bool demo=cfg.preview&&cfg.setupStep>=0;
+    if(demo||(!cfg.hidden&&!cfg.preview&&!cfg.exercise&&!cfg.seconds&&cfg.paths.empty()&&
+       !cfg.listen&&!cfg.focusSearch&&!cfg.controls&&!cfg.overview&&!cfg.drawer&&!cfg.audioDevices&&
+       !modal&&!searchFocus&&!expanded&&!pages.active()&&settings[L"setupComplete"]!=L"1")){
+        startGuide();
+        if(demo){
+            guide.open.jump(1);
+            guide.step=Guide::next(cfg.setupStep-1,1);
+            guide.from=std::max(0,Guide::next(guide.step,-1));
+            if(cfg.setupProgress>=0){
+                if(!guide.step)guide.open.jump(cfg.setupProgress);
+                else guide.progress=cfg.setupProgress;
+            }
+            if(guide.step==Guide::Folder&&cfg.hoverX<0)guide.fan.jump(1);
+        }
+    }
     if(!cfg.paths.empty())scan(std::move(cfg.paths),true);
     if(cfg.hidden&&cfg.startTrack>=0)island.announceUntil=0;
     if(cfg.seconds>0)SetTimer(hwnd,8,UINT(cfg.seconds*1000),nullptr);
@@ -470,6 +488,8 @@ void App::scan(Paths paths,bool launch){
                     tracks[id]=std::move(t);
                 }
                 for(auto& [name,order]:b.lists)lists[name]=std::move(order);
+                // Unmodified songs also occur in ids, but not in tracks.
+                if(!guide.folders.empty())indexGuideFolders(b.ids);
                 ids->insert(ids->end(),b.ids.begin(),b.ids.end());
                 skipped+=b.skipped;
                 if(b.complete){
@@ -602,6 +622,7 @@ void App::persist(Id changedBookmark){
     }
 #endif
     set(L"glassDim",canvas.glassDim);
+    set(L"liquidGlass",glassEnabled);
     set(L"reduced",userReduced);set(L"cache",cacheMb);set(L"mini",mini);
     set(L"sort",sort);set(L"descending",descending);
     auto resumeId=local?local->current:current;
@@ -663,7 +684,7 @@ void App::persist(Id changedBookmark){
     set(L"autoMix",int(automatic.mode));set(L"autoDepth",automatic.depth);
     set(L"autoDrops",automatic.drops);set(L"autoDrums",automatic.drums);set(L"autoBass",automatic.bass);
     settings[L"studio"]=encodeMix(sound.studio);
-    set(L"normalize",sound.normalize);set(L"fade",sound.fade);set(L"beatMix",sound.beatMix);
+    set(L"normalize",sound.normalize);
 #else
     // Keep Full-only settings intact when Lite writes its ten bands.
     RemixParams saved;
@@ -672,7 +693,7 @@ void App::persist(Id changedBookmark){
     saved.eq.bands=sound.studio.eq.bands;
     saved.eq.preset=sound.studio.eq.preset;
     settings[L"studio"]=encodeMix(saved);
-    set(L"normalize",sound.normalize);set(L"fade",sound.fade);
+    set(L"normalize",sound.normalize);
 #endif
     set(L"eqCurve",eq.curve);
     for(size_t j=0;j<10;j++)settings[L"recentSearch"+std::to_wstring(j)]=j<island.history.size()?island.history[j]:Str{};
@@ -704,7 +725,8 @@ void App::updateTheme(bool immediate){
     BOOL animations=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
     systemReduced=!animations;reduce=systemReduced||userReduced;
     HIGHCONTRASTW hc{sizeof(hc)};
-    canvas.solidMaterials=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
+    highContrast=SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(hc),&hc,0)&&(hc.dwFlags&HCF_HIGHCONTRASTON);
+    canvas.solidMaterials=highContrast||!glassEnabled;
     DWORD light=1,size=sizeof(light);
     RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&light,&size);
     dark=themeMode==2||(themeMode==0&&light==0);

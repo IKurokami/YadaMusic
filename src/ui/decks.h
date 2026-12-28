@@ -39,7 +39,7 @@ struct Decks {
     static bool modeTab(Action a){return a.type==A::Deck&&a.arg>=ManualMix&&a.arg<=AutoVina;}
     struct TabFeedback {
         Spring selected{-1},trail{-1},automatic,vinahouse,tempo;
-        Spring wave[2];
+        Spring wave[2],reading[2];
         std::shared_ptr<const AutoOverview> overview[2];
         AutoRemix lastAuto;
         bool retiring{};

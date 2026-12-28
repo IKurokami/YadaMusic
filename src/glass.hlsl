@@ -111,7 +111,15 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     bool landing=outline.z>0.;
     bool horizon=indent.w>0.;
     float reach=1.;
-    if(landing){
+    bool folder=optics.w>3.5;
+    if(folder){
+        // The tab and the pocket form one continuous refracting surface.
+        // Compute the gradient after shaping the lip so the bend follows it.
+        float width=2.*halfSize.x;
+        float drop=.094*width*smoothstep(-.135,.047,p.x/width);
+        float2 shift=float2(0.,.5*drop);
+        d=roundBox(p-shift,halfSize-shift,optics.x);
+    }else if(landing){
         float4 dst=float4(bounds.xy-bounds.zw,bounds.zw*2.)/optics.z;
         LandingShape throat=dock(pos/optics.z,outline,dst,flight,d/optics.z,0,float4(0,0,0,0));
         // Refract only the union's outside edge. No highlight can be
@@ -134,14 +142,14 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         d=max(d,notch*optics.z-p.y-halfSize.y);
     }
     float2 dd=float2(ddx(d),ddy(d));
-    [branch] if(optics.w>2.5)return sliderLens(pos,p,d,dd);
+    [branch] if(!folder && optics.w>2.5)return sliderLens(pos,p,d,dd);
     float aa=max(.45,abs(dd.x)+abs(dd.y));
     clip(.5-d);
     // A transparent cover lens shares a single silhouette with the fader.
     // Only the bevel and its side chamber bend pixels. Album lettering in
     // the flat centre remains at its original resolution and colour.
-    bool preview=optics.w>1.5;
-    [branch] if(optics.w>.5 && !preview) {
+    bool preview=!folder && optics.w>1.5;
+    [branch] if(optics.w>.5 && !preview && !folder) {
         float dp=optics.z;
         float2 normal=dd*rsqrt(dot(dd,dd)+1.e-6);
         float depthDip=max(-d,0.)/dp;
@@ -186,6 +194,10 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         scale=min(scale,.47*optics.z);
     }
     float depth=max(-d,0.);
+    if(folder){
+        depth/=max(1.,length(dd));
+        scale=min(.47*optics.z,halfSize.x*.00215);
+    }
     // A thin exposed edge at the launch boundary refracts the starfield
     // without reaching through the hull or the caption below it.
     if(horizon){
@@ -198,13 +210,14 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     // Keep the radius continuous where the end caps meet the straight sides.
     float2 axis=max(halfSize-r,0.);
     float2 cap=p-clamp(p,-axis,axis);
-    if(optics.y>0||landing||horizon||indent.z>0.){cap=dd;blend=1;}
+    if(folder||optics.y>0||landing||horizon||indent.z>0.){cap=dd;blend=1;}
     float falloff=pow(saturate(1.-depth/(107.*scale)),4.44);
     offset=lerp(offset,-cap/max(length(cap),.001)*falloff,blend);
     float2 delta=(interaction.xy-pos)/optics.z;
     float proximity=exp2(-dot(delta,delta)/9300.);
     float bend=1.+proximity*interaction.z*.086+interaction.w*.012;
     offset*=77.75*scale*bend;
+    if(folder)offset-=p*(.022+.012*interaction.w);
     if(preview)offset*=.46*(1.-smoothstep(3.,14.,depth/optics.z));
     float2 worldOffset=rotateToWorld(offset);
     float2 q=pos+worldOffset;
@@ -213,9 +226,19 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     float3 lens=base;
     [branch] if(dot(offset,offset)>.00001)
         lens=float3(readAt(q+split).r,readAt(q).g,readAt(q-split).b);
-    float daylight=smoothstep(.36,.66,tint.g)*saturate(tint.a*6.);
+    float daylight=smoothstep(.36,.66,tint.g)*(folder?1.:saturate(tint.a*6.));
+    float dim=1.-.6*saturate(animation.x);
     float3 c=lens;
-    [branch] if(tint.a>0. && daylight<1.) {
+    [branch] if(folder){
+        // Keep artwork in focus. Increase the tint only under the two labels.
+        float label=smoothstep(-.24,.39,p.y/halfSize.y);
+        float shoulder=exp2(-depth/(18.*scale));
+        float light=saturate(dot(dd,float2(-.46,-.89)));
+        float glint=shoulder*(.045+.12*light+.18*proximity);
+        // Dimming belongs to the backdrop, not the label's contrast layer.
+        c=lerp(lens*dim,tint.rgb,lerp(tint.a,.86,label));
+        c=lerp(c,1.,glint);
+    }else if(tint.a>0. && daylight<1.) {
         float edge=depth/scale;
         lens=lerp(lens,float3(.91,.94,1.),.021+.011*exp(-edge/16.));
         lens*=1.-.038*exp(-edge/17.);
@@ -233,7 +256,7 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
     }
     // Attenuate the same pixels at every setting. Preserve the highlights
     // on the rim and the foreground, both drawn after this step.
-    c*=1.-.6*saturate(animation.x);
+    if(!folder)c*=dim;
     if(style.x<.5){
         float diagonal=abs(dot(p/halfSize,float2(.5,.5)));
         float light=.24+.25*smoothstep(.05,.83,diagonal);

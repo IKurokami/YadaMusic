@@ -91,7 +91,7 @@ struct Lens {
     float pointerX=-500, pointerY=-500;
     Rect joined{};
     float softness=0;
-    enum class Material { Clear, Cover, Preview, Slider } material=Material::Clear;
+    enum class Material { Clear, Cover, Preview, Slider, Folder } material=Material::Clear;
     float rimExtension=0;
     float opacity=1;
     float angle=0;
@@ -133,6 +133,12 @@ private:
         std::shared_ptr<Starship> ship;
         bool unavailable{};
     } dust;
+    struct {
+        ComPtr<ID3D11VertexShader> vs;
+        ComPtr<ID3D11PixelShader> ps;
+        ComPtr<ID3D11Buffer> uniforms;
+        bool unavailable{};
+    } onboarding;
     struct {
         ComPtr<ID3D11VertexShader> vs;
         ComPtr<ID3D11PixelShader> ps;
@@ -187,7 +193,10 @@ public:
         ComPtr<ID2D1Bitmap1> bitmap;
         ComPtr<ID3D11Texture2D> texture;
         ComPtr<ID3D11RenderTargetView> view;
+        ComPtr<ID3D11ShaderResourceView> sample;
     };
+    bool revealSetup(Layer& before,Layer& after,float progress,bool finish,bool toLight);
+    void tilt(float angle,float x,float y);
 private:
     void selectScene();
     void swapLayer(Layer&);

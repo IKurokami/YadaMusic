@@ -15,7 +15,7 @@ void App::render(){
     startup::once(trace.render);
     // This experimental target only implements the startup drawing
     // primitives. Retire it before a feature that needs a device context.
-    if(canvas.framebuffer()&&(modal||expanded||playing||pages.visible()||peek.key||shade.visible()||
+    if(canvas.framebuffer()&&(guide.active||modal||expanded||playing||pages.visible()||peek.key||shade.visible()||
        drag.active||fader.kind!=Fader::None||pullRefresh.active()||islandPull.shown()||
        (dest.page!=Page::Home&&dest.page!=Page::Queue&&dest.page!=Page::Library))){
         canvas.keepSoftware();
@@ -27,6 +27,7 @@ void App::render(){
     bool wasMoving=moving,invalidated=dirty||libraryDirty;
     bool levelOnly=std::exchange(fader.onlyLevel,false);
     paintStart();
+    if(guide.active)advanceGuide();
     // An input dispatched during Present belongs to the next frame.
     auto firstInput=std::exchange(inputStamp,0.);
     auto waits=std::exchange(metrics.waiting,{});
@@ -169,7 +170,7 @@ void App::render(){
         lifting=n&&(n->hover.goal>0)==(hot==peek.key)&&!n->hover.active()&&
             !n->tiltX.active()&&!n->tiltY.active()&&n->press.unit()==0;
     }
-    bool stable=!roomOverlay&&(peek.key?lifting:playing)&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
+    bool stable=!guide.active&&!roomOverlay&&(peek.key?lifting:playing)&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
         &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
     if(islandPull.shown()||(dest.page==Page::Remix&&scroll.get()<decks.sections[1]&&!expanded))stable=false;
     if(auto n=byKey(hot);n&&(n->action.type==A::Seek||n->action.type==A::GlassDim||n->action.type==A::Drawer||
@@ -183,7 +184,7 @@ void App::render(){
     // During a sustained drag the underlying glass, artwork, library rows
     // and Control center are identical. Refresh ambient motion independently
     // of pointer updates. A real scene change always wins over this cache.
-    bool faderLive=onVolume&&!modal&&!returning&&!pulse.active()&&!peek.key&&!pages.visible()&&!sidebar.active&&
+    bool faderLive=!guide.active&&onVolume&&!modal&&!returning&&!pulse.active()&&!peek.key&&!pages.visible()&&!sidebar.active&&
         !coverLyrics&&!stage.reveal.active()&&!upNext.open&&!upNext.lift.active()&&!expand.active()&&!panel.active()&&
         (!shade.visible()||(shade.active&&!shade.open.active()&&!shade.entering&&!shade.returning))&&
         canvas.w()*canvas.h()*scale*scale<9000000;
@@ -247,56 +248,64 @@ void App::render(){
     canvas.begin(theme.bg,recordFrame||fader.recording||capturePlayer||captureShortcuts);
     bool cursorWasIdle=stage.controls.unit()<.01f;
     shade.trigger={};
-    startup::once(trace.layout);
-    layout();
-    startup::once(trace.laidOut);
-    if(!immersive&&!coverLyrics&&!appleLyrics()&&(!stage.reveal.active()||island.presenting())&&!pages.covered()&&!pages.landing()){
-        drawIsland();
-        if(!recordFrame)islandOverlay();
+    // The complete client (including caption buttons and both rails) travels
+    // as one image. Only capture it once per pull, never reflow while dragging.
+    const bool showPlayerLayer=guide.playerVisible()&&!guide.player.bitmap;
+    if(showPlayerLayer)canvas.beginLayer(guide.player,theme.bg);
+    if(!guide.active||showPlayerLayer){
+        startup::once(trace.layout);
+        layout();
+        startup::once(trace.laidOut);
+        if(!immersive&&!coverLyrics&&!appleLyrics()&&(!stage.reveal.active()||island.presenting())&&!pages.covered()&&!pages.landing()){
+            drawIsland();
+            if(!recordFrame)islandOverlay();
 #if YADA_FULL
-        if((pulse.launching&&islandPull.committing)||pulse.returning){
-            blockBelow();
-            float alpha=pulse.returning?IslandMotion::ease(islandPull.stage.unit()):
-                osu::BackdropMotion::opacity(islandPull.stage.unit());
-            Rect window{0,0,canvas.w(),canvas.h()};
-            if(alpha>.001f){
-                canvas.mask(window,0,alpha);
-                drawNotes(window);
-                canvas.unmask();
-            }else if(pulse.launching&&pulse.aria&&!cfg.preview){
-                // The worker may have spent several beats building the atlas.
-                // Catch up to the audio clock while the old frame is hidden.
-                ariaFrame({},position*1000);
+            if((pulse.launching&&islandPull.committing)||pulse.returning){
+                blockBelow();
+                float alpha=pulse.returning?IslandMotion::ease(islandPull.stage.unit()):
+                    osu::BackdropMotion::opacity(islandPull.stage.unit());
+                Rect window{0,0,canvas.w(),canvas.h()};
+                if(alpha>.001f){
+                    canvas.mask(window,0,alpha);
+                    drawNotes(window);
+                    canvas.unmask();
+                }else if(pulse.launching&&pulse.aria&&!cfg.preview){
+                    // The worker may have spent several beats building the atlas.
+                    // Catch up to the audio clock while the old frame is hidden.
+                    ariaFrame({},position*1000);
+                }
             }
-        }
 #endif
-    }else if(together.notices.reveal.unit()>.001f)drawRoomNotice(island.shell);
-    drawRoomPreview();
-    if(!immersive&&!coverLyrics&&island.title.flying&&dest.page==Page::Search){
-        auto& t=island.title;
-        canvas.text(island.submitted,t.rect.get(),t.size.get(),mix(theme.sub,theme.ink,t.ink.unit()),
-            int(t.weight.get()),Left,0,false,t.tracking.get());
-    }
-    if(!immersive&&!coverLyrics&&island.lyric.flying&&dest.page==Page::Lyrics&&lyricIndex>=0&&lyricIndex<int(lyrics.lines.size())){
-        auto& t=island.lyric;
-        canvas.text(lyrics.lines[lyricIndex].text,t.rect.get(),t.size.get(),theme.ink,int(t.weight.get()),Left,0,true,t.tracking.get());
-    }
-    if(pages.visible())navigationLayers();
-    if(pages.landing()&&!immersive&&!coverLyrics&&!appleLyrics()){
-        drawIsland();islandOverlay();
-    }
-    if(shade.visible())controlCenter();
-    if(shade.entering||shade.returning)settingsLayer();
-    if(peek.key){
-        peek.cached=false;
-        if(recordFrame){
-            auto found=std::ranges::find(visible,peek.key,&Control::key);
-            if(found!=visible.end()){peek.origin=**found;peek.cached=true;}
-            canvas.replay(false);animatedLayer();
-            recordFrame=false;
+        }else if(together.notices.reveal.unit()>.001f)drawRoomNotice(island.shell);
+        drawRoomPreview();
+        if(!immersive&&!coverLyrics&&island.title.flying&&dest.page==Page::Search){
+            auto& t=island.title;
+            canvas.text(island.submitted,t.rect.get(),t.size.get(),mix(theme.sub,theme.ink,t.ink.unit()),
+                int(t.weight.get()),Left,0,false,t.tracking.get());
         }
-        drawPreview();
+        if(!immersive&&!coverLyrics&&island.lyric.flying&&dest.page==Page::Lyrics&&lyricIndex>=0&&lyricIndex<int(lyrics.lines.size())){
+            auto& t=island.lyric;
+            canvas.text(lyrics.lines[lyricIndex].text,t.rect.get(),t.size.get(),theme.ink,int(t.weight.get()),Left,0,true,t.tracking.get());
+        }
+        if(pages.visible())navigationLayers();
+        if(pages.landing()&&!immersive&&!coverLyrics&&!appleLyrics()){
+            drawIsland();islandOverlay();
+        }
+        if(shade.visible())controlCenter();
+        if(shade.entering||shade.returning)settingsLayer();
+        if(peek.key){
+            peek.cached=false;
+            if(recordFrame){
+                auto found=std::ranges::find(visible,peek.key,&Control::key);
+                if(found!=visible.end()){peek.origin=**found;peek.cached=true;}
+                canvas.replay(false);animatedLayer();
+                recordFrame=false;
+            }
+            drawPreview();
+        }
     }
+    if(showPlayerLayer)canvas.endLayer(guide.player);
+    if(guide.active)drawGuide();
     if(captureShortcuts){
         canvas.finishScene(theme.bg);
         dialogs.back().shortcuts.frozen=true;
@@ -361,7 +370,7 @@ void App::render(){
     moving|=peek.open.active();
     // Distinguish the media clock from a live gesture or layout animation.
     // Timed lyrics need a fresh scene even while the viewport is still.
-    const bool advancePlayback=playing&&!reduce&&dialog()!=Dialog::Together&&dialog()!=Dialog::Shortcuts;
+    const bool advancePlayback=!guide.active&&playing&&!reduce&&dialog()!=Dialog::Together&&dialog()!=Dialog::Shortcuts;
     playbackOnly=advancePlayback&&!moving;
     moving|=advancePlayback;
     if(!island.presenting()&&island.delayedNotice>0&&!modal){dismissSearch();}
@@ -743,7 +752,7 @@ void App::layout(){
 #if YADA_FULL
     if(dest.page==Page::Osu)gripY+=32*pulse.flight.at(11);
 #endif
-    if(!expanded&&grown<.01f&&loaded&&!pages.inOverview()&&!pages.recent)homeIndicator({0,gripY,w,gap});
+    if((!guide.active||guide.step==Guide::Done)&&!expanded&&grown<.01f&&loaded&&!pages.inOverview()&&!pages.recent)homeIndicator({0,gripY,w,gap});
     else pages.grip={};
     if(importing){
         auto r=Rect{mainRect.x+32,mainRect.b()-21,mainRect.w-64,16};

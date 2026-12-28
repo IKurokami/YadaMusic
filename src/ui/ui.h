@@ -12,7 +12,7 @@ enum class Act {
     Select,Like,More,Shuffle,Repeat,CycleTheme,Expand,Lyrics,Queue,PlayAll,Mix,Quick,Rotate,Daily,Collection,Tab,Sort,Order,Scroll,
     ShuffleAll,QueueArtist,Jump,SaveList,CreateList,NewList,Commit,Edit,Cancel,AddTo,AddNext,Append,AddList,Remove,ConfirmRemove,Reveal,
     RemoveFromList,DeleteList,Export,RemoveQueue,Up,Down,ClearQueue,SaveQueue,OpenAlbum,OpenArtist,ChooseArtist,
-    ToggleEQ,Band,Normalize,Fade,Preset,Offset,FindLyrics,ImportLyrics,SeekLyric,Cache,ClearCache,GlassDim,
+    ToggleEQ,Band,Normalize,Preset,Offset,FindLyrics,ImportLyrics,SeekLyric,Cache,ClearCache,GlassDim,
     Dynamic,Reduced,Timer,ResetTimer,Details,SettingsSection,Bookmarks,Bookmark,DeleteBookmark,ShowStats,Duplicate,
     StreamPlay,Suggestion,SubmitSearch,DismissSearch,ForgetSearch,IslandLyrics,ShowUpcoming,IslandPrevious,IslandPlay,IslandNext,IslandClose,IslandFull,SearchSource,
     Field,EditTitle,EditArtist,EditAlbum,SaveEdit,Continue,ClearHistory,Rescan,Service,Copy,ClearFilter,
@@ -28,7 +28,7 @@ enum class Act {
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource,
     LyricSettings,LyricTheme,PanelLyrics,DeckLibrary,VideoMode,
     LyricSources,LyricScope,PickLyrics,LyricApi,SaveLyricApi,QueueSwipe,
-    ResetProfile,AcknowledgeReset,ConfirmReset,AutoUpdate,CheckUpdate,StartInTray,CloseToTray,PlayOnStartup,
+    ResetProfile,AcknowledgeReset,ConfirmReset,AutoUpdate,CheckUpdate,StartInTray,CloseToTray,PlayOnStartup,Setup,GlassEnabled,ManageFolders,ForgetFolderSongs,ConfirmFolder,
 #if YADA_NEW_YEAR
     YearPlay,YearList,YearSong,YearFind,YearWelcome,
 #if YADA_FULL

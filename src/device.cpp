@@ -371,7 +371,7 @@ void Canvas::releaseDevice(){
     if(dc&&!compatible)dc->SetTarget(nullptr);
     if(occlusionCookie)factory->UnregisterOcclusionStatus(occlusionCookie);
     occlusionCookie=0;occluded=false;
-    page={};prior={};dust={};liquid={};pageX=pageY=0;
+    page={};prior={};dust={};liquid={};onboarding={};pageX=pageY=0;
     images.clear();videoSurface={};scene.Reset();gradients.clear();glows.clear();optics={};brush.Reset();target.Reset();
     dc.Reset();compatible.Reset();
 #if defined(YADA_BOOTSTRAP_EXPERIMENTS)

@@ -118,7 +118,7 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     // extends by at most k/4; a single pill needs only its AA fringe.
     auto area=b.inset(-(1.f/s+(joined?l.softness*.25f:0.f))).intersect({0,0,w(),h()});
     if(area.w<=0||area.h<=0)return;
-    auto region=area.inset(-22).intersect({0,0,w(),h()});
+    auto region=area.inset(-22.f).intersect({0,0,w(),h()});
     D3D11_BOX source{UINT(region.x*s),UINT(region.y*s),0,
         std::min(width,UINT(std::ceil(region.r()*s))),std::min(height,UINT(std::ceil(region.b()*s))),1};
     g.reserve(d3.Get(),source.right-source.left,source.bottom-source.top);

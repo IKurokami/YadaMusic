@@ -517,7 +517,8 @@ void App::setVolume(float v){
     bool muteChanged=muted!=(next==0);
     if(next==volume&&!muteChanged)return;
     volume=next;muted=volume==0;audio->volume=cfg.hidden?0:volume;
-    if(muteChanged)request();else requestLevel();
+    if(guide.test)guide.test->volume=cfg.hidden?0:volume;
+    if(muteChanged||guide.active)request();else requestLevel();
     if(together.room)together.room->volume(cfg.hidden?0:volume);
 }
 void App::adjust(Action a,double value,bool final){
@@ -547,7 +548,6 @@ void App::adjust(Action a,double value,bool final){
         remixAction({a.type,a.arg,int(std::round(value))},final);break;
     case A::Seek:scrub=value;if(final)seek(value);break;
     case A::Volume:setVolume(float(value));return; // setVolume invalidates only the fader when possible.
-    case A::Fade:fx.fade=int(std::round(value));applyFx();break;
     case A::GlassDim:
         canvas.glassDim=std::clamp(int(std::round(value)),0,100);
         if(final)persist();

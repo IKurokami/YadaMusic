@@ -2108,9 +2108,9 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Mirror main");invoke(L"DJ cue");invoke(L"Mirror main");
 #endif
         invoke(L"Dismiss");find(L"Normalise volume with ReplayGain");
-        expectHidden(L"Bass boost in dB");slider(L"Crossfade in seconds",6);
+        expectHidden(L"Bass boost in dB");expectHidden(L"Crossfade in seconds");
 #if YADA_FULL
-        invoke(L"Beat mix");find(L"Matches the beat when possible. Otherwise uses Classic.");
+        expectHidden(L"Beat mix");
         end();invoke(L"Data saver");
         invoke(L"Open Sound Studio");find(L"Intensity");slider(L"Bass boost",4);
 #else
@@ -3942,7 +3942,7 @@ int wmain(int argc,wchar_t** argv)try{
     invoke(L"Turn equalizer off");invoke(L"Show bands");slider(L"Speed",85);slider(L"Speed",100);
     scrollBy(250);
     slider(L"Clarity",31);slider(L"Ambience",25);slider(L"Surround",47);slider(L"Dynamic Boost",22);
-    slider(L"Crossfade",5);invoke(L"Beat mix");invoke(L"Classic");slider(L"Crossfade",0);
+    expectHidden(L"Crossfade");expectHidden(L"Beat mix");
     invoke(L"Studio");invoke(L"Reset");invoke(L"Library");Sleep(520);
     invoke(L"Play queue");invoke(L"Move down");drag(L"Drag to reorder",0,136);invoke(L"Home");
     drag(L"Control center",0,317);find(L"Close control center");

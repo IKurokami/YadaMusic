@@ -173,6 +173,15 @@ void App::action(Action a){
     if(a.type==A::Listen&&a.arg==Together::Compose&&!metrics.firstComposeMs)metrics.firstComposeMs=ms;
 }
 void App::performAction(Action a){
+    if(a.type==A::Setup){
+        if(modal)return;
+        if(guide.active)setupAction(a.arg,a.slot);
+        else if(a.arg==Guide::Restart&&loaded&&dest.page==Page::Settings){
+            lostFocus();
+            startGuide();
+        }
+        return;
+    }
     if(islandPull.pinned&&islandPull.shortcuts){
         if(a.type==A::Search){islandPull.cancel();islandPull.searching=true;request();return;}
         if(a.type==A::Nav||a.type==A::IslandPlay)islandPull.cancel();
@@ -268,6 +277,22 @@ void App::performAction(Action a){
         if(Page(id)==Page::Remix&&a.slot==1)remixJump={1,false};
         if(Page(id)==Page::Queue){scroll.bounds(double(playback.queue.size())*68,mainRect.h,reduce);scroll.jump(std::max(0.,double(playback.cursor)*68-70));}
         break;
+    case A::ManageFolders:
+        if(loaded&&!guide.active){
+            if(modal)hide();
+            lostFocus();startGuide(true);
+        }
+        break;
+    case A::ForgetFolderSongs:
+        if(dialog()==Dialog::RemoveFolder){
+            auto& layer=dialogs[dialogDepth-1];
+            layer.forgetSongs=!layer.forgetSongs;
+            request();
+        }
+        break;
+    case A::ConfirmFolder:
+        if(dialog()==Dialog::RemoveFolder)removeFolder(dialogs[dialogDepth-1]);
+        break;
     case A::Import:show(Dialog::Add);break;
     case A::Files:case A::Directory:case A::ImportLyrics:hide();importDialog(a.type==A::Directory,a.type==A::ImportLyrics);break;
     case A::Search:
@@ -353,6 +378,7 @@ void App::performAction(Action a){
     case A::Next:skip(1);break;
     case A::Mute:
         muted=!muted;if(!muted&&volume<.01f)volume=.55f;audio->volume=cfg.hidden||muted?0:volume;
+        if(guide.test)guide.test->volume=audio->volume.load();
         if(together.room)together.room->volume(audio->volume);
         break;
     case A::Like:
@@ -758,6 +784,9 @@ void App::performAction(Action a){
     case A::ResetTimer:stopAt=0;KillTimer(hwnd,4);hide();break;
     case A::CycleTheme:themeMode=id?int(id-1):(dark?1:2);updateTheme();break;
     case A::Dynamic:dynamic=!dynamic;updateTheme();break;
+    case A::GlassEnabled:
+        if(!highContrast){glassEnabled=!glassEnabled;canvas.solidMaterials=!glassEnabled;}
+        break;
     case A::Reduced:userReduced=!userReduced;reduce=systemReduced||userReduced;break;
     case A::ClearCache:files.enqueue([this]{trimCache(cfg.root/L"cache",0);provider->clearCache();
         post([this]{noArt.clear();showToast(L"Online cache cleared");});});break;

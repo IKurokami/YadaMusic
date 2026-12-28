@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
 #include "models/ordering.h"
+#include "models/folder_sources.h"
 #include "models/home_picks.h"
 #include "models/room_picker.h"
 
@@ -12,7 +13,7 @@ struct App::Ordering {
     bool reverse{},preview{},ready{},failed{},stale{},timed=true,roomSongs{};
     Page section=Page::Library;
     Tab tab=Tab::Songs;
-    Str term,firstArtist;
+    Str term,firstArtist,folderPaths;
     Id include{};
     double seconds{};
     size_t songs{},likes{};
@@ -46,7 +47,11 @@ struct App::Ordering {
         case Tab::Albums:return t.album==term;
         case Tab::Artists:return t.hasArtist(term);
         case Tab::Genres:return t.genre==term;
-        case Tab::Folders:return t.online()?term==L"Streams":fs::path(t.path).parent_path().native()==term;
+        case Tab::Folders:
+            if(t.online())return term==L"Streams";
+            if(!folderPaths.empty())return t.path.size()>folderPaths.size()&&
+                !_wcsnicmp(t.path.c_str(),folderPaths.c_str(),folderPaths.size());
+            return fs::path(t.path).parent_path().native()==term;
         default:return true;
         }
     }
@@ -78,6 +83,7 @@ struct App::Ordering {
             auto data=grid->finish(preview);
             result=std::move(data.items);
             groups=std::move(data.groups);
+            if(kind==GroupRows::Kind::Folders)includeFolderSources(groups,folderPaths);
             byName=std::move(data.byName);
         }else if(column==OrderRows::shuffle){
             std::mt19937 random(seed);
@@ -148,6 +154,11 @@ void App::selectLibrary(Page section,const Ids& source,PreviewPage* preview,Tab 
         job=std::make_shared<Ordering>(source,column,reverse);
         job->checkedAt=trackRevision;
         job->section=section;job->tab=tab;job->term=term;job->include=include;
+        if(section==Page::Collection&&tab==Tab::Folders){
+            const auto prefix=folderPrefix(term);
+            for(auto& root:folderSources(settings[L"setupFolders"]))
+                if(folderPrefix(root.title)==prefix){job->folderPaths=prefix;break;}
+        }
         job->roomSongs=roomSongs;
         if(section==Page::Home)job->picks=std::make_unique<HomePicks>();
         if(source.size()<backgroundOrder||cfg.preview){
@@ -194,6 +205,7 @@ void App::groupLibrary(Tab tab,bool duplicates,PreviewPage* preview){
     auto& task=preview?preview->ordering:previewScope?sidebar.cards[(previewScope-1)%2].ordering:pendingSort;
     if(!task||task->column!=Ordering::directory||task->kind!=kind||task->input!=sourceIds){
         task=std::make_shared<Ordering>(sourceIds,kind,preview!=nullptr);
+        if(kind==Kind::Folders)task->folderPaths=settings[L"setupFolders"];
         if(sourceIds.size()<backgroundOrder||cfg.preview){
             for(auto id:sourceIds)if(auto track=song(id))task->add(*track);
             task->compute();task->ready=true;

@@ -50,6 +50,13 @@ public:
         auto it=std::ranges::find(order,id);
         if(it!=order.end())eraseAt(size_t(it-order.begin()));
     }
+    template<class Predicate> void removeIf(Predicate drop){
+        size_t keep=0;
+        for(size_t i=0;i<order.size();++i)if(!drop(order[i])){
+            order[keep]=order[i];kinds[keep++]=kinds[i];
+        }
+        order.resize(keep);kinds.resize(keep);
+    }
     void clearHistory(){
         auto start=std::ranges::find(kinds,Kind::HistoryOnly);
         if(start==kinds.end())return;

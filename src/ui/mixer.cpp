@@ -214,6 +214,35 @@ void App::deckSurface(float x,float& y,float w){
         feedback.lastAuto=automatic;
         follow(feedback.vinahouse,automatic.mode==AutoRemix::Vinahouse,{365,.94});
     }
+    const auto next=playback.next();
+    const Track* deckTracks[]{active(),next&&playback.repeat!=2?song(playback.queue[*next]):nullptr};
+    bool reading[2]{};
+    for(int i=0;i<2;i++){
+        auto t=deckTracks[i];
+        auto& info=feedback.overview[i];
+        if(info&&(!t||info->id!=t->id)){
+            info.reset();feedback.wave[i].jump(0);feedback.reading[i].jump(0);
+        }
+        if(automatic.mode&&t){
+            auto latest=audio->overview[i].load();
+            if(latest&&latest->id==t->id){
+                reading[i]=latest->reading&&playing;
+                if(!latest->reading)info=std::move(latest);
+            }
+        }
+        follow(feedback.reading[i],reading[i],{245,.94});
+    }
+    // One wave travels through the tab and the deck that is being read.
+    // Leave the icon and the long-press reset in their original bounds.
+    const bool animate=!reduce&&!previewScope&&playing;
+    const float phase=animate?float(std::fmod(clock,1.2)/1.2)*2*pi:0.f;
+    auto bars=[&](float cx,float cy,int count,float offset,float alpha,Color color){
+        for(int k=0;k<count;k++){
+            float pulse=.5f+.5f*std::cos(phase-offset-k*1.1f);
+            float h=3+alpha*(3+11*pulse*pulse);
+            canvas.box({cx+(k-(count-1)*.5f)*4-1.25f,cy-h*.5f,2.5f,h},1.25f,color.alpha(alpha*(.55f+.45f*pulse)));
+        }
+    };
     float indicator=std::clamp(feedback.selected.get(),0.f,2.f);
     float trail=std::clamp(feedback.trail.get(),0.f,2.f);
     canvas.box({left,y+barH-1,3*tabW,1},.5f,theme.muted.alpha(.25f));
@@ -238,6 +267,17 @@ void App::deckSurface(float x,float& y,float w){
             opacity=(1-tail)*(finished?1.f:std::clamp((feedback.progress*.001f*D::resetDelay-.09f)*12,0.f,1.f));
             progress=finished?1.f:feedback.progress*(1-tail);
             moving|=tail<1;
+        }
+        if(i&&i==automatic.mode){
+            if(reading[0]||reading[1])n.status=L"Reading tempo";
+            float amount=(1-opacity)*std::max(feedback.reading[0].unit(),feedback.reading[1].unit());
+            if(amount>0&&tab.w>=44){
+                int count=tab.w>=60?3:1;
+                float d=15+count*2.f;
+                bars(tab.cx()-d,tab.cy()-2,count,0,amount,ink);
+                bars(tab.cx()+d,tab.cy()-2,count,3.3f,amount,ink);
+                moving|=animate;
+            }
         }
         if(opacity<1){
             float lift=flow::smooth(n.select.unit());
@@ -297,11 +337,10 @@ void App::deckSurface(float x,float& y,float w){
     };
     deckPanel(true,[&](float y){
         const auto& options=feedback.lastAuto;
-        const auto next=playback.next();
         const bool vina=options.mode==AutoRemix::Vinahouse;
         float cardW=stackAuto?w:(w-8)*.5f;
         for(int i=0;i<2;i++){
-            auto t=i?(next&&playback.repeat!=2?song(playback.queue[*next]):nullptr):active();
+            auto t=deckTracks[i];
             auto color=i?theme.alt:theme.accent;
             Rect card{x+(stackAuto?0:i*(cardW+8)),y,cardW,176};
             canvas.box(card,24,mix(theme.low,color,.055f));
@@ -311,12 +350,7 @@ void App::deckSurface(float x,float& y,float w){
             canvas.text(i?L"B   /   UP NEXT":L"A   /   NOW PLAYING",{r.x+67,r.y,r.w-67,16},11,color,740);
             canvas.text(t?t->title:L"No next song",{r.x+67,r.y+16,r.w-67,23},17,theme.ink,740);
             canvas.text(t?t->artist:L"Add a song to the queue",{r.x+67,r.y+39,r.w-67,18},13,theme.sub,510);
-            auto& info=feedback.overview[i];
-            if(automatic.mode){
-                auto latest=audio->overview[i].load();
-                if(latest&&t&&latest->id==t->id)info=std::move(latest);
-            }
-            if(info&&(!t||info->id!=t->id)){info.reset();feedback.wave[i].jump(0);}
+            const auto& info=feedback.overview[i];
             Rect wave{r.x,r.y+68,r.w,44};
             auto pos=i?0.:audio->position.load();
             bool graph=info&&!info->streaming&&info->duration>0;
@@ -336,9 +370,17 @@ void App::deckSurface(float x,float& y,float w){
                     canvas.box({mark-3,wave.y-2,6,6},3,theme.ink);
                 }
             }else if(t){
-                canvas.text(info&&info->streaming?L"Live analysis":L"Listening for the beat…",wave,14,color,580);
+                if(reading[i]){
+                    bars(wave.x+10,wave.cy(),5,i*pi,feedback.reading[i].unit(),color);
+                    canvas.text(L"Reading tempo…",{wave.x+32,wave.y,wave.w-32,wave.h},14,color,580);
+                    moving|=animate&&screen(wave).intersect(hitClip).h>0;
+                }else{
+                    View message=info&&info->streaming?(info->bpm?L"Live analysis":L"Analyze on playback"):
+                                 !playing?L"Play to analyze tempo":L"Waiting for audio…";
+                    canvas.text(message,wave,14,color,580);
+                }
             }
-            if(t&&info){
+            if(t&&info&&(!info->streaming||info->bpm)){
                 auto bpm=info->bpm?std::format(L"{:.1f} BPM",info->bpm):Str(L"Free tempo");
                 canvas.text(bpm,{r.x,r.b()-23,100,23},14,color,690);
                 Str status=options.drops&&info->drop>=0?L"Drop  "+timeText(info->drop):

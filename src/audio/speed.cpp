@@ -36,9 +36,9 @@ void PlaybackReader::bufferIntro(unsigned frames){
 }
 #endif
 unsigned PlaybackReader::decoded(float* dest,unsigned frames){
-    auto start=double(cursor)/Audio::rate;
     unsigned n=0;
 #ifndef YADA_AUDIO_ONLY
+    auto start=double(cursor)/Audio::rate;
     if(!preview.empty()){
         n=std::min(frames,unsigned((preview.size()-previewOffset)/2));
         std::copy_n(preview.data()+previewOffset,2*n,dest);
@@ -51,14 +51,6 @@ unsigned PlaybackReader::decoded(float* dest,unsigned frames){
     if(monitor&&n)monitor(start,dest,n);
 #endif
     if(trace)trace->push(cursor-n,dest,n);
-    if(observe&&n){
-        auto collect=[&](Onsets& data){
-            if(data.values.empty()&&!data.pending)data.origin=start;
-            data.push(dest,n);
-        };
-        if(start<30)collect(head);
-        if(info.duration>0&&start>=info.duration-30)collect(tailBeats);
-    }
     return n;
 }
 unsigned PlaybackReader::render(float* dest,unsigned frames){

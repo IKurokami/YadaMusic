@@ -1,5 +1,5 @@
 #pragma once
-#include "audio/auto_analysis.h"
+#include "audio/tempo_cache.h"
 #include "audio/auto_tempo.h"
 #include "audio/speed.h"
 
@@ -37,19 +37,22 @@ struct LocalScan {
     Part result;
     std::atomic<bool> done{};
     std::jthread worker;
-    LocalScan(Source source,bool incoming):worker([this,source=std::move(source),incoming](std::stop_token stop){
+    LocalScan(Source source,bool incoming,Map cached={}):worker([this,source=std::move(source),incoming,cached=std::move(cached)](std::stop_token stop)mutable{
         auto com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
         SetThreadPriority(GetCurrentThread(),THREAD_PRIORITY_BELOW_NORMAL);
         try{
-            Reader reader(source,0,stop);
-            Features f;
-            std::array<float,8192> pcm;
-            while(!stop.stop_requested()&&f.bins.size()<1200*Features::hz){
-                unsigned n=reader.pull(pcm.data(),4096);
-                if(!n)break;
-                f.add(pcm.data(),n);
+            if(cached.view.bpm)result.map=std::move(cached);
+            else{
+                Reader reader(source,0,stop);
+                Features f;
+                std::array<float,8192> pcm;
+                while(!stop.stop_requested()&&f.bins.size()<1200*Features::hz){
+                    unsigned n=reader.pull(pcm.data(),4096);
+                    if(!n)break;
+                    f.add(pcm.data(),n);
+                }
+                result.map=f.analyze(stop);
             }
-            result.map=f.analyze(stop);
             auto& m=result.map;
             if(!stop.stop_requested()&&incoming&&m.view.bpm){
                 double from=m.view.drop>=0?m.view.drop:m.phase;
@@ -72,6 +75,7 @@ struct Live {
     unsigned cursor{};
     double start{},lastDrop=-100;
     float slow{},fast{};
+    bool confirmed{};
     void observe(Map& m,const Map& estimate,double origin){
         double bpm=estimate.view.bpm;
         int votes=0;
@@ -81,6 +85,7 @@ struct Live {
         }
         history[cursor++%history.size()]=bpm;
         if(!bpm||votes<(m.view.bpm?2:1))return;
+        confirmed=true;
         bpm=sum/(votes+1);
         if(std::abs(std::round(bpm)-bpm)<.35)bpm=std::round(bpm);
         if(std::abs(bpm-m.view.bpm)<.65)return;
@@ -119,20 +124,57 @@ struct Layer {
     Live live;
     int side=-1;
     double publishedBpm=-1;
-    bool ready{};
-    void update(PlaybackReader& reader,bool online,int index,std::atomic<std::shared_ptr<const AutoOverview>>& target){
+    bool ready{},started{};
+    std::shared_ptr<TempoLookup> lookup;
+    double savedBpm{};
+    void suspend(){
+        // A pause in monitoring breaks a live observation window, not the
+        // song's beat grid. Keep local scans and their results across tabs.
+        live.f={};live.slow=live.fast=0;
+        low[0]=low[1]=other[0]=other[1]=wet=previousNoise=envelope=0;
+    }
+    void update(PlaybackReader& reader,bool online,int index,
+                std::atomic<std::shared_ptr<const AutoOverview>>& target,const TempoStorage& storage){
         auto& m=part.map;
         if(!ready){
-            if(online){
-                m.view.streaming=true;
-                reader.monitor=[this](double at,const float* pcm,unsigned n){live.feed(part.map,at,pcm,n);};
-            }else{
-                if(!scan)scan=std::make_unique<LocalScan>(reader.source,index==1);
-                if(!scan->done)return;
-                part=std::move(scan->result);scan.reset();
+            if(!started){
+                started=true;
+                lookup=TempoLookup::start(storage,reader.source,online);
             }
+            auto reading=[&]{
+                if(side==index)return;
+                side=index;
+                AutoOverview pending;
+                pending.id=reader.source.id;pending.reading=true;pending.streaming=online;
+                target.store(std::make_shared<AutoOverview>(pending));
+            };
+            if(lookup&&!lookup->done){reading();return;}
+            if(!scan&&lookup&&lookup->map.view.bpm){
+                savedBpm=lookup->map.view.bpm;
+                if(online){
+                    // A live confirmation supersedes an uncertain intro.
+                    if(std::abs(m.view.bpm-savedBpm)>1.4)part.cue.clear();
+                    m=std::move(lookup->map);
+                }else if(!index)m=std::move(lookup->map);
+                else scan=std::make_unique<LocalScan>(reader.source,true,std::move(lookup->map));
+            }
+            if(!online&&!m.view.bpm){
+                if(!scan)scan=std::make_unique<LocalScan>(reader.source,index==1);
+                if(!scan->done){reading();return;}
+                part=std::move(scan->result);scan.reset();
+                if(lookup&&!savedBpm)lookup->save(storage,m);
+            }
+            if(!online)lookup.reset();
             ready=true;
         }
+        if(online){
+            m.view.streaming=true;
+            if(!reader.monitor)reader.monitor=[this](double at,const float* pcm,unsigned n){live.feed(part.map,at,pcm,n);};
+            if(lookup&&live.confirmed&&m.view.bpm!=savedBpm){
+                lookup->save(storage,m);savedBpm=m.view.bpm;
+            }
+        }
+        m.view.reading=online&&!index&&!m.view.bpm;
         auto drop=m.next(reader.frame()/Audio::rate);
         if(side!=index||m.view.id!=reader.source.id||m.view.drop!=drop||publishedBpm!=m.view.bpm){
             publishedBpm=m.view.bpm;

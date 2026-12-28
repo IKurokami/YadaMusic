@@ -91,7 +91,9 @@ void App::applyDevices(){
         if(decks.engaged)publishDecks();
     }
 #endif
+    bool retest=guide.test&&routes.main!=next.main;
     routes=std::move(next);
+    if(retest)startSoundCheck();
     audio->setOutputs(routes.main,routes.aux,routes.cue);
     audio->mic.setDevice(routes.localMic);
     if(together.room)together.room->setDevices(routes.main,routes.voice,routes.roomMic);
@@ -154,7 +156,8 @@ void App::deviceAction(Action a){
     case RefreshDevices:
         scanDevices();request();return;
     case ChoosePort:{
-        if(dialog()!=Dialog::AudioDevices||unsigned(a.slot)>=std::size(ports))return;
+        if((dialog()!=Dialog::AudioDevices&&!(guide.active&&!modal&&guide.step==Guide::AudioIO))||
+           unsigned(a.slot)>=std::size(ports))return;
         auto p=Port(a.slot);
         show(Dialog::Endpoint);
         auto& layer=dialogs[dialogDepth-1];
@@ -345,11 +348,39 @@ void App::devicePanel(DialogLayer& layer,Rect body){
         int total=int(choices.size()),first=layer.devicePage*perPage;
         auto& selected=devicePrefs.pin[p].id;
         auto& list=endpoints.list(p);
-        const float pitch=std::min(49.f,(body.h-46)/6);
+        // In setup the selector is a compact pop-up aligned with its field.
+        const bool setup=guide.active;
+        const float pitch=setup?32.f:std::min(49.f,(body.h-46)/6);
+        auto menuInk=Color::rgb(dark?0xffffff:0x18181c);
+        if(setup){
+            float u=layer.reveal.unit();
+            int count=1+std::clamp(total-first,1,perPage)+(total>perPage);
+            float h=count*pitch+10;
+            w=std::min(canvas.w()-32,std::max(w,320.f));
+            x=std::clamp(body.r()-w,16.f,canvas.w()-w-16);
+            y=std::clamp(body.y-5,16.f,canvas.h()-h-16);
+            Rect menu{x,y,w,h};
+            if(dialogDepth && &layer==&dialogs[dialogDepth-1])popup=menu;
+            hitClip=menu;
+            canvas.mask(menu,11,u);
+            canvas.box(menu,11,Color::rgb(dark?0x303034:0xe9e9ee));
+            x+=5;y+=5;w-=10;
+        }
         auto item=[&](int index,View name,bool on,bool disabled,View detail){
             Rect b{x,y,w,pitch-3};
             auto& n=node({A::Devices,SelectDevice,index},b,name,on);
             n.disabled=disabled;n.status=detail;
+            if(setup){
+                bool lit=!disabled&&(hot==n.key||(keyboard&&focus==n.key));
+                auto color=lit?Color::rgb(0xffffff):menuInk.alpha(disabled?.44f:1.f);
+                if(lit)canvas.box(b,6,Color::rgb(0x007aff));
+                if(on)canvas.icon(ic::check,{x,y,26,b.h},16,color);
+                float extra=detail.empty()?0:92.f;
+                titleLine(n,name,{x+28,y,w-38-extra,b.h},14,color,520);
+                if(extra)canvas.text(detail,{b.r()-96,y,88,b.h},12,color.alpha(.76f),500,Right);
+                y+=pitch;
+                return;
+            }
             float radius=on?22.f:12.f;
             canvas.box(b,radius,on?theme.tint:theme.low);
             auto ink=disabled?theme.muted:on?theme.onTint:theme.ink;
@@ -367,6 +398,25 @@ void App::devicePanel(DialogLayer& layer,Rect body){
             bool gone=!list.find(device.id);
             item(i+1,device.name,device.id==selected,busy||gone,
                  gone?L"Disconnected":busy?L"Main output":device.id==list.current?L"Default":L"");
+        }
+        if(setup){
+            if(!total)canvas.text(scanningDevices?L"Finding devices…":L"No active devices found",
+                                   {x+28,y,w-36,pitch},13,menuInk.alpha(.66f),500);
+            if(total>perPage){
+                auto page=[&](int dir,View name){
+                    Rect r{dir<0?x:x+w-42,y,42,pitch};
+                    auto& n=node({A::Devices,DevicePage,dir},r,name);
+                    canvas.icon(dir<0?ic::chevron_left:ic::chevron_right,r,19,
+                                hot==n.key?Color::rgb(0x007aff):menuInk);
+                };
+                if(first)page(-1,L"Previous devices");
+                if(first+perPage<total)page(1,L"Next devices");
+                canvas.text(std::format(L"{} / {}",layer.devicePage+1,(total+perPage-1)/perPage),
+                            {x+44,y,w-88,pitch},13,menuInk,550,Mid);
+            }
+            canvas.unmask();
+            hitClip={0,0,canvas.w(),canvas.h()};
+            return;
         }
         if(!total)canvas.text(scanningDevices?L"Finding devices…":L"No active devices found",{x+8,y,w-16,48},14,theme.sub,540);
         if(total>perPage){

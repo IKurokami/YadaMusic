@@ -58,11 +58,13 @@ void App::homeIndicator(Rect area){
     // The gesture target floats over the existing layout, including the
     // bottom resize strip. Only the handle itself paints pixels.
     pages.grip={area.cx()-80,area.b()-16,160,16};
-    auto& n=node(A::Overview,pages.grip,L"Recent pages",pages.recent);
-    n.hideTooltip=true;
+    auto& n=node(A::Overview,pages.grip,guide.paused?L"Swipe up to resume setup, tap for recent pages":L"Recent pages",pages.recent);
+    n.hideTooltip=!guide.paused;
     float over=n.hover.unit(),p=n.press.unit();
-    auto handle=area.center(126+18*over-12*p,6);
-    canvas.box(handle,3,keyboard&&focus==n.key?theme.accent:theme.ink.alpha(.76f+.24f*over));
+    recentHandle(area,over,p,keyboard&&focus==n.key?theme.accent:theme.ink.alpha(.76f+.24f*over));
+}
+void App::recentHandle(Rect area,float over,float p,Color ink){
+    canvas.box(area.center(126+18*over-12*p,6),3,ink);
 }
 void App::toggleDrawer(bool show){
     if(show){

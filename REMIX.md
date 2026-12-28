@@ -108,7 +108,7 @@ Mở **Remix → Studio** hoặc **Settings → Playback → Sound Studio**. Ch�
 
 Kéo ngang ảnh bìa trên Deck A để đổi tốc độ hoặc kéo dọc để chỉnh độ vang. Nhấn **Esc** khi đang kéo để hủy. Thao tác trên bìa, phím tempo, thanh tempo và khóa cao độ của Deck A chỉnh riêng bài đang phát. Khi đang nghe thử **All songs**, các thao tác này quay về **This song** và giữ nguyên EQ, hiệu ứng và Intensity của bài. Thanh tempo giữ giá trị đã đặt, còn tốc độ cạnh đĩa tính cả Intensity và điều chỉnh của DJ.
 
-**All songs → Playback** áp dụng cho toàn bộ hàng đợi. Bạn cũng có thể chỉnh ở **Settings → Playback**. Đặt **Crossfade** lớn hơn 0 và chọn **Classic** hoặc **Beat mix**. Bật **ReplayGain** để cân bằng âm lượng theo thông tin có sẵn trong bài. Các tùy chọn này nằm ngoài bản phối đã lưu.
+Từ 2.5.0, chọn **Manual** để phát lần lượt hoặc dùng crossfader trên hai deck để tự chuyển bài. **Mashup** và **Vinahouse** hiển thị hiệu ứng khi đọc tempo và dùng lại kết quả phân tích khi đổi chế độ. Ứng dụng lưu kết quả trên máy để dùng cho lần nghe tiếp theo. Các tùy chọn Crossfade tự động, Classic và Beat mix đã được gỡ bỏ. Bạn vẫn có thể bật **ReplayGain** trong **Settings → Playback** để cân bằng âm lượng theo thông tin có sẵn trong bài.
 
 ### Lưu và ghép các phiên bản
 

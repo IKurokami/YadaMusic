@@ -1,6 +1,7 @@
 #pragma once
 #include "ui/ui.h"
 #include "audio/devices.h"
+#include "audio/sound_check.h"
 #include "ui/identity.h"
 #include "ui/decks.h"
 #include "ui/gesture.h"
@@ -50,7 +51,7 @@ constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
     return {};
 }
-enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,VoiceLevels,LyricSettings,DeckLibrary,LyricSources,LyricApi,ResetProfile};
+enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,VoiceLevels,LyricSettings,DeckLibrary,LyricSources,LyricApi,ResetProfile,RemoveFolder};
 enum class SettingsTab {General,Playback,Library,Privacy,About};
 enum class LyricTheme {Classic,AppleMusic};
 struct Carousel {
@@ -127,6 +128,8 @@ struct Config {
     bool preview=false,fullPlayer=false,showQueue=false,coverLyrics=false,listen=false,audioDevices=false;
     int motionStyle=-1,motionGroup=-1;
     float previewScroll{};
+    int setupStep=-1;
+    float setupProgress=-1;
     std::vector<Str> previewItems;
     double previewStepAt{};
     Str searchText;
@@ -233,6 +236,9 @@ class App final:public UI,private PageContent {
     void resetGraphics();
     std::unique_ptr<MediaKeys> media;
     Worker mediaWorker;
+#if YADA_FULL
+    Worker tempoWorker;
+#endif
     bool mediaRequested{};
     Id mediaArtId{};
     Str mediaArtSource;
@@ -251,7 +257,7 @@ class App final:public UI,private PageContent {
     std::vector<lan::Nearby> discoveredRooms;
     Worker files,pictures,network,roomScanner;
     static constexpr UINT devicesMessage=WM_APP+3;
-    static constexpr UINT_PTR devicesTimer=49;
+    static constexpr UINT_PTR devicesTimer=49,soundCheckTimer=60;
     Worker deviceWorker;
     std::unique_ptr<devices::Monitor> deviceMonitor;
     devices::Preferences devicePrefs;
@@ -457,6 +463,7 @@ class App final:public UI,private PageContent {
     void drawDeck(Rect,int);
     void drawMixer(Rect);
     void deckAction(Action,bool readShift=true);
+    void chooseAutoMix(AutoRemix::Mode mode);
     void deckAdjust(Action,double,bool);
     bool deckPointer(UINT,float,float);
     void endDeckContact(bool);
@@ -484,7 +491,7 @@ class App final:public UI,private PageContent {
     void versionRack(float x,float& y,float w);
     struct Studio {
         enum : Id {Speed,Reverb,Decay,Rate,Depth,Cutoff,Drive,Noise,Reduction,Bass,Intensity,
-                   KeepPitch,Orbit,Water,Tape,Vocals,Classic,MatchBeats,ScrollPresets,ChoosePart};
+                   KeepPitch,Orbit,Water,Tape,Vocals,ScrollPresets,ChoosePart};
     };
     size_t studioDragKey{};
     struct CoverDrag {
@@ -543,6 +550,9 @@ class App final:public UI,private PageContent {
         shortcutMotion::Transition shortcuts;
         bool fromPreview{};
         bool resetAcknowledged{};
+        Str folderPath;
+        std::shared_ptr<std::unordered_set<Id>> folderSongs;
+        bool forgetSongs{};
         // The playlist behind a preview may be unrelated to the visible
         // destination. Keep the exact source occurrence for a removal.
         Str sourcePlaylist;
@@ -1169,7 +1179,7 @@ class App final:public UI,private PageContent {
     LyricClock lyricClock;
     unsigned lastUnderrun{};
     double lyricPosition()const{return scrub>=0?scrub:lyricClock.shown;}
-    double untilCrossfade()const{return (length-position)/(together.guest()?together.status.music.rate:audio->playbackRate.load())-fx.fade;}
+    double remainingSeconds()const{return (length-position)/(together.guest()?together.status.music.rate:audio->playbackRate.load());}
     struct LyricStage {
         Spring reveal,ratio{1},panel,controls{1};
         bool wasExpanded{},wasImmersive{};
@@ -1332,6 +1342,65 @@ class App final:public UI,private PageContent {
     void drawDrawer();
     void drawOverview();
     void homeIndicator(Rect area);
+    struct Guide {
+        // Stable step numbers allow a paused setup to move between editions.
+        enum Step:int {Look,Startup,Folder,AudioIO,Remix,Account,Support,Done};
+        static int page(int step){return step-int(!fullEdition&&step>Remix);}
+        static int next(int step,int delta){
+            int target=step+delta;
+            return !fullEdition&&target==Remix?target+delta:target;
+        }
+        enum Command:Id {Skip,Back,Next,Grip,Glass,Motion,SignIn,Import,Output,Input,Donate,Restart,Pause,
+                         LaunchTray,CloseTray,LaunchPlay,Compact,Gain,ManualMix,AutoMashup,AutoVina,PreviewFolder,TestSound,RemoveFolder};
+        bool active{},closing{},down{},dragging{};
+        int step{},from{};
+        Spring open,fan;
+        float progress=1,origin{},start{},last{},velocity{};
+        double stamp{};
+        bool paused{},lifting{};
+        struct Sleeve {Id id{};double arrived{};};
+        struct MusicFolder {
+            Str name,prefix;
+            std::unordered_set<Id> tracks;
+            Ids samples;
+            std::array<Sleeve,3> sleeves{};
+            Spring fan{.52};
+            Spring center,top,side;
+            bool placed{};
+        };
+        std::vector<MusicFolder> folders;
+        ScrollMotion grid;
+        Rect viewport{};
+        bool revealAdded{},folderOnly{},reflow{};
+        int pinnedFolder=-1;
+        std::shared_ptr<SoundCheck> test;
+        bool testError{};
+        Canvas::Layer player,oldPage,newPage;
+        void release(){player={};oldPage={};newPage={};}
+        bool playerVisible()const{return active&&(open.unit()<1||step==Done);}
+        bool busy()const{return closing||step==Done||progress<1;}
+    } guide;
+    bool glassEnabled=true,highContrast=false;
+    void startGuide(bool folderOnly=false);
+    void loadFolders();
+    void saveFolders();
+    void removeFolder(DialogLayer& layer);
+    void startSoundCheck();
+    void stopSoundCheck();
+    void pollSoundCheck();
+    void addGuideFolders(Paths paths,bool restore=false);
+    void indexGuideFolders(const Ids& ids);
+    void folderGrid(Rect area,bool night,bool interactive);
+    void rememberGuide(bool pause);
+    void resumeGuide(float y);
+    void advanceGuide();
+    void drawGuide();
+    void setupPage(int step,float top,bool interactive);
+    void setupControls(int step,float top,bool interactive);
+    void setupAction(Id command,int slot=0);
+    bool setupGesture(UINT msg,float x,float y);
+    void setupKey(UINT vk,bool shift);
+    void recentHandle(Rect area,float hover,float press,Color ink);
     void switchDestination(size_t);
     std::vector<Str> tunerArtists;
     std::stop_source stationRequest;

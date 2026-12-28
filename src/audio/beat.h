@@ -77,21 +77,4 @@ struct Onsets {
         return {12000/refined,origin+first/200,std::clamp(.5*(best+coverage),0.,1.),matched};
     }
 };
-struct BeatPlan {
-    double seconds{},factor=1,release{};
-};
-inline BeatPlan planBeats(BeatGrid a,BeatGrid b,double durationA,double durationB,
-                          double speedA,double speedB,double fade){
-    if(!a.reliable()||!b.reliable()||durationA<=0||durationB<=0||fade<=0)return {};
-    double ratio=a.bpm*speedA/(b.bpm*speedB),incoming=speedB*ratio;
-    if(std::abs(ratio-1)>.04000001||incoming<.7||incoming>1.5)return {};
-    auto period=60/(a.bpm*speedA);
-    auto window=std::min({fade,durationA/(2*speedA),durationB/(2*incoming)});
-    auto first=b.phase/incoming;
-    auto until=durationA/speedA-window+first-a.phase/speedA;
-    double delay=std::ceil(until/period-1e-8)*period-until;
-    double overlap=window-std::max(0.,delay);
-    if(overlap<4*period-1.e-6||overlap<first+3*period||delay>period)return {};
-    return {overlap,ratio,4*period};
-}
 }

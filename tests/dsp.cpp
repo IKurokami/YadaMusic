@@ -313,13 +313,8 @@ int main(int argc,char** argv){
     std::array<float,960> quiet{};
     trace.push(Audio::rate*3,quiet.data(),480);
     VERIFY(!trace.read(peaks,origin,&live)&&origin==3&&peaks.size()==1&&peaks[0]==0);
-    auto plan=planBeats(one,two,20,20,1,1,5);
-    printf("BPM %.3f %.3f confidence %.2f %.2f overlap %.3f\n",one.bpm,two.bpm,one.confidence,two.confidence,plan.seconds);
-    VERIFY(plan.seconds>=4.5&&plan.seconds<=5);
-    for(int i=0;i<4;i++)VERIFY(std::abs(std::remainder(20-plan.seconds+(.21+i*60./122)/plan.factor-.1,.5))<.04);
-    VERIFY(!planBeats(one,click(140,.25),20,20,1,1,5).seconds);
-    VERIFY(!planBeats(one,{},20,20,1,1,5).seconds);
-    VERIFY(!planBeats(one,two,3,20,1,1,5).seconds);
+    VERIFY(one.reliable()&&two.reliable());
+    VERIFY(std::abs(one.bpm-120)<1&&std::abs(two.bpm-122)<1);
     auto drag=coverChange({},-45,-64,200,200);
     VERIFY(drag.speed==82&&drag.wet==32);
     VERIFY(coverChange({},5,-500,100,100).speed==100);

@@ -213,16 +213,17 @@ struct PlaybackQueue {
         if(queue.empty())edited();
         return removedCurrent;
     }
-    void eraseTrack(Id id){
+    template<class Predicate> void eraseTracks(Predicate drop){
         auto remaining=[&](size_t end){
             end=std::min(end,queue.size());
-            return end-std::count(queue.begin(),queue.begin()+end,id);
+            return end-std::count_if(queue.begin(),queue.begin()+end,drop);
         };
         cursor=remaining(cursor);manualEnd=remaining(manualEnd);
-        std::erase(original,id);std::erase(queue,id);
+        std::erase_if(original,drop);std::erase_if(queue,drop);
         cursor=queue.empty()?0:std::min(cursor,queue.size()-1);
         if(queue.empty())edited();
     }
+    void eraseTrack(Id id){eraseTracks([id](Id value){return id==value;});}
     bool move(size_t from,size_t to){
         auto split=sourceStart();
         bool movingCurrent=from==cursor&&!pending();

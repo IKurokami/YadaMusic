@@ -52,6 +52,7 @@ struct AutoRemix {
     enum Mode { Off, Mashup, Vinahouse } mode{};
     // A manual tempo belongs to this playback occurrence, never the queue.
     Id tempoToken{};
+    Mode manualMode=Mashup;
     int manualBpm{},depth=80;
     bool drops=true,drums=true,bass=true;
     bool manual(Id token)const{return token&&tempoToken==token&&manualBpm>0;}
@@ -60,15 +61,13 @@ struct AutoRemix {
 struct AutoOverview {
     Id id{};
     double bpm{},drop=-1,duration{};
-    bool streaming{};
+    bool streaming{},reading{};
     std::array<float,144> peaks{};
 };
 struct Effects {
     bool operator==(const Effects&)const=default;
     RemixParams studio=studioPreset(0);
     bool normalize{};
-    int fade{};
-    bool beatMix{};
     AutoRemix automatic;
 };
 inline PlaybackSpeed playbackSpeed(const RemixParams& p){
@@ -82,7 +81,12 @@ struct AudioInfo { double duration{}; unsigned hz{},bits{},channels{}; };
 AudioInfo probe(const Str& path);
 struct DjMix;
 struct DeckTrace;
+struct TempoStorage {
+    fs::path file;
+    std::function<void(std::function<void()>)> submit;
+};
 struct Audio {
+    TempoStorage tempoStorage;
     static constexpr UINT changed=WM_APP+10,finished=WM_APP+11,failed=WM_APP+12,ready=WM_APP+13,started=WM_APP+14;
     static constexpr UINT micChanged=WM_APP+15;
     static constexpr int rate=48000;

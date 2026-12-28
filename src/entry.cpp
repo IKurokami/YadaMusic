@@ -56,6 +56,8 @@ static Config parse(){
 #endif
         else if(flag==L"--up-next")cfg.showQueue=true;
         else if(flag==L"--together")cfg.listen=true;
+        else if(flag==L"--setup-step")cfg.setupStep=std::clamp(_wtoi(next().c_str()),0,7);
+        else if(flag==L"--setup-progress")cfg.setupProgress=std::clamp(float(_wtof(next().c_str())),0.f,1.f);
         else if(flag==L"--audio-devices")cfg.audioDevices=true;
         else if(flag==L"--scroll")cfg.previewScroll=std::clamp(float(_wtof(next().c_str())),0.f,100000.f);
         else if(flag==L"--report")cfg.report=fs::absolute(next());

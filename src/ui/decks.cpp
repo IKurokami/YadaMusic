@@ -403,6 +403,7 @@ void App::deckAdjust(Action a,double value,bool final){
         if(a.arg==D::AutoDepth)automatic.depth=std::clamp(v,0,100);
         else if(a.arg==D::AutoTempo){
             automatic.tempoToken=mixState.token;
+            automatic.manualMode=automatic.mode;
             automatic.manualBpm=v;
         }else return;
         applyFx();if(final)persist();return;
@@ -454,17 +455,21 @@ void App::deckAdjust(Action a,double value,bool final){
     }
     publishDecks();
 }
+void App::chooseAutoMix(AutoRemix::Mode mode){
+    if(together.guest()||mode==fx.automatic.mode)return;
+    if(!fx.automatic.mode)clearDecks(!guide.active);
+    fx.automatic.mode=mode;
+    syncNext();
+    applyFx();persist();
+}
 void App::deckAction(Action a,bool readShift){
     if((!active()&&(readShift||a.arg!=D::LoadA))||a.slot<0||a.slot>1)return;
     if(together.guest()){roomNotice(L"The host controls the decks. Use Studio for shared sound.");return;}
     auto& automatic=fx.automatic;
     if(a.arg>=D::ManualMix&&a.arg<=D::AutoBass){
         if(a.arg<=D::AutoVina){
-            auto mode=AutoRemix::Mode(a.arg-D::ManualMix);
-            if(mode==automatic.mode)return;
-            if(!automatic.mode)clearDecks(true);
-            automatic.mode=mode;automatic.tempoToken=0;automatic.manualBpm=0;
-            syncNext();
+            chooseAutoMix(AutoRemix::Mode(a.arg-D::ManualMix));
+            return;
         }else if(a.arg==D::AutoDrop)automatic.drops=!automatic.drops;
         else if(a.arg==D::AutoDrums)automatic.drums=!automatic.drums;
         else automatic.bass=!automatic.bass;

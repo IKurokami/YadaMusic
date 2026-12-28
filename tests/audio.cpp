@@ -144,10 +144,93 @@ static int testStudioCompare(){
     output.stop();return 0;
 }
 #if YADA_FULL
+static int testTempoStorage(Source song){
+    using namespace automix;
+    wchar_t path[MAX_PATH]{};
+    VERIFY(GetTempFileNameW(exeDir().c_str(),L"bpm",0,path));
+    struct Cleanup {const wchar_t* file;~Cleanup(){DeleteFileW(file);}} cleanup{path};
+    TempoStorage storage{path,[](auto work){work();}};
+    PlaybackReader reader(song);
+    std::atomic<std::shared_ptr<const AutoOverview>> view;
+    Layer first;
+    auto start=std::chrono::steady_clock::now();
+    first.update(reader,false,0,view,storage);
+    if(!first.ready)VERIFY(view.load()&&view.load()->reading);
+    for(int i=0;!first.ready&&i<2000;i++){
+        Sleep(1);
+        first.update(reader,false,0,view,storage);
+    }
+    auto scanned=std::chrono::steady_clock::now();
+    VERIFY(first.ready&&std::abs(first.part.map.view.bpm-120)<.1&&!view.load()->reading);
+    first.suspend();
+    auto original=view.load();
+    first.update(reader,false,0,view,storage);
+    VERIFY(original==view.load()&&!first.scan);
+    Layer restored;
+    auto before=std::chrono::steady_clock::now();
+    restored.update(reader,false,0,view,storage);
+    auto after=std::chrono::steady_clock::now();
+    VERIFY(restored.ready&&!restored.scan&&view.load()->bpm==original->bpm);
+    VERIFY(view.load()->peaks==original->peaks&&restored.part.map.phase==first.part.map.phase);
+    VERIFY(restored.part.map.drops==first.part.map.drops);
+    printf("Tempo scan %.2f ms, reopened cache %.2f ms\n",
+        std::chrono::duration<double,std::milli>(scanned-start).count(),
+        std::chrono::duration<double,std::milli>(after-before).count());
+    // A tab change while the profile worker is reading must not queue
+    // another scan, lose the pending indication or apply an empty BPM.
+    std::function<void()> pending;
+    int submitted=0;
+    TempoStorage delayed{path,[&](auto work){++submitted;pending=std::move(work);}};
+    Layer waiting;
+    waiting.update(reader,false,0,view,delayed);
+    VERIFY(pending&&view.load()->reading&&!waiting.scan);
+    waiting.suspend();
+    waiting.update(reader,false,0,view,delayed);
+    VERIFY(submitted==1&&view.load()->reading);
+    pending();
+    waiting.update(reader,false,0,view,delayed);
+    VERIFY(waiting.ready&&!view.load()->reading&&view.load()->bpm==original->bpm);
+    Layer incoming;
+    for(int i=0;!incoming.ready&&i<2000;i++){
+        incoming.update(reader,false,1,view,storage);
+        if(!incoming.ready)Sleep(1);
+    }
+    VERIFY(incoming.ready&&!incoming.part.cue.empty()&&reader.frame()==0);
+    song.modified++;
+    VERIFY(!TempoLookup::start(storage,song,false)->map.view.bpm);
+    song.modified--;song.id++;
+    VERIFY(!TempoLookup::start(storage,song,false)->map.view.bpm);
+    song.id--;
+    Source stream{song.id,L"ytm:abcdefghijk"};
+    auto remote=TempoLookup::start(storage,stream,true);
+    VERIFY(remote&&!remote->map.view.bpm);
+    auto live=first.part.map;
+    live.phase=32.67;live.drops={12,24};
+    remote->save(storage,live);
+    auto hit=TempoLookup::start(storage,stream,true);
+    VERIFY(hit->map.view.bpm==live.view.bpm&&hit->map.view.streaming&&hit->map.drops.empty());
+    VERIFY(std::abs(hit->map.phase-std::fmod(live.phase,2*live.period()))<1e-6);
+    VERIFY(!TempoLookup::start(storage,{song.id,L"https://example.invalid/radio"},true));
+    // Drive the streaming monitor without any network or output device.
+    reader.source=stream;
+    Layer resumed;
+    resumed.update(reader,true,0,view,storage);
+    VERIFY(reader.monitor&&view.load()->streaming&&view.load()->bpm==original->bpm);
+    reader.monitor={};resumed.suspend();
+    resumed.update(reader,true,0,view,storage);
+    VERIFY(reader.monitor&&!view.load()->reading&&view.load()->bpm==original->bpm);
+    reader.monitor={};
+    // A malformed row must never supply the renderer with invalid timing.
+    live.view.bpm=999;
+    remote->save(storage,live);
+    VERIFY(!TempoLookup::start(storage,stream,true)->map.view.bpm);
+    return 0;
+}
 static int testAutoRemix(){
     auto clicks=exeDir()/L"test-signals-beats";
     Source a{101,(clicks/L"120.wav").wstring()},b{102,(clicks/L"122.wav").wstring()};
     Source c{103,(clicks/L"140.wav").wstring()};
+    VERIFY(testTempoStorage(a)==0);
     // A rising phrase at 10 seconds, plus a single loud transient at 4 s.
     automix::Features f;
     std::vector<float> beat(Audio::rate);
@@ -199,6 +282,15 @@ static int testAutoRemix(){
     opt.tempoToken=21;opt.manualBpm=130;
     VERIFY(automix::tempo(opt,120,21).target==130);
     VERIFY(automix::tempo(opt,120,22).target==120);
+    opt.mode=AutoRemix::Off;
+    VERIFY(opt.manual(21)&&automix::tempo(opt,120,21).rate==1);
+    opt.mode=AutoRemix::Vinahouse;
+    VERIFY(automix::tempo(opt,120,21).target==130);
+    opt.manualBpm=75;
+    VERIFY(automix::tempo(opt,72,21).target==150);
+    opt.manualMode=AutoRemix::Vinahouse;opt.manualBpm=150;
+    opt.mode=AutoRemix::Mashup;
+    VERIFY(automix::tempo(opt,72,21).target==75);
     opt.tempoToken=0;opt.manualBpm=0;
     PlaybackReader intro(b),original(b);
     intro.bufferIntro(Audio::rate*16);
@@ -283,7 +375,7 @@ int wmain(int argc,wchar_t** argv) try {
         auto seconds=_wtoi(argv[3]);
         auto length=probe(song.path).duration;
         VERIFY(length>4);
-        Effects effects;effects.fade=1;engine.update(effects);
+        Effects effects;engine.update(effects);
         auto source=[&](int n){
             auto s=song;s.id=s.remix.track=s.remix.token=n;
             return s;
@@ -473,7 +565,7 @@ int wmain(int argc,wchar_t** argv) try {
         VERIFY(!testStudioCompare());
 #endif
         Audio engine(nullptr);engine.volume=0;
-        auto dur=probe(a.path).duration;Effects fx;fx.fade=1;engine.update(fx);
+        auto dur=probe(a.path).duration;Effects fx;engine.update(fx);
         engine.load(a,b,dur-1.8);
         for(int i=0;i<120&&engine.frames<10000&&SUCCEEDED(engine.error);i++)Sleep(20);
         printf("WASAPI status %08X frames %lld\n",unsigned(engine.error.load()),engine.frames.load());
@@ -487,7 +579,7 @@ int wmain(int argc,wchar_t** argv) try {
         engine.pause(false);
         for(int i=0;i<160&&engine.current==10;++i)Sleep(20);
         printf("Next id %llu, position %.3f, underruns %u\n",engine.current.load(),engine.position.load(),engine.underruns.load());
-        VERIFY(engine.current==11&&engine.position>.8);
+        VERIFY(engine.current==11&&engine.position<.3&&engine.transition==0);
         VERIFY(engine.transitions==1&&engine.prepared==1);
         engine.update({});
         engine.load(a,{},0,false);
@@ -515,39 +607,37 @@ int wmain(int argc,wchar_t** argv) try {
         for(int i=0;i<80&&engine.playing;i++)Sleep(20);
         VERIFY(!engine.playing&&SUCCEEDED(engine.error));
 #if YADA_FULL
-        fx.studio.speed=150;fx.studio.keep=true;fx.fade=1;engine.update(fx);
+        fx.studio.speed=150;fx.studio.keep=true;engine.update(fx);
         engine.load(a,b,dur-2.4);
         for(int i=0;i<150&&engine.current==a.id&&SUCCEEDED(engine.error);++i)Sleep(20);
         VERIFY(engine.current==b.id&&engine.playbackRate==1.5);
-        VERIFY(engine.position>1.35&&engine.position<1.8);
+        VERIFY(engine.position<.3&&engine.transition==0);
         engine.update({});
         for(int i=0;i<100&&engine.playbackRate!=1.;++i)Sleep(20);
-        VERIFY(engine.playbackRate==1.&&engine.position>1.4);
-        // Return to normal speed inside a 3 s fade that started at 1.5x.
-        // The incoming track should still span 4.5 s of source material.
-        fx.fade=3;engine.update(fx);
+        VERIFY(engine.playbackRate==1.&&engine.position>0);
+        // Changing speed near the end must not skip the next intro.
+        engine.update(fx);
         engine.load(a,b,dur-5.5);
         for(int i=0;i<150&&engine.position<dur-4.25&&SUCCEEDED(engine.error);++i)Sleep(20);
         VERIFY(engine.current==a.id&&engine.position>=dur-4.25);
         fx.studio=studioPreset(0);engine.update(fx);
         for(int i=0;i<300&&engine.current==a.id&&SUCCEEDED(engine.error);++i)Sleep(20);
-        printf("Mid-fade speed change: next at %.3f s\n",engine.position.load());
+        printf("Late speed change: next at %.3f s\n",engine.position.load());
         VERIFY(engine.current==b.id&&engine.playbackRate==1.);
-        VERIFY(engine.position>4.35&&engine.position<4.8);
+        VERIFY(engine.position<.3&&engine.transition==0);
         a.remix={a.id,31,{studioPreset(1),true}};a.remix.choice.params.speed=80;
         b.remix={b.id,32,{studioPreset(2),true}};
-        fx.fade=1;engine.update(fx);
+        engine.update(fx);
         engine.load(a,b,dur-1.35);
         for(int i=0;i<180&&engine.current==a.id;i++)Sleep(20);
-        VERIFY(engine.current==b.id&&engine.playbackRate==1.25&&engine.position>1.15);
+        VERIFY(engine.current==b.id&&engine.playbackRate==1.25&&engine.position<.3);
         VERIFY(engine.promoted().token==32&&engine.promoted().choice.params==studioPreset(2));
-        // Compare also bypasses the incoming reader during the fade. Its
-        // saved tempo takes effect on promotion, after one second at 1x.
+        // Compare affects only the current reader. Promote B at its own tempo.
         a.remix.compare=true;
         engine.load(a,b,dur-1.55);
         for(int i=0;i<350&&engine.current==a.id;i++)Sleep(10);
-        printf("Compare fade: incoming song at %.3f s\n",engine.position.load());
-        VERIFY(engine.current==b.id&&engine.position>.95&&engine.position<1.18);
+        printf("Compare handoff: incoming song at %.3f s\n",engine.position.load());
+        VERIFY(engine.current==b.id&&engine.position<.3);
         VERIFY(engine.promoted().choice.params==studioPreset(2)&&!engine.promoted().compare);
         VERIFY(engine.playbackRate==1.25);
         auto clicks=exeDir()/L"test-signals-beats";
@@ -567,22 +657,19 @@ int wmain(int argc,wchar_t** argv) try {
                 VERIFY(distance<=1920);
             }
         }
-        fx.fade=4;fx.beatMix=true;engine.update(fx);
-        engine.load(tick,tock,10);
-        bool matched=false;
-        for(int i=0;i<500&&engine.current==101;i++){
-            matched|=engine.transition==2;Sleep(20);
+        engine.update({});
+        engine.load(tick,tock,probe(tick.path).duration-2.);
+        for(int i=0;i<350&&engine.current==101;i++){
+            VERIFY(!engine.transition);Sleep(10);
         }
-        VERIFY(matched&&engine.current==102&&engine.position>3.3&&engine.playbackRate<1.);
-        for(int i=0;i<160&&engine.playbackRate!=1.;i++)Sleep(20);
-        VERIFY(engine.playbackRate==1.);
+        VERIFY(engine.current==102&&engine.position<.3&&engine.playbackRate==1.);
 #else
         // A Full profile must not change the speed or activate a second deck.
-        fx.studio.speed=150;fx.studio.eq.select(1);fx.beatMix=true;
+        fx.studio.speed=150;fx.studio.eq.select(1);
         fx.automatic.mode=AutoRemix::Vinahouse;engine.update(fx);
         engine.load(a,b,dur-1.8);
         for(int i=0;i<180&&engine.current==a.id;i++)Sleep(20);
-        VERIFY(engine.current==b.id&&engine.playbackRate==1.&&engine.position>.8);
+        VERIFY(engine.current==b.id&&engine.playbackRate==1.&&engine.position<.3&&engine.transition==0);
 #endif
         engine.stop();engine.close();
     }

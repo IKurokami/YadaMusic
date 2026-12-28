@@ -99,6 +99,12 @@ void App::overlay(DialogLayer& layer,size_t level){
     // level keeps its own control identities as children open and close.
     if(!exit)blockBelow();
     scope=40+int(level);
+    if(showing==Dialog::Endpoint&&guide.active){
+        devicePanel(layer,dialogSource);
+        if(exit)visible.resize(priorCount);
+        else if(sheet.unit()<.36f)visible.clear();
+        return;
+    }
     if(showing==Dialog::Shortcuts||showing==Dialog::Together){
         if(showing==Dialog::Together)roomPanel(layer,active);
         else shortcutPanel(layer,active);
@@ -110,7 +116,8 @@ void App::overlay(DialogLayer& layer,size_t level){
         }else if(exit)visible.resize(priorCount);
         return;
     }
-    float w=std::min(422.f,canvas.w()-32.f);
+    const bool setupAlert=showing==Dialog::RemoveFolder&&guide.active&&!guide.folderOnly;
+    float w=std::min(setupAlert?332.f:422.f,canvas.w()-32.f);
     auto t=song(chosen);
     bool playlistSource=layer.fromPreview?layer.sourceIndex>=0:
         dest.playlist&&layer.subject.type!=A::Expand&&layer.subject.type!=A::Jump;
@@ -125,7 +132,8 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::VersionName:headline=editingOp==VersionOp::Rename?L"Rename version":L"Save as";height=327;break;
     case Dialog::VersionUpdate:headline=L"Update version?";height=226;break;
     case Dialog::VersionsMenu:headline=editingMix.name;rows=9;break;
-    case Dialog::Add:headline=L"Add music";rows=3;break;
+    case Dialog::Add:headline=L"Add music";rows=4;break;
+    case Dialog::RemoveFolder:headline=L"Remove folder?";height=setupAlert?286.f:300.f;break;
     case Dialog::More:
         headline=t?t->title:L"Song options";
         if(together.temporary.contains(chosen)){
@@ -178,25 +186,29 @@ void App::overlay(DialogLayer& layer,size_t level){
         anchor.y=top;
     }
     if(rows)w=popover::menuWidth(full,anchor,w,height);
-    const bool resetting=showing==Dialog::ResetProfile;
-    auto target=popover::place(full,resetting?Rect{}:anchor,w,height,level>0);
+    const bool confirmation=showing==Dialog::ResetProfile||showing==Dialog::RemoveFolder;
+    auto target=popover::place(full,confirmation?Rect{}:anchor,w,height,level>0);
     auto origin=dialogSource.w>0?dialogSource.center(std::min(92.f,dialogSource.w),std::min(48.f,dialogSource.h)):
         target.box.center(88,48);
     // The playlist picker grows out of the actual button and folds back
     // to it. Let the rows follow the moving glass in both directions.
     bool playlistPicker=layer.fromPreview&&showing==Dialog::AddTo;
     if(playlistPicker&&dialogSource.w>0)origin=dialogSource;
+    if(setupAlert)origin=target.box.inset(12);
     auto shell=mix(origin,target.box,playlistPicker?u:1-(1-u)*(1-u));
     auto r=playlistPicker?target.box:shell.center(w,height).move(0,(1-sheet.get())*14.f);
     if(active){popup=shell;menuList={};}
     auto radius=std::min({18+10*u,shell.w*.5f,shell.h*.5f});
-    if(resetting)canvas.box(full,0,Color::rgb(0x000000).alpha(.32f*u));
-    popover::surface(canvas,theme,target,shell,radius,u,mx,my,layer.fromPreview);
+    if(confirmation)canvas.box(full,0,Color::rgb(0x000000).alpha(.32f*u));
+    if(setupAlert){
+        radius=17;
+        canvas.box(shell,radius,Color::rgb(dark?0x303033:0xf7f7f9).alpha(u));
+    }else popover::surface(canvas,theme,target,shell,radius,u,mx,my,layer.fromPreview);
     hitClip=shell;
     canvas.mask(shell,radius,std::clamp((u-.19f)*1.68f,0.f,1.f));
     ItemScope content(*this,playlistPicker?lift::pickerPose(shell,r):pose);
     Rect body=r.inset(tight?12.f:22.f);
-    if(resetting)canvas.box(shell.inset(1),radius-1,theme.surface);
+    if(confirmation&&!setupAlert)canvas.box(shell.inset(1),radius-1,theme.surface);
     else if(!layer.fromPreview&&(showing==Dialog::VersionsMenu||showing==Dialog::VersionName||showing==Dialog::VersionUpdate||
        showing==Dialog::AudioDevices||showing==Dialog::Endpoint||showing==Dialog::VoiceLevels||showing==Dialog::DeckLibrary||
        showing==Dialog::LyricSources||showing==Dialog::LyricApi))
@@ -205,9 +217,11 @@ void App::overlay(DialogLayer& layer,size_t level){
     else if(level&&!layer.fromPreview)canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.72f));
     Canvas::GlassItems lit(canvas,u);
     float x=body.x,y=body.y,wide=body.w;
-    canvas.text(headline,{x+5,y,wide-49,38},w<380?20.f:23.f,theme.ink,710);
-    button(A::Cancel,{body.r()-38,y-1,39,39},ic::close,L"Dismiss",theme.low,theme.sub,21);
-    y+=tight?44:54;
+    if(!setupAlert){
+        canvas.text(headline,{x+5,y,wide-49,38},w<380?20.f:23.f,theme.ink,710);
+        button(A::Cancel,{body.r()-38,y-1,39,39},ic::close,L"Dismiss",theme.low,theme.sub,21);
+        y+=tight?44:54;
+    }
     std::array<Part,9> choices{};
     std::array<Str,9> captions{};
     size_t count=0;
@@ -265,6 +279,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::Add:
         option(A::Files,ic::file_open,L"Choose songs or a playlist");
         option(A::Directory,ic::create_new_folder,L"Add a folder");
+        option(A::ManageFolders,ic::folder_open,L"Manage music folders");
         option(A::Service,ic::link,L"Open a YouTube Music link");break;
     case Dialog::More:if(t){
         if(chosen==current){
@@ -413,8 +428,8 @@ void App::overlay(DialogLayer& layer,size_t level){
         flush();place(base);
         if(curvedClip)canvas.unmask();else canvas.unclip();
         hitClip=shell;
-        if(auto guide=scrollThumb(listScroll,area.h,area.h,28.f,16.f);guide.max>0)
-            canvas.box({body.r()+5,area.y+guide.offset,4,guide.size},2,theme.muted);
+        if(auto thumb=scrollThumb(listScroll,area.h,area.h,28.f,16.f);thumb.max>0)
+            canvas.box({body.r()+5,area.y+thumb.offset,4,thumb.size},2,theme.muted);
     }break;
     case Dialog::LyricSources:lyricSourcePicker(layer,{x,y,wide,body.b()-y});break;
     case Dialog::LyricApi:{
@@ -490,6 +505,77 @@ void App::overlay(DialogLayer& layer,size_t level){
             {A::ConfirmReset,ic::delete_,L"Delete and restart",false,Tone::Negative,true,1.2f,
                 !checked||!loaded||!loadError.empty()||resetRequested}
         });
+    }break;
+    case Dialog::RemoveFolder:{
+        size_t songCount=layer.folderSongs?layer.folderSongs->size():0;
+        bool locked=importing||together.room||!songCount;
+        auto label=importing?Str(L"Importing songs…"):together.room?Str(L"Leave the room to remove songs"):
+            !songCount?Str(L"No songs to remove from the library"):
+            std::format(L"Also remove {} {} from library and playlists",songCount,songCount==1?L"song":L"songs");
+        if(setupAlert){
+            auto rgb=Color::rgb;
+            auto ink=rgb(dark?0xf5f5f7:0x1d1d1f),sub=rgb(dark?0xbabac0:0x606066);
+            auto blue=rgb(dark?0x0a84ff:0x007aff),white=rgb(0xffffff);
+            const float cx=body.cx();
+            // Finder-style folder and a small remove badge.
+            canvas.box({cx-32,y,28,18},5,rgb(0x279ce5));
+            canvas.box({cx-32,y+6,64,41},5,rgb(0x279ce5));
+            canvas.box({cx-28,y+10,56,28},3,white);
+            Rect pocket{cx-32,y+13,64,36};
+            canvas.gradient(pocket,5,rgb(0x83d9ff),rgb(0x39adf7),true);
+            canvas.icon(ic::music_note,pocket,25,rgb(0x1174b9),true);
+            canvas.circle(cx+27,y+45,10,rgb(0xff453a));
+            canvas.line(cx+22,y+45,cx+32,y+45,2.4f,white);
+            auto folder=std::ranges::find(guide.folders,layer.folderPath,&Guide::MusicFolder::prefix);
+            auto prompt=folder==guide.folders.end()?headline:L"Remove “"+folder->name+L"”?";
+            canvas.text(prompt,{x,y+62,wide,25},17,ink,690,Mid);
+            Rect path{x,y+87,wide,20};
+            canvas.text(layer.folderPath,path,12,sub,480,Mid);
+            node({A::Text,72},path,layer.folderPath);
+            Rect info{x,y+110,wide,44};
+            View caption=L"Files stay on your PC. Songs in other added folders stay in your library.";
+            canvas.text(caption,info,13,ink,480,Mid,0,true);
+            node({A::Text,73},info,caption);
+            Rect check{x,body.b()-87,wide,40};
+            auto& toggle=node(A::ForgetFolderSongs,check,label,layer.forgetSongs);
+            toggle.disabled=locked;
+            Rect mark{x+3,check.cy()-8,16,16};
+            auto off=rgb(dark?0x57575c:0xffffff);
+            canvas.box(mark,4,mix(off,blue,toggle.select.unit()));
+            if(layer.forgetSongs)canvas.icon(ic::check,mark,15,white);
+            else canvas.box(mark,4,sub.alpha(locked?.17f:.42f+.25f*toggle.hover.unit()),1);
+            if(!locked)label=std::format(L"Also remove {} {} from\nthe library and playlists",songCount,songCount==1?L"song":L"songs");
+            canvas.text(label,{x+27,check.y,wide-27,check.h},13,locked?sub:ink,500,Left,0,true);
+            auto choice=[&](Action a,Rect box,View text,bool remove){
+                auto& control=node(a,box,text);
+                auto fill=remove?rgb(dark?0xff453a:0xe2332b):rgb(dark?0x58585d:0xe3e3e7);
+                auto tint=rgb(0x000000);
+                fill=mix(fill,tint,control.hover.unit()*.045f+control.press.unit()*.12f);
+                canvas.gradient(box,8,mix(fill,white,.065f),fill,true);
+                canvas.text(text,box,14,remove?white:ink,560,Mid);
+            };
+            float half=(wide-10)*.5f;
+            choice(A::Cancel,{x,body.b()-36,half,36},L"Cancel",false);
+            choice(A::ConfirmFolder,{x+half+10,body.b()-36,half,36},L"Remove",true);
+            break;
+        }
+        Rect path{x+4,y,wide-8,45};
+        canvas.text(layer.folderPath,path,14,theme.ink,630,Left,0,true);
+        node({A::Text,72},path,layer.folderPath);
+        Rect info{x+4,y+46,wide-8,46};
+        View caption=L"Files stay on your PC. Songs in other added folders stay in your library.";
+        canvas.text(caption,info,14,theme.sub,500,Left,0,true);
+        node({A::Text,73},info,caption);
+        Rect optionBox{x,body.b()-102,wide,46};
+        auto& n=node(A::ForgetFolderSongs,optionBox,label,layer.forgetSongs);
+        n.disabled=locked;
+        auto color=locked?theme.sub:theme.red;
+        canvas.box(optionBox,12,color.alpha(.08f+.04f*n.hover.unit()));
+        Rect mark{x+12,optionBox.cy()-9,18,18};
+        canvas.box(mark,5,color,layer.forgetSongs?0.f:1.5f);
+        if(layer.forgetSongs)canvas.icon(ic::check,mark,16,theme.surface);
+        canvas.text(label,{x+40,optionBox.y,wide-49,optionBox.h},13.5f,color,610,Left,0,true);
+        ok(A::ConfirmFolder,L"Remove",true);
     }break;
     case Dialog::Remove:case Dialog::DeleteList:case Dialog::ConfirmClear:{
         bool list=showing==Dialog::DeleteList,history=showing==Dialog::ConfirmClear;

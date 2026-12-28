@@ -282,6 +282,7 @@ void App::cancelGesture(){
     request();
 }
 bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
+    if(guide.active&&!modal)return setupGesture(msg,x,y);
     using T=Drag::Type;
     // Dismiss before page gestures, previews or toolbar controls can claim
     // the press. Mouse, double-click and touch all enter through this path.
@@ -367,6 +368,13 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
         bool sideways=axis==gesture::Axis::Horizontal;
         auto kind=sideways?drag.horizontal:drag.vertical;
         if(kind!=T::QueueSwipe&&queueSwipe.motion.open())queueSwipe.motion.close();
+        // A tap still opens Recent pages, and horizontal swipes switch pages.
+        if(kind==T::Indicator&&!sideways&&dy<0&&guide.paused){
+            float gripStart=drag.y;
+            releaseCandidates(T::None);drag={};
+            resumeGuide(gripStart);
+            return setupGesture(msg,x,y);
+        }
         if(kind==T::Indicator)kind=sideways?(!backstack.empty()?T::Quick:T::Ignore):T::Overview;
         if(kind==T::RemoveCard&&!pages.canDismiss(drag.slot))kind=T::Ignore;
         if(kind==T::Player&&dy<0&&(expanded||panel.unit()>.86f)&&!upNext.open)kind=T::QueueSheet;
@@ -770,6 +778,7 @@ void App::dragThumb(int message,float y){
     request();
 }
 void App::cancelContact(){
+    if(guide.down){guide.grid.release(1);guide.down=guide.dragging=false;guide.open.to(1);}
     dismissIsland();
     endDeckContact(false);
     for(auto& deck:decks.deck)deck.scrub=-1;
@@ -800,7 +809,7 @@ void App::touchInput(UINT message,WPARAM w,LPARAM l){
     UINT msg=down?WM_LBUTTONDOWN:end?WM_LBUTTONUP:WM_MOUSEMOVE;
     bool handled=directGesture(msg,x,y,timestamp);
     if(!handled)pointer(msg,x,y);
-    if(down&&!handled&&pressed)previewPointer(x,y);
+    if(!guide.active&&down&&!handled&&pressed)previewPointer(x,y);
     if(end||(down&&handled&&!decks.contact.active&&!mixDrag.held&&!mixState.compare&&drag.type==Drag::Type::None)){
         if(dwell.inside)cancelPreviewDwell();
         else if(dwell.key)closePreview(true);

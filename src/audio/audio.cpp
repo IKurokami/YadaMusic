@@ -12,53 +12,12 @@
 #include <condition_variable>
 #include <immintrin.h>
 #include <optional>
-#include <map>
 
 namespace pm {
 namespace {
 bool remoteSource(const Source& src){
     return src.resolve||src.path.starts_with(L"https://")||src.path.starts_with(L"http://");
 }
-// Analysis never resolves a stream. For online songs the only input is the
-// onset history collected by PlaybackReader from the existing decode.
-struct Analysis {
-    BeatGrid result;
-    std::atomic<bool> ready{};
-    std::jthread worker;
-    Analysis(Source src,bool tail,double duration,Onsets history={}){
-        worker=std::jthread([this,src=std::move(src),tail,duration,data=std::move(history)](std::stop_token stop)mutable{
-            using Key=std::tuple<Id,int64_t,bool,int>;
-            static std::map<Key,BeatGrid> cache;
-            static std::mutex lock;
-            auto key=Key{src.id,src.modified,tail,BeatGrid::algorithm};
-            {
-                std::scoped_lock guard(lock);
-                if(auto it=cache.find(key);it!=cache.end()){result=it->second;ready=true;return;}
-            }
-            auto com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-            try{
-                if(!remoteSource(src)){
-                    data.origin=tail?std::max(0.,duration-30):0;
-                    Reader reader(src,data.origin,stop);
-                    std::array<float,8192> buffer;
-                    while(data.values.size()<6000&&!stop.stop_requested()){
-                        auto n=reader.pull(buffer.data(),4096);
-                        if(!n)break;
-                        data.push(buffer.data(),n);
-                    }
-                }
-                if(!stop.stop_requested())result=data.analyze(stop);
-                if(!stop.stop_requested()&&result.reliable()){
-                    std::scoped_lock guard(lock);
-                    if(cache.size()>=256)cache.erase(cache.begin());
-                    cache[key]=result;
-                }
-            }catch(...){}
-            if(SUCCEEDED(com))CoUninitialize();
-            ready=true;
-        });
-    }
-};
 // Each upcoming track gets a child cancellation source. Its reader, transfer
 // window and cancellation hook move together when it becomes the active track.
 struct PreparedReader {
@@ -77,14 +36,9 @@ struct PreparedReader {
     std::unique_ptr<automix::Layer> layer;
     void analyze(int side,Audio& owner){
         if(!layer)layer=std::make_unique<automix::Layer>();
-        layer->update(*reader,remoteSource(reader->source),side,owner.overview[side]);
+        layer->update(*reader,remoteSource(reader->source),side,owner.overview[side],owner.tempoStorage);
     }
 #endif
-    std::unique_ptr<Analysis> ending,opening;
-    BeatPlan plan;
-    PlaybackSpeed lockedA,lockedB;
-    double releaseLeft{};
-    bool planned{};
     double fadeFrames{}; // incoming overlap in source frames, owned by the decoder
     std::atomic<bool> done{};
     std::thread thread;
@@ -258,8 +212,8 @@ void Audio::decode(){
                 duration=a->info.duration;
             }
             if(window)PostMessageW(window,ready,serial,0);
-            std::array<float,blockSize*2> extra{};
 #if !defined(YADA_AUDIO_ONLY)
+            std::array<float,blockSize*2> extra{};
             Equalizer sampleEq;unsigned sampleTail=0;
 #endif
             Effects fx{};unsigned version=~0u,next=~0u;Source candidate;
@@ -299,8 +253,6 @@ void Audio::decode(){
                         std::scoped_lock lock(mutex);next=nextVersion;
                         if(queuedAfter==a->source.id)upcoming=queued;
                     }
-                    if(candidate.id!=upcoming.id&&active->ending&&!active->ending->ready)
-                        active->ending.reset();
                     if(candidate.id!=upcoming.id||candidate.path!=upcoming.path||candidate.repeatOne!=upcoming.repeatOne){
                         warm.reset();attempted=false;candidate=std::move(upcoming);
 #ifndef YADA_AUDIO_ONLY
@@ -309,7 +261,6 @@ void Audio::decode(){
                     }else if(!warm||!warm->fadeFrames){
                         // Keep the already opened decoder (and its network lease).
                         // The opener owns the reader until done is published.
-                        if(warm&&candidate.remix.choice!=upcoming.remix.choice)warm->planned=false;
                         candidate.remix.choice=upcoming.remix.choice;
                     }
                 }
@@ -365,11 +316,9 @@ void Audio::decode(){
                 bool runB=live&&live->runB&&deckEnded!=revision&&deckError!=revision;
                 bool hold=live&&live->holdA;
                 bool manual=live&&(hold||runB||live->side[0].loop||live->side[0].scratch);
-#else
-                constexpr bool manual=false;
 #endif
                 out.deckStamp=0;out.meterA=out.meterB=0;out.splitCue=false;
-                // The prefetch and crossfade settings are in wall seconds.
+                // Prefetch and the Auto Remix overlap use wall seconds.
                 // Block timestamps and the seek bar stay in source seconds.
 #if !defined(YADA_AUDIO_ONLY)
                 auto pa=a->source.remix.resolve(fx.studio);
@@ -381,7 +330,7 @@ void Audio::decode(){
 #else
                 PlaybackSpeed speed;
 #endif
-                double fade=fx.fade;
+                double fade=0;
                 out.transition=0;
 #ifndef YADA_AUDIO_ONLY
                 const auto& opt=fx.automatic;
@@ -390,14 +339,14 @@ void Audio::decode(){
                 if(automatic){
                     active->analyze(0,*this);
                     speed=active->layer->speed(opt,speed,a->source.remix.token);
-                    active->releaseLeft=0;
                     auto bpm=active->layer->part.map.view.bpm;
                     double master=bpm*automix::tempo(opt,bpm).grid*speed.ratio();
                     fade=pair?(master>0?16*60./master:5.):0;
                 }
                 if(wasAuto&&!automatic){
-                    a->monitor={};active->layer.reset();
-                    overview[0].store(nullptr);overview[1].store(nullptr);
+                    a->monitor={};
+                    if(active->layer)active->layer->suspend();
+                    overview[1].store(nullptr);
                     if(warm&&!warm->fadeFrames){warm.reset();attempted=false;}
                     else if(warm&&warm->reader){
                         warm->reader->monitor={};
@@ -411,25 +360,10 @@ void Audio::decode(){
 #else
                 constexpr bool pair=false;
 #endif
-                if(active->releaseLeft>0){
-                    speed.tempo=1+(active->plan.factor-1)*active->releaseLeft/active->plan.release;
-                    active->releaseLeft=std::max(0.,active->releaseLeft-blockSize/double(rate));
-                }
                 out.speed=speed.ratio();
                 const double endFrame=a->info.duration*rate;
                 auto left=(endFrame-a->frame())/out.speed;
                 bool remote=remoteSource(candidate);
-#if !defined(YADA_AUDIO_ONLY)
-                bool beat=!automatic&&fx.beatMix&&fx.fade>0&&!candidate.repeatOne;
-#else
-                constexpr bool beat=false;
-#endif
-                a->observe=beat&&remoteSource(a->source);
-                if(a->observe&&!active->opening&&a->head.values.size()>=2400)
-                    active->opening=std::make_unique<Analysis>(a->source,false,0,a->head);
-                if(beat&&candidate.id&&endFrame>0&&!active->ending&&left<=(fx.fade+35)*rate&&
-                   (!a->observe||left<(fx.fade+1)*rate))
-                    active->ending=std::make_unique<Analysis>(a->source,true,a->info.duration,a->tailBeats);
                 const bool prefetchDue=left<=(fade+(remote?12:2))*rate;
 #ifndef YADA_AUDIO_ONLY
                 // A speculative remote preview may fail minutes before the
@@ -453,8 +387,15 @@ void Audio::decode(){
                 if(b&&!warm->fadeFrames)b->source.remix.choice=candidate.remix.choice;
 #ifndef YADA_AUDIO_ONLY
                 if(pair&&b)warm->analyze(1,*this);
+                else if(pair&&warm&&!warm->done){
+                    auto prior=overview[1].load();
+                    if(!prior||prior->id!=candidate.id){
+                        AutoOverview pending;
+                        pending.id=candidate.id;pending.reading=true;
+                        overview[1].store(std::make_shared<AutoOverview>(pending));
+                    }
+                }else if(pair&&!b)overview[1].store(nullptr);
 #endif
-                if(beat&&warm&&!warm->opening)warm->opening=std::make_unique<Analysis>(candidate,false,0);
                 out.serial=serial;out.occurrence=occurrence;out.id=a->source.id;out.start=a->frame()/rate;
                 out.length=a->info.duration;
                 auto readA=[&](float* data,unsigned n){return a->pull(data,n,speed);};
@@ -496,13 +437,13 @@ void Audio::decode(){
                 out.processed|=active->filter(out.samples.data(),out.count,fx.studio.eq);
                 out.mono=a->info.channels==1;out.pan=0;
 #endif
+#ifndef YADA_AUDIO_ONLY
                 if(!manual&&b&&fade>0&&endFrame>0&&out.count){
                     // Once the fade starts, keep its position in the music
                     // fixed. A speed change must not jump the mix forward or
                     // momentarily cut the incoming track out.
                     // Compare covers the entire audible overlap, without
                     // modifying the incoming track's saved configuration.
-#if !defined(YADA_AUDIO_ONLY)
                     auto pb=roomBacking(compare?RemixParams{}:b->source.remix.resolve(fx.studio),backing);
                     auto second=playbackSpeed(pb);
                     double matchedBpm=0;
@@ -518,53 +459,32 @@ void Audio::decode(){
                             }
                         }
                     }
-#else
-                    PlaybackSpeed second;
-#endif
-                    auto classic=std::min({fade*rate*out.speed,endFrame/2,b->info.duration*rate*out.speed/(2*second.ratio())});
-                    if(!warm->planned&&left<classic/out.speed+out.count){
-                        warm->planned=true;
-                        warm->lockedA=speed;warm->lockedB=second;
-                        if(beat&&active->ending&&active->ending->ready&&warm->opening&&warm->opening->ready)
-                            warm->plan=planBeats(active->ending->result,warm->opening->result,
-                                a->info.duration,b->info.duration,out.speed,second.ratio(),fx.fade);
-                    }
-#ifndef YADA_AUDIO_ONLY
-                    if(!beat||speed!=warm->lockedA||second!=warm->lockedB)warm->plan={};
-                    if(pair&&warm->planned){
-                        auto& ma=active->layer->part.map;
-                        auto& mb=warm->layer->part.map;
-                        if(matchedBpm>0){
-                            double spanSeconds=classic/(rate*out.speed),period=60./matchedBpm;
-                            double offset=(a->info.duration-ma.phase)/out.speed-spanSeconds+mb.phase/second.ratio();
+                    auto span=warm->fadeFrames;
+                    if(!span){
+                        span=std::min({fade*rate*out.speed,endFrame/2,b->info.duration*rate*out.speed/(2*second.ratio())});
+                        if(matchedBpm>0&&left<span/out.speed+out.count){
+                            auto& ma=active->layer->part.map;
+                            auto& mb=warm->layer->part.map;
+                            double seconds=span/(rate*out.speed),period=60./matchedBpm;
+                            double offset=(a->info.duration-ma.phase)/out.speed-seconds+mb.phase/second.ratio();
                             double delay=std::ceil(offset/period-1.e-8)*period-offset;
-                            if(spanSeconds-delay>=4*period)warm->plan.seconds=spanSeconds-delay;
+                            if(seconds-delay>=4*period)span=(seconds-delay)*rate*out.speed;
                         }
                     }
-#endif
-                    auto& plan=warm->plan;
-                    second.tempo*=plan.factor;
-                    auto span=warm->fadeFrames>0?warm->fadeFrames:plan.seconds?plan.seconds*rate*out.speed:classic;
                     auto overlap=span/out.speed;
                     if(overlap>0&&left<overlap+out.count){
                         warm->fadeFrames=span;
                         unsigned start=unsigned(std::max(0.,left-overlap));
                         unsigned count=0;
-#ifndef YADA_AUDIO_ONLY
                         double bStart=b->frame()/rate;
-#endif
                         try{count=b->pull(extra.data(),out.count-start,second);}
                         catch(...){warm.reset();b=nullptr;}
                         if(b){
-                            if(count){out.processed=true;out.transition=plan.seconds?2:1;}
+                            if(count){out.processed=true;out.transition=matchedBpm>0?2:1;}
                             float gain2=fx.normalize?std::pow(10.f,b->source.gainDb/20):1.f;
                             if(gain2!=1)for(unsigned i=0;i<2*count;i++)extra[i]*=gain2;
-#if !defined(YADA_AUDIO_ONLY)
                             b->remix.process(extra.data(),count,pb,b->info.channels==1);
                             if(pair)warm->layer->render(extra.data(),count,bStart,second.ratio(),opt);
-#else
-                            warm->filter(extra.data(),count,fx.studio.eq);
-#endif
                             for(unsigned i=0;i<count;i++){
                                 float t=std::clamp(float(1-(left-start-i)/overlap),0.f,1.f);
                                 float fadeOut=std::cos(1.570796327f*t),fadeIn=std::sin(1.570796327f*t);
@@ -575,6 +495,7 @@ void Audio::decode(){
                         }
                     }
                 }
+#endif
 #if !defined(YADA_AUDIO_ONLY) && YADA_NEW_YEAR
                 if(out.count&&remoteSource(a->source))
                     liveGrid.push(out.start,out.speed,out.samples.data(),out.count);
@@ -631,8 +552,6 @@ void Audio::decode(){
 #endif
                     earlyPreview=false;overview[1].store(nullptr);
 #endif
-                    warm->releaseLeft=warm->plan.release;
-                    warm->opening.reset();
                     active=std::move(warm);a=active->reader.get();candidate={};attempted=false;
                     {std::scoped_lock lock(mutex);incoming=a->source.remix;}
                     ++occurrence;++prepared;

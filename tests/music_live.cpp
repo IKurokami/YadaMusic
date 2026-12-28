@@ -76,7 +76,6 @@ int playback(YouTubeMusic& provider,const Entry& a,const Entry& b,bool personal=
     if(remix){
         one.remix={101,1,{presetParams(1),true}};
         two.remix={102,2,{presetParams(2),true}};
-        Effects fx;fx.beatMix=true;fx.fade=1;engine.update(fx);
     }
     engine.load(one,two);
     wait([&]{return engine.frames.load()>20000&&engine.rms>.0001f&&engine.duration>5;});
@@ -96,7 +95,7 @@ int playback(YouTubeMusic& provider,const Entry& a,const Entry& b,bool personal=
     }
     wait([&]{return engine.current==two.id&&engine.position>.2;},through?d+24.:24.);
     require(engine.transitions==1&&engine.transitionGapMs>=0&&engine.rms>.00001f,"Missing second audio");
-    if(remix)require(engine.playbackRate==1.25&&engine.position>1.,"Incoming Nightcore overlap missing");
+    if(remix)require(engine.playbackRate==1.25&&!engine.transition,"Incoming Nightcore speed missing");
     printf("Handoff gap %.2f ms\n",engine.transitionGapMs.load());
     engine.close();return 0;
 }

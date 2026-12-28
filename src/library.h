@@ -125,6 +125,7 @@ public:
     Version change(VersionOp,Version);
     void put(const std::vector<Track>& tracks);
     void remove(Id id);
+    void removeLocal(const Ids& ids);
     void clearHistory();
     void save(const Settings&);
     enum class Cleanup {Immediate,Deferred};
