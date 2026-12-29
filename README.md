@@ -2,24 +2,29 @@
   <h1>YadaMusic</h1>
   <p>Keep the song—or its music video—in view while you browse. Mix two tracks, follow synced lyrics, or invite friends to sing and talk together.</p>
   <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/YadaMusic-Full-2.7.0-Setup.exe">Windows Full (2.7.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/YadaMusic-Lite-2.7.0-Setup.exe">Windows Lite (2.7.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
-  <a href="media/v270-store.png"><img src="media/v270-store.png" width="100%" alt="YadaMusic 2.7.0 Plugin Store on Windows"></a>
+  <a href="media/v270-night.png"><img src="media/v270-night.png" width="100%" alt="YadaMusic in dark mode with YouTube Music song mixes, playlists and the floating player"></a>
   <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-270">What’s new in 2.7.0</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="#set-up-windhawk">Windhawk setup</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ## Plugin Store
 
-Press **Ctrl + Shift + P** or open **Plugins** in the sidebar. Read the permissions and code, select **Get** or **Install**, then confirm. Use **Installed** to disable, configure, roll back or uninstall. The player downloads native files on demand. C++ plugins run with your Windows permissions.
+Press **Ctrl + Shift + P** or open **Plugins** in the sidebar. Read the permissions and code, select **Get** or **Install**, then confirm. Use **Installed** to disable, configure, roll back or uninstall. Choose **Refresh → Updates** to update a plugin independently of the player. C++ plugins run with your Windows permissions.
 
 | Plugin | Edition | Getting started |
 | --- | --- | --- |
 | [YouTube Comments](plugins/native/native-youtube-comments) | Full and Lite | Select a YouTube Music song and open Comments to read public threads. |
-| [Discord Rich Presence](plugins/native/native-discord) | Full and Lite | Open Discord Desktop and enable **Share activity** in the plugin settings. Local music has its own switch. |
+| [Discord Rich Presence](plugins/native/native-discord) | Full and Lite | Open Discord Desktop and enable **Share activity** in the plugin settings. Enable **Cover art** for YouTube Music album covers. Local artwork stays on your device. |
 | [osu](plugins/native/native-osu) | Full | Install to restore the osu! sidebar and Pulse after upgrading from 2.6.0. |
 | [B-2 Spirit](plugins/entries/b2-spirit) | Full | Install the included Lua package. Move the pointer, scroll and refresh Home. |
 
 [Download individual plugins](https://github.com/IKurokami/YadaMusic/tree/plugin-store) · [Design a plugin](plugins/DESIGN.md) · [API reference](plugins/API.md) · [Submit for review](plugins/README.md#submit-a-plugin) · [Builds and checks](https://github.com/IKurokami/YadaMusic/actions/workflows/windows.yml)
 
 ## YadaMusic in action
+
+<a href="media/v270-home.png"><img src="media/v270-home.png" width="49%" alt="Top picks on the light Apple Music home screen"></a>
+<a href="media/v270-now.png"><img src="media/v270-now.png" width="49%" alt="Material 3 Expressive with Thành Đô in Now playing"></a>
+
+[Browse as a guest](media/v270-songs.png) · [Choose a layout](media/v270-layout.png) · [General settings](media/v270-settings.png)
 
 Watch [Kuro Kami’s demos in the gallery](https://yadamusic.pages.dev/#videos) or select a thumbnail to watch on YouTube.
 
@@ -53,10 +58,10 @@ The [Windows installer build](installer/README.md) adds Start Menu shortcuts, Wi
 
 Discover plugins, inspect their code and choose which ones to install. Apple Music now has consistent controls and artwork edges. This release also includes changes to taskbar rendering, background scheduling and navigation history. [Read all changes](CHANGELOG.md).
 
+<a href="media/v270-store.png"><img src="media/v270-store.png" width="49%" alt="Plugin Store in the Apple Music layout"></a>
 <a href="media/v270-material.png"><img src="media/v270-material.png" width="49%" alt="Discover plugins in Material 3 Expressive"></a>
-<a href="media/v270-code.png"><img src="media/v270-code.png" width="49%" alt="Inspect Lua modules, artwork and documentation"></a>
-
-[Home](media/v270-home.png) · [Dark layout](media/v270-night.png) · [Library](media/v270-songs.png) · [Setup](media/v270-layout.png) · [Settings](media/v270-settings.png) · [Plugin permissions](media/v270-discord.png)
+<a href="media/v270-code.png"><img src="media/v270-code.png" width="49%" alt="Read the Discord plugin source in YadaMusic"></a>
+<a href="media/v270-discord.png"><img src="media/v270-discord.png" width="49%" alt="Discord Rich Presence permissions and release notes"></a>
 
 ## Set up Windhawk
 
@@ -96,8 +101,8 @@ Full 2.4.0 on Windows 11, Core i5-12500H and 16 GB RAM. Medians across five warm
 Open an artist on the left while the current track stays on the right. Hold a song to preview its credits, queue it next or save it to a playlist. Press **Esc** to step back. For a collaboration, select the artist names to see each artist separately.
 
 <p align="center">
-  <a href="media/v230-lite-preview.png"><img src="media/v230-lite-preview.png" width="49%" alt="Lite · Track preview over the music library"></a>
-  <a href="media/v230-full-artist.png"><img src="media/v230-full-artist.png" width="49%" alt="Full · Elektronomia beside Now playing"></a>
+  <a href="media/v270-songs.png"><img src="media/v270-songs.png" width="49%" alt="Sơn Tùng M-TP songs and albums in guest search"></a>
+  <a href="media/v270-artist.png"><img src="media/v270-artist.png" width="49%" alt="Vũ. in guest search beside the Now playing panel"></a>
 </p>
 
 - **Add to queue** puts songs below the playing track in the order you add them. **Play next** moves a selection to the front. After those songs finish, playback continues through **Autoplay** one track at a time. Hold and drag a row to change its position. Shuffle leaves queued songs in order.
@@ -130,7 +135,7 @@ Press **Ctrl + T** on Windows. Select a network and choose **Create room** in ei
 
 In Full, register for a solo, open a duet or join a partner. Turn on **Voice chat** so everyone can speak at once, and adjust individual participant mic levels up to **500%**. The host manages turns, receives live Dynamic Island / tray notifications for requests and joins, and can [reduce the lead voice or all recorded vocals](docs/Vocals.md). Microphones start muted. **Ctrl + Shift + M** toggles sharing and **Hear myself** controls local monitoring. [Room setup and timing](LISTEN_TOGETHER.md)
 
-[Find Settings in the Apple Music sidebar](media/v260-settings.png) and open **About** to check your edition and version.
+[Find Settings in the Apple Music sidebar](media/v270-settings.png) and open **About** to check your edition and version.
 
 ## Find your way around
 
