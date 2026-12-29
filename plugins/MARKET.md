@@ -2,6 +2,10 @@
 
 Windows 2.7.0 includes an offline catalog and the public key for optional native packages. Open **Plugins**, choose an entry, read its code and permissions and confirm **Get** or **Install**. Native files download only when requested. **Refresh** checks the community Lua catalog and signed native offers. Installed modules work offline unless they need an external service.
 
+### Update a plugin without reinstalling YadaMusic
+
+On Windows 2.7.0 and later, open **Plugins**, click **Refresh** and select **Updates**. Choose **Update** on the plugin and confirm the permissions. The Store keeps matching settings and the previous package for rollback. No new player installer is needed for compatible packages. Refresh checks for offers without installing new code. An adjacent offline PluginStore folder takes precedence over GitHub.
+
 See [YouTube Comments and Discord Rich Presence](SOCIAL.md) for live panels, background jobs and building optional social modules. The [design guide](DESIGN.md) covers both plugin types.
 
 ### Offline installation

@@ -1,6 +1,6 @@
 # Social plugins for Windows
 
-YadaMusic 2.7.0 supports two independent signed C++ plugins. Install either one from Plugins. Each registers a destination on the music sidebar. The player already owns the YouTube Music track identity. Neither plugin needs credentials.
+YadaMusic 2.7.0 supports two independent signed C++ plugins. Install either one from Plugins. Comments adds a sidebar item. Discord runs in the background. On version 2.7.0 use Installed → Discord Rich Presence → Settings. Hosts supporting background panels also offer connection status from Installed. The player already owns the YouTube Music track identity. Neither plugin needs credentials.
 
 ## YouTube Comments
 
@@ -10,9 +10,9 @@ This reader uses YouTube's public web interface, which can change. It does not p
 
 ## Discord Rich Presence
 
-Install **Discord Rich Presence** and open its Settings. Turn on **Share activity** to publish your listening status on Discord Desktop. The public Application ID for YadaMusic is prefilled. Leave Discord running and allow activity sharing in Discord's privacy settings. If needed, use Reconnect from the plugin page.
+Install **Discord Rich Presence** and open its Settings. Turn on **Share activity** to publish your listening status on Discord Desktop. The public Application ID for YadaMusic is prefilled. Leave Discord running and allow activity sharing in Discord's privacy settings. If needed, toggle Share activity or use Reconnect on hosts with a status panel.
 
-Sharing and inclusion of non-YouTube tracks are off by default. You can separately adjust artwork, timestamps, the listening link and pause behavior. The plugin sends data through local Discord IPC. It requires no bot token, client secret, OAuth session or remote relay. See [Discord RPC](https://docs.discord.com/developers/topics/rpc).
+Sharing and inclusion of non-YouTube tracks are off by default. **Cover art** uses a public YouTube Music cover, falling back to a video thumbnail. Local artwork is never uploaded. You can separately adjust artwork, timestamps, the listening link and pause behavior. The plugin sends data through local Discord IPC. It requires no bot token, client secret, OAuth session or remote relay. See [Discord RPC](https://docs.discord.com/developers/topics/rpc).
 
 ## Development
 
@@ -41,7 +41,7 @@ The RPC test uses a private named pipe and never changes real Discord activity. 
 
 Include [yada.hpp](sdk/yada.hpp). Check Event::valid before using the optional ABI 1 tail.
 
-- Read track.videoId for the active YouTube Music recording, track.online for network sources, panel to check if this module's panel is open and offline for the test network flag.
+- Read track.videoId for the active YouTube Music recording, track.artwork for the public artwork URL, track.online for network sources, panel to check if this module's panel is open and offline for the test network flag. On YadaMusic 2.7.0 the plugin briefly checks for late covers during layout. On hosts with background panels it can use track.cover and the artwork event instead.
 - Register sidebar.comments or sidebar.audio in views. On activate send panel.open.
 - On panel emit header, status, note, item and button rows. A button carries a positive integer slot and optionally the body primary. The host lays out text, controls, scroll and accessibility. On panel.action read the slot from target. Send top to reset scrolling or settings to open the plugin preferences.
 - Event::work accepts a background function capturing owned data. It receives a wake callback that requests a repaint. Never capture the event, app pointer or query callbacks. Cancel outstanding work on shutdown. Wake is valid only until that function returns.

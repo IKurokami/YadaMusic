@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <string_view>
 #include <mutex>
 #include <memory>
 #include <cmath>
@@ -106,8 +107,28 @@ struct Song {
     string title,artist,album,video;
     double start{},duration{};
     bool playing{},art{},link{},timer{};
+    string artwork;
+    bool publicVideo()const{
+        return video.size()==11&&video.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")==video.npos;
+    }
+    string cover()const{
+        if(!art||!publicVideo())return {};
+        // Only pass a public thumbnail path to Discord, never signed query
+        // strings, private artwork services, file paths or local URLs.
+        std::string_view url(artwork);
+        url=url.substr(0,url.find_first_of("?#"));
+        if(url.size()<=256&&url.find_first_not_of(
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789:/-_.=~")==url.npos){
+            for(auto prefix:{"https://lh3.googleusercontent.com/","https://yt3.googleusercontent.com/",
+                             "https://yt3.ggpht.com/"}){
+                if(url.starts_with(prefix)&&url.size()>std::string_view(prefix).size())return string(url);
+            }
+        }
+        return "https://i.ytimg.com/vi/"+video+"/hqdefault.jpg";
+    }
     bool same(const Song& other)const{
         return title==other.title&&artist==other.artist&&video==other.video&&album==other.album&&
+            art==other.art&&link==other.link&&timer==other.timer&&(!art||artwork==other.artwork)&&
             playing==other.playing&&duration==other.duration&&(!playing||std::abs(start-other.start)<1.8);
     }
     Json activity()const{
@@ -118,10 +139,9 @@ struct Song {
             data["timestamps"]["start"]=int64_t(start);
             if(duration>1)data["timestamps"]["end"]=int64_t(start+duration);
         }
-        bool publicVideo=video.size()==11&&video.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")==video.npos;
-        if(publicVideo&&art)data["assets"]={{"large_image","https://i.ytimg.com/vi/"+video+"/hqdefault.jpg"},
+        if(auto url=cover();!url.empty())data["assets"]={{"large_image",url},
             {"large_text",trimText(album.empty()?title:album)}};
-        if(publicVideo&&link)data["buttons"]=Json::array({{{"label","Listen on YouTube Music"},
+        if(publicVideo()&&link)data["buttons"]=Json::array({{{"label","Listen on YouTube Music"},
             {"url","https://music.youtube.com/watch?v="+video}}});
         return data;
     }

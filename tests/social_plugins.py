@@ -79,15 +79,16 @@ for folder in ['native-discord', 'native-youtube-comments']:
     entry.restype = None
     call('startup')
     call('views')
-    assert rows[0][0].startswith(b'sidebar.')
-    call('activate', rows[0][1].decode())
-    assert rows[0][0] == b'panel.open'
     if folder == 'native-discord':
+        assert [row[0] for row in rows] == [b'panel.available']
         call('panel')
         assert not threads and any(r[1] == b'Sharing is off' for r in rows)
         call('panel.action', '1')
         assert rows[0][0] == b'settings'
     else:
+        assert rows[0][0] == b'sidebar.comments'
+        call('activate', rows[0][1].decode())
+        assert rows[0][0] == b'panel.open'
         load_page()
         reply = next(r[3] for r in rows if r[3] >= 100)
         call('panel.action', str(reply))

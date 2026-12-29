@@ -5,6 +5,12 @@
 namespace presence {
 static std::shared_ptr<State> current;
 static bool enabled=false;
+static ULONGLONG retryAt{};
+static unsigned retries{};
+static void watchCover(const Song& song){
+    retries=song.art&&song.publicVideo()&&song.artwork.starts_with("https://i.ytimg.com/")?5:0;
+    retryAt=GetTickCount64()+700;
+}
 static Song readSong(yada::Event e){
     Song song;
     song.playing=e.get("playing")=="1";
@@ -17,6 +23,11 @@ static Song readSong(yada::Event e){
     song.video=video;
     song.link=e.get("setting.link")=="On";
     song.art=e.get("setting.art")=="On";
+    if(song.art&&song.publicVideo()){
+        song.artwork=e.get("track.cover");
+        if(song.artwork.empty())song.artwork=e.get("track.artwork"); // YadaMusic 2.7.0
+        song.artwork=song.cover();
+    }
     song.timer=e.get("setting.timer")=="On";
     song.duration=std::strtod(e.get("duration").c_str(),nullptr);
     song.start=double(std::time(nullptr))-std::strtod(e.get("position").c_str(),nullptr);
@@ -24,7 +35,7 @@ static Song readSong(yada::Event e){
 }
 static void stop(){
     if(current)SetEvent(current->stop.h);
-    current.reset();enabled=false;
+    current.reset();enabled=false;retries=0;
 }
 static void start(yada::Event e){
     stop();
@@ -37,7 +48,9 @@ static void start(yada::Event e){
         s.status="Enter a valid Application ID in Settings.";return;
     }
     s.status="Connecting to Discord Desktop";
-    s.update(readSong(e),true);
+    auto song=readSong(e);
+    watchCover(song);
+    s.update(std::move(song),true);
     enabled=s.stop.valid()&&s.change.valid()&&e.work([s=current](auto wake){s->run(wake);});
     if(!enabled)s.status="Could not start Discord integration.";
 }
@@ -50,12 +63,27 @@ void YadaPluginV1(const YadaEventV1* raw){
     if(name=="shutdown"){stop();return;}
     if(name=="startup"){start(e);return;}
     if(name=="views"){
-        e.send("sidebar.audio","presence","Discord",e.get("panel")=="1");return;
+        // 2.7.0 has track.artwork but no cover-change event. Only recheck
+        // missing album covers on normal layout passes, with bounded backoff.
+        if(e.send("panel.available"))retries=0;
+        else if(enabled&&retries&&GetTickCount64()>=retryAt){
+            --retries;
+            retryAt=GetTickCount64()+(700ULL<<(5-retries));
+            auto song=readSong(e);
+            if(!song.artwork.empty()&&!song.artwork.starts_with("https://i.ytimg.com/")){
+                retries=0;
+                current->update(std::move(song));
+            }
+        }
+        return;
     }
-    if(name=="activate"&&e.target()=="presence"){e.send("panel.open");return;}
     if(!current)return;
-    if(name=="track"||name=="playback"||name=="seek"){
-        if(enabled)current->update(readSong(e),name=="seek");
+    if(name=="track"||name=="artwork"||name=="playback"||name=="seek"){
+        if(enabled){
+            auto song=readSong(e);
+            if(name=="track"||name=="playback")watchCover(song);
+            current->update(std::move(song),name=="seek");
+        }
     }else if(name=="panel"){
         e.send("header","Discord Rich Presence","YadaMusic   ·   Desktop connection");
         string status;

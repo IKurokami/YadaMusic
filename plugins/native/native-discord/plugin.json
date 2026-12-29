@@ -1,7 +1,7 @@
 {
   "id": "native-discord",
   "name": "Discord Rich Presence",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "IKurokami",
   "api": 2,
   "edition": "both",
@@ -9,7 +9,7 @@
   "license": "GPL-3.0-only",
   "review": 0,
   "description": "Share your current song, cover and track timer on Discord Desktop.",
-  "changes": "Listening activity with automatic reconnect. Sharing starts off. Turn it on in Settings.",
+  "changes": "Use the song cover from YouTube Music and refresh it when artwork arrives. Open status from Installed without a sidebar shortcut.",
   "permissions": [
     "native"
   ],
@@ -59,14 +59,14 @@
     },
     {
       "key": "art",
-      "label": "Video artwork",
+      "label": "Cover art",
       "type": "toggle",
       "choices": [
         "Off",
         "On"
       ],
       "default": "On",
-      "hint": "Use the public YouTube thumbnail when available."
+      "hint": "Show the YouTube Music cover or video thumbnail. Local artwork stays private."
     },
     {
       "key": "link",
