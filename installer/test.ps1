@@ -33,11 +33,11 @@ function Exercise-Update([string]$edition) {
     [IO.File]::WriteAllText("$payload\added.dll",'added')
 
     $stamp = "$root\checked"
-    function Invoke-Check([int]$expected,[string]$version,[switch]$KeepTime,[switch]$Manual) {
+    function Invoke-Check([int]$expected,[string]$version,[switch]$KeepTime,[switch]$Manual,[switch]$Startup) {
         if (!$KeepTime -and [IO.File]::Exists($stamp)) {
             [IO.File]::SetLastWriteTimeUtc($stamp,[DateTime]::UtcNow.AddHours(-6))
         }
-        if ($Manual) { & $exe } else { & $exe --auto }
+        if ($Manual) { & $exe } elseif ($Startup) { & $exe --startup } else { & $exe --auto }
         if ($LASTEXITCODE -ne $expected -or [IO.File]::ReadAllText("$root\active.txt") -ne $version -or
             (Test-Path "$root\versions\.stage")) { throw "Unexpected update result for $edition" }
     }
@@ -51,6 +51,11 @@ function Exercise-Update([string]$edition) {
     $prior = [IO.File]::GetLastWriteTimeUtc($stamp)
     Invoke-Check 0 '1.0.0' -KeepTime
     if ([IO.File]::GetLastWriteTimeUtc($stamp) -ne $prior) { throw 'Early check moved the deadline' }
+    Invoke-Check 1 '1.0.0' -Startup -KeepTime
+    if ([IO.File]::GetLastWriteTimeUtc($stamp) -le $prior) { throw 'Startup did not reset the deadline' }
+    Invoke-Check 1 '1.0.0' -Startup -KeepTime
+    Invoke-Check 0 '1.0.0' -KeepTime
+    $prior = [IO.File]::GetLastWriteTimeUtc($stamp)
     Invoke-Check 1 '1.0.0' -Manual -KeepTime
     if ([IO.File]::GetLastWriteTimeUtc($stamp) -le $prior) { throw 'Manual check did not reset the deadline' }
     Invoke-Check 0 '1.0.0' -KeepTime
@@ -77,8 +82,12 @@ function Exercise-Update([string]$edition) {
     [IO.File]::WriteAllBytes($blob,$bytes)
     [IO.File]::WriteAllText("$root\updates.off",'')
     Invoke-Check 0 '1.0.0'
+    $prior = [IO.File]::GetLastWriteTimeUtc($stamp)
+    Invoke-Check 0 '1.0.0' -Startup -KeepTime
+    if ([IO.File]::GetLastWriteTimeUtc($stamp) -ne $prior) { throw 'Disabled startup moved the deadline' }
     [IO.File]::Delete("$root\updates.off")
-    Invoke-Check 0 '1.1.0'
+    [IO.File]::SetLastWriteTimeUtc($stamp,[DateTime]::UtcNow.AddMinutes(-1))
+    Invoke-Check 0 '1.1.0' -Startup -KeepTime
     if ((Test-Path "$next\obsolete.dll") -or !(Test-Path "$next\added.dll") -or
         [IO.File]::ReadAllText("$next\YadaMusic.exe") -ne 'new' -or
         [IO.File]::ReadAllText("$base\YadaMusic.exe") -ne 'old' -or
@@ -87,6 +96,7 @@ function Exercise-Update([string]$edition) {
     [IO.File]::SetLastWriteTimeUtc($stamp,[DateTime]::UtcNow.AddHours(-7))
     $prior = [IO.File]::GetLastWriteTimeUtc($stamp)
     Invoke-Check 0 '1.1.0' -KeepTime
+    Invoke-Check 0 '1.1.0' -Startup -KeepTime
     if ([IO.File]::GetLastWriteTimeUtc($stamp) -ne $prior) { throw 'Stale player moved the deadline' }
     $exe = "$next\YadaUpdate.exe"
     Invoke-Check 0 '1.1.0'

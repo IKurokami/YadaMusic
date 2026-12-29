@@ -1,9 +1,13 @@
 #include "canvas.h"
 #include "ui/identity.h"
+#include "ui/sur.h"
+#include "ui/rail.h"
 #include "audio/visualizer.h"
 #include "choreography.h"
 #include "scroll.h"
 #include "ui/control_center.h"
+#include "ui/dock_motion.h"
+#include "ui/folder_motion.h"
 #include "ui/room_motion.h"
 #include "groups.h"
 #include "ui/search_title.h"
@@ -341,6 +345,107 @@ int wmain(int argc,wchar_t** argv) try {
         vis.clear();
         VERIFY(vis.bass.load()==0.f&&vis.mid.load()==0.f&&vis.high.load()==0.f&&vis.energy.load()==0.f);
     }
+    for(float width:{620.f,960.f,1440.f,2048.f})for(float height:{565.f,768.f,1080.f}){
+        for(int count:{0,1,2,3,4,7,15,24,12456,50000}){
+            Rect window{0,0,width,height};
+            folder::Grid grid(window,count);
+            VERIFY(grid.frame.x>0&&grid.frame.y>0&&grid.rows.b()<height);
+            VERIFY(grid.frame.w>=width*.9f&&grid.frame.h>=height*.9f);
+            if(count>=15&&width>=960)VERIFY(grid.columns>4);
+            if(count)VERIFY(grid.tile(count-1,grid.overflow).b()+35<=grid.rows.b()+.01f);
+            for(float offset:{0.f,grid.overflow*.5f,grid.overflow}){
+                auto [first,end]=grid.visible(count,offset,window);
+                VERIFY(first>=0&&first<=end&&end<=count);
+                VERIFY(end-first<=(int(std::ceil(height/grid.stride))+1)*grid.columns);
+                if(first>0)VERIFY(grid.tile(first-1,offset).y+grid.stride<=window.y+.5f);
+                if(end<count)VERIFY(grid.tile(end,offset).y>=window.b()-.5f);
+                if(count&&offset==grid.overflow)VERIFY(end==count);
+            }
+            Rect art{25,326,172,172};
+            folder::Pocket idle(art,0),hover(art,1);
+            VERIFY(hover.front.y>idle.front.y&&std::abs(hover.front.b()-idle.front.b())<.001f);
+            VERIFY(hover.front.w>idle.front.w*1.12f);
+            for(int step=1;step<=32;++step){
+                folder::Pocket current(art,step/32.f),previous(art,(step-1)/32.f);
+                VERIFY(current.front.w>previous.front.w);
+                VERIFY(std::abs(current.front.cx()-art.cx())<.001f);
+                VERIFY(std::abs(current.front.w*(1-2*current.taper)-idle.front.w)<.001f);
+                VERIFY(std::abs(current.front.b()-idle.front.b())<.001f);
+                VERIFY(current.front.x>=art.x-8&&current.front.r()<=art.r()+8);
+            }
+            for(int index:{0,1,2,std::max(0,count-1)}){
+                if(index>=count)continue;
+                auto start=idle.coverAt(index,count),held=hover.coverAt(index,count);
+                VERIFY(held.y<start.y&&held.w>0);
+                auto sleeve=hover.sleeve(index,count);
+                if(count==1||(index%3==0&&count>=3)){
+                    VERIFY(sleeve.degrees==0&&std::abs(held.cx()-art.cx())<.001f);
+                }else{
+                    VERIFY(std::abs(held.cx()-art.cx())>std::abs(start.cx()-art.cx()));
+                    VERIFY(sleeve.degrees*(held.cx()-art.cx())>0);
+                }
+                for(int step=0;step<=32;++step){
+                    auto pose=folder::Pocket(art,step/32.f).sleeve(index,count);
+                    float a=std::abs(pose.degrees)*.017453293f;
+                    float half=pose.face.w*.5f*(std::cos(a)+std::sin(a));
+                    VERIFY(pose.face.cx()-half>=art.x-8&&pose.face.cx()+half<=art.r()+8);
+                    VERIFY(pose.face.cy()-half>=art.y&&pose.face.cy()+half<=art.b());
+                }
+                auto end=grid.tile(index,index==count-1?grid.overflow:0.f);
+                VERIFY(end.x>=0&&end.r()<width&&end.y>=grid.rows.y-.1f&&end.b()<=grid.rows.b()+.1f);
+                float scroll=index==count-1?grid.overflow:0.f;
+                auto first=folder::project(grid,start,index,count,scroll,0).image;
+                auto last=folder::project(grid,start,index,count,scroll,1).image;
+                float lastProgress=0;
+                for(int frame=0;frame<=120;++frame){
+                    auto flight=folder::project(grid,start,index,count,scroll,frame/120.f);
+                    auto pose=flight.image;
+                    VERIFY(flight.opening>=lastProgress&&pose.w>0&&pose.h>0);
+                    VERIFY(std::isfinite(pose.x)&&std::isfinite(pose.y)&&pose.has(pose.cx(),pose.cy()));
+                    VERIFY(pose.cx()>0&&pose.cx()<width&&pose.cy()>0&&pose.cy()<height);
+                    lastProgress=flight.opening;
+                }
+                VERIFY(first.x==start.x&&first.y==start.y&&first.w==start.w);
+                VERIFY(last.x==end.x&&last.y==end.y&&last.w==end.w);
+            }
+            if(grid.columns>=3&&count>=grid.columns){
+                int middle=(grid.columns-1)/2;
+                auto rim=folder::project(grid,art,0,count,0,.52f);
+                auto inner=folder::project(grid,art,middle,count,0,.52f);
+                VERIFY(rim.depth>inner.depth&&rim.image.w>inner.image.w);
+                VERIFY(rim.image.cy()<inner.image.cy()||count<=grid.columns);
+            }
+        }
+    }
+    // Opening from a bottom player must not squeeze its wide page into
+    // the narrower Settings pane, even on a partial Back / reopen.
+    for(auto hz:{30,60,120,165})for(float width:{760.f,1400.f,1920.f}){
+        const Rect gear=controls::settings(controls::destination(width,880));
+        const Rect parent{90,76,width-106,688};
+        const Rect page=width<1030?parent:Rect{90,76,width-534,788};
+        const Rect back{page.x+26,page.y+18,40,40};
+        Spring launch;
+        for(int i=0;i<2*hz;i++){
+            if(i==0||i==hz/6||i==hz/3||i==hz){
+                const auto before=controls::SettingsFlight(gear,page,launch.unit());
+                launch.to(1-launch.goal);
+                const auto after=controls::SettingsFlight(gear,page,launch.unit());
+                VERIFY(before.frame.x==after.frame.x&&before.frame.w==after.frame.w);
+            }
+            launch.step(1./hz,dock::settle,false,.00025);
+            const float t=launch.unit();
+            const controls::SettingsFlight flight(gear,page,t);
+            VERIFY(std::abs(flight.content.w/flight.content.h-page.w/page.h)<.0001f);
+            VERIFY(flight.content.w+.001f>=flight.frame.w&&flight.content.h+.001f>=flight.frame.h);
+            auto hit=flight.hit(back,page);
+            VERIFY(std::abs(hit.cx()-flight.content.x-46*flight.scale)<.001f);
+            auto clip=controls::parentClip(parent,page,dock::Path(t).vertical);
+            VERIFY(clip.x==parent.x&&clip.h==parent.h&&clip.w<=parent.w&&clip.w>=page.w);
+            if(t==1)VERIFY(flight.frame.w==page.w&&hit.x==back.x&&clip.w==page.w);
+            if(!t)VERIFY(flight.frame.x==gear.x&&flight.frame.h==gear.h&&clip.w==parent.w);
+        }
+        VERIFY(!launch.active()&&!launch.x);
+    }
     for(float width:{620.f,785.f,1440.f})for(float height:{565.f,900.f})
     for(float button:{44.f,54.f,64.f}){
         Rect from{TitleBar{width}.right()-button,16,button,44};
@@ -377,6 +482,32 @@ int wmain(int argc,wchar_t** argv) try {
         }
     }
     for(float width=620;width<=1600;width+=1){
+        TitleBar mac{width,true};
+        VERIFY(mac.light(2).r()==mac.light(0).x&&mac.light(0).r()==mac.light(1).x);
+        VERIFY(mac.light(1).r()<mac.minimum()&&mac.light(2).cy()==mac.home().cy());
+        for(float height:{480.f,540.f,768.f,1080.f})for(bool playing:{false,true}){
+            Rect pane{142,0,width-142,height};
+            auto safe=TitleBar::content(pane,height,playing);
+            VERIFY(safe.y>mac.home().b()&&safe.w==pane.w&&safe.h>0);
+            VERIFY(safe.b()<(playing?height-TitleBar::dockOffset-TitleBar::dockHeight:height));
+            VERIFY(TitleBar::content(safe,height,playing).h==safe.h);
+        }
+        auto query=mac.home(), expanded=mac.expanded(false), edit=mac.expanded(true);
+        VERIFY(query.x>=mac.minimum()&&query.w>=230&&query.r()<=mac.right()-(mac.addLabel()?226:124));
+        VERIFY(expanded.x>=mac.minimum()&&expanded.r()<=mac.right()-112&&expanded.w>=query.w);
+        VERIFY(edit.x>=mac.minimum()&&edit.r()<=mac.right()&&edit.w>=expanded.w);
+        rail::Track sidebar(width,680,true);
+        rail::MusicBar bar(width);
+        const float titleEnd=bar.centre-.5f*bar.width;
+        const float toolsStart=bar.centre+.5f*bar.width;
+        VERIFY(bar.left>=sidebar.w&&bar.left>133&&bar.width>=230);
+        VERIFY(titleEnd-bar.left>=114&&mac.right()-toolsStart>=114);
+        if(sidebar.w<150){
+            rail::Track compact(width,480,true);
+            VERIFY(compact.row(rail::count)<=480-55);
+        }
+        VERIFY(sidebar.w==rail::width(width,true)&&sidebar.pitch>0);
+        VERIFY(width>=820?sidebar.w>=170:sidebar.w==rail::width(width));
         TitleBar toolbar{width};
         auto rest=toolbar.home(),notice=toolbar.expanded(false),focus=toolbar.expanded(true);
         VERIFY(rest.w>=230&&notice.w>=rest.w&&focus.w>=notice.w);
@@ -385,6 +516,11 @@ int wmain(int argc,wchar_t** argv) try {
         if(width<935)VERIFY(notice.w>=rest.w+50&&focus.w>=rest.w+100);
     }
     {
+        auto day=sur::palette(false,{},false),night=sur::palette(true,{},false);
+        VERIFY(day.ink.g<.2f&&day.surface.g>.9f&&night.ink.g>.9f&&night.surface.g<.2f);
+        VERIFY(day.accent.b>day.accent.r&&night.accent.b>night.accent.r);
+        auto tinted=sur::palette(false,night,true);
+        VERIFY(tinted.bg.g!=day.bg.g&&tinted.accent.b==day.accent.b&&tinted.surface.g==day.surface.g);
         Cache<int> weighted{3,12};
         weighted.add(1,7,5);weighted.add(2,4,6);
         VERIFY(*weighted.find(1)==7);

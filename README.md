@@ -1,49 +1,48 @@
 <div align="center">
   <h1>YadaMusic</h1>
   <p>Keep the song—or its music video—in view while you browse. Mix two tracks, follow synced lyrics, or invite friends to sing and talk together.</p>
-  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.5.3/YadaMusic-Full-2.5.3-Setup.exe">Windows Full (2.5.3)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.5.3/YadaMusic-Lite-2.5.3-Setup.exe">Windows Lite (2.5.3)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
-  <a href="media/v230-full-osu.png"><img src="media/v230-full-osu.png" width="100%" alt="YadaMusic Full 2.3.0 with the local osu! library and a song expanded to show four difficulties"></a>
-  <a href="media/v230-full-pulse.png"><img src="media/v230-full-pulse.png" width="49%" alt="Pulse showing the notes of a local osu! beatmap"></a>
-  <a href="media/v230-lite-lyrics.png"><img src="media/v230-lite-lyrics.png" width="49%" alt="Word highlighting in YadaMusic Lite 2.3.0"></a>
-  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-253">What’s new in 2.5.3</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="#set-up-windhawk">Windhawk setup</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.6.0/YadaMusic-Full-2.6.0-Setup.exe">Windows Full (2.6.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.6.0/YadaMusic-Lite-2.6.0-Setup.exe">Windows Lite (2.6.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
+  <a href="media/v260-home.png"><img src="media/v260-home.png" width="100%" alt="YadaMusic 2.6.0 with the Apple Music layout on Windows"></a>
+  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-260">What’s new in 2.6.0</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="#set-up-windhawk">Windhawk setup</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ## Get YadaMusic
 
-**Windows 2.5.3 is now available (December 28, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.5.3/SHA256SUMS-Windows.txt).
+**Windows 2.6.0 is now available (December 29, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.6.0/SHA256SUMS-Windows.txt).
 
 | Platform | Download | What you get |
 | --- | --- | --- |
-| Windows x64 · **2.5.3 stable** | [Full Setup · 66.6 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.5.3/YadaMusic-Full-2.5.3-Setup.exe) · [Full ZIP · 71.1 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.5.3/YadaMusic-Full.zip) | Video, Remix, karaoke, kinetic lyrics, Furifont and local osu! playback. The osu! scanner requires .NET Runtime x64 8 or later. |
-| Windows x64 · **2.5.3 stable** | [Lite Setup · 11.5 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.5.3/YadaMusic-Lite-2.5.3-Setup.exe) · [Lite ZIP · 9.9 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.5.3/YadaMusic-Lite.zip) | Audio playback, word highlighting, a ten-band EQ and shared listening rooms. |
+| Windows x64 · **2.6.0 stable** | [Full Setup · 67.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.6.0/YadaMusic-Full-2.6.0-Setup.exe) · [Full ZIP · 72.3 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.6.0/YadaMusic-Full.zip) | Video, Remix, karaoke, kinetic lyrics, Furifont and local osu! playback. The osu! scanner requires .NET Runtime x64 8 or later. |
+| Windows x64 · **2.6.0 stable** | [Lite Setup · 12.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.6.0/YadaMusic-Lite-2.6.0-Setup.exe) · [Lite ZIP · 11.1 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.6.0/YadaMusic-Lite.zip) | Audio playback, word highlighting, a ten-band EQ and shared listening rooms. |
 | Android 8+ · **0.2.0 preview** | [APK · 4.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-Android-0.2.0-preview.apk) | A debug-signed test build with background playback, a local music scanner and Remix Studio. |
 | iOS & iPadOS 18+ · **0.2.0 preview** | [Simulator · 8.2 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-Simulator.zip) · [Xcode project](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-source.zip) | An unsigned Simulator app for Mac. To run it on an iPhone or iPad, build and sign the project in Xcode. |
 
-Download the SHA-256 checksums from the [Windows 2.5.3 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.5.3) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
+Download the SHA-256 checksums from the [Windows 2.6.0 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.6.0) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
 
-**On Windows**, run Setup for your edition or extract the entire portable ZIP into a new folder and open `YadaMusic.exe`. Choose **Add music** for local files or **Home** to browse YouTube Music. Guest browsing works without an account. Sign in for your personal library.
+**On Windows**, run Setup for your edition or extract the entire portable ZIP into a new folder and open `YadaMusic.exe`. Choose **Settings → Library → Music folders** for local files or **Home** to browse YouTube Music. Guest browsing works without an account. Sign in for your personal library.
 
-The [Windows installer build](installer/README.md) adds Start Menu shortcuts, Windows uninstall support and automatic updates for each edition. Installed copies can check for updates under **Settings → About**. Portable ZIP builds never run the updater.
+The [Windows installer build](installer/README.md) adds Start Menu shortcuts, Windows uninstall support and automatic updates for each edition. By default, it checks on every launch, when reopened from the tray and every six hours while running. When an update is ready, use the up arrow in the title bar or **Settings → About → Restart to update**. Portable ZIP builds never run the updater.
 
 **Upgrading from Pixel Music** brings your default library, playlists, saved mixes, preferences and imported lyrics into `%LOCALAPPDATA%\YadaMusic` on first launch. The old profile stays in place. Sign in again for personalized results. A custom `--profile` keeps its data separate.
 
 **On mobile**, play your own audio, make playlists, reorder the queue and follow line-timed LRC lyrics. Android can browse the online catalog as a guest. iOS can save YouTube Music links and open them again. Online playback opens outside the app. The mobile previews do not yet include account sync, shared rooms, DJ decks or Pulse. See the [Android guide](android/README.md) and [iPhone and iPad guide](ios/README.md).
 
-## What’s new in 2.5.3
+## What’s new in 2.6.0
 
-- **Setup** · Preview the actual player in Light and Dark on the welcome screen. Choose **System** to follow the Windows app theme, or pick a fixed appearance. The previews work offline.
-- **Motion** · Turn off **Reduce motion** in Setup or **Settings → General** to keep YadaMusic animations on even when Windows animation effects are off. The choice applies to the player and taskbar panel and survives a restart. Until you choose, YadaMusic follows Windows.
-- **Recent pages** · Open Recent with **Ctrl+M**. Previews use the shape of each page and leave less empty space between windows. Short lists stay short. Arrow keys follow the layout, and the remaining pages move into place when you close one. Narrow windows keep the stack.
-- **Taskbar** · Opening the desktop player from Taskbar Now Playing now brings the player forward as the animation ends, including when another window was covering it.
+- **Two layouts** · Apple Music is the default when no layout is saved. Browse full-height pages with a library sidebar, Mac-style window controls and a floating player. Switch back to Material 3 Expressive in **Settings → Themes**. This is a visual layout for YadaMusic and does not connect to Apple’s streaming service.
+- **Interactive Setup** · Try a layout for 1.5 seconds before the drawer returns. Choose light, dark or system colours and adjust motion independently. Settings now groups controls into seven tabs.
+- **Library and sharing** · Hover over a folder to fan out its covers. Right-click or hold to browse a scrollable preview. Track menus now offer **Copy link**.
+- **Navigation and playback** · Radio responds to Focused, Balanced and Discovery. Recent pages, refresh previews and taskbar controls follow the layout. Back history is bounded, and pressing Settings again closes it.
+- **Windows updates** · With automatic updates enabled, installed copies check on launch, when reopened from the tray and every six hours while running. Use **Settings → About → Restart to update** when ready. Portable copies update manually.
 
-<a href="media/v253-setup.png"><img src="media/v253-setup.png" width="49%" alt="Light and Dark previews in YadaMusic Setup"></a>
-<a href="media/v253-recent.png"><img src="media/v253-recent.png" width="49%" alt="Recent pages with content-sized previews"></a>
+<a href="media/v260-layout.png"><img src="media/v260-layout.png" width="49%" alt="Try both layouts in Setup"></a>
+<a href="media/v260-songs.png"><img src="media/v260-songs.png" width="49%" alt="Songs with the floating player in dark mode"></a>
 
 ## Set up Windhawk
 
 1. On a [supported Windows 11 x64 build](windhawk/README.md#compatibility-and-limits), open [Windhawk](https://windhawk.net/) **2.0 beta 1 or newer**. In **Settings**, turn on **Show external mods**.
 2. In **Explore**, search for **YadaMusic Taskbar Now Playing** by **IKurokami**. This [external listing is awaiting review](https://github.com/ramensoftware/windhawk-mods/pull/9392#issuecomment-8146874327). Check the [source](https://raw.githubusercontent.com/IKurokami/windhawk-mods/90997d782794e30bf705f3c89ec1d8ad8543197b/mods/yadamusic-taskbar.wh.cpp) before you install it. Enable only one copy. If you already run local mod **0.2.1**, you can keep it.
-3. In YadaMusic Full or Lite, enable **Settings → General → Startup and closing → Taskbar Now Playing**. Start a song. The first connection can take up to 30 seconds.
+3. In YadaMusic Full or Lite, enable **Settings → General → Windows taskbar → Taskbar Now Playing**. Start a song. The first connection can take up to 30 seconds.
 4. Hover over the cover near the system tray to open Now Playing. Click the microphone to show lyrics or the cover to open the app. Right-click anywhere on the compact player and choose **Exit** to quit. Click outside the menu to dismiss it.
 
 [Manual installation, supported builds and troubleshooting](windhawk/README.md)
@@ -84,8 +83,8 @@ Open an artist on the left while the current track stays on the right. Hold a so
 - **Add to queue** puts songs below the playing track in the order you add them. **Play next** moves a selection to the front. After those songs finish, playback continues through **Autoplay** one track at a time. Hold and drag a row to change its position. Shuffle leaves queued songs in order.
 - Choose a radio filter in **Up next** to refresh Autoplay from the playing track. The current song keeps playing. Earlier songs and manual picks keep their positions even if the new suggestions take a while to load.
 - **Local artist portraits** use `artist.jpg` next to a song or in the artist folder above an album. PNG and WebP work too.
-- **Settings → General → Appearance** controls **Liquid Glass dimming** and Reduce motion. Hold the slider to preview the change in the Island player or search panel. The thumb shows the current percentage. At 0% the original colours are preserved. Higher values darken the sharp backdrop and brighten text, icons and buttons inside the glass.
-- **Lyrics** stay in Now playing while you browse. Select the microphone beside the timer, choose a timed line to seek, or press **Follow** to return to the current line. Under **Settings → Library → Lyrics sources**, pick a default or choose a source for one song — including local files, embedded tags, online services and a **Custom API** (SRT, WebVTT, QRC text, TTML and LRC supported). Choose **Classic** or **Apple Music** under **Lyrics list theme**. Full adds kinetic effects. [Lyrics and timing](LYRICS.md) · [Gestures and previews](EXPRESSIVE.md)
+- **Settings → Themes → Motion and transparency** controls **Liquid Glass dimming** and Reduce motion. Hold the slider to preview the change in the Island player or search panel. The thumb shows the current percentage. At 0% the original colours are preserved. Higher values darken the sharp backdrop and brighten text, icons and buttons inside the glass.
+- **Lyrics** stay in Now playing while you browse. Select the microphone beside the timer, choose a timed line to seek, or press **Follow** to return to the current line. Under **Settings → Lyrics → Lyrics sources**, pick a default or choose a source for one song — including local files, embedded tags, online services and a **Custom API** (SRT, WebVTT, QRC text, TTML and LRC supported). Choose **Classic** or **Apple Music** under **Lyrics list theme**. Full adds kinetic effects. [Lyrics and timing](LYRICS.md) · [Gestures and previews](EXPRESSIVE.md)
 
 ## Mix two tracks or save a sound in Full
 
@@ -111,7 +110,7 @@ Press **Ctrl + T** on Windows. Select a network and choose **Create room** in ei
 
 In Full, register for a solo, open a duet or join a partner. Turn on **Voice chat** so everyone can speak at once, and adjust individual participant mic levels up to **500%**. The host manages turns, receives live Dynamic Island / tray notifications for requests and joins, and can [reduce the lead voice or all recorded vocals](docs/Vocals.md). Microphones start muted. **Ctrl + Shift + M** toggles sharing and **Hear myself** controls local monitoring. [Room setup and timing](LISTEN_TOGETHER.md)
 
-[Check your edition and version in Settings → About](media/v230-full-about.png)
+[Find Settings in the Apple Music sidebar](media/v260-settings.png) and open **About** to check your edition and version.
 
 ## Find your way around
 
@@ -152,7 +151,7 @@ The `NewYear` build includes both the regular visuals and the January 1 theme. I
 
 **New Year welcome** checks the current profile’s listening history. A previous listen or a completed greeting suppresses future greetings in that profile. The player prefers an existing local recording. You can also point to your own MP3 by placing its absolute path in a UTF-8 file named `NewYear.txt` next to the executable.
 
-Windows 2.4.1, 2.4.2, 2.5.0, 2.5.1, 2.5.2 and 2.5.3 packages include `assets/NewYear.flac` as an offline fallback. This excerpt of ABBA’s “Happy New Year” stays out of the saved library. It is separate from the GPL source code. Source builds omit the audio by default. To package the same edit, pass `-DYADA_NEW_YEAR_CLIP=<absolute-path-to-NewYear.flac>` to CMake. The packaging step checks its SHA-256 digest.
+Windows 2.4.1, 2.4.2, 2.5.0, 2.5.1, 2.5.2, 2.5.3 and 2.6.0 packages include `assets/NewYear.flac` as an offline fallback. This excerpt of ABBA’s “Happy New Year” stays out of the saved library. It is separate from the GPL source code. Source builds omit the audio by default. To package the same edit, pass `-DYADA_NEW_YEAR_CLIP=<absolute-path-to-NewYear.flac>` to CMake. The packaging step checks its SHA-256 digest.
 
 An idle player starts the greeting ahead of the saved queue. A manual pause, mute, sleep timer, shared session, active performance or osu! gameplay delays the welcome. The player leaves system volume and saved remix settings alone.
 

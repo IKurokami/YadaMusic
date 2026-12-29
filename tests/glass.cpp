@@ -22,6 +22,87 @@ int main()try{
     // colour outside the panel, the highlight and the setting survive a
     // nested menu. Zero restores the exact unmodified frame.
     c.resize(960,580,96);
+    // Interrupt a dissolve at a nontrivial opacity. Flattening the previous
+    // two pages must leave the exact same pixels before the next fade starts.
+    {
+        Rect pane{120,24,800,480};
+        c.begin(Color::rgb(0),false);
+        c.beginPage(pane,Color::rgb(0xd12a50));
+        c.box({159,63,91,64},12,Color::rgb(0xffffff));
+        c.endPage();
+        c.turnPage();
+        c.beginPage(pane,Color::rgb(0x2483de));
+        c.box({305,94,30,110},6,Color::rgb(0));
+        c.endPage();
+        c.drawPage(pane);
+        c.drawPage(pane,true,.63f);
+        c.capture(file);check(c.end());
+        Frame before(file);
+        c.turnPage();
+        c.begin(Color::rgb(0),false);
+        c.blendPrevious(.63f);
+        c.beginPage(pane,Color::rgb(0x31ff58));
+        c.endPage();
+        c.drawPage(pane);
+        c.drawPage(pane,true);
+        c.capture(file);check(c.end());
+        Frame after(file);
+        auto sample=before.pixels[300*before.w+500];
+        if((sample&255)<60||((sample>>16)&255)<100||before.pixels!=after.pixels)
+            throw std::runtime_error("Interrupted page dissolve changed the visible frame");
+    }
+    // Exercise the final composited pixels, including a bright stroke
+    // inside the pill. The adjacent toolbar must remain pixel identical.
+    for(bool solid:{false,true}){
+        c.solidMaterials=solid;
+        auto squeeze=[&](float x,float pressure,float core){
+            c.begin(Color::rgb(0),false);
+            Rect pill{140,50,560,48};
+            c.box(pill,24,Color::rgb(0xffffff));
+            c.box({200,70,440,8},0,Color::rgb(0xff0000));
+            c.box({704,47,36,53},9,Color::rgb(0x26fa53));
+            c.squeezeIsland(pill,24,x,pill.cy(),pressure,core);
+            c.capture(file);check(c.end());return Frame(file);
+        };
+        auto idle=squeeze(420,0,0),tap=squeeze(420,1,0),deep=squeeze(420,1,1),left=squeeze(230,1,1);
+        auto height=[](const Frame& image,int x,unsigned channel=16){
+            int count=0;
+            for(int y=36;y<112;++y)count+=((image.pixels[y*image.w+x]>>channel)&255)>127;
+            return count;
+        };
+        if(height(idle,420)!=48||height(tap,420)>=48||height(deep,420)>=height(tap,420)||
+           height(deep,420)<20||height(deep,420)>28||height(deep,296)<54||height(deep,544)<54||
+           height(left,230)>28||height(left,420)<46)
+            throw std::runtime_error("Island pressure did not follow the contact");
+        if(height(deep,420)-height(deep,420,8)>=8)
+            throw std::runtime_error("Island content did not compress with the shell");
+        for(int y=30;y<120;++y)for(int x=702;x<746;++x){
+            auto idx=y*idle.w+x;
+            if(idle.pixels[idx]!=deep.pixels[idx]||idle.pixels[idx]!=left.pixels[idx])
+                throw std::runtime_error("Island distorted neighboring toolbar");
+        }
+    }
+    c.solidMaterials=false;
+    {
+        // Full-window blur must cover the toolbar and both sides of
+        // the app, and closing must restore the original pixels.
+        auto backdrop=[&](float amount){
+            c.begin(Color::rgb(0),false);
+            for(int x=0;x<960;x+=8)c.box({float(x),0,4,580},0,Color::rgb(0xffffff));
+            Lens lens{};
+            lens.material=Lens::Material::FolderBackdrop;
+            lens.opacity=amount;
+            if(amount>0)c.glass({0,0,960,580},Color::rgb(0).alpha(.5f),lens);
+            c.capture(file);check(c.end());return Frame(file);
+        };
+        auto clear=backdrop(0),soft=backdrop(1),restored=backdrop(0);
+        if(clear.pixels!=restored.pixels)throw std::runtime_error("Folder backdrop remained after close");
+        for(int y:{12,267,555})for(int x:{32,456,904}){
+            auto l=int(soft.pixels[y*soft.w+x]&255);
+            auto r=int(soft.pixels[y*soft.w+x+4]&255);
+            if(l<30||l>100||std::abs(l-r)>12)throw std::runtime_error("Folder backdrop left sharp stripes");
+        }
+    }
     // The first nonzero shoulder must not move the entire right rim.
     auto cover=[&](float energy){
         c.begin(Color::rgb(0x192234),false);
@@ -39,7 +120,7 @@ int main()try{
             pulse+=idle.pixels[i]!=first.pixels[i];extent+=idle.pixels[i]!=shown.pixels[i];
             if(idle.pixels[i]!=again.pixels[i])throw std::runtime_error("Unstable volume rim");
         }
-        if(pulse>32||extent<2000)throw std::runtime_error("Volume shoulder popped or did not open");
+        if(pulse>32||extent<2000)throw std::runtime_error(std::format("Volume shoulder pulse {}, extent {}",pulse,extent));
     }
     auto itemFrame=[&](int dim,bool solid=false){
         c.glassDim=dim;c.solidMaterials=solid;

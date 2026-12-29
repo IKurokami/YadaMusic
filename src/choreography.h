@@ -44,20 +44,42 @@ enum class IslandMode { Rest,Playback,Lyric,Upcoming,Track,Loading,Notice,Editin
 // drawer or the window controls. A focused field owns the search overlay.
 struct TitleBar {
     float width;
+    bool bigSur=false;
     static constexpr float left=72;
+    float minimum()const{return bigSur?142.f:left;}
+    static constexpr float musicCenter=34.f;
+    static constexpr float musicTop=musicCenter+32.f;
+    static constexpr float dockHeight=66.f,dockOffset=23.f;
+    // Page textures extend under the floating bars. Only fixed controls,
+    // focus targets and the resting ends of a list use this safe area.
+    static Rect content(Rect pane,float height,bool playing){
+        float top=std::max(pane.y,musicTop);
+        float bottom=std::min(pane.b(),height-(playing?dockHeight+dockOffset+7.f:12.f));
+        return {pane.x,top,pane.w,std::max(0.f,bottom-top)};
+    }
+    static constexpr Rect lights(){return {11,musicCenter-18,75,36};}
+    static constexpr Rect light(int index){
+        // Commands are minimise, maximise, close. Keep their visual and
+        // pointer geometry together at fractional display scales.
+        return {lights().x+25*((index+1)%3),lights().y,25,lights().h};
+    }
     bool wordmark()const{return width>=785;}
     bool addLabel()const{return width>=880;}
-    float right()const{return width-148;}
+    float right()const{return width-(bigSur?16:148);}
     Rect home()const{
         float start=wordmark()?236.f:76.f;
+        if(bigSur){
+            start=wordmark()?231.f:minimum();
+            return {start,musicCenter-19,std::min(526.f,right()-(addLabel()?226.f:124.f)-start),38};
+        }
         float end=width-(addLabel()?368.f:310.f);
         return {start,15,std::min(556.f,end-start),46};
     }
     Rect expanded(bool editing)const{
         auto base=home();
-        float end=editing?right()-6:width-262;
+        float end=editing?right()-6:bigSur?right()-112:width-262;
         float limit=editing?640.f:592.f;
-        float x=std::clamp(end-limit,left,base.x);
+        float x=std::clamp(end-limit,minimum(),base.x);
         return {x,base.y,std::min(limit,end-x),base.h};
     }
 };

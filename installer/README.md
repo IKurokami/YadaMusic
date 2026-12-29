@@ -7,11 +7,17 @@ has its own installation and update preference. Both editions and the portable
 player use the existing YadaMusic profile. Uninstalling from Windows keeps that profile.
 
 **Settings → About** includes **Automatic updates** and **Check for updates**.
-The installed player checks after launch and every six hours while running,
-including in the tray. A resume or clock change recalculates the time left
-since the last attempt. Manual checks bypass the wait and restart the interval.
-The background worker applies changes for the next launch without interrupting
-playback. Quit the tray player before reopening to use a staged version.
+With automatic updates enabled, the installed player checks every time it
+starts or reopens from the tray, even after a recent check. It also checks
+every six hours while running, including in the tray. A resume or clock
+change recalculates the time left since the last attempt. Manual checks
+also bypass the wait and restart the interval.
+
+After the download is verified, use the up arrow beside the window controls
+in Apple Music, the **Update** button in Material 3 Expressive, or
+**Settings → About → Restart to update**. Choose **Restart now** or **Later**
+to keep listening. In the tray, use **Restart to update** or exit the player
+and reopen it from its shortcut.
 There is no service or scheduled task. Portable ZIP builds omit the updater.
 
 Early 2.3.x installers may show an SslProtocolType error before reaching GitHub.

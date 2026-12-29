@@ -2,9 +2,16 @@
 1 ICON "../assets/YadaMusic.ico"
 211 RCDATA "../assets/setup-light.png"
 212 RCDATA "../assets/setup-dark.png"
+#if YADA_FULL
+213 RCDATA "../assets/setup-apple-full-light.png"
+214 RCDATA "../assets/setup-apple-full-dark.png"
+#else
+213 RCDATA "../assets/setup-apple-lite-light.png"
+214 RCDATA "../assets/setup-apple-lite-dark.png"
+#endif
 1 VERSIONINFO
- FILEVERSION 2,5,3,0
- PRODUCTVERSION 2,5,3,0
+ FILEVERSION 2,6,0,0
+ PRODUCTVERSION 2,6,0,0
  FILETYPE VFT_APP
 BEGIN
  BLOCK "StringFileInfo"
@@ -18,8 +25,8 @@ BEGIN
 #endif
    VALUE "OriginalFilename", "YadaMusic.exe"
    VALUE "ProductName", "YadaMusic for Windows"
-   VALUE "FileVersion", "2.5.3"
-   VALUE "ProductVersion", "2.5.3"
+   VALUE "FileVersion", "2.6.0"
+   VALUE "ProductVersion", "2.6.0"
    VALUE "LegalCopyright", "GPL-3.0-or-later"
   END
  END

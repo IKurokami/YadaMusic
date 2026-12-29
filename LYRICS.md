@@ -2,7 +2,7 @@
 
 ## Danh sách lời và giao diện Apple Music
 
-Danh sách lời mặc định dùng giao diện **Apple Music**. Để đổi sang **Classic**, mở **Settings → Library → Lyrics list theme** hoặc bấm nút bánh răng ở góc trên bên phải **Lyrics list**. Ứng dụng ghi nhớ lựa chọn của bạn.
+Danh sách lời mặc định dùng giao diện **Apple Music**. Để đổi sang **Classic**, mở **Settings → Lyrics → Lyrics list theme** hoặc bấm nút bánh răng ở góc trên bên phải **Lyrics list**. Ứng dụng ghi nhớ lựa chọn của bạn.
 
 Giao diện **Apple Music** hiển thị ảnh bìa, thời gian và lời trên nền lấy màu từ bài hát. Nút quay lại và bánh răng tự ẩn sau hai giây. Di chuột để hiện lại, bấm ảnh bìa để phát hoặc tạm dừng, kéo trên thanh thời gian để tua. Nhấn **F11** để bật hoặc tắt toàn màn hình.
 
@@ -36,7 +36,7 @@ Tệp LRC chỉ có mốc đầu câu không ghi chính xác lúc ca sĩ ngừng
 
 ## Tệp và nguồn lời
 
-Trong **Settings → Library → Lyrics sources**, chọn **Default** để đặt nguồn chung. Khi đang nghe, mở **Lyrics sources** trong danh sách lời hoặc bảng công cụ trên ảnh bìa rồi chọn **This song**. Ứng dụng đổi lời ngay và lưu lựa chọn riêng cho bài đó trên máy. Bấm **Use default** để bài này theo nguồn chung trở lại. **Automatic** trong **This song** luôn tự chọn, kể cả khi nguồn chung là một dịch vụ cụ thể.
+Trong **Settings → Lyrics → Lyrics sources**, chọn **Default** để đặt nguồn chung. Khi đang nghe, mở **Lyrics sources** trong danh sách lời hoặc bảng công cụ trên ảnh bìa rồi chọn **This song**. Ứng dụng đổi lời ngay và lưu lựa chọn riêng cho bài đó trên máy. Bấm **Use default** để bài này theo nguồn chung trở lại. **Automatic** trong **This song** luôn tự chọn, kể cả khi nguồn chung là một dịch vụ cụ thể.
 
 | Lựa chọn | Cách lấy lời |
 |---|---|

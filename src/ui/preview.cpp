@@ -1,6 +1,7 @@
 #include "ui/app.h"
+#include "ui/sur.h"
 #include "ui/cover_frame.h"
-#include "ui/lift.h"
+#include "ui/preview_art.h"
 
 namespace pm {
 namespace {
@@ -25,7 +26,7 @@ bool eligible(const Control* n,bool deliberate){
         case Page::Music:case Page::Lyrics:case Page::Tuner:case Page::Duplicates:return deliberate;
         default:return false;
         }
-    case A::MusicOfficial:return deliberate&&a.slot==-1&&n->bounds.h>80;
+    case A::MusicCopyLink:return deliberate&&a.slot==-1&&n->bounds.h>80;
     case A::Tab:case A::Suggestion:case A::SearchSource:case A::LibrarySource:case A::MusicFilter:case A::SearchExpand:
     case A::More:case A::Like:case A::MusicMore:case A::Bookmark:
     case A::QueueSheet:case A::ShowUpcoming:case A::Previous:case A::Next:case A::Play:
@@ -53,6 +54,10 @@ App::LiftOrigin::LiftOrigin(App& a,Control& item){
         a.peek.retarget=false;
     }
     if(a.peek.retarget||item.key!=a.peek.key)return;
+    // A folder transfers its individual sleeves and lip to the overlay.
+    // The generic whole-card lift would hide their anchor twice.
+    if(item.action.type==A::Collection&&a.dest.page==Page::Library&&a.dest.tab==Tab::Folders&&
+       !a.peek.parent&&a.peek.stack.size()==1&&a.peek.stack.back().kind==PreviewKind::Folder)return;
     app=&a;count=a.visible.size();
     a.peek.image={};a.peek.imageRadius=0;
     lift::Motion motion(item.bounds,a.peek.open.unit());
@@ -107,7 +112,10 @@ void App::previewMotion(){
         if(!previewSlide.active())previewSlide.previous={};
         else moving=true;
     }
-    lift::advance(peek.open,dt,reduce);
+    if(!peek.parent&&peek.stack.size()==1&&peek.stack.back().kind==PreviewKind::Folder&&
+       peek.action.type==A::Collection)
+        peek.open.step(std::min(dt,.033),peek.shown()?Token{156,1}:Token{205,1},reduce,.00035);
+    else lift::advance(peek.open,dt,reduce);
     if(!peek.shown()){
         if(hot==peek.key)hoverStart=clock;
         if(peek.open.v<=0&&peek.open.unit()<=lift::docked)replacePreview({});
@@ -212,6 +220,7 @@ bool App::openPreview(Control& n,bool deliberate,bool held){
        !eligible(&n,deliberate)||(!deliberate&&(pages.menu||shade.active||(coverLyrics&&!upNext.open))))return false;
     Preview value;
     auto a=n.action;
+    if(!deliberate&&a.type==A::Collection&&dest.page==Page::Library&&dest.tab==Tab::Folders)return false;
     value.key=n.key;value.action=a;value.x=mx;value.y=my;
     value.source=n.bounds;value.held=held;value.pinned=deliberate;
     value.playlistRow=dest.playlist&&(a.type==A::Select||
@@ -220,6 +229,9 @@ bool App::openPreview(Control& n,bool deliberate,bool held){
     value.coverStage=deliberate&&a.type==A::Expand;
     value.tray=a.type==A::Jump&&upNext.open&&upNext.rows.has(n.bounds.cx(),n.bounds.cy());
     if(!previewContent(value))return false;
+    if(a.type==A::Collection&&value.browsing()&&a.arg<groups.size()&&
+       groups[a.arg].title.empty()&&!n.label.empty())
+        value.name=value.stack.front().title=n.label;
     if(a.type==A::Suggestion){
         // Keep the suggestion list frozen but let the preview own input.
         // Returning to search restores the query and the editing surface.
@@ -237,6 +249,12 @@ bool App::openPreview(Control& n,bool deliberate,bool held){
         releaseCandidates(Drag::Type::None);
         if(!value.tray||!drag.hold.cover)drag={};
         pressed=focus=0;
+    }
+    if(a.type==A::Collection&&dest.page==Page::Library&&dest.tab==Tab::Folders&&
+       peek.key==n.key&&!peek.shown()&&peek.browsing()&&value.browsing()){
+        // A second right click reverses the same spring, even mid-flight.
+        value.open=peek.open;
+        value.stack.back().list=peek.stack.back().list;
     }
     value.open.to(1);
     replacePreview(std::move(value));
@@ -422,7 +440,7 @@ void App::previewAction(Action a){
 void App::previewArtwork(Rect photo,float round){
     auto& p=peek;
     if(p.onlineSong())musicCover(p.id,p.entry.image,photo,round,false,true);
-    else cover(p.id,photo,round,p.action.type==A::Expand);
+    else cover(p.id,photo,round,true);
 }
 void App::previewActions(Rect menu,bool vertical,float progress){
     connected(menu,std::span(peek.choices).first(peek.count),vertical,peek.coverStage?16.f:15.f,progress);
@@ -434,6 +452,7 @@ void App::previewDock(Rect window,float progress){
     peek.menu=dock;
     if(progress<=.01f)return;
     canvas.previewGlass(dock,31,theme,mx,my,progress);
+    canvas.box(dock,canvas.bigSur?13:31,theme.surface.alpha(.88f*progress));
     Canvas::GlassItems lit(canvas,progress);
     if(progress<1)canvas.mask(dock.inset(-1),0,progress);
     auto ink=theme.onTint;
@@ -460,7 +479,8 @@ void App::drawPreview(){
     bool remote=root.catalogRow();
     bool video=remote&&p.entry.kind==yt::Kind::Video;
     bool detached=p.removed||found==visible.end()||(*found)->action!=root.action||
-       (collection&&(root.action.arg>=groups.size()||groups[root.action.arg].title!=(*found)->label))||
+       (collection&&(root.action.arg>=groups.size()||
+        (root.origin.key&&root.origin.label!=(*found)->label)))||
        (remote&&(!dest.music||size_t(root.action.slot)>=dest.music->result->rows.size()||
         !root.entry.same(dest.music->result->rows[root.action.slot])));
     if(detached&&(p.shown()||!p.origin.key)){closePreview(true);return;}
@@ -487,11 +507,16 @@ void App::drawPreview(){
             card.label=L"Preview, "+(p.browsing()?p.stack.back().title:p.name);
             visible.push_back(&card);
         }
-        if(p.browsing())previewPageView(card,window,original);
-        else previewPlayerView(card,window,original);
-        // Finish the incoming fade, then the single outer glass clip.
-        if(previewSlide.active())canvas.unmask();
-        canvas.unmask();
+        const bool folderGrid=collection&&dest.page==Page::Library&&dest.tab==Tab::Folders&&
+            p.browsing()&&!p.parent&&p.stack.size()==1&&p.stack.back().kind==PreviewKind::Folder;
+        if(folderGrid)folderPreview(card,window,original);
+        else{
+            if(p.browsing())previewPageView(card,window,original);
+            else previewPlayerView(card,window,original);
+            // Finish the incoming fade, then the single outer glass clip.
+            if(previewSlide.active())canvas.unmask();
+            canvas.unmask();
+        }
         if(previewSlide.recording){
             canvas.endPage();
             canvas.drawPreviewPane(previewSlide.face,previewSlide.face.source);
@@ -512,8 +537,17 @@ void App::drawPreview(){
     float visibility=detached?flow::smooth(u):1.f;
     auto front=p.coverStage&&u>.998f?target.hero:motion.move(p.source,target.hero);
     auto shell=p.coverStage?window:lift::envelope(target,front,u);
-    auto photo=p.coverStage&&u>.998f?target.art:motion.move(original,target.art);
-    float radius=std::min({std::lerp(17.f,34.f,u),shell.h*.5f,shell.w*.5f});
+    lift::Backdrop backdrop{target.art};
+    if(!p.coverStage){
+        if(target.landscape){
+            auto area=target.hero;
+            area.h=target.menu.b()+14-area.y;
+            backdrop=lift::sideArt(area,target.art.w+18,target.art.cx()>area.cx());
+        }else backdrop={{target.hero.x,target.hero.y,target.hero.w,target.art.h+64},0,.52f};
+    }
+    auto slot=motion.move(original,target.art);
+    auto photo=p.coverStage&&u>.998f?target.art:motion.move(original,backdrop.bounds);
+    float radius=std::min({canvas.bigSur?sur::previewRadius(u):std::lerp(17.f,34.f,u),shell.h*.5f,shell.w*.5f});
     auto menu=target.menu.move(front.cx()-target.hero.cx(),front.b()-target.hero.b()+11*(1-show));
     p.hero=shell;p.menu=show>.73f?menu.intersect(shell):Rect{};
     // Promote the actual source control above the page and update its hit
@@ -539,25 +573,32 @@ void App::drawPreview(){
     }
     if(p.coverStage){
         canvas.previewGlass(window,0,theme,mx,my,alpha);
+        // Reuse the stage's decoded pixels for the surrounding fade.
+        // The full cover and its glass rim stay sharp above this layer.
+        lift::Backdrop ambient{window,0,.12f};
+        lift::paintBackdrop(canvas,ambient,window,0,.29f*show,1,theme.surface,[&]{
+            if(!drawArt(p.id|0x8000000000000000ull,window,0))drawArt(p.id,window,0);
+        });
     }else{
         canvas.previewGlass(shell,radius,theme,mx,my,alpha*visibility);
         canvas.mask(shell,radius,visibility);
+        lift::wash(canvas,shell,theme.surface,seeds,p.id,u);
     }
     // The crop can contain a zoomed, pointer-offset image. Interpolate
     // both rectangles so the same pixels meet at the edge of the mask.
-    auto image=motion.move(p.image.w>0?p.image:original,target.art);
-    float endRadius=p.coverStage?CoverFrame::radius(target.art):22.f;
+    auto image=motion.move(p.image.w>0?p.image:original,backdrop.bounds);
+    float endRadius=p.coverStage?(canvas.bigSur?sur::artworkRadius(target.art.w):CoverFrame::radius(target.art)):0.f;
     float round=std::lerp(p.imageRadius>0?p.imageRadius:12.f,endRadius,u);
-    float down=2*card.press.unit()*u;
+    float down=p.coverStage?2*card.press.unit()*u:0.f;
     photo=photo.inset(down);image=image.inset(down);
     if(photo.w>0&&photo.h>0&&(p.shown()||!flying||flying!=p.id)){
         // Request the final resolution once, even when the lift crosses
         // several thumbnail sizes. Keep the moving crop's aspect ratio.
-        float factor=std::max(image.w,image.h)/std::max(target.art.w,target.art.h);
-        canvas.mask(photo,round,motion.artwork);
-        ItemScope art(*this,{image.x,image.y,factor});
-        previewArtwork({0,0,image.w/factor,image.h/factor},0);
-        canvas.unmask();
+        float factor=std::max(image.w,image.h)/std::max(backdrop.bounds.w,backdrop.bounds.h);
+        lift::paintBackdrop(canvas,backdrop,photo,round,motion.artwork,u,theme.surface,[&]{
+            ItemScope art(*this,{image.x,image.y,factor});
+            previewArtwork({0,0,image.w/factor,image.h/factor},0);
+        });
     }
     if(p.coverStage){
         // Sample the photo after leaving the D2D mask, just as in Lyrics.
@@ -627,7 +668,7 @@ void App::drawPreview(){
     // When a short row turns into a vertical sleeve, tuck the label under
     // the growing photo instead of sliding text across the picture.
     if(stacks){
-        float shift=std::max(0.f,photo.b()+6-label.y)*flow::smooth(u*3);
+        float shift=std::max(0.f,slot.b()+6-label.y)*flow::smooth(u*3);
         label.y+=shift;sub.y+=shift;
     }
     auto inherit=card.caption.w<=0?fade:stacks?flow::smooth((u-.26f)*4):motion.artwork;
@@ -686,12 +727,12 @@ void App::drawPreview(){
             float width=std::min(text.w,canvas.text(caption,{0,0,174,46},15,{},695)+64);
             Rect button{label.x,front.b()-64+8*(1-fade),width,46};
             auto appear=fade*flow::smooth((button.y-sub.b()+2)/9);
-            canvas.box(button,23,previewFill(theme.accent).alpha(appear));
+            canvas.box(button,canvas.bigSur?9:23,previewFill(theme.accent).alpha(appear));
             canvas.icon(glyph,{button.x+12,button.y,26,46},24,theme.onAccent.alpha(appear),true);
             canvas.text(caption,{button.x+43,button.y,button.w-49,46},15,theme.onAccent.alpha(appear),695);
         }else if(p.id){
-            Rect button{photo.r()-61,photo.b()-61+9*(1-fade),50,50};
-            canvas.box(button,25,previewFill(theme.accent).alpha(fade));
+            Rect button{slot.r()-61,slot.b()-61+9*(1-fade),50,50};
+            canvas.box(button,canvas.bigSur?9:25,previewFill(theme.accent).alpha(fade));
             canvas.icon(glyph,button,28,theme.onAccent.alpha(fade),true);
         }
     }

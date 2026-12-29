@@ -82,7 +82,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
     Rect body{area.x+dx,area.y+tray.travel*(1-u),area.w-2*dx,area.h};
     // The drawer runs to the player's edges, so the existing player mask
     // owns both lower corners. The narrower landscape tray floats on its own.
-    constexpr float radius=26;
+    const float radius=canvas.bigSur?10.f:26.f;
     auto freeEdge=flow::smooth(std::min(area.x-playerRect.x,playerRect.r()-area.r())/radius);
     Rect sheet=mix(Rect{area.x,body.y,area.w,area.b()-body.y},
                    Rect{body.x,body.y,body.w,56+u*(body.h-56)},freeEdge);
@@ -130,7 +130,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
             Rect nowRow{x,y,w,65};
             {
                 auto cardMotion=motion(nowRow,u,0,flow::Axis::None);
-                canvas.box(nowRow,21,theme.tint);
+                canvas.box(nowRow,canvas.bigSur?7:21,theme.tint);
                 cover(current,{x+9,y+9,47,47},14);
                 bool wide=w>=358;
                 auto controls=wide?129.f:82.f;
@@ -198,9 +198,9 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
                     row.y,row.b(),view.y,view.b(),18);
                 groupCell(row,ends,fill,&n,ink);
                 Rect art{row.x+7,row.y+7,45,45};
-                albumCard(n,id,{},art,12,0);
+                albumCard(n,id,{},art,canvas.bigSur?6:12,0);
                 if(earlier){
-                    canvas.box(art,12,Color::rgb(0x000000).alpha(.46f));
+                    canvas.box(art,canvas.bigSur?6:12,Color::rgb(0x000000).alpha(.46f));
                     canvas.icon(ic::history,art,21,Color::rgb(0xffffff));
                 }
                 float timeSpace=flow::smooth((row.w-210)/52);

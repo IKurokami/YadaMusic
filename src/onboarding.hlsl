@@ -43,11 +43,87 @@ float2 contact(float2 age,float2 depth) {
     float2 echo=1.-smoothstep(0.,.063,abs(depth-max(0.,age)*.58));
     return hold*(halo+.53*echo*(1.-smoothstep(.015,.235,age)));
 }
+// The wave starts at the player. Once it reaches the lower corners,
+// surface tension carries it up both sides and around the upper corners.
+// Use the same arrival field for the front and all four wall impacts.
+float glassArrival(float x,float y,float reach) {
+    float span=reach*(1.-smoothstep(.0,.74,y));
+    float direct=.052+length(float2(.66*max(0.,x-span),.685*(y-.058)));
+    float side=.052+.66*(.5-reach)+(.25+.60*reach)*y;
+    float along=side+(.5-x)*(.68-.32*smoothstep(.64,1.,y));
+    float join=saturate(1.-abs(along-direct)/.096);
+    return min(along,direct)-.024*join*join;
+}
+
+// Blend signed distances before shading. Two independent highlights would
+// cross at a right angle instead of curling around the same rounded corner.
+float glassRidge(float2 distance,float2 strength,float radius,float width) {
+    float weight=saturate(.5+.5*(distance.y-distance.x)/radius);
+    float d=lerp(distance.y,distance.x,weight)-radius*weight*(1.-weight);
+    return lerp(strength.y,strength.x,weight)*(1.-smoothstep(.12*width,width,abs(d)));
+}
+
 float4 psMain(float4 position:SV_POSITION):SV_TARGET {
     float2 uv=position.xy/size;
     float t=progress;
     if(t<=0)return float4(prior.SampleLevel(linearClamp,uv,0).rgb,1);
     if(t>=1)return float4(nextPage.SampleLevel(linearClamp,uv,0).rgb,1);
+    [branch] if(finish>1.5){
+        float2 screen=size/pixelScale;
+        float unit=clamp(min(screen.x,screen.y),340.,1040.);
+        float x=abs(uv.x-.5), y=1.-uv.y;
+        float reach=clamp(302./screen.x,.16,.294);
+        float age=t-glassArrival(x,y,reach);
+        float2 gradient=float2(ddx(age),ddy(age))*pixelScale;
+        float slope=max(length(gradient),.26/unit);
+        float2 dir=-gradient/slope;
+        float distance=age/slope;
+        float incoming=smoothstep(-.022,.029,age);
+        float2 depth=min(uv,1.-uv)*screen;
+        float2 hit=t-float2(glassArrival(.5,y,reach),glassArrival(x,step(.5,y),reach));
+        float start=smoothstep(0.,.082,t)*(1.-smoothstep(.84,1.,t));
+        float2 hold=smoothstep(-.055,.025,hit)*(1.-smoothstep(.105,.385,hit));
+        // Keep a narrow, moving film on the glass after the direct wave passes.
+        // The two normals overlap at corners, so the lens bends on both axes.
+        float2 wall=contact(hit,depth/unit)*hold;
+        float2 compression=1.-smoothstep(0.,.13,abs(hit-.048));
+        float2 film=hold*(.42+.58*compression);
+        float2 rim=hold*exp2(-depth/(3.+unit*.019*film));
+        float2 elapsed=max(0.,hit);
+        float2 wave=depth/unit-.175*(1.-exp2(-7.5*elapsed));
+        float2 bounce=hold*(1.-smoothstep(.0,.052,abs(wave)));
+        float crest=1.-smoothstep(0.,.083,abs(age));
+        float trail=1.-smoothstep(0.,.092,abs(age-.072));
+        float pressure=saturate(wall.x+wall.y);
+        float edge=saturate(rim.x+rim.y);
+        float reflection=max(bounce.x,bounce.y);
+        [branch] if(crest+trail+pressure+edge+reflection<.001)
+            return float4(samplePage(uv,incoming),1);
+
+        float2 outward=sign(uv-.5);
+        float2 bend=outward*(wall*6.+rim*4.-bounce*4.5);
+        float lens=(crest*crest-.33*trail)*(1.-.56*pressure);
+        float2 at=uv+(dir*lens*10.-bend)*start/screen;
+        float2 split=(dir*1.48*lens+outward*(wall*2.1-bounce*.8))*start/screen;
+        float3 base=samplePage(at,incoming);
+        base.r=samplePage(at+split,incoming).r;
+        base.b=samplePage(at-split,incoming).b;
+
+        // A travelling caustic inside the rim, followed by a softer reflected crest.
+        float filament=glassRidge(depth-(1.+film*unit*.014),hold,.075*unit,2.6);
+        float returned=glassRidge(wave,hold,.13,.014);
+        float shine=.5+.5*cos(6.5*uv.x+3.6*y-8.*t+1.8*reflection);
+        float3 cool=lerp(float3(.05,.76,1.),float3(.035,.41,.96),light);
+        float3 warm=lerp(float3(.98,.43,.84),float3(.85,.19,.57),light);
+        float3 tint=lerp(cool,warm,shine);
+        float3 specular=lerp(tint,1.,.76);
+        float glint=1.-smoothstep(.1,2.1,abs(distance));
+        float glow=.16*crest*crest+.052*trail+.26*pressure+.41*edge+.10*reflection;
+        float flare=.34*glint*(1.-edge)+.72*filament+.16*returned;
+        float3 color=lerp(base,tint,start*saturate(glow));
+        color=lerp(color,specular,start*saturate(flare));
+        return float4(saturate(color),1);
+    }
     [branch] if(finish>.5){
         float2 source=float2(.5,buttonY/size.y);
         float2 delta=uv-source;

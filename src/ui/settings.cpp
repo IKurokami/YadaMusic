@@ -1,3 +1,4 @@
+#include "ui/sur.h"
 #include "ui/app.h"
 #include "ui/updates.h"
 namespace pm {
@@ -7,11 +8,13 @@ struct Section {
     wchar_t icon;
 };
 constexpr Section sections[]={
-    {L"General",L"Account and appearance",L"General settings",ic::palette},
-    {L"Playback",L"Sound and streaming",L"Playback settings",ic::graphic_eq},
-    {L"Library",L"Music, search and lyrics",L"Library settings",ic::library_music},
+    {L"General",L"Account and Windows",L"General settings",ic::settings},
+    {L"Playback",L"Sound and streaming",L"Playback settings",ic::play_circle},
+    {L"Library",L"Files and activity",L"Library settings",ic::folder},
+    {L"Lyrics",L"Sources and display",L"Lyrics settings",ic::lyrics},
+    {L"Themes",L"Appearance and motion",L"Themes",ic::palette},
     {L"Privacy",L"History and storage",L"Privacy settings",ic::lock},
-    {L"About",L"YadaMusic for Windows",L"About YadaMusic and shortcuts",ic::info}
+    {L"About",L"Version and licences",L"About YadaMusic and shortcuts",ic::info}
 };
 static_assert(std::size(sections)==size_t(SettingsTab::About)+1);
 constexpr View setupTitle=L"Run setup again";
@@ -51,8 +54,9 @@ void App::accountCard(Rect card,bool compact){
     const float gap=compact?10.f:18.f;
     float d=compact?36.f:50.f;
     Rect avatar{card.x+gap,card.y+(compact?8.f:17.f),d,d};
-    float radius=compact?22.f:28.f;
-    canvas.gradient(card,radius,theme.tint.alpha(.86f),mix(theme.tint,theme.alt,.57f).alpha(.72f));
+    float radius=canvas.bigSur?15.f:compact?22.f:28.f;
+    if(canvas.bigSur)canvas.box(card,radius,theme.low);
+    else canvas.gradient(card,radius,theme.tint.alpha(.86f),mix(theme.tint,theme.alt,.57f).alpha(.72f));
     canvas.mask(card,radius);
     const bool stacked=who&&card.w<640;
     float size=std::min(card.h*1.45f,std::max(96.f,card.w-(who?495.f:402.f)));
@@ -97,7 +101,7 @@ void App::accountCard(Rect card,bool compact){
 void App::themePicker(Rect area){
     constexpr View titles[]={L"System",L"Light",L"Dark"};
     constexpr wchar_t icons[]={ic::brightness_auto,ic::light_mode,ic::dark_mode};
-    if(area.h<70){
+    if(area.h<70||canvas.bigSur){
         connected(area,{
             {{A::CycleTheme,1},icons[0],titles[0],themeMode==0,Tone::Soft,true},
             {{A::CycleTheme,2},icons[1],titles[1],themeMode==1,Tone::Soft,true},
@@ -218,7 +222,7 @@ void App::aboutPage(float x,float& y,float w,bool compact){
         auto& n=node(a,b,name);n.status=detail;n.connected=true;
         float h=n.hover.unit(),p=n.press.unit();
         groupCell(b,groups::ends(index,2,22,7),mix(theme.low.alpha(.8f),theme.ink,.06f*h+.07f*p),&n,theme.ink);
-        canvas.icon(icon,{x+13,y,44,b.h},23,theme.accent);
+        canvas.icon(icon,{x+13,y,44,b.h},23,theme.accent,canvas.bigSur);
         canvas.text(name,{x+68,b.cy()-23,w-120,25},16,theme.ink,655);
         canvas.text(detail,{x+68,b.cy()+2,w-120,22},w<560?12.5f:13.5f,theme.sub,500);
         canvas.icon(ic::open_in_new,{b.r()-51+2*h,y,35,b.h},21,theme.accent);
@@ -229,45 +233,58 @@ void App::aboutPage(float x,float& y,float w,bool compact){
 }
 
 void App::preferences(){
-    const bool shortPage=mainRect.h<553;
-    const bool sidebarNav=mainRect.w>=1020&&mainRect.h>=554;
+    const bool shortPage=pageContent().h<553;
+    const bool sidebarNav=!canvas.bigSur&&mainRect.w>=1020&&mainRect.h>=554;
     const float margin=mainRect.w<640?18.f:26.f;
     float w=std::min(1240.f,mainRect.w-2*margin),x=mainRect.cx()-w*.5f;
-    float y=mainRect.y+(shortPage?11.f:18.f);
-    button(A::Back,{x,y,40,40},ic::arrow_back,L"Back",theme.low,theme.ink,22);
-    const bool inlineSearch=w>=760;
-    const float titleW=inlineSearch?176.f:w-212.f;
-    canvas.text(L"Settings",{x+52,y-3,titleW,46},shortPage?27.f:33.f,theme.ink,755,Left,0,false,-.6f);
-    Rect keys{x+w-153,y,153,40};
-    auto& help=node(A::Shortcuts,keys,L"Keyboard shortcuts");
-    canvas.box(keys,20,theme.high.alpha(.73f));
-    state(help,keys,20,theme.ink);
-    canvas.icon(ic::keyboard,{keys.x+10,y,25,40},20,theme.ink);
-    canvas.text(L"Shortcuts",{keys.x+41,y,72,40},14,theme.ink,615);
-    auto f1=Rect{keys.r()-37,y+8,28,24};
-    canvas.box(f1,8,theme.surface.alpha(.8f));
-    canvas.text(L"F1",f1,12,theme.sub,680,Mid);
+    float y=pageContent().y+(shortPage?11.f:18.f);
+    const bool mac=canvas.bigSur;
     Rect searchBox;
-    if(inlineSearch){
-        float maxW=std::max(180.f,keys.x-(x+52+titleW)-24.f);
-        float sw=std::min(360.f,maxW);
-        searchBox={keys.x-sw-12.f,y,sw,40};
-        y+=shortPage?50:57;
+    if(mac){
+        y=pageContent().y+6;
+        heading(L"Settings",ic::chevron_left);
+        button(A::Shortcuts,{x,y,34,32},ic::keyboard,L"Keyboard shortcuts",{},theme.sub,20);
+        auto tabTitle=settingsQuery.empty()?sections[size_t(dest.settings)].title:View(L"Search");
+        canvas.text(tabTitle,{mainRect.cx()-64,y,128,32},15,theme.ink,680,Mid);
+        float sw=std::min(196.f,w*.5f-69);
+        searchBox={x+w-sw,y,sw,32};
+        y+=38;
     }else{
-        y+=shortPage?48:52;
-        searchBox={x,y,w,shortPage?38.f:40.f};
-        y+=searchBox.h+(shortPage?8:11);
+        // Keep a stationary tap valid if the page moves between down and up.
+        button(A::Back,{x,y,40,40},ic::arrow_back,L"Back",theme.low,theme.ink,22).connected=dest.viaPanel;
+        const bool inlineSearch=w>=760;
+        const float titleW=inlineSearch?176.f:w-212.f;
+        canvas.text(L"Settings",{x+52,y-3,titleW,46},shortPage?27.f:33.f,theme.ink,755,Left,0,false,-.6f);
+        Rect keys{x+w-153,y,153,40};
+        auto& help=node(A::Shortcuts,keys,L"Keyboard shortcuts");
+        canvas.box(keys,20,theme.high.alpha(.73f));
+        state(help,keys,20,theme.ink);
+        canvas.icon(ic::keyboard,{keys.x+10,y,25,40},20,theme.ink);
+        canvas.text(L"Shortcuts",{keys.x+41,y,72,40},14,theme.ink,615);
+        auto f1=Rect{keys.r()-37,y+8,28,24};
+        canvas.box(f1,8,theme.surface.alpha(.8f));
+        canvas.text(L"F1",f1,12,theme.sub,680,Mid);
+        if(inlineSearch){
+            float maxW=std::max(180.f,keys.x-(x+52+titleW)-24.f);
+            float sw=std::min(360.f,maxW);
+            searchBox={keys.x-sw-12.f,y,sw,40};
+            y+=shortPage?50:57;
+        }else{
+            y+=shortPage?48:52;
+            searchBox={x,y,w,shortPage?38.f:40.f};
+            y+=searchBox.h+(shortPage?8:11);
+        }
     }
     const bool searchActive=!modal&&!searchFocus&&typing;
     auto& searchField=node({A::Field,99},searchBox,L"Search settings");
     searchField.edit=true;
-    canvas.box(searchBox,searchBox.h*.5f,theme.low.alpha(.92f));
+    canvas.box(searchBox,canvas.bigSur?10:searchBox.h*.5f,theme.low.alpha(.92f));
     if(searchActive||(keyboard&&focus==searchField.key))
-        focusLayer(searchBox,searchBox.h*.5f,theme.accent,1.5f);
+        focusLayer(searchBox,canvas.bigSur?10:searchBox.h*.5f,theme.accent,1.5f);
     canvas.icon(ic::search,{searchBox.x+6,searchBox.y,34,searchBox.h},20,theme.sub);
     Rect searchText{searchBox.x+42,searchBox.y,searchBox.w-42-(settingsQuery.empty()?16.f:38.f),searchBox.h};
     if(settingsQuery.empty())
-        canvas.text(L"Search settings…",searchText.move(2,0),14.5f,theme.sub);
+        canvas.text(mac&&searchBox.w<178?L"Search":L"Search settings…",searchText.move(2,0),14.5f,theme.sub);
     if(searchActive){focus=searchField.key;editText(searchText,settingsQuery,theme.ink,theme.accent);}
     else canvas.text(settingsQuery,searchText,14.5f,theme.ink);
     if(!settingsQuery.empty())
@@ -286,11 +303,13 @@ void App::preferences(){
         }
     }
     const float rail=std::clamp(w*.23f,218.f,258.f);
-    const float navHeight=sidebarNav?70.f:shortPage?40.f:46.f;
-    const float cell=sidebarNav?rail:(w-12)/5;
+    const float navHeight=mac?54.f:sidebarNav?std::min(70.f,(mainRect.b()-y-10)/std::size(sections)-4):shortPage?40.f:46.f;
+    const float cell=mac?std::min(83.f,w/std::size(sections)):sidebarNav?rail:(w-3*(std::size(sections)-1))/std::size(sections);
+    const float tabX=mainRect.cx()-cell*std::size(sections)*.5f;
     for(size_t i=0;i<std::size(sections);i++){
         const auto& s=sections[i];
         Rect box=sidebarNav?Rect{x,y+(navHeight+4)*i,cell,navHeight}:Rect{x+(cell+3)*i,y,cell,navHeight};
+        if(mac)box={tabX+i*cell,y,cell,navHeight};
         bool selected=!searching&&i==size_t(dest.settings);
         auto& n=node({A::SettingsSection,i},box,s.accessible,selected);
         n.connected=true;
@@ -298,36 +317,61 @@ void App::preferences(){
         auto ink=mix(theme.sub,theme.onTint,u);
         auto bg=mix(theme.low.alpha(.78f),theme.tint.alpha(.92f),u);
         auto ends=groups::ends(int(i),int(std::size(sections)),sidebarNav?24.f:navHeight*.5f,8);
+        if(mac){
+            n.hideTooltip=true;
+            auto face=box.center(box.w-4,box.h-2);
+            ink=mix(theme.sub,theme.accent,u);
+            canvas.box(face,9,mix(theme.ink.alpha(.05f*over+.09f*p),theme.accent.alpha(.12f+.04f*p),u));
+            state(n,face,9,theme.accent,false);
+            canvas.icon(s.icon,{box.x,y+4,cell,25},23,ink,selected);
+            canvas.text(s.title,{box.x,y+29,cell,20},cell<68?11.5f:12.5f,ink,selected?650:530,Mid);
+            continue;
+        }
         groupCell(box,ends,mix(bg,ink,.065f*over+.065f*p),&n,ink,sidebarNav);
         if(sidebarNav){
             canvas.icon(s.icon,{box.x+12,box.y,34,box.h},23,ink,n.selected);
             canvas.text(s.title,{box.x+55,box.cy()-24,cell-66,26},17,ink,690);
             canvas.text(s.description,{box.x+55,box.cy()+2,cell-64,22},13,ink,510);
         }else{
-            bool icons=w>=590;
-            float font=w<535?13.5f:14.5f;
-            float label=canvas.text(s.title,{0,0,180,32},font,{},650);
+            bool icons=w>=740;
+            float font=w<480?11.f:w<595?12.5f:14.f;
+            int weight=650;
+            float label=canvas.text(s.title,{0,0,180,32},font,{},weight);
             auto line=box.center(label+3,navHeight).move(icons?12.f:0.f,p-over);
             if(icons)canvas.icon(s.icon,{line.x-25,line.y,20,line.h},19,ink,n.selected);
-            canvas.text(s.title,line,font,ink,650,Mid);
+            canvas.text(s.title,line,font,ink,weight,Mid);
         }
         if(u>.01f){
             auto indicator=sidebarNav?Rect{box.x+3,box.cy()-13,4,26}:Rect{box.cx()-16,box.b()-5,32,3};
             canvas.box(indicator,2,theme.accent.alpha(u));
         }
     }
-    if(sidebarNav){x+=rail+22;w-=rail+22;}
+    if(mac){
+        y+=navHeight+7;
+        canvas.box({mainRect.x,y,mainRect.w,1},0,theme.ink.alpha(.095f));
+        w=std::min(w,630.f);x=mainRect.cx()-w*.5f;y+=1;
+    }else if(sidebarNav){x+=rail+22;w-=rail+22;}
     else y+=navHeight+(shortPage?10:16);
     beginScroll(y);
     if(sidebarNav){
         scroller.x=x-6;scroller.w=w+14;hitClip=scroller;
     }
     const bool compact=scroller.h<435;
+    if(mac)y+=14;
     const auto firstSetting=visible.size();
     if(!reduce&&tabArrival.active())translate((1-tabArrival.unit())*tabDirection*12,offsetY);
     groups::Stack rows;
+    const auto settingsTop=y;
     auto headingRow=[&](View title,int count,View detail={}){
         rows={count};
+        if(mac){
+            if(y>settingsTop)canvas.box({x,y-6,w,1},0,theme.ink.alpha(.09f));
+            Rect head{x+8,y,w-16,27};
+            canvas.text(title,head,13.5f,title==L"Danger zone"?theme.red:theme.ink,680);
+            if(!detail.empty())canvas.text(detail,head,12.5f,theme.sub,480,Right);
+            y+=30;
+            return;
+        }
         Rect b{x+4,y,w-8,compact?29.f:39.f};
         auto reveal=motion(b);
         canvas.text(title,b,compact?17.f:20.f,title==L"Danger zone"?theme.red:theme.ink,715);
@@ -341,8 +385,8 @@ void App::preferences(){
     auto row=[&](Action a,wchar_t ico,View title,View detail,View name,
                  std::optional<bool> toggleValue={},bool clear=false){
         bool on=toggleValue.value_or(false);
-        Rect r{x,y,w,compact?47.f:detail.empty()?56.f:67.f};
-        y=r.b()+3;
+        Rect r{x,y,w,mac?(detail.empty()?32.f:46.f):compact?47.f:detail.empty()?56.f:67.f};
+        y=r.b()+(mac?1:3);
         auto ends=outline(r);
         if(screen(r).intersect(scroller).h<=0)return;
         auto reveal=motion(r,entryProgress(3));
@@ -354,6 +398,24 @@ void App::preferences(){
         float hover=n.hover.unit(),p=n.press.unit();
         auto bg=mix(theme.low.alpha(.85f),theme.tint.alpha(.55f),n.color.unit()*.46f);
         const bool reset=a.type==A::ResetProfile;
+        if(mac){
+            auto ink=clear?theme.red:theme.ink;
+            auto left=x+38;
+            state(n,r,7,ink,false);
+            if(toggleValue){
+                Rect check{x+10,r.y+6,16,16};
+                const float u=n.color.unit();
+                auto base=mix(theme.high,theme.accent,u);
+                canvas.gradient(check,4,mix(base,theme.surface,.15f),base,true);
+                if(u>0)canvas.icon(ic::check,check,15,theme.onAccent.alpha(u),true);
+            }else{
+                canvas.icon(ico,{x+7,r.y+2,22,24},18,clear?theme.red:theme.accent,true);
+                canvas.icon(ic::chevron_right,{r.r()-29+hover,r.y,20,r.h},16,theme.sub);
+            }
+            canvas.text(title,{left,r.y+2,w-75,23},14,ink,540);
+            if(!detail.empty())canvas.text(detail,{left,r.y+23,w-75,20},12.5f,theme.sub,460);
+            return;
+        }
         if(reset)bg=mix(theme.surface,theme.red,.09f);
         groupCell(r,ends,mix(bg,reset?theme.red:theme.ink,hover*.06f+p*.08f),&n,theme.ink);
         float indent=compact?49.f:58.f;
@@ -381,6 +443,14 @@ void App::preferences(){
         auto ends=outline(b);
         if(screen(b).intersect(scroller).h<=0)return;
         auto reveal=motion(b,entryProgress(3));
+        if(mac){
+            const auto text=unit==L"%"?std::format(L"{}%",int(value)):value?std::format(L"{} {}",int(value),unit):Str(L"Off");
+            const float start=x+std::min(201.f,w*.42f);
+            canvas.text(label,{x+38,b.y,start-x-45,b.h},13.5f,theme.ink,540);
+            slider(a,{start,b.y,b.r()-start-92,b.h},name,value,0,maximum,theme.accent,theme.muted);
+            canvas.text(text,{b.r()-83,b.y,73,b.h},13.f,theme.sub,510,Right);
+            return;
+        }
         groupCell(b,ends,theme.low.alpha(.85f));
         float indent=compact?49.f:58.f;
         canvas.icon(icon,{x+4,b.y,indent-4,b.h},21,theme.sub);
@@ -399,118 +469,110 @@ void App::preferences(){
         slider(a,{start,b.y,end-start,b.h},name,value,0,maximum,theme.accent,theme.muted);
         if(visible.size()>before)visible.back()->status=readout;
     };
-    auto tiles=[&](int index,int count,Action a,wchar_t icon,View title,View detail,View name){
-        float width=(w-4)*.5f;
-        Rect b{x+(index%2)*(width+4),y,width,compact?58.f:77.f};
-        if(index%2)y=b.b()+4;
-        auto reveal=motion(b,entryProgress(float(index+1)));
-        auto& n=node(a,b,name);
-        n.status=detail;n.connected=true;
-        auto ink=index%2?theme.onAlt:theme.onTint;
-        auto fill=index%2?theme.alt:theme.tint;
-        float h=n.hover.unit(),p=n.press.unit();
-        groupTile(b,groups::grid(index/2,index%2,count/2,2,24,8),mix(fill.alpha(.68f),ink,.06f*h+.07f*p),n,ink);
-        canvas.icon(icon,{b.x+9,b.y,35,b.h},23,ink,true);
-        bool sub=!compact&&!detail.empty();
-        canvas.text(title,{b.x+51,sub?b.cy()-23:b.y,width-86,sub?26:b.h},w<610?14.5f:16.f,ink,680);
-        if(sub)canvas.text(detail,{b.x+51,b.cy()+2,width-63,21},13,ink.alpha(.88f),510);
-        canvas.icon(ic::arrow_forward,{b.r()-35+2*h,b.y,26,b.h},19,ink);
-    };
-    float gap=compact?10.f:18.f;
+    float gap=mac?15.f:compact?10.f:18.f;
 #if YADA_NEW_YEAR && YADA_FULL && !defined(NDEBUG)
     View trialLabel=welcome.trial?welcome.label():L"Try New Year remix";
     View trialDetail=welcome.trial?(welcome.stamp?L"Mixing Happy New Year with the current song":L"Preparing Deck B…"):
         L"Play a song first. Previewing keeps your 1 January welcome.";
     auto trialIcon=welcome.trial?ic::close:ic::play_arrow;
 #endif
-    if(searching){
-        struct Match {
-            int section;
-            View title,detail,keywords;
-            std::function<void()> draw;
-        };
-        auto matches=[&](int section,View title,View detail,View keywords){
-            Str hay;
-            hay.append(sections[section].title);hay.push_back(L' ');
-            hay.append(title);hay.push_back(L' ');
-            hay.append(detail);hay.push_back(L' ');
-            hay.append(keywords);
-            auto folded=searchKey(hay);
-            for(const auto& token:tokens)if(!folded.contains(token))return false;
-            return true;
-        };
-        std::vector<Match> hits;
-        auto add=[&](int section,View title,View detail,View keywords,std::function<void()> draw){
-            if(matches(section,title,detail,keywords))hits.push_back({section,title,detail,keywords,std::move(draw)});
-        };
-        auto addRow=[&](int section,Action a,wchar_t ico,View title,View detail,View name,View keywords,
-                        std::optional<bool> toggleValue={},bool clear=false){
-            add(section,title,detail,keywords,[&,a,ico,title,detail,name,toggleValue,clear]{
-                row(a,ico,title,detail,name,toggleValue,clear);
-            });
-        };
-        auto addLevel=[&](int section,Action a,wchar_t ico,View title,View name,View keywords,
-                          float value,float maximum,View unit){
-            add(section,title,{},keywords,[&,a,ico,title,name,value,maximum,unit]{
-                level(a,ico,title,name,value,maximum,unit);
-            });
-        };
-        // General
-        addRow(0,{A::Nav,Id(Page::Accounts)},ic::person,L"YouTube Music account",
-               account.signedIn()?View(account.channels[account.active].name):View(L"Sign in or manage accounts"),
-               L"Manage YouTube Music accounts",L"account sign in login profile channel");
-        addRow(0,{A::Setup,Guide::Restart},ic::auto_awesome,setupTitle,setupDetail,setupTitle,
+    // Search and navigation share the same rows, state and commands.
+    // Draw matches as we visit them so no transient text outlives its row.
+    View section,groupName;
+    bool firstMatch=true;
+    auto show=[&](SettingsTab tab){
+        section=sections[size_t(tab)].title;
+        groupName={};firstMatch=true;
+        return searching||dest.settings==tab;
+    };
+    auto group=[&](View name,int count,View detail={}){
+        groupName=name;
+        if(searching)return;
+        if(y>settingsTop)y+=gap;
+        headingRow(name,count,detail);
+    };
+    auto matches=[&](View title,View detail,View keywords){
+        if(!searching)return true;
+        Str hay;
+        for(auto term:{section,groupName,title,detail,keywords}){hay.append(term);hay.push_back(L' ');}
+        auto folded=searchKey(hay);
+        for(const auto& token:tokens)if(!folded.contains(token))return false;
+        if(firstMatch){
+            if(y>settingsTop)y+=gap;
+            headingRow(section,0);
+            firstMatch=false;
+        }
+        rows={1};
+        return true;
+    };
+    auto addRow=[&](Action a,wchar_t ico,View title,View detail,View name,View keywords,
+                    std::optional<bool> toggleValue={},bool clear=false){
+        if(matches(title,detail,keywords))row(a,ico,title,detail,name,toggleValue,clear);
+    };
+    auto addLevel=[&](Action a,wchar_t ico,View title,View name,View keywords,
+                      float value,float maximum,View unit){
+        if(matches(title,{},keywords))level(a,ico,title,name,value,maximum,unit);
+    };
+    auto add=[&](View title,View detail,View keywords,auto draw){
+        if(matches(title,detail,keywords))draw();
+    };
+    if(show(SettingsTab::General)){
+        if(searching){
+            addRow({A::Nav,Id(Page::Accounts)},ic::person,L"YouTube Music account",
+                   account.signedIn()?View(account.channels[account.active].name):View(L"Sign in or manage accounts"),
+                   L"Manage YouTube Music accounts",L"account sign in login profile channel");
+        }else if(mac){
+            group(L"YouTube Music",1);
+            auto who=account.signedIn()?&account.channels[account.active]:nullptr;
+            auto text=who?View(account.channels[account.active].name):View(L"Guest");
+            canvas.text(text,{x+8,y,w-323,36},13.5f,theme.sub);
+            Rect actions{x+w-308,y,308,36};
+            connected(actions,{
+                {A::MusicWebSignIn,0,who?L"Add account":L"Sign in to YouTube Music",false,Tone::Filled,true,1.2f,accountBusy},
+                {{A::Nav,Id(Page::Accounts)},0,L"Manage accounts",false,Tone::Surface,true}},false,13.f);
+            y+=39;
+            if(who){
+                row({A::MusicAccount,Id(yt::Action::SignOut)},ic::logout,L"Sign out",who->name,L"Sign out");
+            }
+        }else{
+            Rect card{x,y,w,compact?100.f:136.f};
+            if(screen(card).b()>scroller.y)accountCard(card,compact);
+            y=card.b();
+        }
+        group(L"Setup",1);
+        addRow({A::Setup,Guide::Restart},ic::auto_awesome,setupTitle,setupDetail,setupTitle,
                L"onboarding welcome first run tutorial wizard restart intro drawer setup");
-        add(0,L"Appearance theme",L"System, Light or Dark",L"appearance theme mode color colour dark light system",[&]{
-            Rect modes{x,y,w,44.f};
-            if(screen(modes).intersect(scroller).h>0)themePicker(modes);
-            y=modes.b()+4;
-        });
-        addRow(0,A::Dynamic,ic::palette,L"Album colours",L"Match the player to the current cover",
-               L"Use colours from album art",L"dynamic palette color colour cover artwork",dynamic);
-        addRow(0,A::GlassEnabled,ic::bubble_chart,L"Liquid Glass",highContrast?L"Managed by Windows":L"Use translucent surfaces",
-               L"Use Liquid Glass",L"transparency materials",glassEnabled&&!highContrast);
-        addRow(0,A::Reduced,ic::speed,L"Reduce motion",motionHint(),
-               L"Reduce motion",L"animation accessibility transition speed",reduce);
-        addLevel(0,A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",
-                 L"glass dimming brightness preview text icons transparency opacity",float(canvas.glassDim),100,L"%");
-        addRow(0,A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
-               L"Compact sections on your personalised Home",L"home layout density compact sections",compactHome);
-        addRow(0,A::StartInTray,ic::bedtime,L"Start in system tray",L"Open without showing the player",
+        group(L"Startup and closing",3);
+        addRow(A::StartInTray,ic::bedtime,L"Start in system tray",L"Open without showing the player",
                L"Start in system tray",L"startup background hidden window",startInTray);
-        addRow(0,A::TaskbarPlayer,ic::music_note,L"Taskbar Now Playing",taskbarPlayer.status(),
-               L"Taskbar Now Playing",L"windhawk shell taskbar mini player",taskbarEnabled);
-        addRow(0,A::CloseToTray,ic::close,L"Close to system tray",L"Keep music playing when you close the window",
-               L"Close to system tray",L"minimise minimize background exit",closeToTray);
-        addRow(0,A::PlayOnStartup,ic::play_arrow,L"Play on startup",L"Resume your last song automatically",
+        addRow(A::PlayOnStartup,ic::play_arrow,L"Play on startup",L"Resume your last song automatically",
                L"Play on startup",L"autoplay launch resume music",playOnStartup);
-#if YADA_NEW_YEAR
-        addRow(0,A::YearWelcome,ic::instant_mix,L"New Year welcome",L"Play a surprise song once on 1 January",
-               L"New Year welcome",L"midnight Happy New Year ABBA January auto remix",welcome.enabled);
-#if YADA_FULL && !defined(NDEBUG)
-        addRow(0,A::YearPreview,trialIcon,trialLabel,trialDetail,trialLabel,L"try preview test New Year welcome ABBA remix");
-#endif
-#endif
-        // Playback
+        addRow(A::CloseToTray,ic::close,L"Close to system tray",L"Keep music playing when you close the window",
+               L"Close to system tray",L"minimise minimize background exit",closeToTray);
+        group(L"Windows taskbar",1);
+        addRow(A::TaskbarPlayer,ic::music_note,L"Taskbar Now Playing",taskbarPlayer.status(),
+               L"Taskbar Now Playing",L"windhawk shell taskbar mini player",taskbarEnabled);
+    }
+    if(show(SettingsTab::Playback)){
+        group(L"Sound",3);
 #if YADA_FULL
-        addRow(1,A::Devices,ic::headphones,L"Audio devices",L"Output, headphones and microphone",
+        addRow(A::Devices,ic::headphones,L"Audio devices",L"Output, headphones and microphone",
                L"Audio devices",L"output speaker headphone mic microphone input wasapi device");
 #else
-        addRow(1,A::Devices,ic::headphones,L"Audio devices",L"Choose audio outputs",
+        addRow(A::Devices,ic::headphones,L"Audio devices",L"Choose audio outputs",
                L"Audio devices",L"output speaker headphones wasapi device");
 #endif
-        addRow(1,A::Normalize,ic::graphic_eq,L"ReplayGain",L"Balance volume across tracks with loudness tags",
+        addRow(A::Normalize,ic::graphic_eq,L"ReplayGain",L"Balance volume across tracks with loudness tags",
                L"Normalise volume with ReplayGain",L"normalize loudness volume balance audio",fx.normalize);
 #if YADA_FULL
-        addRow(1,{A::Nav,Id(Page::Remix),1},ic::graphic_eq,L"Sound Studio",L"EQ, bass and effects",
+        addRow({A::Nav,Id(Page::Remix),1},ic::graphic_eq,L"Sound Studio",L"EQ, bass and effects",
                L"Open Sound Studio",L"eq equalizer bass treble effect studio remix");
 #else
-        addRow(1,{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Equalizer",L"10 bands and 8 presets",
+        addRow({A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Equalizer",L"10 bands and 8 presets",
                L"Open equalizer",L"eq equalizer presets bass treble");
 #endif
-        addRow(1,A::Timer,ic::bedtime,L"Sleep timer",stopAt?L"Change or cancel":L"Off",
-               stopAt?L"Change or cancel sleep timer":L"Sleep timer",L"sleep stop countdown bedtime timer");
-        add(1,L"Streaming quality",L"Automatic, Data saver or High · YouTube Music",
+        group(L"Streaming quality",YADA_FULL,L"YouTube Music");
+        add(L"Streaming quality",L"Automatic, Data saver or High · YouTube Music",
             L"bitrate quality stream audio youtube music data saver high automatic",[&]{
             connected({x,y,w,44},{
                 {{A::MusicQuality,0},ic::auto_awesome,L"Automatic",quality==yt::Quality::Automatic,Tone::Soft,true},
@@ -519,199 +581,220 @@ void App::preferences(){
             y+=47;
         });
 #if YADA_FULL
-        addRow(1,{A::VideoMode,0},ic::slideshow,L"Show music videos",L"Play YouTube Music videos in Now Playing and lyrics",
+        addRow({A::VideoMode,0},ic::slideshow,L"Show music videos",L"Play YouTube Music videos in Now Playing and lyrics",
                L"Show YouTube Music videos",L"video mv clip youtube music image cover now playing lyrics playback",videoEnabled);
 #endif
-        addRow(1,A::AutoplayRadio,ic::radio,L"Autoplay related music",L"Start a radio station when the queue ends",
+        group(L"Queue and timer",2);
+        addRow(A::AutoplayRadio,ic::radio,L"Autoplay related music",L"Start a radio station when the queue ends",
                L"Start song radio and autoplay related music",L"radio autoplay queue related continue",autoplayRadio);
-        // Library
-        addRow(2,A::ManageFolders,ic::folder_open,L"Music folders",L"Add or remove folders",
+        addRow(A::Timer,ic::bedtime,L"Sleep timer",stopAt?L"Change or cancel":L"Off",
+               stopAt?L"Change or cancel sleep timer":L"Sleep timer",L"sleep stop countdown bedtime timer");
+#if YADA_NEW_YEAR
+        group(L"Seasonal playback",1);
+        addRow(A::YearWelcome,ic::instant_mix,L"New Year welcome",L"Play a surprise song once on 1 January",
+               L"New Year welcome",L"midnight Happy New Year ABBA January auto remix",welcome.enabled);
+#if YADA_FULL && !defined(NDEBUG)
+        addRow(A::YearPreview,trialIcon,trialLabel,trialDetail,trialLabel,L"try preview test New Year welcome ABBA remix");
+#endif
+#endif
+    }
+    if(show(SettingsTab::Library)){
+        group(L"Music files",4);
+        addRow(A::ManageFolders,ic::folder_open,L"Music folders",L"Add or remove folders",
                L"Manage music folders",L"manage folders remove local directories");
-        addRow(2,A::Import,ic::library_add,L"Add music",L"Files, folders or links",
+        addRow(A::Import,ic::library_add,L"Add music",L"Files, folders or links",
                L"Add music from files, folders or links",L"import local files folders songs links");
-        addRow(2,{A::MusicWeb,0},ic::download,L"Downloads",L"YouTube Music",
+        addRow({A::MusicWeb,0},ic::download,L"Downloads",L"YouTube Music",
                L"Downloads in YouTube Music",L"offline download youtube music");
-        addRow(2,{A::Nav,Id(Page::Bookmarks)},ic::bookmark,L"Audio bookmarks",L"Saved moments",
-               L"Audio bookmarks",L"bookmark saved moment timestamp");
-        addRow(2,{A::Nav,Id(Page::Stats)},ic::bar_chart,L"Listening stats",L"Plays, songs and likes",
-               L"Listening stats",L"stats statistics plays history likes");
-        addRow(2,{A::Nav,Id(Page::Duplicates)},ic::library_music,L"Find duplicate songs",
+        addRow({A::Nav,Id(Page::Duplicates)},ic::library_music,L"Find duplicate songs",
                L"Review matching tracks in your library",L"Find duplicate songs",L"duplicate cleanup matching library");
-        addRow(2,A::OnlineSuggestions,ic::manage_search,L"Search suggestions",L"Show YouTube Music results as you type",
+        group(L"Listening activity",2);
+        addRow({A::Nav,Id(Page::Bookmarks)},ic::bookmark,L"Audio bookmarks",L"Saved moments",
+               L"Audio bookmarks",L"bookmark saved moment timestamp");
+        addRow({A::Nav,Id(Page::Stats)},ic::bar_chart,L"Listening stats",L"Plays, songs and likes",
+               L"Listening stats",L"stats statistics plays history likes");
+        group(L"Search",1);
+        addRow(A::OnlineSuggestions,ic::manage_search,L"Search suggestions",L"Show YouTube Music results as you type",
                L"YouTube Music typing suggestions",L"autocomplete search typing youtube music",onlineSuggestions);
-        addRow(2,A::SyncSources,ic::cloud,L"Sync lyrics",L"Allow additional online lyric services",
+    }
+    if(show(SettingsTab::Lyrics)){
+        group(L"Synced lyrics",2);
+        addRow(A::SyncSources,ic::cloud,L"Sync lyrics",L"Allow additional online lyric services",
                L"Sync lyrics",L"online synced lrc lyrics service",syncSources);
         Str lyricDefaultDetail=L"Default · "+Str(lyricSourceName(lyricDefault));
-        addRow(2,A::LyricSources,ic::lyrics,L"Lyrics sources",lyricDefaultDetail,
+        addRow(A::LyricSources,ic::lyrics,L"Lyrics sources",lyricDefaultDetail,
                L"Lyrics sources",L"provider default lrclib lyrics");
-        add(2,L"Lyrics list theme",L"Classic or Apple Music",L"classic apple music lyrics theme fullscreen",[&]{
+        group(L"Lyrics display",1);
+        add(L"Lyrics list theme",L"Classic or Apple Music",L"classic apple music lyrics theme fullscreen",[&]{
             lyricThemePicker({x,y,w,44});
             y+=47;
         });
-        addRow(2,{A::Nav,Id(Page::Lyrics)},ic::open_in_full,L"Open lyrics list",L"View synced lyrics",
+        addRow({A::Nav,Id(Page::Lyrics)},ic::open_in_full,L"Open lyrics list",L"View synced lyrics",
                L"Open lyrics list",L"lyrics fullscreen list");
-        // Privacy
-        addRow(3,A::SaveSearches,ic::manage_search,L"Save searches",L"Keep new searches in your recent list",
-               L"Save new searches on this device",L"recent history privacy search",saveSearches);
-        addRow(3,A::ForgetSearch,ic::search,L"Clear recent searches",L"Remove saved queries from this device",
-               L"Clear recent searches on this device",L"delete remove erase history query privacy",{},true);
-        addRow(3,A::ClearHistory,ic::history,L"Clear listening history",L"Reset play counts and recent activity",
-               L"Clear listening history on this device",L"delete reset play counts activity privacy",{},true);
-        addLevel(3,A::Cache,ic::storage,L"Cache limit",L"Cache limit in MB",
-                 L"storage disk size mb limit cache",float(cacheMb),256,L"MB");
-        addRow(3,A::ClearCache,ic::cleaning_services,L"Clear online cache",L"Remove cached lyrics, pages and artwork",
-               L"Clear cached lyrics, pages and artwork",L"delete clean remove cache artwork lyrics",{},true);
-        addRow(3,A::ResetProfile,ic::error,resetTitle,resetDetail,resetTitle,
-               L"danger zone dangerous erase delete all data factory reset privacy xóa toàn bộ dữ liệu",{},true);
-        // About
-        addRow(4,{A::SettingsSection,Id(SettingsTab::About)},ic::info,
-               YADA_LYRIC_EFFECTS?L"YadaMusic Full":L"YadaMusic Lite",L"Version " YADA_APP_VERSION,
-               L"About YadaMusic",L"about version update edition windows");
-        addRow(4,A::Project,ic::public_,L"Project on GitHub",L"Source code, releases and issue tracker",
-               L"Project on GitHub",L"github source code issue release");
-        addRow(4,A::Notices,ic::library_books,L"Open-source licences",L"GPLv3 and third-party notices · Opens a text file",
-               L"Open-source licences",L"license licence gpl credits third party");
-        if(!updates::root().empty()){
-            addRow(4,A::AutoUpdate,ic::sync,L"Automatic updates",L"Check every 6 hours, even in the tray. Apply on next start",
-                   L"Automatic updates",L"auto update download",updates::automatic());
-            addRow(4,A::CheckUpdate,ic::refresh,L"Check for updates",L"Download changed files only",
-                   L"Check for updates",L"latest version release");
-        }
-        if(hits.empty()){
-            Rect area{x,y+std::max(16.f,(scroller.h-180.f)*.32f),w,160};
-            canvas.icon(ic::search,{area.cx()-24,area.y,48,48},38,theme.sub.alpha(.72f));
-            canvas.text(L"No matching settings",{area.x,area.y+58,area.w,30},18,theme.ink,690,Mid);
-            canvas.text(L"Try another keyword or clear your search.",{area.x,area.y+88,area.w,24},14,theme.sub,510,Mid);
-            pill(A::ClearSearch,{area.cx()-68,area.y+122,136,38},ic::close,L"Clear search",theme.tint,theme.onTint,false,13.5f);
-            y=area.b()+16;
+    }
+    if(show(SettingsTab::Themes)){
+        group(L"Interface style",0);
+        if(searching){
+            addRow({A::SettingsSection,Id(SettingsTab::Themes)},ic::palette,L"Interface style",
+                   L"Material 3 Expressive or Apple Music",L"Themes",L"themes style design macOS big sur appearance giao diện chủ đề");
         }else{
-            for(size_t i=0;i<hits.size();){
-                int sec=hits[i].section;
-                size_t end=i;
-                while(end<hits.size()&&hits[end].section==sec)++end;
-                headingRow(sections[sec].title,int(end-i));
-                for(size_t j=i;j<end;++j)hits[j].draw();
-                y+=gap;
-                i=end;
+            constexpr View names[]={L"Material 3 Expressive",L"Apple Music"};
+            float gutter=compact?10.f:16.f, width=(w-gutter)*.5f;
+            float height=std::clamp(width*.64f,142.f,compact?165.f:232.f);
+            // HCT conversion is independent of hover, press and scroll animation.
+            struct Swatch { uint32_t seed; bool dark,festive; Theme colours; };
+            static thread_local Swatch material{};
+            if(!material.colours.surface.a||material.seed!=seed||material.dark!=dark||material.festive!=season::festive())
+                material={seed,dark,season::festive(),Theme::make(seed,dark)};
+            for(int i=0;i<2;++i){
+                Rect r{x+i*(width+gutter),y,width,height};
+                if(screen(r).intersect(scroller).h<=0)continue;
+                auto reveal=motion(r,entryProgress(1+i));
+                bool musicStyle=i==1,activeStyle=canvas.bigSur==musicStyle;
+                auto& n=node({A::InterfaceStyle,Id(i)},r,names[i],activeStyle);
+                n.connected=true;
+                n.status=activeStyle?L"Selected":L"Available";
+                auto sample=musicStyle?sur::palette(dark,material.colours,dynamic&&seeds.contains(current)):material.colours;
+                float radius=canvas.bigSur?15.f:22.f;
+                canvas.box(r,radius,mix(theme.low,theme.tint,.58f*n.color.unit()));
+                state(n,r,radius,theme.ink);
+                if(activeStyle&&!canvas.bigSur)canvas.box(r.inset(1),radius-1,theme.accent,2);
+                float h=height-59,span=std::min(width-28,h*1.96f);
+                auto pane=r.center(span,h).move(0,-14-n.hover.unit()*2).inset(n.press.unit()*2);
+                canvas.box(pane,musicStyle?7.f:13.f,sample.bg);
+                if(!canvas.bigSur)canvas.box(pane,musicStyle?7.f:13.f,sample.ink.alpha(.11f),1);
+                if(musicStyle){
+                    constexpr uint32_t dots[]={0xff5f57,0xfebc2e,0x28c840};
+                    for(int j=0;j<3;++j)canvas.circle(pane.x+9+8*j,pane.y+10,2.8f,Color::rgb(dots[j]));
+                }else canvas.circle(pane.x+11,pane.y+10,5,sample.accent);
+                float left=pane.x+span*(musicStyle?.26f:.15f);
+                canvas.box({left+3,pane.y+5,pane.r()-left-13,10},musicStyle?3:5,sample.surface);
+                constexpr wchar_t glyphs[]={ic::home,ic::library_music,ic::favorite};
+                for(int j=0;j<3;++j){
+                    Rect item{pane.x+4,pane.y+20+j*(pane.h-25)/3,left-pane.x-8,(pane.h-25)/3-2};
+                    if(!j)canvas.box(item,musicStyle?4:12,musicStyle?sample.accent:sample.tint);
+                    auto symbol=item.center(14,14);
+                    if(musicStyle)symbol.x=item.x+1;
+                    canvas.icon(glyphs[j],symbol,12,j?sample.sub:musicStyle?sample.onAccent:sample.accent,true);
+                    if(musicStyle)canvas.box({item.x+16,item.cy()-1.5f,item.w-19,3},1,(j?sample.sub:sample.onAccent).alpha(.75f));
+                }
+                Rect miniPlayer{left,pane.y+20,pane.r()-left-5,pane.h-25};
+                canvas.box(miniPlayer,musicStyle?4:11,sample.surface);
+                if(musicStyle){
+                    float unit=(miniPlayer.w-16)/3;
+                    for(int j=0;j<3;++j){
+                        Rect art{miniPlayer.x+4+j*(unit+4),miniPlayer.y+5,unit,miniPlayer.h-31};
+                        Id id=j==0?current:playback.queue.size()>size_t(j)?playback.queue[(playback.cursor+j)%playback.queue.size()]:0;
+                        if(id)cover(id,art,4);
+                        else{
+                            canvas.gradient(art,4,j==1?sample.tint:sample.alt,sample.accent,true);
+                            canvas.icon(ic::music_note,art,16,sample.onAccent,true);
+                        }
+                    }
+                    auto dock=Rect{miniPlayer.x+6,miniPlayer.b()-22,miniPlayer.w-12,18};
+                    canvas.box(dock,9,sample.high);
+                    canvas.icon(ic::skip_previous,{dock.x+5,dock.y,14,18},10,sample.ink,true);
+                    canvas.icon(ic::play_arrow,{dock.x+18,dock.y,14,18},12,sample.ink,true);
+                    canvas.icon(ic::skip_next,{dock.x+31,dock.y,14,18},10,sample.ink,true);
+                    canvas.box({dock.x+51,dock.cy()-4,dock.w-63,3},1.5f,sample.ink);
+                    canvas.box({dock.x+51,dock.cy()+2,(dock.w-63)*.6f,2},1,sample.accent);
+                }else{
+                    float d=std::min(miniPlayer.h-14,miniPlayer.w*.42f);
+                    auto art=miniPlayer.center(d,d);art.x=miniPlayer.x+7;
+                    if(current)cover(current,art,11);
+                    else{
+                        canvas.gradient(art,11,sample.accent,sample.alt,true);
+                        canvas.icon(ic::music_note,art,d*.55f,sample.onAccent,true);
+                    }
+                    float tx=art.r()+7,tw=miniPlayer.r()-tx-7;
+                    canvas.box({tx,art.y+2,tw*.85f,5},2,sample.ink);
+                    canvas.box({tx,art.y+11,tw*.56f,3},1.5f,sample.sub);
+                    float cy=art.cy()+2;
+                    canvas.box({tx,cy,tw,3},1.5f,sample.muted);
+                    canvas.box({tx,cy,tw*.46f,3},1.5f,sample.accent);
+                    constexpr wchar_t transport[]={ic::skip_previous,ic::play_arrow,ic::skip_next};
+                    for(int j=0;j<3;++j){
+                        float unit=std::min(28.f,tw/3);
+                        Rect btn{tx+tw*.5f+(j-1.5f)*unit,art.b()-std::min(21.f,d*.36f),unit-1,std::min(21.f,d*.36f)};
+                        canvas.box(btn,j==1?10:5,j==1?sample.alt:sample.accent);
+                        canvas.icon(transport[j],btn,std::min(16.f,unit),j==1?sample.onAlt:sample.onAccent,true);
+                    }
+                }
+                Rect label{r.x+10,r.b()-41,r.w-20,35};
+                canvas.text(names[i],label,width<205?12.f:15.f,theme.ink,660,Mid);
+                if(activeStyle&&(canvas.bigSur||width>220)){
+                    auto mark=Rect{r.r()-32,width>220?label.cy()-10:r.y+9,20,20};
+                    canvas.circle(mark.cx(),mark.cy(),10,theme.accent);
+                    canvas.icon(ic::check,mark,14,theme.onAccent,true);
+                }
             }
+            y+=height;
         }
-    }else switch(dest.settings){
-    case SettingsTab::General:{
-        Rect card{x,y,w,compact?100.f:136.f};
-        if(screen(card).b()>scroller.y)accountCard(card,compact);
-        y=card.b()+gap;
-        rows={1};
-        row({A::Setup,Guide::Restart},ic::auto_awesome,setupTitle,setupDetail,setupTitle);
-        y+=gap;
-        headingRow(L"Appearance",5);
-        Rect modes{x,y,w,compact?40.f:std::clamp(scroller.h*.19f,102.f,134.f)};
-        if(screen(modes).intersect(scroller).h>0)themePicker(modes);
-        y=modes.b()+(compact?6:12);
-        row(A::Dynamic,ic::palette,L"Album colours",L"Match the player to the current cover",L"Use colours from album art",dynamic);
-        row(A::GlassEnabled,ic::bubble_chart,L"Liquid Glass",highContrast?L"Managed by Windows":L"Use translucent surfaces",
-            L"Use Liquid Glass",glassEnabled&&!highContrast);
-        row(A::Reduced,ic::speed,L"Reduce motion",motionHint(),
-            L"Reduce motion",reduce);
-        level(A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",float(canvas.glassDim),100,L"%");
-        row(A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
-            L"Compact sections on your personalised Home",compactHome);
-        y+=gap;
-#if YADA_NEW_YEAR && YADA_FULL && !defined(NDEBUG)
-        headingRow(L"Startup and closing",6);
-#else
-        headingRow(L"Startup and closing",4+YADA_NEW_YEAR);
-#endif
-        row(A::StartInTray,ic::bedtime,L"Start in system tray",L"Open without showing the player",
-            L"Start in system tray",startInTray);
-        row(A::TaskbarPlayer,ic::music_note,L"Taskbar Now Playing",taskbarPlayer.status(),
-            L"Taskbar Now Playing",taskbarEnabled);
-        row(A::CloseToTray,ic::close,L"Close to system tray",L"Keep music playing when you close the window",
-            L"Close to system tray",closeToTray);
-        row(A::PlayOnStartup,ic::play_arrow,L"Play on startup",L"Resume your last song automatically",
-            L"Play on startup",playOnStartup);
-#if YADA_NEW_YEAR
-        row(A::YearWelcome,ic::instant_mix,L"New Year welcome",L"Play a surprise song once on 1 January",
-            L"New Year welcome",welcome.enabled);
-#if YADA_FULL && !defined(NDEBUG)
-        row(A::YearPreview,trialIcon,trialLabel,trialDetail,trialLabel);
-#endif
-#endif
-    }break;
-    case SettingsTab::Playback:{
-        pill(A::Devices,{x+w-158,y,156,compact?29.f:36.f},ic::headphones,L"Audio devices",theme.tint,theme.onTint,false,13);
-        headingRow(L"Sound",1);
-        row(A::Normalize,ic::graphic_eq,L"ReplayGain",L"Balance volume across tracks with loudness tags",
-            L"Normalise volume with ReplayGain",fx.normalize);
-        y+=gap;
-#if YADA_FULL
-        tiles(0,2,{A::Nav,Id(Page::Remix),1},ic::graphic_eq,L"Sound Studio",L"EQ, bass and effects",L"Open Sound Studio");
-#else
-        tiles(0,2,{A::Nav,Id(Page::Remix)},ic::graphic_eq,L"Equalizer",L"10 bands and 8 presets",L"Open equalizer");
-#endif
-        tiles(1,2,A::Timer,ic::bedtime,L"Sleep timer",stopAt?L"Change or cancel":L"Off",stopAt?L"Change or cancel sleep timer":L"Sleep timer");
-        y+=gap;
-        headingRow(L"Streaming quality",1,L"YouTube Music");
-        connected({x,y,w,44},{
-            {{A::MusicQuality,0},ic::auto_awesome,L"Automatic",quality==yt::Quality::Automatic,Tone::Soft,true},
-            {{A::MusicQuality,1},ic::cloud,L"Data saver",quality==yt::Quality::Economy,Tone::Soft,true},
-            {{A::MusicQuality,2},ic::headphones,L"High",quality==yt::Quality::High,Tone::Soft,true}});
-        y+=52;
-#if YADA_FULL
-        rows={2};
-        row({A::VideoMode,0},ic::slideshow,L"Show music videos",L"Play YouTube Music videos in Now Playing and lyrics",
-            L"Show YouTube Music videos",videoEnabled);
-#else
-        rows={1};
-#endif
-        row(A::AutoplayRadio,ic::radio,L"Autoplay related music",L"Start a radio station when the queue ends",
-            L"Start song radio and autoplay related music",autoplayRadio);
-    }break;
-    case SettingsTab::Library:
-        headingRow(L"Music library",2);
-        tiles(0,4,A::Import,ic::library_add,L"Add music",L"Files, folders or links",L"Add music from files, folders or links");
-        tiles(1,4,{A::MusicWeb,0},ic::download,L"Downloads",L"YouTube Music",L"Downloads in YouTube Music");
-        tiles(2,4,{A::Nav,Id(Page::Bookmarks)},ic::bookmark,L"Audio bookmarks",L"Saved moments",L"Audio bookmarks");
-        tiles(3,4,{A::Nav,Id(Page::Stats)},ic::bar_chart,L"Listening stats",L"Plays, songs and likes",L"Listening stats");
-        y+=5;
-        row(A::ManageFolders,ic::folder_open,L"Music folders",L"Add or remove folders",L"Manage music folders");
-        row({A::Nav,Id(Page::Duplicates)},ic::library_music,L"Find duplicate songs",L"Review matching tracks in your library",L"Find duplicate songs");
-        y+=gap;
-        headingRow(L"Search and lyrics",3);
-        row(A::OnlineSuggestions,ic::manage_search,L"Search suggestions",L"Show YouTube Music results as you type",
-            L"YouTube Music typing suggestions",onlineSuggestions);
-        row(A::SyncSources,ic::cloud,L"Sync lyrics",L"Allow additional online lyric services",
-            L"Sync lyrics",syncSources);
-        row(A::LyricSources,ic::lyrics,L"Lyrics sources",L"Default · "+Str(lyricSourceName(lyricDefault)),L"Lyrics sources");
-        y+=gap;
-        pill({A::Nav,Id(Page::Lyrics)},{x+w-155,y,155,compact?29.f:36.f},ic::open_in_full,L"Open lyrics list",theme.tint,theme.onTint,false,13);
-        headingRow(L"Lyrics list theme",1);
-        lyricThemePicker({x,y,w,44});
-        y+=47;
-        break;
-    case SettingsTab::Privacy:
-        headingRow(L"History",3,L"On this device");
-        row(A::SaveSearches,ic::manage_search,L"Save searches",L"Keep new searches in your recent list",L"Save new searches on this device",saveSearches);
-        row(A::ForgetSearch,ic::search,L"Clear recent searches",L"Remove saved queries from this device",L"Clear recent searches on this device",{},true);
-        row(A::ClearHistory,ic::history,L"Clear listening history",L"Reset play counts and recent activity",L"Clear listening history on this device",{},true);
-        y+=gap;
-        headingRow(L"Storage",2);
-        level(A::Cache,ic::storage,L"Cache limit",L"Cache limit in MB",float(cacheMb),256,L"MB");
-        row(A::ClearCache,ic::cleaning_services,L"Clear online cache",L"Remove cached lyrics, pages and artwork",
-            L"Clear cached lyrics, pages and artwork",{},true);
-        y+=gap;
-        headingRow(L"Danger zone",1,L"Cannot be undone");
-        row(A::ResetProfile,ic::error,resetTitle,resetDetail,resetTitle,{},true);
-        break;
-    case SettingsTab::About:
-        aboutPage(x,y,w,compact);
+        group(L"Appearance",1);
+        add(L"Appearance theme",L"System, Light or Dark",L"appearance theme mode color colour dark light system",[&]{
+            Rect modes{x,y,w,44.f};
+            if(screen(modes).intersect(scroller).h>0)themePicker(modes);
+            y=modes.b()+4;
+        });
+        addRow(A::Dynamic,ic::palette,L"Album colours",L"Match the player to the current cover",
+               L"Use colours from album art",L"dynamic palette color colour cover artwork",dynamic);
+        group(L"Motion and transparency",3);
+        addRow(A::Reduced,ic::speed,L"Reduce motion",motionHint(),
+               L"Reduce motion",L"animation accessibility transition speed",reduce);
+        addRow(A::GlassEnabled,ic::bubble_chart,L"Liquid Glass",highContrast?L"Managed by Windows":L"Use translucent surfaces",
+               L"Use Liquid Glass",L"transparency materials",glassEnabled&&!highContrast);
+        addLevel(A::GlassDim,ic::bubble_chart,L"Liquid Glass dimming",L"Liquid Glass dimming in percent",
+                 L"glass dimming brightness preview text icons transparency opacity",float(canvas.glassDim),100,L"%");
+        group(L"Home",1);
+        addRow(A::CompactHome,ic::view_list,L"Compact Home",L"Fit more music in each personalised section",
+               L"Compact sections on your personalised Home",L"home layout density compact sections",compactHome);
+    }
+    if(show(SettingsTab::Privacy)){
+        group(L"History",3,L"On this device");
+        addRow(A::SaveSearches,ic::manage_search,L"Save searches",L"Keep new searches in your recent list",
+               L"Save new searches on this device",L"recent history privacy search",saveSearches);
+        addRow(A::ForgetSearch,ic::search,L"Clear recent searches",L"Remove saved queries from this device",
+               L"Clear recent searches on this device",L"delete remove erase history query privacy",{},true);
+        addRow(A::ClearHistory,ic::history,L"Clear listening history",L"Reset play counts and recent activity",
+               L"Clear listening history on this device",L"delete reset play counts activity privacy",{},true);
+        group(L"Storage",2);
+        addLevel(A::Cache,ic::storage,L"Cache limit",L"Cache limit in MB",
+                 L"storage disk size mb limit cache",float(cacheMb),256,L"MB");
+        addRow(A::ClearCache,ic::cleaning_services,L"Clear online cache",L"Remove cached lyrics, pages and artwork",
+               L"Clear cached lyrics, pages and artwork",L"delete clean remove cache artwork lyrics",{},true);
+        group(L"Danger zone",1,L"Cannot be undone");
+        addRow(A::ResetProfile,ic::error,resetTitle,resetDetail,resetTitle,
+               L"danger zone dangerous erase delete all data factory reset privacy xóa toàn bộ dữ liệu",{},true);
+    }
+    if(show(SettingsTab::About)){
+        if(searching){
+            addRow({A::SettingsSection,Id(SettingsTab::About)},ic::info,
+                   YADA_LYRIC_EFFECTS?L"YadaMusic Full":L"YadaMusic Lite",L"Version " YADA_APP_VERSION,
+                   L"About YadaMusic",L"about version update edition windows");
+            addRow(A::Project,ic::public_,L"Project on GitHub",L"Source code, releases and issue tracker",
+                   L"Project on GitHub",L"github source code issue release");
+            addRow(A::Notices,ic::library_books,L"Open-source licences",L"GPLv3 and third-party notices · Opens a text file",
+                   L"Open-source licences",L"license licence gpl credits third party");
+        }else aboutPage(x,y,w,compact);
         if(!updates::root().empty()){
-            y+=gap;
-            headingRow(L"Updates",2,YADA_LYRIC_EFFECTS?L"Full":L"Lite");
-            row(A::AutoUpdate,ic::sync,L"Automatic updates",L"Check every 6 hours, even in the tray. Apply on next start",
-                L"Automatic updates",updates::automatic());
-            row(A::CheckUpdate,ic::refresh,L"Check for updates",L"Download changed files only",L"Check for updates");
+            group(L"Updates",2);
+            addRow(A::AutoUpdate,ic::sync,L"Automatic updates",L"Check on every launch and every 6 hours. Apply on next start",
+                   L"Automatic updates",L"auto update download startup tray",updates::automatic());
+            if(updateVersion.empty())
+                addRow(A::CheckUpdate,ic::refresh,L"Check for updates",L"Download changed files only",
+                       L"Check for updates",L"latest version release");
+            else
+                addRow({A::UpdateReady,1},ic::arrow_upward,L"Restart to update",L"YadaMusic "+updateVersion+L" is ready",
+                       L"Restart to update",L"check for updates latest version release");
         }
-        break;
+    }
+    if(searching&&y==settingsTop){
+        Rect area{x,y+std::max(16.f,(scroller.h-180.f)*.32f),w,160};
+        canvas.icon(ic::search,{area.cx()-24,area.y,48,48},38,theme.sub.alpha(.72f));
+        canvas.text(L"No matching settings",{area.x,area.y+58,area.w,30},18,theme.ink,690,Mid);
+        canvas.text(L"Try another keyword or clear your search.",{area.x,area.y+88,area.w,24},14,theme.sub,510,Mid);
+        pill(A::ClearSearch,{area.cx()-68,area.y+122,136,38},ic::close,L"Clear search",theme.tint,theme.onTint,false,13.5f);
+        y=area.b()+16;
     }
     endScroll(y);
     // Scrolled-out controls are absent from the tab order. Reveal a neighbour
@@ -720,8 +803,9 @@ void App::preferences(){
     if(!previewScope&&std::exchange(settingsFocus,activeKey)!=activeKey&&activeKey){
         for(size_t i=firstSetting;i<visible.size();++i)if(visible[i]->key==activeKey){
             auto b=visible[i]->unclipped;
-            float above=b.y-scroller.y,below=scroller.b()-b.b();
-            float room=std::min(96.f,(scroller.h-b.h)*.5f);
+            auto area=scroller.intersect(pageContent());
+            float above=b.y-area.y,below=area.b()-b.b();
+            float room=std::min(96.f,std::max(0.f,(area.h-b.h)*.5f));
             if(above<room)setScroll(scroll.get()+above-room,false);
             else if(below<room)setScroll(scroll.get()+room-below,false);
             break;
@@ -731,7 +815,7 @@ void App::preferences(){
 void App::stats(){
     heading(L"Listening stats",ic::arrow_back);
     if(grouping){empty(ic::bar_chart,L"Counting plays…",{});return;}
-    float x=mainRect.x+25,w=mainRect.w-50,y=mainRect.y+90;
+    float x=mainRect.x+25,w=mainRect.w-50,y=pageContent().y+(canvas.bigSur?10.f:90.f);
     constexpr View names[]={L"Plays",L"Songs",L"Liked"};
     constexpr wchar_t icons[]={ic::play_arrow,ic::music_note,ic::favorite};
     constexpr Page links[]={Page::History,Page::Library,Page::Liked};
@@ -766,13 +850,17 @@ void App::stats(){
 }
 void App::bookmarks(){
     heading(L"Audio bookmarks",ic::arrow_back);
-    float x=mainRect.x+26,w=mainRect.w-52,y=mainRect.y+26;
-    button(A::Bookmark,{x+w-42,y,42,42},ic::bookmark_add,L"Bookmark current position",theme.tint,theme.onTint);
-    y+=57;beginScroll(y);
+    float x=mainRect.x+26,w=mainRect.w-52,y=pageContent().y+26;
+    if(canvas.bigSur){barTools=Tools::Bookmarks;y=pageContent().y+10;}
+    else{
+        button(A::Bookmark,{x+w-42,y,42,42},ic::bookmark_add,L"Bookmark current position",theme.tint,theme.onTint);
+        y+=57;
+    }
+    beginScroll(y);
     constexpr float stride=67;
     auto& rows=marks.rows();
     int count=int(rows.size());
-    int first=std::clamp(int(-offsetY/stride),0,count);
+    int first=std::clamp(int((scroller.y-offsetY-y)/stride),0,count);
     for(int index=first;index<count;++index){
         Rect r{x,y+index*stride,w,64};
         auto sr=screen(r);

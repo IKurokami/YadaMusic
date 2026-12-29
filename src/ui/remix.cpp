@@ -321,22 +321,24 @@ void App::remixAction(Action a,bool final,bool fromDeck){
 }
 void App::remixPanel(){
     const float inset=mainRect.w<690?16.f:24.f;
-    float x=mainRect.x+inset,w=mainRect.w-2*inset,y=mainRect.y+12;
+    float x=mainRect.x+inset,w=mainRect.w-2*inset,y=pageContent().y+12;
     if(deckKeys.open&&!previewScope){deckKeyPanel(x,y,w);return;}
     bool compact=w<665;
-    button(A::Back,{x,y,42,42},ic::arrow_back,L"Back",theme.low,theme.ink);
+    if(canvas.bigSur)heading(L"Remix",ic::arrow_back);
+    else button(A::Back,{x,y,42,42},ic::arrow_back,L"Back",theme.low,theme.ink);
     const bool track=active()!=nullptr;
     bool wideKeys=w>965||(!track&&w>700);
-    canvas.text(L"Remix",{x+52,y,112,42},wideKeys?32.f:27.f,theme.ink,765,Left,0,false,-.6f);
+    if(!canvas.bigSur)canvas.text(L"Remix",{x+52,y,112,42},wideKeys?32.f:27.f,theme.ink,765,Left,0,false,-.6f);
+    float commands=x-(canvas.bigSur?145.f:0.f);
     if(wideKeys)
-        pill(A::Listen,{x+158,y+1,174,40},ic::mic,L"Karaoke room",theme.tint,theme.onTint);
+        pill(A::Listen,{commands+158,y+1,174,40},ic::mic,L"Karaoke room",theme.tint,theme.onTint);
     else
-        button(A::Listen,{x+145,y+1,40,40},ic::mic,L"Karaoke room",theme.tint,theme.onTint);
+        button(A::Listen,{commands+145,y+1,40,40},ic::mic,L"Karaoke room",theme.tint,theme.onTint);
     if(wideKeys)
-        pill(A::DeckKeys,{x+338,y+1,114,40},ic::keyboard,L"DJ keys",theme.high,theme.ink);
+        pill(A::DeckKeys,{commands+338,y+1,114,40},ic::keyboard,L"DJ keys",theme.high,theme.ink);
     else
-        button(A::DeckKeys,{x+189,y+1,40,40},ic::keyboard,L"DJ keys",theme.high,theme.ink);
-    button(A::Devices,{x+(wideKeys?458.f:233.f),y+1,40,40},ic::headphones,L"Audio devices",theme.tint,theme.onTint);
+        button(A::DeckKeys,{commands+189,y+1,40,40},ic::keyboard,L"DJ keys",theme.high,theme.ink);
+    button(A::Devices,{commands+(wideKeys?458.f:233.f),y+1,40,40},ic::headphones,L"Audio devices",theme.tint,theme.onTint);
     const float header=y+52;
     if(!track){
         if(!previewScope)remixJump={};
@@ -364,12 +366,17 @@ void App::remixPanel(){
         {{A::MixSection,2},compact?L'\0':ic::library_music,L"Versions",section==2,Tone::Soft,true}
     },false,compact?12.5f:14.f);
     y=header;
-    beginScroll(y,58);
+    // The floating player owns the bottom edge. Keep editing commands
+    // below the section tabs in this layout, outside the scrolling rack.
+    const float toolsY=canvas.bigSur?y:mainRect.b()-52;
+    if(canvas.bigSur)y+=52;
+    const float rackTop=canvas.bigSur?pageContent().y+12:y;
+    beginScroll(y,canvas.bigSur?0.f:58.f);
     if(!previewScope)syncDecks();
     deckSurface(x,y,w);
-    decks.sections[1]=y-header;
+    decks.sections[1]=y-rackTop;
     studioRack(x,y,w);
-    decks.sections[2]=y-header;
+    decks.sections[2]=y-rackTop;
     versionRack(x,y,w);
     // Even on tall windows with no saved takes, Studio can land at the
     // top and Versions has its own distinct scroll destination.
@@ -382,17 +389,19 @@ void App::remixPanel(){
         if(jump.section>=0)setScroll(decks.sections[jump.section],jump.animate);
         else if(anchored&&oldStudio!=decks.sections[1])setScroll(decks.sections[1],false);
     }
+    if(canvas.bigSur){translate(0,-scroll.get());hitClip=pageContent();}
     bool stable=!active()->online()||active()->music();
     auto actions=std::min(w,452.f);
     if(w-actions>120){
         auto live=mixState.resolve(fx.studio);
         auto info=std::format(L"{}   ·   {:.2f}×   ·   {}% reverb   ·   {}",
             mixTitle(),live.speed*.01,live.wet,live.eq.enabled?L"EQ on":L"EQ off");
-        canvas.text(info,{x,mainRect.b()-53,w-actions-16,44},14,theme.sub,620);
+        canvas.text(info,{x,toolsY-1,w-actions-16,44},14,theme.sub,620);
     }
-    connected({x+w-actions,mainRect.b()-52,actions,44},{{A::Compare,0,L"Compare",mixState.compare,Tone::Soft,true},
+    connected({x+w-actions,toolsY,actions,44},{{A::Compare,0,L"Compare",mixState.compare,Tone::Soft,true},
         {A::StudioReset,ic::refresh,L"Reset",false,Tone::Surface,true},
         {{A::VersionAction,0,7},0,L"Save as",false,Tone::Filled,true,1,!stable||writingMix}});
+    if(canvas.bigSur){translate();hitClip=mainRect;}
 }
 
 void App::jogArt(Rect photo){

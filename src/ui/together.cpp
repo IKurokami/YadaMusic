@@ -1,23 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
+#include "ui/clipboard.h"
 
 namespace pm {
-namespace {
-bool copyInvite(HWND window,const Str& invite){
-    auto bytes=(invite.size()+1)*sizeof(wchar_t);
-    auto data=GlobalAlloc(GMEM_MOVEABLE,bytes);
-    if(!data)return false;
-    auto memory=GlobalLock(data);
-    if(!memory){GlobalFree(data);return false;}
-    std::memcpy(memory,invite.c_str(),bytes);GlobalUnlock(data);
-    if(!OpenClipboard(window)){GlobalFree(data);return false;}
-    bool ok=EmptyClipboard()&&SetClipboardData(CF_UNICODETEXT,data);
-    CloseClipboard();
-    if(!ok)GlobalFree(data);
-    return ok;
-}
-
-}
 void App::stopRoomScan(){
     auto& t=together;
     if(!t.scanning&&!t.discoveryAvailable)return;
@@ -458,7 +443,7 @@ void App::roomAction(Action a){
     }
     case T::Copy:
         if(t.hosting&&t.status.live){
-            if(copyInvite(hwnd,t.status.invite))t.copied=now()+2;
+            if(copyClipboardText(hwnd,t.status.invite))t.copied=now()+2;
             else t.error=L"Clipboard busy. Try again.";
         }
         break;

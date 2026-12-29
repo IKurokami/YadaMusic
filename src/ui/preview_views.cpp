@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
-#include "ui/lift.h"
+#include "ui/sur.h"
+#include "ui/preview_art.h"
+#include "ui/folder_motion.h"
 
 namespace pm {
 namespace {
@@ -28,7 +30,7 @@ flow::Pose App::previewSurface(Rect target,Rect destination,float progress,float
     auto& slide=previewSlide;
     auto turn=lift::pageTurn(slide.from,target,slide.time,slide.back);
     auto shell=slide.frame=peek.hero=turn.frame;
-    auto radius=std::min({std::lerp(16.f,34.f,progress),shell.w*.5f,shell.h*.5f});
+    auto radius=std::min({canvas.bigSur?sur::previewRadius(progress):std::lerp(16.f,34.f,progress),shell.w*.5f,shell.h*.5f});
     // Refract the live scene only once. Neither the background nor the
     // glass rim belongs in a page bitmap, even when a turn is interrupted.
     canvas.previewGlass(shell,radius,theme,mx,my,opacity);
@@ -45,41 +47,241 @@ flow::Pose App::previewSurface(Rect target,Rect destination,float progress,float
 void App::previewPageArt(PreviewPage& page,Rect photo){
     using K=PreviewKind;
     auto kind=page.kind;
-    bool mix=kind==K::Mix||kind==K::Radio||kind==K::Genre;
-    float radius=std::min(photo.h*.21f,24.f);
-    if(mix)canvas.maskForm(photo,shape::Form::Cookie,.92f,-14);
-    else canvas.mask(photo,radius);
     auto& source=page.query.source;
     auto& image=page.result->image.empty()?source.image:page.result->image;
-    bool grid=page.ids.size()>=4&&(kind==K::Playlist||kind==K::Library||kind==K::Shelf||kind==K::Playlists);
-    if(kind==K::Liked)canvas.icon(ic::favorite,photo,photo.h*.52f,theme.accent,true);
-    else if(kind==K::Groups||kind==K::Search||kind==K::Ranking||kind==K::History||
-            (page.online&&source.id.empty()&&kind==K::Shelf)){
-        auto symbol=kind==K::Groups?sectionIcon(page.tab):kind==K::Search?ic::search:
-                    kind==K::Ranking?ic::bar_chart:kind==K::History?ic::history:ic::explore;
-        canvas.icon(symbol,photo,photo.h*.50f,theme.accent,true);
-    }
-    else if(page.online&&!image.empty()&&!source.id.empty())
-        musicCover(stableId(L"ytart:"+source.id),image,photo,0,false,true);
-    else if(kind==K::Folder||kind==K::Playlists&&!page.online)
-        canvas.icon(kind==K::Folder?ic::folder:ic::queue_music,photo,photo.h*.52f,theme.onTint,true);
-    else if(kind==K::Lyrics&&peek.id)cover(peek.id,photo,0);
-    else if(kind==K::Bookmarks&&!page.moments.empty())cover(page.moments.front().id,photo,0);
-    else if(!page.ids.empty()){
-        int entries=grid?4:1;
-        for(int k=0;k<entries;++k){
-            auto b=photo;
-            if(grid){
-                float side=(photo.w-2)*.5f;
-                b={photo.x+(k%2)*(side+2),photo.y+(k/2)*(side+2),side,side};
-            }
-            auto id=kind==K::Queue&&current?current:page.ids[k];
-            if(page.online)musicCover(id,page.result->rows[k].image,b,0,false,true);
-            else cover(id,b,0);
+    if(page.online){
+        if(!image.empty()){
+            musicCover(stableId(L"ytart:"+(source.id.empty()?image:source.id)),image,photo,0,false,true);
+            return;
         }
-    }else canvas.icon(kind==K::Album?ic::album:ic::queue_music,
-                      photo,photo.h*.46f,theme.onTint,true);
-    canvas.unmask();
+        for(size_t i=0;i<page.result->rows.size()&&i<page.ids.size();++i){
+            auto& row=page.result->rows[i];
+            if(row.image.empty())continue;
+            musicCover(page.ids[i],row.image,photo,0,false,true);
+            return;
+        }
+    }else{
+        Id id=page.ids.empty()?0:page.ids.front();
+        if(kind==K::Lyrics)id=peek.id;
+        if(kind==K::Queue&&current)id=current;
+        if(kind==K::Bookmarks&&!page.moments.empty())id=page.moments.front().id;
+        if(!id)for(auto& group:page.groups)if(!group.ids.empty()){id=group.ids.front();break;}
+        if(!id)for(auto& name:page.playlists){
+            auto list=lists.find(name);
+            if(list!=lists.end()&&!list->second.empty()){id=list->second.front();break;}
+        }
+        if(id){cover(id,photo,0,true);return;}
+    }
+    auto symbol=kind==K::Groups?sectionIcon(page.tab):kind==K::Search?ic::search:
+        kind==K::Liked?ic::favorite:kind==K::History?ic::history:kind==K::Album?ic::album:
+        kind==K::Folder?ic::folder:kind==K::Ranking?ic::bar_chart:ic::queue_music;
+    canvas.gradient(photo,0,theme.accent.alpha(.46f),theme.high,false);
+    canvas.icon(symbol,photo.move(-photo.w*.13f,-photo.h*.12f),std::min(photo.h,photo.w)*.39f,theme.onTint,true);
+}
+
+void App::folderPreview(Control& card,Rect window,Rect original){
+    auto& p=peek;
+    auto& page=p.stack.back();
+    int count=int(page.ids.size());
+    folder::Grid grid(window,count);
+    const float t=p.open.unit();
+    const float reveal=flow::smooth((t-.42f)/.53f);
+    const float blur=flow::smooth(t/.62f);
+    const auto ink=Color::rgb(0xffffff);
+    auto shadeColor=Color::rgb(0x0c111f);
+    auto& list=page.list;
+    list.bounds(grid.overflow,grid.rows.h,reduce);
+    // During a scroll the backdrop is stationary. Cache the composited
+    // glass and wash only for this gesture, never the controls or grid.
+    auto& backdrop=previewSlide.folderBackdrop;
+    bool scrolling=t>=1&&(list.active()||list.held())&&grid.overflow>0;
+    if(backdrop.bitmap)canvas.drawPreviewPane(backdrop,window);
+    else{
+        if(blur>0){
+            Lens lens{};
+            lens.material=Lens::Material::FolderBackdrop;
+            lens.opacity=blur;
+            if(canvas.solidMaterials)canvas.box(window,0,shadeColor.alpha(.91f*blur));
+            else canvas.glass(window,shadeColor.alpha(dark?.46f:.59f),lens);
+        }
+        if(count&&reveal>0){
+            lift::Backdrop wash{{window.x,window.y,window.w,window.h*.68f},0,.08f};
+            lift::paintBackdrop(canvas,wash,wash.bounds,0,.18f*reveal,1,shadeColor,[&]{
+                cover(page.ids.front(),wash.bounds,0,true);
+            });
+        }
+        if(previewSlide.cacheFolder&&!backdrop.source.w){
+            // A failed allocation should not be retried on every frame.
+            backdrop.source=window;
+            auto dc=canvas.context();
+            auto size=dc->GetPixelSize();
+            // Bound the transient GPU copy to 16 MiB and fall back to live
+            // rendering when the device cannot snapshot this target.
+            if(size.width&&size.height&&uint64_t(size.width)*size.height<=4194304){
+                auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,dc->GetPixelFormat(),canvas.dpi,canvas.dpi);
+                ComPtr<ID2D1Bitmap1> snapshot;
+                if(SUCCEEDED(dc->CreateBitmap(size,nullptr,0,&props,&snapshot))&&
+                   SUCCEEDED(snapshot->CopyFromRenderTarget(nullptr,dc,nullptr))){
+                    backdrop.bitmap=std::move(snapshot);
+                }
+            }
+        }
+    }
+    p.hero=grid.frame;p.stride=grid.stride;
+    p.viewport=t>.83f?grid.rows:Rect{};
+    auto head=grid.header;
+    auto menu=Rect{head.r()-(count>1?146.f:count?96.f:46.f),head.y+6,
+                   count>1?146.f:count?96.f:46.f,46};
+    p.menu=t>.83f?menu:Rect{};
+    auto headingBox=Rect{head.x+6,head.y,menu.x-head.x-14,head.h};
+    if(p.shown()){
+        card.bounds=card.unclipped=headingBox;
+        card.artwork=original;
+    }
+    const float opening=flow::smooth(t/.44f);
+    const auto pocket=folder::Pocket(original,card.tiltY.unit(),opening);
+    const float offset=list.get();
+    auto [first,end]=grid.visible(count,offset,window);
+    const auto freeSpace=mix(scroller,window,flow::smooth(t/.21f));
+    canvas.clip(freeSpace);
+    // The top band remains visible under the title, but cannot intercept
+    // clicks intended for the fixed controls.
+    hitClip=freeSpace.intersect({window.x,head.b(),window.w,window.b()-head.b()});
+    // A scrolled-out sleeve returns to its own pocket, without drawing
+    // the entire library. Only visible items participate in depth sorting.
+    auto project=[&](int i,float amount){
+        auto start=pocket.coverAt(i,count);
+        if(i>=3)start=start.center(start.w*.56f,start.h*.56f);
+        // Release the stagger of the three stacked sleeves as the grid
+        // forms. Opposite corners then share the same vanishing point.
+        auto centre=pocket.coverAt(0,count);
+        centre=centre.center(centre.w*.74f,centre.h*.74f);
+        start=mix(start,centre,flow::smooth(amount/.45f));
+        return folder::project(grid,start,i,count,offset,amount);
+    };
+    ComPtr<ID2D1BitmapBrush> scrollBrush;
+    auto drawTile=[&](const folder::Flight& tilePose,bool seated){
+        int i=tilePose.index;
+        auto songInfo=song(page.ids[i]);
+        if(!songInfo)return;
+        float u=tilePose.opening;
+        float opacity=seated?1-opening:i<3?1.f:flow::smooth((u-.025f)/.32f);
+        if(opacity<=0)return;
+        auto image=tilePose.image;
+        bool selected=page.ids[i]==current;
+        float over=0;
+        if(!seated){
+            Rect hit{image.x,image.y,image.w,image.h+27};
+            auto& item=node(p.command(A::Play,i),hit,songInfo->title,selected);
+            if(p.focusRow==i&&item.bounds.h>0){focus=item.key;p.focusRow=-1;}
+            over=std::max(item.hover.unit(),float(keyboard&&focus==item.key));
+            image=image.inset((3*item.press.unit()-2*over)*u);
+            item.artwork=image;
+        }
+        float angle=i<3&&u<.45f?pocket.sleeve(i,count).degrees*(1-flow::smooth(u/.45f)):0;
+        folder::Turn turn(canvas,image,angle);
+        if(opacity<1)canvas.mask(image,0,opacity);
+        float round=canvas.bigSur?sur::artworkRadius(image.w):std::min(std::lerp(pocket.radius,grid.side*.216f,u),
+                             std::min(image.w,image.h)*.24f);
+        // Request one resolution for the flight. Project the artwork and
+        // its rounded mask together, retaining the source crop at both ends.
+        if(tilePose.bend>0&&!canvas.framebuffer()){
+            auto dc=canvas.context();
+            D2D1_MATRIX_3X2_F previous;
+            dc->GetTransform(&previous);
+            float shear=std::sin(tilePose.tiltX)*std::sin(tilePose.tiltY);
+            auto basis=D2D1::Matrix3x2F(image.w/grid.side,shear*image.w/grid.side,0,
+                image.h/grid.side,image.x,image.y-shear*image.w*.5f);
+            dc->SetTransform(basis*previous);
+            Rect face{0,0,grid.side,grid.side};
+            float corner=round*grid.side/std::min(image.w,image.h);
+            cover(page.ids[i],face,corner,false,true);
+            auto shadow=Color::rgb(0x07091a);
+            float dim=std::max(0.f,-tilePose.depth)*.43f;
+            canvas.gradient(face,corner,shadow.alpha(dim),
+                            shadow.alpha(dim+.085f*tilePose.bend),true);
+            dc->SetTransform(previous);
+        }else if(!scrolling||(!canvas.scrollImage(page.ids[i],image,round,scrollBrush)&&
+                         !canvas.scrollImage(page.ids[i]|0x8000000000000000ull,image,round,scrollBrush)))
+            cover(page.ids[i],image,round,false,true);
+        if(opacity<1)canvas.unmask();
+        float labels=flow::smooth((u-.62f)/.32f);
+        if(labels>0){
+            float controls=flow::smooth((u-.78f)/.2f);
+            if(controls>0&&(selected||over>.01f)){
+                canvas.box(image,round,Color::rgb(0).alpha(controls*(selected?.30f:.18f*over)));
+                canvas.icon(selected&&playing?ic::graphic_eq:ic::play_arrow,image,32,
+                            ink.alpha(controls*(selected?1.f:over)),true);
+            }
+            float zoom=std::min(1.f,image.w/grid.side);
+            Rect label{-grid.pitch*.46f,0,grid.pitch*.92f,23};
+            if(zoom==1)canvas.text(songInfo->title,label.move(image.cx(),image.b()+3),13,ink.alpha(labels),590,Mid);
+            else{
+                ItemScope captionPose(*this,{image.cx(),image.b()+3,zoom});
+                canvas.text(songInfo->title,label,13,ink.alpha(labels),590,Mid);
+            }
+        }
+    };
+    if(opening<1)for(int i=std::min(count,3)-1;i>=0;--i)
+        if(i<first||grid.tile(i,offset).b()+30<=window.y)drawTile(project(i,0),true);
+    std::vector<folder::Flight> flyingTiles;
+    if(t<1)flyingTiles.reserve(std::max(0,end-first));
+    for(int i=end-1;i>=first;--i){
+        if(t>=1)drawTile({i,grid.tile(i,offset),0,1,0,0,0},false);
+        else flyingTiles.push_back(project(i,t));
+    }
+    std::ranges::sort(flyingTiles,[](const auto& a,const auto& b){
+        return a.depth==b.depth?a.index>b.index:a.depth<b.depth;
+    });
+    for(auto& tilePose:flyingTiles)drawTile(tilePose,false);
+    canvas.unclip();hitClip=window;
+    if(opening<1){
+        Rect front=pocket.front;
+        canvas.clip(freeSpace);
+        folder::lip(canvas,pocket,dark,1-opening);
+        canvas.unclip();
+        if(!canvas.solidMaterials&&front.y>=scroller.y&&front.b()<=scroller.b()){
+            folder::glass(canvas,pocket,dark,mx,my,1-opening);
+        }
+    }
+    if(offset>0&&reveal>0){
+        float scrim=reveal*flow::smooth(offset/38.f);
+        canvas.box({window.x,window.y,window.w,head.cy()},0,shadeColor.alpha(.8f*scrim));
+        canvas.gradient({window.x,head.cy(),window.w,grid.rows.y+36-head.cy()},0,
+                        shadeColor.alpha(.8f*scrim),shadeColor.alpha(0),true);
+    }
+    if(reveal>0){
+        if(reveal<1)canvas.mask(window,0,reveal);
+        std::array<Part,3> parts{};
+        int used=0;
+        if(count)parts[used++]={p.command(A::PlayAll),ic::play_arrow,L"Play all",false,Tone::Glass};
+        if(count>1)parts[used++]={p.command(A::ShuffleAll),ic::shuffle,L"Shuffle",false,Tone::Glass};
+        parts[used++]={p.command(A::Cancel),ic::close,L"Close preview",false,Tone::Glass};
+        ThemeScope restore(theme);
+        theme.ink=ink;
+        connected(menu,std::span(parts).first(used));
+        if(!count)canvas.text(L"No songs in this folder",grid.rows,16,ink,540,Mid);
+        if(reveal<1)canvas.unmask();
+    }
+    // A single title and the individual covers grow out of the compact
+    // folder. There is no second window or rounded sheet around the grid.
+    const Rect caption=card.caption.w?card.caption:original;
+    // The label crosses the flight path. Let it pass behind the covers
+    // and regain contrast above the first row, also on an interrupted close.
+    auto headingTravel=flow::smooth(t/.64f);
+    auto movingTitle=mix(caption,headingBox,headingTravel);
+    float headingAlpha=1-flow::smooth(t/.27f)+flow::smooth((t-.43f)/.39f);
+    auto titleScale=std::lerp(15.5f*p.origin.zoom,29.f,t)/15.5f;
+    canvas.clip(freeSpace);
+    canvas.translate(movingTitle.x,movingTitle.cy()-11*titleScale,titleScale);
+    canvas.text(page.title,{0,0,movingTitle.w/titleScale,22},15.5f,mix(theme.ink,ink,blur).alpha(headingAlpha),670);
+    canvas.translate(0,0);
+    canvas.unclip();
+    if(grid.overflow>0){
+        float h=grid.rows.h*grid.rows.h/(grid.rows.h+grid.overflow);
+        float pos=std::clamp(list.get()/grid.overflow,0.f,1.f);
+        canvas.box({grid.rows.r()+3,grid.rows.y+pos*(grid.rows.h-h),3,h},1.5f,ink.alpha(.48f*reveal));
+    }
 }
 
 void App::previewPageView(Control& card,Rect window,Rect original){
@@ -105,13 +307,20 @@ void App::previewPageView(Control& card,Rect window,Rect original){
     ArtistPhoto sourcePhoto;
     if(isArtist){
         sourcePhoto=page.online?artistPhoto(page.query.source,page.result->image):artistPhoto(page.ids);
+        // When there is no solo portrait, use a sleeve as the background
+        // of this collection only. A real local portrait still wins.
+        if(!page.online&&!sourcePhoto.id&&!page.ids.empty())sourcePhoto.id=page.ids.front();
         theme=artistTheme(page.title,sourcePhoto);
     }
     auto target=motion.move(p.source,layout.frame);
     auto shift=previewSurface(target,layout.frame,u,motion.alpha);
     Canvas::GlassItems lit(canvas,motion.alpha);
     auto shell=p.hero;
-    auto photo=shift.map(motion.move(original,layout.art));
+    auto pigment=page.ids.empty()?peek.id:page.ids.front();
+    if(page.online&&!page.query.source.id.empty())pigment=stableId(L"ytart:"+page.query.source.id);
+    lift::wash(canvas,shell,theme.surface,seeds,pigment,u);
+    auto backdrop=lift::pageArt(layout,isArtist);
+    auto photo=shift.map(motion.move(original,backdrop.bounds));
     float dx=target.cx()-layout.frame.cx()+shift.dx,dy=target.cy()-layout.frame.cy()+shift.dy;
     auto head=layout.header.move(dx,dy);
     auto menu=layout.menu.move(dx,dy);
@@ -127,17 +336,22 @@ void App::previewPageView(Control& card,Rect window,Rect original){
     }
     ArtistColors colors{};
     if(photo.w>0&&photo.h>0){
-        canvas.mask(photo,0,motion.artwork);
-        if(isArtist){
-            canvas.clip(photo);
-            colors=artistImage(photo,page.title,sourcePhoto,ArtistLayout::Hero);
-            canvas.unclip();
-        }else{
-            float scaleTo=photo.w/layout.art.w;
-            ItemScope fitted(*this,{photo.x,photo.y,scaleTo});
-            previewPageArt(page,{0,0,layout.art.w,photo.h/scaleTo});
-        }
-        canvas.unmask();
+        auto image=shift.map(motion.move(p.image.w>0?p.image:original,backdrop.bounds));
+        float factor=std::max(image.w,image.h)/std::max(backdrop.bounds.w,backdrop.bounds.h);
+        float radius=std::lerp(p.imageRadius>0?p.imageRadius:12.f,0.f,u);
+        lift::paintBackdrop(canvas,backdrop,photo,radius,motion.artwork,u,theme.surface,[&]{
+            if(isArtist)colors=artistImage(image,page.title,sourcePhoto,ArtistLayout::Hero);
+            else{
+                ItemScope fit(*this,{image.x,image.y,factor});
+                Rect bounds{0,0,image.w/factor,image.h/factor};
+                previewPageArt(page,bounds);
+                if(!layout.split){
+                    float opacity=flow::smooth(u);
+                    canvas.gradient(bounds,0,theme.surface.alpha(.03f*opacity),
+                        theme.surface.alpha(.91f*opacity),bounds.w*.34f,0);
+                }
+            }
+        });
     }
     if(show<.001f)return;
     hitClip=shell;
@@ -205,7 +419,7 @@ void App::previewPageView(Control& card,Rect window,Rect original){
         auto info=page.subtitle.empty()||page.subtitle==page.title?View(summary):View(page.subtitle);
         artistCaption(head,page.title,info,colors);
     }else if(layout.split){
-        float y=photo.b()+12;
+        float y=layout.art.b()+dy+12;
         auto align=Left;
         float pad=14.f;
         auto line=[&](float top,float height){return Rect{head.x+pad,top,head.w-2*pad,height};};
@@ -217,7 +431,7 @@ void App::previewPageView(Control& card,Rect window,Rect original){
         }
         canvas.text(summary,line(y+56,22),13.5f,theme.sub,540,align);
     }else{
-        float start=head.x+layout.art.w+26;
+        float start=head.x+head.w*.325f;
         float width=close.x-start-(nested?56.f:9.f);
         canvas.text(tag,{start,head.cy()-39,width,21},13,theme.accent,700);
         canvas.text(page.title,{start,head.cy()-18,width,36},width>290?26.f:23.f,ink,765,Left,0,false,-.55f);
@@ -229,7 +443,7 @@ void App::previewPageView(Control& card,Rect window,Rect original){
     if(nested&&!pair)button(p.command(A::Back),{head.x+(isArtist?14.f:0.f),close.y,42,42},
                             ic::arrow_back,L"Back in preview",theme.high,ink,21);
     if(official||pair){
-        Part link=official?Part{p.command(A::MusicOfficial),ic::open_in_new,L"Open in YouTube Music"}:
+        Part link=official?Part{p.command(A::MusicCopyLink),ic::content_copy,L"Copy link"}:
                            Part{p.command(A::Back),ic::arrow_back,L"Back in preview"};
         connected({close.r()-86,close.y,86,42},{link,{p.command(A::Cancel),ic::close,L"Close preview"}});
     }else button(p.command(A::Cancel),close,ic::close,L"Close preview",theme.high,ink,20);
@@ -242,7 +456,7 @@ void App::previewPageView(Control& card,Rect window,Rect original){
     };
     auto source=p.action.type;
     bool here=!nested&&(source==A::PlayAll||source==A::ShuffleAll||source==A::QueueArtist||source==A::MusicPlay||
-                       source==A::MusicShuffle||source==A::MusicOfficial||source==A::SeekLyric||source==A::Bookmarks||source==A::Bookmark);
+                       source==A::MusicShuffle||source==A::MusicCopyLink||source==A::SeekLyric||source==A::Bookmarks||source==A::Bookmark);
     if(isArtist){
         // The photograph is itself a link. Keep shuffle in the centre,
         // with the artist-specific action and whole-list commands nearby.
@@ -282,7 +496,7 @@ void App::previewPageView(Control& card,Rect window,Rect original){
         }
     }
     if(page.online&&!page.query.source.link().empty())
-        add(A::MusicOfficial,ic::open_in_new,L"Open in YouTube Music",Tone::Glass,false);
+        add(A::MusicCopyLink,ic::content_copy,L"Copy link",Tone::Glass,false);
     if(count)connected(menu,std::span(options).first(count),false,menu.w<535?13.5f:15.f,show);
     if(show<1)canvas.unmask();
 }
@@ -330,7 +544,7 @@ void App::previewRows(PreviewPage& page,Rect area){
     // right-hand corners of the mask away from the photos as they scroll.
     Rect bodyArea=area;
     if(list.maximum()>0)bodyArea.w-=8;
-    canvas.mask(bodyArea,22);
+    canvas.mask(bodyArea,canvas.bigSur?10:22);
     int firstRow=sections.rowAt(list.get(),step);
     int start=grid.first(firstRow);
     int end=std::min(count,grid.first(std::min(rowCount,firstRow+int(area.h/step)+3)));
@@ -442,7 +656,7 @@ void App::previewRows(PreviewPage& page,Rect area){
             Rect art{r.cx()-side*.5f,r.y+10,side,side};
             item.artwork=art;
             auto& ids=page.groups[i].ids;
-            if(!ids.empty())cover(ids.front(),art,16);
+            if(!ids.empty())cover(ids.front(),art,canvas.bigSur?sur::artworkRadius(art.w):16);
             canvas.text(rowTitle,{r.x+8,art.b()+6,r.w-16,24},16,ink,705,Mid);
             canvas.text(by,{r.x+8,art.b()+30,r.w-16,19},13,theme.sub,545,Mid);
             continue;
@@ -472,12 +686,13 @@ void App::previewRows(PreviewPage& page,Rect area){
             auto& ids=page.groups[i].ids;
             if(page.tab==Tab::Folders||ids.empty()){
                 canvas.icon(sectionIcon(page.tab),art,25,theme.accent,true);
-            }else if(page.tab==Tab::Genres){
+            }else if(canvas.bigSur)cover(ids.front(),art,6);
+            else if(page.tab==Tab::Genres){
                 canvas.maskForm(art,shape::Form::Cookie,1,-12);cover(ids.front(),art,0);canvas.unmask();
             }else cover(ids.front(),art,12);
         }else if(playlists){
             auto& ids=lists.at(rowTitle);
-            canvas.mask(art,12);
+            canvas.mask(art,canvas.bigSur?6:12);
             if(ids.empty()){
                 canvas.icon(ic::queue_music,art,24,theme.accent);
             }else if(ids.size()<4)cover(ids.front(),art,0);
@@ -490,11 +705,12 @@ void App::previewRows(PreviewPage& page,Rect area){
             auto glyph=categoryGlyphs[i%std::size(categoryGlyphs)];
             canvas.icon(glyph,art,d*.53f,theme.accent,true);
         }else{
-            if(entry)musicCover(id,entry->image,art,11.f,false,true);
-            else cover(id,art,11);
+            const float corner=canvas.bigSur?std::min(7.f,art.w*.12f):11.f;
+            if(entry)musicCover(id,entry->image,art,corner,false,true);
+            else cover(id,art,corner);
             if(!child&&(activeRow||item.hover.unit()>.01f)){
                 float alpha=activeRow?1.f:item.hover.unit();
-                canvas.box(art,11,Color::rgb(0x090912).alpha(.50f*alpha));
+                canvas.box(art,corner,Color::rgb(0x090912).alpha(.50f*alpha));
                 canvas.icon(activeRow&&playing?ic::pause:ic::play_arrow,art,23,Color::rgb(0xffffff).alpha(alpha),true);
             }
         }
@@ -572,18 +788,22 @@ void App::previewPlayerView(Control& card,Rect window,Rect original){
     auto shell=p.hero;
     float dx=target.cx()-layout.frame.cx()+shift.dx,dy=target.cy()-layout.frame.cy()+shift.dy;
     auto head=layout.header.move(dx,dy),menu=layout.menu.move(dx,dy);
-    auto photo=shift.map(motion.move(original,layout.art));
+    lift::wash(canvas,shell,theme.surface,seeds,p.id,u);
+    auto backdrop=lift::sideArt(layout.frame,layout.art.w+32);
+    auto photo=shift.map(motion.move(original,backdrop.bounds));
     p.menu=show>.73f?menu.intersect(shell):Rect{};
     if(p.shown()){
         card.bounds=card.unclipped=shift.map(motion.move(p.source,layout.header)).intersect(shell);
         card.artwork=photo;
     }
     if(photo.w>0&&photo.h>0){
-        float factor=photo.w/layout.art.w;
-        canvas.mask(photo,std::lerp(12.f,23.f,u),motion.artwork);
-        ItemScope fit(*this,{photo.x,photo.y,factor});
-        previewArtwork({0,0,layout.art.w,photo.h/factor},0);
-        canvas.unmask();
+        auto image=shift.map(motion.move(p.image.w>0?p.image:original,backdrop.bounds));
+        float factor=std::max(image.w,image.h)/std::max(backdrop.bounds.w,backdrop.bounds.h);
+        float radius=std::lerp(p.imageRadius>0?p.imageRadius:12.f,0.f,u);
+        lift::paintBackdrop(canvas,backdrop,photo,radius,motion.artwork,u,theme.surface,[&]{
+            ItemScope fit(*this,{image.x,image.y,factor});
+            previewArtwork({0,0,image.w/factor,image.h/factor},0);
+        });
     }
     if(show<.001f)return;
     hitClip=shell;

@@ -59,14 +59,18 @@ bool Canvas::stardust(const Stardust& f,Pane& previous,groups::Corners corners){
     auto r=f.view;
     auto galaxy=f.orbit;
     Flight data{};
-    data.oldMap=textureMap(previous,d3.Get(),f.previousOrigin,r,s);
-    data.newMap=textureMap(page,d3.Get(),f.origin,r,s);
+    // During the Apple Music pull, the viewport grows up into the toolbar.
+    // Keep both the sample coordinates and the particle seeds page-local.
+    auto source=r;
+    if(bigSur)source.y=f.origin.y;
+    data.oldMap=textureMap(previous,d3.Get(),f.previousOrigin,source,s);
+    data.newMap=textureMap(page,d3.Get(),f.origin,source,s);
     if(!page.sample)return false;
     // The pulse is the handoff point. Index each full, unshifted page
     // independently so a different grid or row count still gets every cover.
     auto photos=f.time<WingFlight::burst?f.before:f.after;
     const unsigned count=unsigned(std::min<size_t>(cards,photos.size()));
-    for(unsigned i=0;i<count;++i)data.photo[i]=photos[i].move(-r.x,-r.y);
+    for(unsigned i=0;i<count;++i)data.photo[i]=photos[i].move(-source.x,-source.y);
     unsigned n=std::clamp(unsigned(r.w*r.h*.129f),36000u,108000u);
     if(software)n=11000;
     data.extent={r.w,r.h,1.f/s,float(count)};

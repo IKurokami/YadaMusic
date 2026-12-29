@@ -255,10 +255,10 @@ float App::homeSection(float x,float y,float w,size_t section){
             if(lead>10)canvas.text(std::to_wstring(i+1),{b.x,b.y,lead,b.h},16,theme.accent,735,Mid);
             float d=b.h-13;
             Rect art{b.x+lead,b.cy()-d*.5f,d,d};
-            image(art,12+h*9);
+            image(art,canvas.bigSur?7:12+h*9);
             if(selected||h>.002f){
                 auto a=selected?1.f:h;
-                canvas.box(art,12+h*9,Color::rgb(0x060510).alpha(.49f*a));
+                canvas.box(art,canvas.bigSur?7:12+h*9,Color::rgb(0x060510).alpha(.49f*a));
                 canvas.play(art.center(32,32),selected?morph.unit():0,Color::rgb(0xffffff).alpha(a));
             }
             float tx=art.r()+12,tw=b.r()-tx-(playable?36:10);

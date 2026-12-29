@@ -37,6 +37,7 @@ static Config parse(){
         Str flag=args[i];
         auto next=[&]()->Str{return i+1<argc?args[++i]:L"";};
         if(flag==L"--profile"){cfg.root=fs::absolute(next());cfg.previousLibrary.clear();}
+        else if(flag==L"--after-update")cfg.afterUpdate=true;
         else if(flag==L"--deck-audio"||flag==L"--deck-video"){
             cfg.deckProject=fs::absolute(next());cfg.deckAudio=flag==L"--deck-audio";
             cfg.preview=cfg.hidden=cfg.muted=true;
@@ -56,7 +57,7 @@ static Config parse(){
 #endif
         else if(flag==L"--up-next")cfg.showQueue=true;
         else if(flag==L"--together")cfg.listen=true;
-        else if(flag==L"--setup-step")cfg.setupStep=std::clamp(_wtoi(next().c_str()),0,7);
+        else if(flag==L"--setup-step")cfg.setupStep=std::clamp(_wtoi(next().c_str()),0,9);
         else if(flag==L"--setup-progress")cfg.setupProgress=std::clamp(float(_wtof(next().c_str())),0.f,1.f);
         else if(flag==L"--audio-devices")cfg.audioDevices=true;
         else if(flag==L"--scroll")cfg.previewScroll=std::clamp(float(_wtof(next().c_str())),0.f,100000.f);
@@ -288,6 +289,21 @@ void Metrics::write(const fs::path& file,const Audio& audio,bool software,double
         service.cipheredFormats);
 }
 }
+static bool reopenPlayer(const pm::fs::path& root,bool custom,bool updated){
+    // Never replay the old launch arguments (files, --play, or test options).
+    wchar_t path[32768];
+    auto size=GetModuleFileNameW(nullptr,path,DWORD(std::size(path)));
+    if(!size||size>=std::size(path))return false;
+    auto exe=updated?pm::updates::root()/L"YadaLauncher.exe":pm::fs::path(path);
+    auto command=std::format(L"\"{}\"",exe.native());
+    if(custom)command+=std::format(L" --profile \"{}\"",root.native());
+    if(updated)command+=L" --after-update";
+    STARTUPINFOW startup{sizeof(startup)};
+    PROCESS_INFORMATION process{};
+    if(!CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process))return false;
+    CloseHandle(process.hThread);CloseHandle(process.hProcess);
+    return true;
+}
 static int finishReset(const pm::fs::path& root,bool custom,bool hidden){
     using namespace pm;
     auto fail=[hidden](const wchar_t* message){
@@ -305,21 +321,7 @@ static int finishReset(const pm::fs::path& root,bool custom,bool hidden){
         return fail(L"YadaMusic found an unexpected file or linked folder. No data was deleted.");
     if(status!=ResetResult::Done)
         return fail(L"The reset was interrupted. Some data may remain. Reopen YadaMusic and try again.");
-    if(hidden)return 0;
-
-    // Never replay the old launch arguments (files, --play, or test options).
-    wchar_t exe[32768];
-    auto size=GetModuleFileNameW(nullptr,exe,DWORD(std::size(exe)));
-    if(size&&size<std::size(exe)){
-        Str command=std::format(L"\"{}\"",exe);
-        if(custom)command+=std::format(L" --profile \"{}\"",root.native());
-        STARTUPINFOW startup{sizeof(startup)};
-        PROCESS_INFORMATION process{};
-        if(CreateProcessW(exe,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process)){
-            CloseHandle(process.hThread);CloseHandle(process.hProcess);
-            return 0;
-        }
-    }
+    if(hidden||reopenPlayer(root,custom,false))return 0;
     return fail(L"Your app data was deleted. Open YadaMusic again to finish restarting.");
 }
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
@@ -345,6 +347,13 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int show){
         if(!result&&app->resettingProfile()){
             app.reset();
             result=finishReset(profile,custom,hidden);
+        }else if(!result&&app->restartingForUpdate()){
+            app.reset();
+            if(!reopenPlayer(profile,custom,true)){
+                MessageBoxW(nullptr,L"Reopen YadaMusic from the Start menu to finish updating.",
+                            L"Could not restart YadaMusic",MB_OK|MB_ICONWARNING);
+                result=1;
+            }
         }
     }catch(const std::exception& ex){
         auto msg=pm::wide(ex.what());

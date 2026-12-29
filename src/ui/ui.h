@@ -1,5 +1,6 @@
 #pragma once
 #include "canvas.h"
+#include "ui/sur.h"
 #include "season.h"
 #include "ui/flow.h"
 #include "ui/dimming_motion.h"
@@ -24,7 +25,7 @@ enum class Act {
     VersionAction,MixEdit,MixValue,Enhance,Deck,DeckValue,DeckKeys,MixSection,MixCover,Compare,CompactHome,SaveSearches,Shortcuts,Text,Listen,FindRecording,
     OsuLibrary,OsuRefresh,OsuSong,OsuNext,OsuFilter,OsuRange,Pulse,PulseStart,PulseClose,PulseClear,
     Notices,Project,Devices,
-    Catalog,MusicFilter,SearchExpand,MusicRow,MusicMore,MusicContinue,MusicRefresh,MusicRadio,MusicRelated,MusicOfficial,MusicShelf,MusicScroll,MusicWeb,MusicSiteOpen,MusicSiteClear,MusicWebSignIn,MusicBrowser,MusicClearConfirm,
+    Catalog,MusicFilter,SearchExpand,MusicRow,MusicMore,MusicContinue,MusicRefresh,MusicRadio,MusicRelated,MusicCopyLink,MusicShelf,MusicScroll,MusicWeb,MusicSiteOpen,MusicSiteClear,MusicWebSignIn,MusicBrowser,MusicClearConfirm,
     MusicPlay,MusicShuffle,MusicQuality,MusicAccount,AccountCancel,MusicRate,MusicPlaylist,MusicRename,MusicCommit,
     MusicAdd,MusicRemove,MusicConfirm,OnlineSuggestions,AutoplayRadio,MusicCorrection,LibrarySource,
     LyricSettings,LyricTheme,PanelLyrics,DeckLibrary,VideoMode,
@@ -36,6 +37,7 @@ enum class Act {
     YearPreview,
 #endif
 #endif
+    InterfaceStyle,UpdateReady,RestartUpdate,
 };
 using A=Act;
 struct Action {
@@ -167,6 +169,12 @@ protected:
     void groupTile(Rect,groups::Corners,Color,Control&,Color ink);
     template<class Fn>
     void groupClip(Rect b,groups::Corners corners,Fn&& draw,const Control* control=nullptr){
+        if(canvas.bigSur){
+            canvas.mask(b,sur::tileRadius(b));
+            draw();
+            canvas.unmask();
+            return;
+        }
         if(control&&!control->connected&&!control->disabled)
             corners=groups::morphCorners(corners,b.w,b.h,control->shape.unit());
         auto [top,bottom]=corners;

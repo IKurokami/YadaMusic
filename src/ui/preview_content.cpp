@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
+#include "ui/folder_motion.h"
 
 namespace pm {
 namespace {
@@ -266,7 +267,7 @@ bool App::previewContent(Preview& p){
         }else return false;
         break;
     }
-    case A::MusicOfficial:case A::MusicPlay:case A::MusicShuffle:
+    case A::MusicCopyLink:case A::MusicPlay:case A::MusicShuffle:
         if(!dest.music)return false;
         page.online=true;page.query=dest.music->query;snapshot();
         page.title=page.result->title.empty()?page.query.source.title:page.result->title;
@@ -303,6 +304,13 @@ void App::previewIndex(PreviewPage& page){
     using K=PreviewKind;
     if(page.ordering){finishPreviewOrder(page);return;}
     page.checkedAt=0;
+    // The source already owns the folder order. Never move its IDs out
+    // for a second asynchronous sort while the covers are in flight.
+    if(page.kind==K::Folder&&!page.online&&dest.page==Page::Library&&dest.tab==Tab::Folders){
+        page.tracks=page.ids.size();page.lastCursor=SIZE_MAX;page.currentRow=-1;
+        page.artistGrid=false;
+        return;
+    }
     if(!page.online&&page.kind!=K::Queue&&page.ids.size()>=backgroundOrder&&!cfg.preview){
         auto ids=std::move(page.ids);
         selectLibrary(Page::Collection,ids,&page);
@@ -415,6 +423,10 @@ void App::previewQueueEdit(int from,int to,int inserted){
 
 void App::previewSync(PreviewPage& page){
     if(page.ordering)finishPreviewOrder(page);
+    // Folder membership is unique. Its visible tiles compare IDs directly,
+    // avoiding a walk over the entire queue and folder on every track change.
+    if(page.kind==PreviewKind::Folder&&!peek.parent&&peek.stack.size()==1&&
+       peek.action.type==A::Collection&&dest.page==Page::Library&&dest.tab==Tab::Folders)return;
     if(page.kind==PreviewKind::Queue){
         if(page.ids!=playback.queue){
             page.ids=playback.queue;
@@ -642,7 +654,7 @@ void App::previewListAction(A command,int row){
     if(row<0){
         switch(command){
         case A::MusicRefresh:case A::MusicContinue:previewLoad(command==A::MusicRefresh);return;
-        case A::MusicOfficial:if(page.query.source.valid())openOfficial(page.query.source);return;
+        case A::MusicCopyLink:copyMusicLink(page.query.source);return;
         case A::PlayAll:case A::ShuffleAll:previewPlay(page,-1,command==A::ShuffleAll);return;
         case A::AddNext:case A::Append:{
             if(!page.tracks||page.kind==K::Queue||together.guest())return;
@@ -667,7 +679,7 @@ void App::previewListAction(A command,int row){
         if(page.creditTrack)return;
         bool nested=peek.stack.size()>1||peek.player;
         bool samePage=!nested&&(target.type==A::MusicPlay||target.type==A::MusicShuffle||
-                                target.type==A::MusicOfficial||target.type==A::QueueArtist);
+                                target.type==A::MusicCopyLink||target.type==A::QueueArtist);
         if(page.kind==K::Artist&&page.online&&!page.failed&&!page.busy&&!page.result->rows.empty()&&
            !samePage&&(!dest.music||!dest.music->addSong)){
             // Transfer the exact rows, artwork and continuation history.
@@ -703,7 +715,7 @@ void App::previewListAction(A command,int row){
         }else if(target.type==A::TunerArtist){
             open({Page::Collection,Tab::Artists,page.title,page.ids});
         }else if(target.type==A::PlayAll||target.type==A::ShuffleAll||target.type==A::QueueArtist||target.type==A::MusicPlay||
-                 target.type==A::MusicShuffle||target.type==A::MusicOfficial||target.type==A::Bookmark||
+                 target.type==A::MusicShuffle||target.type==A::MusicCopyLink||target.type==A::Bookmark||
                  target.type==A::Bookmarks||target.type==A::SeekLyric){
             closePreview();
         }else if(page.kind==K::Lyrics&&coverLyrics){
@@ -847,7 +859,8 @@ bool App::previewKey(UINT vk,bool ctrl,bool shift){
     }
     if(!peek.browsing())return false;
     auto& page=peek.stack.back();
-    int columns=page.columns();
+    int columns=page.kind==PreviewKind::Folder&&peek.action.type==A::Collection&&
+        !peek.parent&&peek.stack.size()==1?folder::Grid({0,0,canvas.w(),canvas.h()},int(page.size())).columns:page.columns();
     bool across=columns>1&&(vk==VK_LEFT||vk==VK_RIGHT);
     if(!across&&vk!=VK_UP&&vk!=VK_DOWN&&vk!=VK_HOME&&vk!=VK_END&&vk!=VK_NEXT&&vk!=VK_PRIOR)return false;
     if(!page.size()||peek.stride<=0)return true;

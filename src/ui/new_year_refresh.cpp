@@ -10,7 +10,7 @@ void App::drawNewYearRefresh(){
     View label=!f.running()?(f.armed()?L"Release to refresh":L"Pull to refresh"):
                failed?L"Couldn’t refresh":f.landing&&clock>=f.landing?L"Happy New Year":L"Refreshing music";
     if(reduce){
-        Rect caption{view.cx()-104,view.y+5,208,32};
+        Rect caption{view.cx()-104,pageContent().y+5,208,32};
         canvas.box(caption,16,theme.tint);
         canvas.text(label,caption,14,theme.onTint,650,Mid);
         return;
@@ -19,8 +19,10 @@ void App::drawNewYearRefresh(){
     float h=RefreshMotion::reach(view.h)*std::max(0.f,f.drop.get());
     float age=f.running()?float(std::max(0.,clock-f.started)):0;
     float swap=!f.before.bitmap?1.f:!f.landing?0.f:flow::smooth(float((clock-f.landing)/.24));
-    auto pane=view.move(0,h);
-    canvas.mask(view,paneCorners(view));
+    auto pane=mainRect.move(0,h);
+    auto corners=paneCorners(view);
+    if(canvas.bigSur)corners.top={0,0};
+    canvas.mask(view,corners);
     canvas.box(view,0,canvas.pageColor());
     if(swap<1)canvas.drawPreviewPane(f.before,pane);
     if(swap>0)canvas.drawPage(pane,false,swap);

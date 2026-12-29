@@ -144,14 +144,6 @@ void App::islandAdvance(){
         return;
     }
     if(!f.shown()){f={};islandPanel={};return;}
-    if(!reduce&&f.pressure.x>0&&!f.pulling()){
-        float force=f.pressure.get()*(1-f.panel.unit());
-        auto deform=[&](Rect r){
-            float stretch=f.axis==IslandMotion::Axis::Volume?0:std::clamp(f.dy,-12.f,24.f)*force*.35f;
-            return r.center(r.w-13*force,r.h+5*force+stretch).move(0,force*2+stretch*.53f);
-        };
-        island.shell=deform(island.shell);island.bar=deform(island.bar);
-    }
     // Finish the current draw before changing the page and its hit targets.
     if(f.committing&&!f.queued&&f.stage.unit()>.985f&&f.panel.unit()>.98f){
         f.queued=true;post([this]{if(islandPull.committing)openIslandLyrics();});
@@ -182,7 +174,6 @@ void App::openIslandLyrics(){
 }
 void App::islandGlass(Rect r,float radius){
     GlassContour shape{};
-    auto& f=islandPull;
     if(pages.landing()&&!reduce){
         const auto& m=pages.landingMotion;
         shape.page=pages.launchCard;
@@ -197,13 +188,6 @@ void App::islandGlass(Rect r,float radius){
         shape.depth=std::clamp(5+gesture.edge*7+gesture.bend.get()*10,1.f,19.f);
     }
 #endif
-    else if(!reduce&&f.pressure.x>0){
-        float force=f.pressure.unit()*(1-IslandMotion::ease(f.panel.unit()/.27f))*(1-f.meter.unit());
-        shape.span=std::min({r.w*.21f,82.f,std::max(0.f,r.w*.5f-radius)});
-        float reach=std::max(0.f,r.w*.5f-radius-shape.span*.62f);
-        shape.center=std::clamp(f.x,r.cx()-reach,r.cx()+reach);
-        shape.depth=force*std::min(8.f,r.h*.12f);
-    }
     canvas.panelGlass(r,radius,theme,mx,my,1,{},0,0,shape);
 }
 

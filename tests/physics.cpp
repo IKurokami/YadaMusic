@@ -195,6 +195,22 @@ void testHz(int hz){
     }
     {
         using Result=IslandMotion::Result;
+        IslandMotion grip;
+        grip.begin(0,197,26);
+        double gripStep=1./hz;
+        for(int i=1;i<=hz/10;++i)grip.step(i*gripStep,gripStep,false,true);
+        VERIFY(grip.pressure.x>.85&&grip.core.x<.4);
+        for(int i=hz/10+1;i<=3*hz/10;++i)grip.step(i*gripStep,gripStep,false,true);
+        VERIFY(!grip.held&&grip.core.x>.84&&grip.squeezeWeight()==1);
+        grip.cancel();
+        for(int i=1;i<=hz/8;++i)grip.step(.3+i*gripStep,gripStep,false,true);
+        VERIFY(grip.pressure.x<.08&&grip.core.x>.5);
+        for(int i=1;i<=2*hz;++i)grip.step(.45+i*gripStep,gripStep,false,true);
+        VERIFY(!grip.shown()&&grip.core.x==0&&grip.pressure.x==0);
+        grip.begin(3,197,26);
+        for(int i=1;i<=hz;++i)grip.step(3+i*gripStep,gripStep,true,false);
+        VERIFY(grip.held&&grip.shortcuts&&grip.squeezeWeight()==0&&grip.pressure.x==0&&grip.core.x==0);
+        VERIFY(grip.release(4,0,760,false)==Result::Shortcuts);
         IslandMotion f;
         f.begin(1,250,30);
         VERIFY(f.release(1.11,0,760,true)==Result::Tap);
@@ -204,6 +220,7 @@ void testHz(int hz){
         f.begin(3,250,30);
         for(int i=1;i<=hz;++i)f.step(3.+double(i)/hz,1./hz,false,true);
         VERIFY(f.held&&f.panel.unit()>.99f&&f.stage.unit()==0);
+        VERIFY(f.squeezeWeight()==0);
         VERIFY(f.release(4.,0,760,true)==Result::Player);
         f.begin(5,260,90);f.move(262,290,760,true);
         VERIFY(f.release(5.23,0,760,true)==Result::Lyrics);

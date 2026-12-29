@@ -20,6 +20,7 @@ void App::transport(Rect r,taskbar::Flight* transfer){
             buttons[i].offsetY=(pulse.flight.at(4+i)-pulse.flight.at(9))*66;
     }
 #endif
+    if(canvas.bigSur)r=r.center(std::min(212.f,r.w),r.h);
     connected(r,buttons,false,14,1,transfer);
 }
 void App::volumeBar(Rect hit,float s){
@@ -32,7 +33,7 @@ void App::volumeBar(Rect hit,float s){
     const bool focused=keyboard&&focus==control.key;
     const float u=focused?1.f:std::max(control.hover.unit(),control.press.unit());
     const float thickness=std::lerp(4.5f,11.f,u)*s;
-    auto track=hit.center(std::max(1.f,hit.w-8),thickness);
+    auto track=hit.center(canvas.bigSur?hit.w:std::max(1.f,hit.w-8),thickness);
     if(fader.recording&&pressed==control.key){
         fader.kind=Fader::Panel;fader.track=screen(track);
     }else drawFader({Fader::Panel,track},volumeFill.unit());
@@ -116,6 +117,18 @@ PlayerPlacement smallPlacement(Rect r,float controlsWidth){
     p.font=17;
     return p;
 }
+PlayerPlacement musicPlacement(Rect bar){
+    PlayerPlacement p;
+    bool compact=bar.w<665;
+    p.buttons={bar.x+(compact?13:48),bar.cy()-21,compact?103.f:123.f,42};
+    p.album={p.buttons.r()+(compact?8:43),bar.cy()-22,44,44};
+    float left=p.album.r()+10,right=bar.r()-(compact?104:263);
+    p.title={left,bar.y+6,right-left-6,21};
+    p.byline=p.title.move(0,19);
+    p.seek={left-3,bar.b()-22,p.title.w+6,18};
+    p.font=14;
+    return p;
+}
 float enter(float value,float start,float end){
     auto t=std::clamp((value-start)/(end-start),0.f,1.f);
     return t*t*(3-2*t);
@@ -124,17 +137,88 @@ float enter(float value,float start,float end){
 void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     auto r=playerRect;auto t=active();if(!t)return;
     auto tint=theme.player;
-    auto ink=theme.onTint;
+    auto ink=canvas.bigSur?theme.ink:theme.onTint;
     auto sub=mix(theme.sub,ink,.42f);
     float split=panel.unit(),grown=expand.unit();
     float lyricMix=stage.reveal.unit()*grown;
     bool onCover=lyricMix>.001f;
+    // The music layout has a single compact transport, floating over the
+    // shelves. Expanded playback and the taskbar use the full player below.
+    if(canvas.bigSur&&!transfer&&!renderingTaskbarPanel&&!immersive&&!onCover&&grown<.035f){
+        hitClip=r;
+        upNext.rows=upNext.handle=upNext.chips={};
+        panelLyrics.bounds={};
+        auto& dockButton=node({A::Expand,0,2},r,L"Expand player");
+        dockButton.connected=true;
+        float round=r.h*.5f;
+        auto plate=mix(theme.player,theme.surface,.25f);
+        Lens lens{round,.15f+.15f*dockButton.hover.unit()};
+        lens.pointerX=mx;lens.pointerY=my;
+        lens.material=Lens::Material::MusicDock;
+        canvas.glass(r,plate.alpha(1),lens);
+        if(keyboard&&focus==dockButton.key)focusLayer(r,round,theme.accent,2);
+        auto layout=musicPlacement(r);
+        float cy=r.cy(),x=r.x+13;
+        const bool compact=r.w<665;
+        const float unit=compact?30.f:35.f;
+        auto command=[&](Action a,wchar_t icon,View label,bool on=false){
+            button(a,{x,cy-17,unit,34},icon,label,{},on?theme.accent:theme.ink,20,9,on,on);
+            x+=unit;
+        };
+        if(!compact)command(A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled);
+        transport(layout.buttons);x=layout.buttons.r();
+        if(!compact)command(A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,L"Repeat",playback.repeat!=0);
+        artRect=layout.album;
+        auto& artwork=node(A::Expand,artRect,L"Open player");
+        artwork.artwork=artRect;
+        if(flying!=current){
+            float dx=artSwipe.get();
+            canvas.mask(artRect,8);
+            cover(current,artRect.move(dx*44,0),0);
+            if(std::abs(dx)>.001f&&playback.queue.size()>1){
+                int dir=dx>0?-1:1;
+                auto slot=(playback.cursor+playback.queue.size()+dir)%playback.queue.size();
+                cover(playback.queue[slot],artRect.move((dx+dir)*44,0),0);
+            }
+            canvas.unmask();
+        }
+        state(artwork,artRect,8,theme.ink);
+        bool remote=together.temporary.contains(current);
+        auto& heading=node({remote?A::FindRecording:A::OpenAlbum,current},layout.title,t->title);
+        titleLine(heading,t->title,layout.title,layout.font,theme.ink,600);
+        auto& by=node({remote?A::FindRecording:A::OpenArtist,current},layout.byline,t->artist);
+        titleLine(by,t->artist,layout.byline,12.5f,theme.sub,450);
+        if(desktopLaunch||cfg.preview){
+            launchParts[0]=artRect;launchParts[1]=layout.title;launchParts[2]=layout.byline;
+            auto b=layout.buttons;
+            for(int i=0;i<3;++i)launchParts[3+i]={b.x+i*b.w/3,b.y,b.w/3,b.h};
+        }
+        seekBar(layout.seek);
+        x=layout.title.r()+6;
+        if(!compact){
+            if(remote)command({A::FindRecording,current},ic::search,L"Find recording");
+            else command({A::Like,current},ic::favorite,t->liked?L"Unlike":L"Like",t->liked);
+        }
+        command({A::More,current},ic::more_horiz,L"Current song options");
+        command(A::Lyrics,ic::lyrics,L"Lyrics",dest.page==Page::Lyrics);
+        command({A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue",dest.page==Page::Queue);
+        if(!compact){
+            command(A::Mute,muted?ic::volume_off:ic::volume_up,muted?L"Unmute":L"Mute",muted);
+            volumeBar({x+1,cy-15,66,30},1);
+        }
+        if(!metrics.presents)startup::once(startup::log.controls);
+        return;
+    }
     const dock::Path travel(split);
     float open=std::lerp(travel.vertical,1.f,grown);
     // Shield the controls from the moving page until the glass dock lands.
     float opaque=std::max(enter(open,.19f,.96f),enter(split,.01f,.27f)*(1-grown));
     auto corners=renderingTaskbarPanel?groups::Corners{{0,0},{0,0}}:
         paneCorners(presentedPage(),1,immersive?0.f:paneRadius*(1-lyricMix));
+    if(canvas.bigSur&&!renderingTaskbarPanel&&!onCover&&!immersive){
+        float corner=std::lerp(33.f,18.f,enter(grown,0,.44f));
+        corners={{corner,corner},{corner,corner}};
+    }
     // Crossfade the mini-player lens into the large player's own surface.
     // At full size the background never samples the scene behind it.
     const bool panelBackground=!immersive&&!onCover;
@@ -143,12 +227,19 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
         glass.leftRadius=corners.bottom.leading;
         glass.topRadius=corners.top.trailing;
         glass.opacity=1-opaque;
-        canvas.glass(r,theme.surface.alpha(.51f),glass);
+        if(canvas.bigSur&&!renderingTaskbarPanel){
+            glass.material=Lens::Material::MusicDock;
+            glass.pointerX=mx;glass.pointerY=my;
+            canvas.glass(r,mix(theme.player,theme.surface,.25f).alpha(1),glass);
+        }else canvas.glass(r,theme.surface.alpha(.51f),glass);
     }
     canvas.mask(r,corners);hitClip=r;
+    if(canvas.bigSur&&renderingTaskbarPanel&&panelBackground&&opaque<1)
+        canvas.box(r,0,theme.player.alpha((dark?.24f:.37f)*(1-opaque)));
     if(opaque>0&&(!renderingTaskbarPanel||canvas.solidMaterials)){
         if(panelBackground)canvas.box(r,0,(dark?theme.surface:theme.panel).alpha(opaque));
-        canvas.gradient(r,0,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
+        if(canvas.bigSur)canvas.box(r,0,theme.player.alpha(opaque));
+        else canvas.gradient(r,0,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
     }
     if(onCover)canvas.box(r,0,Color::rgb(0x000000).alpha(lyricMix));
     Canvas::GlassItems lit(canvas,panelBackground?1-opaque:0);
@@ -157,7 +248,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     constexpr float helpSlot=44;
     const float remixWidth=bottom.w>=660?100.f:40.f;
     const float remixLeft=92+helpSlot+remixWidth+4;
-    const auto docked=smallPlacement(bottom,remixLeft+10);
+    const auto docked=canvas.bigSur?musicPlacement(bottom):smallPlacement(bottom,remixLeft+10);
     const float aspect=videoAspect.get();
     auto normal=bigPlacement(side,false,aspect);
     // Side queue shrinks the playing artwork and pushes live controls UP to
@@ -287,7 +378,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     auto crop=artRect.inset(down*std::min(5.f,artRect.w*.035f));
     bool carrying=!heroSurface&&peek.key==artworkButton.key;
     if(carrying)artworkButton.artwork=crop;
-    float radius=std::lerp(std::min(28.f,crop.w*.165f)+hover*4-4*down,CoverFrame::radius(crop),lyricMix);
+    float radius=std::lerp(canvas.bigSur?std::min(10.f,crop.w*.15f):std::min(28.f,crop.w*.165f)+hover*4-4*down,CoverFrame::radius(crop),lyricMix);
     float cardAlpha=heroShape>.001f?0.f:1.f;
     if(!metrics.presents)startup::once(startup::log.artStart);
     if((!flying||flying!=current)&&cardAlpha>.005f){
@@ -487,7 +578,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     });
     if(!metrics.presents)startup::once(startup::log.labels);
     float dockVisible=1-enter(std::lerp(travel.horizontal,1.f,grown),.07f,.31f);
-    layer(dockVisible,[&]{
+    if(!canvas.bigSur)layer(dockVisible,[&]{
         const float cy=r.cy()+(docked.buttons.cy()-bottom.cy());
         auto shiftControl=[&](int index){
 #if YADA_FULL
@@ -558,7 +649,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     });
     layer(secondary*detail*enter(extra.w,163,228)*(1-enter(compact,0,.22f)),[&]{
         auto group=extra.move(0,std::max(23*(1-detail),buttons.b()+9-extra.y));
-        canvas.box(group,25,theme.surface.alpha(.58f));
+        canvas.box(group,canvas.bigSur?9:25,theme.surface.alpha(.58f));
         connected(group.inset(4),{
             shuffle,repeat,
             {A::Lyrics,ic::lyrics,L"Lyrics",dest.page==Page::Lyrics,Tone::Track},

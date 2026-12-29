@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/sur.h"
 
 #include <numbers>
 namespace pm {
@@ -21,15 +22,16 @@ void App::studioFader(Rect cell,Action action,View label,int value,int lo,int hi
     Rect rail{cell.x+pad,top+25,cell.w-2*pad,32};
     n.track=screen(rail);
     float thumb=std::lerp(rail.x+4,rail.r()-4,amount);
+    if(canvas.bigSur)sur::slider(canvas,rail,amount,theme.accent,theme.muted,false,press);
     float h=11+2*hover+2*press;
-    if(thumb>rail.x+6)canvas.box({rail.x,rail.cy()-h*.5f,thumb-rail.x-6,h},h*.5f,theme.accent);
-    if(thumb<rail.r()-6)canvas.box({thumb+6,rail.cy()-h*.5f,rail.r()-thumb-6,h},h*.5f,theme.muted);
+    if(!canvas.bigSur&&thumb>rail.x+6)canvas.box({rail.x,rail.cy()-h*.5f,thumb-rail.x-6,h},h*.5f,theme.accent);
+    if(!canvas.bigSur&&thumb<rail.r()-6)canvas.box({thumb+6,rail.cy()-h*.5f,rail.r()-thumb-6,h},h*.5f,theme.muted);
     if(action.type==A::MixValue&&action.arg==Studio::Speed){
         float normal=std::lerp(rail.x+4,rail.r()-4,.375f);
         if(std::abs(normal-thumb)>8)canvas.circle(normal,rail.cy(),2.2f,normal<thumb?theme.onAccent:theme.sub);
     }
     float handle=5-press;
-    canvas.box({thumb-handle*.5f,rail.cy()-13-hover,handle,26+2*hover},3,theme.accent);
+    if(!canvas.bigSur)canvas.box({thumb-handle*.5f,rail.cy()-13-hover,handle,26+2*hover},3,theme.accent);
 }
 
 void App::studioEq(Rect area,const RemixParams& profile){
@@ -62,7 +64,7 @@ void App::studioEq(Rect area,const RemixParams& profile){
     auto powerFill=mix(theme.high,theme.accent,power);
     auto powerInk=mix(theme.ink,theme.onAccent,power);
     auto switchRect=powerRect.inset(2*powerButton.press.unit());
-    float corner=24-power*9-5*powerButton.press.unit();
+    float corner=canvas.bigSur?7.f:24-power*9-5*powerButton.press.unit();
     canvas.box(switchRect,corner,powerFill);state(powerButton,switchRect,corner,powerInk);
     canvas.arc(switchRect.cx(),switchRect.cy()+1,9,-.31f*pi,1.62f*pi,2.4f,powerInk);
     canvas.line(switchRect.cx(),switchRect.cy()-10,switchRect.cx(),switchRect.cy()-.6f,2.4f,powerInk);
@@ -92,7 +94,7 @@ void App::studioEq(Rect area,const RemixParams& profile){
         auto panelMotion=motion(panelRect);
         float col=(w-22)/10;
         auto panelFill=mix(theme.low,theme.tint,.105f*power);
-        canvas.box(panelRect,30,panelFill);
+        canvas.box(panelRect,canvas.bigSur?10:30,panelFill);
         float top=y+45,base=panelRect.b()-35;
         canvas.line(x+14,(top+base)*.5f,panelRect.r()-14,(top+base)*.5f,1,theme.sub.alpha(.2f));
         float thick=std::clamp(col*.59f,22.f,39.f);
@@ -118,13 +120,13 @@ void App::studioEq(Rect area,const RemixParams& profile){
             Rect value{cx-d*.5f,top-37,d,30};
             auto highlight=std::max(h*.48f,p);
             auto fill=mix(mix(theme.high,theme.alt,.22f+power*.6f),theme.accent,highlight);
-            canvas.box(value,15-6*p,fill.alpha(.38f+.62f*arrivalFraction));
+            canvas.box(value,canvas.bigSur?6:15-6*p,fill.alpha(.38f+.62f*arrivalFraction));
             auto level=tone.bands[i];
             auto label=!level?Str(L"0"):level==std::round(level)?std::format(L"{:+}",int(level)):std::format(L"{:+.1f}",level);
             n.status=label+L" dB";
             auto numberInk=power>.5f?theme.onAlt:theme.ink;
             canvas.text(label,value,label.size()>3?11.f:13.f,mix(numberInk,theme.onAccent,highlight),670,Mid);
-            float width=std::min(col-7,(thick+3*h+4*p)*(1-.59f*graph));
+            float width=canvas.bigSur?4.f:std::min(col-7,(thick+3*h+4*p)*(1-.59f*graph));
             auto rest=Rect{cx-width*.5f,top,width,base-top};
             canvas.box(rest,width*.5f,mix(theme.high,theme.muted,.23f+.15f*h).alpha(1-.46f*graph));
             float heightToThumb=std::max(width,base-cy+width*.5f);
@@ -146,6 +148,11 @@ void App::studioEq(Rect area,const RemixParams& profile){
             auto [cx,cy]=centers[i];auto& n=*controls[i];
             auto p=n.press.unit(),h=n.hover.unit();
             float d=std::min(thick*.74f,22.f)+h*2+p*3;
+            if(canvas.bigSur){
+                canvas.circle(cx,cy,8+p,theme.ink.alpha(.27f));
+                canvas.circle(cx,cy,7+p,Color::rgb(0xffffff));
+                continue;
+            }
             if(graph>.001f)canvas.circle(cx,cy,d*.72f,theme.accent.alpha(graph));
             float enter=entryProgress(float(i)+2);
             float angle=eq.bands[i].get()*10+38*h-41*p+graph*40-116*(1-enter);

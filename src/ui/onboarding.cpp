@@ -32,6 +32,7 @@ void App::pollSoundCheck(){
     stopSoundCheck();
 }
 void App::startGuide(bool folderOnly){
+    KillTimer(hwnd,Guide::peekTimer);
     stopSoundCheck();
     // Restart only the drawer. Leave the profile's completion flag, account
     // and preferences intact even if the window closes during a replay.
@@ -43,9 +44,9 @@ void App::startGuide(bool folderOnly){
         int draft=_wtoi(settings[L"setupDraft"].c_str());
         if(folderOnly){
             guide.step=guide.from=Guide::Folder;
-            guide.paused=draft>0;
-        }else if(draft>0&&draft<=Guide::Done){
-            guide.step=guide.from=Guide::next(draft-2,1);
+            guide.paused=Guide::resumable(draft);
+        }else if(Guide::resumable(draft)){
+            guide.step=guide.from=Guide::available(draft-1);
             if(guide.step==Guide::AudioIO&&!scanningDevices)scanDevices();
         }
         loadFolders();
@@ -203,7 +204,31 @@ void App::removeFolder(DialogLayer& layer){
 void App::advanceGuide(){
     auto& g=guide;
     if(cfg.preview)return;
-    if(!g.dragging)tick(g.open,{145,1.02},.0005);
+    if(g.peeking()){
+        // While fully lowered, render and hit-test the real application.
+        // Capture a fresh frame on the way back, including the user's changes.
+        if(g.layoutPeek==Guide::Peek::Holding)return;
+        if(g.layoutPeek==Guide::Peek::WaitingForRelease){
+            if(modal||touching||pressed||drag.active||GetCapture()==hwnd)return;
+            if(peek.key)closePreview(true);
+            if(searchFocus)dismissSearch();
+            lostFocus();focus=hot=0;
+            g.layoutPeek=Guide::Peek::Returning;
+            g.open.to(1);
+        }
+        tick(g.open,{510,1},.0005);
+        if(g.layoutPeek==Guide::Peek::Lowering&&!g.open.active()){
+            g.player={};
+            if(SetTimer(hwnd,Guide::peekTimer,Guide::peekMs,nullptr)){
+                g.layoutPeek=Guide::Peek::Holding;
+                return;
+            }
+            g.layoutPeek=Guide::Peek::Returning;
+            g.open.to(1);request();
+        }
+        if(g.layoutPeek==Guide::Peek::Returning&&!g.open.active())
+            g.layoutPeek=Guide::Peek::None;
+    }else if(!g.dragging)tick(g.open,{145,1.02},.0005);
     if(g.progress<1){
         const bool burn=g.step==Guide::Account||g.from==Guide::Account;
         const double duration=g.step==Guide::Done?2.05:burn?.92:.34;
@@ -257,12 +282,30 @@ void App::setupAction(Id command,int slot){
     }
     switch(command){
     case G::Next:case G::Back:
-        if(command==G::Back&&!g.step)return;
+        if(command==G::Back&&g.step==G::Welcome)return;
         if(g.step!=G::Folder)g.fan.jump(0);
         g.from=g.step;g.step=G::next(g.step,command==G::Next?1:-1);g.progress=0;
         g.open.jump(1);pressed=focus=hot=0;
         rememberGuide(true);
         if(g.step==G::AudioIO&&!scanningDevices)scanDevices();
+        break;
+    case G::MaterialLayout:case G::MusicLayout:
+        if(g.step!=G::Layout||cfg.preview)break;
+        if(canvas.bigSur!=(command==G::MusicLayout)){
+            performAction({A::InterfaceStyle,Id(command==G::MusicLayout)});
+            // The drawer covers the palette switch. Capture the destination
+            // colours immediately, even when replaying setup from Settings.
+            palette.jump(1);theme=desired;
+            persist();
+        }
+        g.release();
+        g.layoutPeek=G::Peek::Lowering;
+        g.open.to(0);
+        pressed=hot=0;
+        if(g.down){
+            g.down=g.dragging=g.lifting=false;
+            if(!touching&&GetCapture()==hwnd)ReleaseCapture();
+        }
         break;
     case G::LaunchTray:performAction(A::StartInTray);break;
     case G::CloseTray:performAction(A::CloseToTray);break;
@@ -314,6 +357,11 @@ void App::setupAction(Id command,int slot){
     request();
 }
 void App::setupKey(UINT vk,bool shift){
+    if(guide.peeking()&&(vk==VK_ESCAPE||vk==VK_BACK)){
+        KillTimer(hwnd,Guide::peekTimer);
+        guide.layoutPeek=Guide::Peek::WaitingForRelease;
+        request();return;
+    }
     if(guide.busy())return;
     keyboard=true;
     if(auto n=byKey(focus);n&&n->action.type==A::Volume){
@@ -434,8 +482,11 @@ void App::drawGuide(){
         bool burn=g.step==Guide::Account||g.from==Guide::Account;
         bool rendered=false;
         if(burn&&g.from==Guide::Account)
-            rendered=canvas.revealSetup(next,g.oldPage,1-g.progress,false,dark);
-        else if(done||burn)rendered=canvas.revealSetup(g.oldPage,next,g.progress,done,dark);
+            rendered=canvas.revealSetup(next,g.oldPage,1-g.progress,Canvas::Reveal::Account,dark);
+        else if(done||burn){
+            auto effect=done?(canvas.bigSur?Canvas::Reveal::Music:Canvas::Reveal::Material):Canvas::Reveal::Account;
+            rendered=canvas.revealSetup(g.oldPage,next,g.progress,effect,dark);
+        }
         if(!rendered){
             if(burn||done){
                 canvas.drawLayer(g.oldPage,full,full);
@@ -444,7 +495,7 @@ void App::drawGuide(){
                 // Fade through the page colour so the two headings never stack.
                 float out=flow::smooth(g.progress/.50f);
                 float in=flow::smooth((g.progress-.38f)/.62f);
-                float direction=g.step>g.from?1.f:-1.f;
+                float direction=Guide::page(g.step)>Guide::page(g.from)?1.f:-1.f;
                 canvas.box(full,0,Color::rgb(dark?0x101014:0xf6f6fa));
                 canvas.drawLayer(g.oldPage,full,full.move(-direction*out*17,0),1-out);
                 canvas.drawLayer(next,full,full.move(direction*(1-in)*22,0),in);
@@ -454,9 +505,10 @@ void App::drawGuide(){
         if(!done)setupControls(g.step,0,false);
         return;
     }
-    setupPage(g.step,top,!g.closing&&!g.dragging);
+    const bool interactive=!g.busy()&&!g.dragging;
+    if(top<full.h)setupPage(g.step,top,interactive);
     if(top>0)canvas.drawLayer(g.player,full,full.move(0,top-full.h));
-    setupControls(g.step,top,!g.closing&&!g.dragging);
+    setupControls(g.step,top,interactive);
 }
 namespace {
 constexpr float pi=std::numbers::pi_v<float>;
@@ -761,7 +813,7 @@ void App::setupControls(int step,float top,bool interactive){
     auto& skipNode=bind(G::Skip,skip,L"Skip setup");
     canvas.text(L"Skip",skip,16,link.alpha(1-.43f*skipNode.press.unit()),620,Mid);
     float phase=g.step==G::Done?1.f:flow::smooth(g.progress);
-    float backAlpha=std::lerp(g.from?1.f:0.f,step?1.f:0.f,phase);
+    float backAlpha=std::lerp(g.from!=G::Welcome?1.f:0.f,step!=G::Welcome?1.f:0.f,phase);
     if(backAlpha>0){
         Rect back{15,barY-8,78,38};
         auto& previousStep=bind(G::Back,back,L"Back");
@@ -769,8 +821,8 @@ void App::setupControls(int step,float top,bool interactive){
         canvas.icon(ic::arrow_back_ios_new,{back.x,back.y,22,back.h},16,backInk);
         canvas.text(L"Back",back.move(10,0),16,backInk,580,Mid);
     }
-    for(int i=0;i<G::Done;i++){
-        if constexpr(!fullEdition)if(i==G::Remix)continue;
+    for(int i:G::order){
+        if(i==G::Done)break;
         auto r=Rect{x+(G::page(i)-.5f*(G::page(G::Done)-1))*17-3,barY+8,6,6};
         float active=std::lerp(i==g.from?1.f:0.f,i==step?1.f:0.f,phase);
         canvas.box(r,3,mix(ink.alpha(.16f),blue,active));
@@ -806,6 +858,68 @@ void App::setupPage(int step,float top,bool interactive){
         if(keyboard&&focus==item.key)focusLayer(r,11,link,2,-3);
         return item;
     };
+    if(step==G::Welcome){
+        const float room=bottom-barY-30;
+        float size=std::clamp(room*.45f,100.f,std::min(228.f,w*.34f));
+        float cy=barY+30+room*.45f-46;
+        const float turn=reduce?0.f:1-g.open.unit();
+        waveMark(canvas,x,cy,size*1.42f,link,turn*5);
+        yada::Badge{{x-size*.5f,cy-size*.5f,size,size}}.draw(canvas,turn*4);
+        Rect title{24,cy+size*.5f+std::clamp(room*.05f,13.f,35.f),w-48,shortWindow?40.f:56.f};
+        Rect detail{left-12,title.b()+4,width+24,44};
+        constexpr View welcome=L"Welcome to YadaMusic";
+        constexpr View intro=L"Let’s set up your player, music and audio devices.";
+        canvas.text(welcome,title,shortWindow?30.f:std::min(42.f,w*.055f),ink,760,Mid);
+        canvas.text(intro,detail,shortWindow?14.f:16.f,sub,480,Mid,0,true);
+        if(interactive){node({A::Text,932,step},title,welcome);node({A::Text,933,step},detail,intro);}
+        return;
+    }
+    // Two layouts × two appearances, decoded lazily from actual Home captures.
+    auto preview=[&](bool music,bool dim,Rect shot,float radius){
+        int index=2*int(music)+int(dim);
+        auto key=0x5941444154484d00ull+index;
+        if(!canvas.imageSize(key)){
+            auto resource=FindResourceW(nullptr,MAKEINTRESOURCEW(211+index),RT_RCDATA);
+            auto data=resource?LoadResource(nullptr,resource):nullptr;
+            auto bytes=data?static_cast<const char*>(LockResource(data)):nullptr;
+            if(bytes)canvas.upload(key,decodeArtwork({bytes,SizeofResource(nullptr,resource)},800),800);
+        }
+        canvas.image(key,shot,radius);
+    };
+    if(step==G::Layout){
+        const float room=bottom-barY-32;
+        float gutter=std::clamp(w*.018f,12.f,24.f);
+        float span=std::min({(w-56-gutter)*.5f,448.f,std::max(210.f,(room-164)*1.6f)});
+        float picture=span*.625f;
+        float header=shortWindow?76.f:102.f;
+        float y=barY+32+std::max(0.f,(room-header-picture-80)*.44f);
+        Rect title{24,y,w-48,shortWindow?36.f:48.f};
+        Rect detail{24,title.b(),w-48,30};
+        constexpr View heading=L"Choose a layout";
+        constexpr View explanation=L"You can change this later in Settings → Themes.";
+        canvas.text(heading,title,shortWindow?26.f:34.f,ink,750,Mid);
+        canvas.text(explanation,detail,shortWindow?13.f:15.f,sub,480,Mid);
+        if(interactive){node({A::Text,932,step},title,heading);node({A::Text,933,step},detail,explanation);}
+        constexpr View names[]{L"Material 3 Expressive",L"Apple Music"};
+        constexpr View notes[]{L"Large controls and a side player",L"Library sidebar and a floating player"};
+        for(int i=0;i<2;++i){
+            bool chosen=canvas.bigSur==bool(i);
+            Rect card{x+(i?gutter*.5f:-span-gutter*.5f),y+header,span,picture+75};
+            auto& n=bind(i?G::MusicLayout:G::MaterialLayout,card,names[i],chosen);
+            n.status=chosen?L"Selected":L"Available";
+            float sel=n.select.unit();
+            float k=reduce?1.f:.965f+.035f*sel+.012f*n.hover.unit()-.027f*n.press.unit();
+            Rect art{card.x,card.y,span,picture};
+            preview(i!=0,night,art.center(span*k,picture*k),11);
+            float labelW=i?152.f:std::min(span-8,220.f);
+            auto label=Rect{card.cx()-labelW*.5f,art.b()+13,labelW,31};
+            canvas.box(label,15.5f,mix(face,blue,sel));
+            canvas.text(names[i],label.move(8*sel,0),span<260?13.f:15.f,mix(ink,white,sel),620,Mid);
+            if(sel>0)canvas.icon(ic::check,{label.x+8,label.y,19,31},16,white.alpha(sel),true);
+            canvas.text(notes[i],{card.x,label.b()+4,span,24},span<285?12.f:13.f,sub,480,Mid);
+        }
+        return;
+    }
     if(step==G::Folder&&!g.folders.empty()){
         Rect heading{left,barY+29,width,shortWindow?32.f:43.f};
         Rect add{left,bottom-buttonH-12,width,buttonH};
@@ -841,19 +955,13 @@ void App::setupPage(int step,float top,bool interactive){
     }
     float available=room-titleH-copyH-2*spacing-rows;
     d=step==G::Folder?std::clamp(available,110.f,525.f):std::min(d,std::max(40.f,available-14));
-    if(step==G::Look&&available<64)d=0;
+    if(step==G::Look)d=0;
     float bodyH=d+spacing+titleH+copyH+spacing+rows;
     float y=barY+32+std::max(0.f,(room-bodyH)*.43f);
     float cy=y+d*.5f;
     Rect emblem{x-d*.5f,y,d,d};
-    float spin=reduce?0.f:1-g.open.unit();
     const auto* who=account.signedIn()?&account.channels[account.active]:nullptr;
-    if(step==G::Look){
-        if(d>0){
-            waveMark(canvas,x,cy,d,link,spin*6);
-            yada::Badge{emblem}.draw(canvas,spin*4);
-        }
-    }else if(step==G::Startup){
+    if(step==G::Startup){
         auto laptop=emblem.center(d*1.17f,d*.82f).move(0,-.065f*d);
         canvas.gradient(laptop,.085f*d,Color::rgb(0x434753),Color::rgb(0x171925),true);
         auto screen=laptop.inset(.036f*d);
@@ -899,19 +1007,18 @@ void App::setupPage(int step,float top,bool interactive){
                   [&](Rect card,int i,float angle){sleeve(canvas,card,i,angle);});
     }else if(step==G::AudioIO){
         speaker(canvas,emblem);
-    }else{
+    }else if(step==G::Support){
         waveMark(canvas,x,cy,d,Color::rgb(0xff5686),.9f);
         canvas.icon(ic::favorite,emblem,d,Color::rgb(0xff2d65),true);
         canvas.icon(ic::music_note,emblem.move(0,-d*.05f),d*.41f,white,true);
     }
     y+=d+spacing;
-    View titles[]{L"Welcome to YadaMusic",L"Startup and closing",L"Music on this PC",L"Audio devices",
+    View titles[]{L"Appearance",L"Music on this PC",L"Audio devices",
 #if YADA_FULL
         L"Remix mode",
 #endif
-        L"YouTube Music",L"Support YadaMusic"};
+        L"Startup and closing",L"YouTube Music",L"Support YadaMusic"};
     View details[]{L"Choose how your player looks and moves.",
-        L"Choose what happens when you open YadaMusic or close its window.",
         L"Hold Ctrl to select several music folders at once.",
 #if YADA_FULL
         g.testError?L"Couldn’t play the sample. Check your output and try again.":
@@ -922,10 +1029,11 @@ void App::setupPage(int step,float top,bool interactive){
         g.testError?L"Couldn’t play the sample. Check your output and try again.":
             L"Play a short sample to check your speakers or headphones.",
 #endif
+        L"Choose how YadaMusic starts and what happens when you close the window.",
         who?L"Your YouTube Music account is already selected.":L"Sign in for your playlists and recommendations, or continue as a guest.",
         L"YadaMusic is free and open source. An optional donation helps keep it going."};
-    static_assert(std::size(titles)==std::size(details));
-    const int pageNumber=G::page(step);
+    static_assert(std::size(titles)==std::size(details)&&std::size(titles)==G::page(G::Done)-G::page(G::Look));
+    const int pageNumber=G::page(step)-G::page(G::Look);
     Rect headingBox{left-12,y,width+24,titleH};
     Rect copy{left,y+titleH,width,copyH};
     canvas.text(titles[pageNumber],headingBox,std::min(shortWindow?24.f:34.f,width/11.5f),ink,760,Mid);
@@ -958,16 +1066,6 @@ void App::setupPage(int step,float top,bool interactive){
     };
     if(step==G::Look){
         constexpr View names[]={L"System",L"Light",L"Dark"};
-        // Actual Home captures are bundled with the player. Only the
-        // reduced thumbnails enter the existing device-aware image cache.
-        constexpr size_t baseKey=0x5941444154484d00ull;
-        for(int i=0;i<2;++i){
-            if(canvas.imageSize(baseKey+i))continue;
-            auto resource=FindResourceW(nullptr,MAKEINTRESOURCEW(211+i),RT_RCDATA);
-            auto data=resource?LoadResource(nullptr,resource):nullptr;
-            auto bytes=data?static_cast<const char*>(LockResource(data)):nullptr;
-            if(bytes)canvas.upload(baseKey+i,decodeArtwork({bytes,SizeofResource(nullptr,resource)},448),448);
-        }
         for(int i=0;i<3;++i){
             Rect part{x-pickerW*.5f+previewPitch*i,y,previewPitch-12,pickerH};
             auto& n=bind(G::Command(G::LookSystem+i),part,names[i],themeMode==i);
@@ -975,8 +1073,8 @@ void App::setupPage(int step,float top,bool interactive){
             float zoom=reduce?1.f:.965f+.035f*sel+.022f*over-.033f*n.press.unit();
             Rect shot{part.x,part.y,part.w,part.h-33};
             shot=shot.center(shot.w*zoom,shot.h*zoom);
-            bool shade=i==0?SetupLayout::systemDark:i==2;
-            canvas.image(baseKey+int(shade),shot,9);
+            bool dim=i==0?SetupLayout::systemDark:i==2;
+            preview(canvas.bigSur,dim,shot,9);
             Rect caption{part.x,part.b()-29,part.w,27};
             canvas.box(caption.center(94,27),14,blue.alpha(sel));
             canvas.text(names[i],caption.move(sel*9,0),14,mix(ink,white,sel),620,Mid);
@@ -988,8 +1086,8 @@ void App::setupPage(int step,float top,bool interactive){
         row(G::Compact,ic::view_list,L"Compact Home",L"Show more music in each section",compactHome,false);
     }else if(step==G::Startup){
         row(G::LaunchTray,ic::bedtime,L"Start in system tray",L"Open without showing the player",startInTray,false);
-        row(G::CloseTray,ic::close,L"Close to system tray",L"Keep playing when you close the window",closeToTray,false);
         row(G::LaunchPlay,ic::play_arrow,L"Play on startup",L"Resume your last song automatically",playOnStartup,false);
+        row(G::CloseTray,ic::close,L"Close to system tray",L"Keep playing when you close the window",closeToTray,false);
 #if YADA_FULL
     }else if(step==G::Remix){
         auto choice=[&](G::Command cmd,wchar_t icon,View label,View description){

@@ -338,8 +338,9 @@ int wmain(int argc,wchar_t** argv)try{
             // Compact room drags must also work without row animations.
             store.save({{key+L"photo",L"1"},{L"reduced",L"1"}});
         }
-        command+=(compactGestures||compactRemix||narrowListening)?L" --page library --size 620x565 --dpi 144 --track 1 --seconds 115":
-            L" --page library --size 1248x760 --dpi 96 --track 1 --seconds 115";
+        command+=(compactGestures||compactRemix||narrowListening)?L" --page library --size 620x565 --dpi 144 --track 1":
+            L" --page library --size 1248x760 --dpi 96 --track 1";
+        command+=gestures&&!compactGestures&&!preview?L" --seconds 150":L" --seconds 115";
     }
     else if(accounts){
         // Both profiles are synthetic. Check the same local identity in
@@ -365,6 +366,13 @@ int wmain(int argc,wchar_t** argv)try{
         command+=L" --page library --size 1248x760 --dpi 96 --at 13 --seconds 85";
     }
     else command+=L" \""+(exeDir()/L"test-signals").wstring()+L"\"";
+    // These scenarios exercise the Material drawer, toolbar or side player.
+    // The wide Settings scenario starts with no saved layout.
+    if(compactSettings||refresh||accounts||browserLinks||gestures||largeRoom||reset||
+       previewLive||listening||collections||shortcuts||faders){
+        Store style;style.open(profile);
+        style.save({{L"interfaceStyle",L"0"}});
+    }
     if(remix)command+=L" --size 1250x900";
     if(shortcuts)command+=L" --page remix --size 1920x1080 --track 1 --dpi 96";
     if(settingsPage)command+=compactSettings?L" --page settings --size 620x565 --dpi 144 --light":
@@ -2070,11 +2078,42 @@ int wmain(int argc,wchar_t** argv)try{
             RECT r{};check(find(label)->get_CurrentBoundingRectangle(&r));return r;
         };
         auto end=[&]{if(compactSettings){key(VK_END);Sleep(350);}};
-        find(L"Reduce motion");find(L"Sign in to YouTube Music");find(L"Manage accounts");
+        find(L"Sign in to YouTube Music");find(L"Manage accounts");
         Sleep(430);
+        if(!compactSettings){
+            expectHidden(L"Control center");
+            if(bounds(L"Close").right>bounds(L"Minimize").left)
+                throw std::runtime_error("Missing default Apple Music layout");
+            // Starting directly in Settings leaves no parent on the stack.
+            // A second Back on Home must not return to the dismissed pane.
+            invoke(L"Settings");Sleep(350);expectHidden(L"General settings");
+            PostMessageW(hwnd,WM_XBUTTONUP,MAKEWPARAM(0,XBUTTON1),0);
+            Sleep(330);expectHidden(L"General settings");
+            invoke(L"Settings");find(L"General settings");
+            invoke(L"Settings");Sleep(350);expectHidden(L"General settings");
+            invoke(L"Settings");find(L"General settings");
+            invoke(L"Themes");invoke(L"Material 3 Expressive");Sleep(390);invoke(L"General settings");
+        }
         auto first=bounds(L"General settings"),last=bounds(L"About YadaMusic and shortcuts");
         if(compactSettings?first.right>=last.left:first.bottom>=last.top)
             throw std::runtime_error("Settings section layout did not adapt to the pane");
+        invoke(L"Themes");find(L"Material 3 Expressive");invoke(L"Apple Music");
+        Sleep(380);
+        expectHidden(L"Add music");expectHidden(L"Control center");expectHidden(L"Open navigation drawer");
+        auto backButton=bounds(L"Back"),musicSearch=bounds(L"Search music"),preferences=bounds(L"Settings");
+        if(backButton.left<preferences.right||backButton.right>=musicSearch.left||
+           std::abs((backButton.top+backButton.bottom)-(musicSearch.top+musicSearch.bottom))>4||
+           preferences.top<musicSearch.bottom)
+            throw std::runtime_error("Apple Music sidebar and Back placement");
+        if(bounds(L"Close").right>bounds(L"Minimize").left||bounds(L"Minimize").right>bounds(L"Maximize").left)
+            throw std::runtime_error("Apple Music window control order");
+        if(compactSettings)slider(L"Scroll",160);
+        find(L"Use colours from album art");invoke(L"Light");invoke(L"Dark");
+        if(bounds(L"Back").top!=backButton.top||bounds(L"Settings").top!=preferences.top)
+            throw std::runtime_error("Page controls moved during scroll");
+        if(compactSettings)slider(L"Scroll",0);
+        invoke(L"Material 3 Expressive");
+        if(compactSettings)slider(L"Scroll",174);
         invoke(L"Light");invoke(L"Dark");invoke(L"System");
         auto motionOn=[&]{
             BSTR value{};
@@ -2083,17 +2122,51 @@ int wmain(int argc,wchar_t** argv)try{
             SysFreeString(value);
             return on;
         };
+        auto appearance=[&]{
+            invoke(L"Themes");
+            if(compactSettings){
+                ComPtr<IUIAutomationRangeValuePattern> scroll;
+                check(find(L"Scroll")->GetCurrentPatternAs(UIA_RangeValuePatternId,IID_PPV_ARGS(&scroll)));
+                double maximum{};check(scroll->get_CurrentMaximum(&maximum));
+                slider(L"Scroll",maximum);
+            }else{focus(L"Themes");key(VK_END);Sleep(400);}
+        };
+        appearance();
         if(motionOn())invoke(L"Reduce motion");
-        invoke(L"Run setup again");find(L"Skip setup");Sleep(530);
+        invoke(L"General settings");
+        invoke(L"Run setup again");find(L"Welcome to YadaMusic");Sleep(530);
+        expectHidden(L"Reduce motion");expectHidden(L"Back");
+        invoke(L"Continue");find(L"Choose a layout");find(L"Material 3 Expressive");
+        auto chooseLayout=[&](const wchar_t* name){
+            auto start=GetTickCount64();
+            invoke(name);
+            Sleep(530);
+            expectHidden(L"Continue");expectHidden(L"Skip setup");
+            find(L"Search music",900);
+            invoke(L"Playback settings");
+            find(L"Normalise volume with ReplayGain",800);
+            invoke(L"General settings");
+            find(L"Choose a layout");
+            if(GetTickCount64()-start<1500)throw std::runtime_error("Layout peek closed too early");
+        };
+        chooseLayout(L"Apple Music");invoke(L"Continue");find(L"Appearance");
+        invoke(L"Back");find(L"Choose a layout");
+        BOOL selected{};
+        ComPtr<IUIAutomationElement> style=find(L"Apple Music");
+        BSTR status{};check(style->get_CurrentItemStatus(&status));
+        selected=status&&View(status)==L"Selected";SysFreeString(status);
+        if(!selected)throw std::runtime_error("Setup layout lost after Back");
+        invoke(L"Apple Music");key(VK_ESCAPE);find(L"Choose a layout",2500);
+        chooseLayout(L"Material 3 Expressive");invoke(L"Continue");find(L"Reduce motion");
         invoke(L"Reduce motion");invoke(L"Skip setup");
-        find(L"Run setup again");
+        find(L"Run setup again");appearance();
         if(!motionOn())throw std::runtime_error("Setup motion state missing from Settings");
         invoke(L"Reduce motion");
         if(motionOn())throw std::runtime_error("Settings failed to restore animations");
         invoke(L"Reduce motion");
         focus(L"Reduce motion");key(VK_TAB);
         for(int percent:{100,0,37})slider(L"Liquid Glass dimming in percent",percent);
-        focus(L"General settings");key(VK_END);Sleep(380);
+        invoke(L"General settings");focus(L"General settings");key(VK_END);Sleep(450);
         for(auto label:{L"Start in system tray",L"Close to system tray",L"Play on startup"}){
             auto verify=[&](View expected){
                 BSTR value{};check(find(label)->get_CurrentItemStatus(&value));
@@ -2125,19 +2198,23 @@ int wmain(int argc,wchar_t** argv)try{
         expectHidden(L"Bass boost in dB");expectHidden(L"Crossfade in seconds");
 #if YADA_FULL
         expectHidden(L"Beat mix");
-        end();invoke(L"Data saver");
+        if(compactSettings){focus(L"Playback settings");key(VK_NEXT);Sleep(400);}
+        invoke(L"Data saver");invoke(L"Playback settings");
         invoke(L"Open Sound Studio");find(L"Intensity");slider(L"Bass boost",4);
 #else
-        expectHidden(L"Beat mix");end();invoke(L"Data saver");
+        expectHidden(L"Beat mix");
+        if(compactSettings){focus(L"Playback settings");key(VK_NEXT);Sleep(400);}
+        invoke(L"Data saver");invoke(L"Playback settings");
         invoke(L"Open equalizer");find(L"Turn equalizer off");expectHidden(L"Intensity");
 #endif
         invoke(L"Back");find(L"Playback settings");
-        invoke(L"Library settings");invoke(L"Listening stats");find(L"Back");
+        invoke(L"Library settings");end();invoke(L"Listening stats");find(L"Back");
         invoke(L"Back");find(L"Audio bookmarks");expectHidden(L"Manage accounts");
-        end();invoke(L"Lyrics sources");find(L"Embedded tags");find(L"Edit API");invoke(L"Local files");
-        find(L"Open lyrics list");find(L"Classic");invoke(L"Apple Music");
+        invoke(L"Lyrics settings");invoke(L"Lyrics sources");find(L"Embedded tags");find(L"Edit API");invoke(L"Local files");
+        end();find(L"Open lyrics list");find(L"Classic");invoke(L"Apple Music");
         if(compactSettings){key(VK_HOME);Sleep(350);}
-        drag(L"Find duplicate songs",-315,0);
+        drag(L"Sync lyrics",-315,0);
+        find(L"Material 3 Expressive");invoke(L"Privacy settings");
         find(L"Save new searches on this device");end();
         const auto cache=L"Cache limit in MB";
         slider(cache,88);focus(cache);key(VK_RIGHT);
@@ -2151,7 +2228,7 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Keyboard shortcuts");find(L"Search shortcuts");expectHidden(product);
         invoke(L"Close shortcuts");find(product);
         end();find(L"Open-source licences");
-        invoke(L"General settings");find(L"Reduce motion");
+        invoke(L"General settings");appearance();find(L"Reduce motion");
         puts("Settings navigation, keyboard, gestures, controls, edition and shortcuts passed.");
     }else if(shortcuts){
 #if !YADA_FULL
@@ -2789,7 +2866,7 @@ int wmain(int argc,wchar_t** argv)try{
             POINT p{(r.left+r.right)/2,(r.top+r.bottom)/2};ScreenToClient(hwnd,&p);
             PostMessageW(hwnd,WM_RBUTTONUP,0,MAKELPARAM(p.x,p.y));
             invoke(L"View artist");find(L"marzuz");find(L"Changg");invoke(artist);
-            find(L"Shuffle");status(L"Open in YouTube Music",artist);
+            find(L"Shuffle");status(L"Copy link",artist);
             printf("Selected the artist page for %s through the duet picker.\n",utf8(artist).c_str());
             invoke(L"Back");
         }
@@ -3305,7 +3382,12 @@ int wmain(int argc,wchar_t** argv)try{
             throw std::runtime_error("Rail did not follow pointer to "+utf8(label));
         };
         const auto library=point(L"Library"),liked=point(L"Liked"),history=point(L"History");
-        const auto remixRail=point(L"Remix"),playlists=point(L"Playlists");
+#if YADA_FULL
+        constexpr auto soundPage=L"Remix",recentSoundPage=L"Open Remix",soundControl=L"Decks";
+#else
+        constexpr auto soundPage=L"Equalizer",recentSoundPage=L"Open Equalizer",soundControl=L"Turn equalizer on";
+#endif
+        const auto remixRail=point(soundPage),playlists=point(L"Playlists");
         const auto explore=point(L"Explore"),home=point(L"Home");
         slider(L"Scroll",246);
         auto checkRailRestored=[&]{
@@ -3326,9 +3408,9 @@ int wmain(int argc,wchar_t** argv)try{
         mouse(WM_LBUTTONDOWN,library);scrub(playlists,L"Playlists");
         PostMessageW(hwnd,WM_CANCELMODE,0,0);Sleep(520);checkRailRestored();
         mouse(WM_LBUTTONDOWN,library);scrub(explore,L"Explore");escape();checkRailRestored();
-        mouse(WM_LBUTTONDOWN,liked);scrub(remixRail,L"Remix");
-        scrub(history,L"History");scrub(remixRail,L"Remix");
-        mouse(WM_LBUTTONUP,remixRail);find(L"Decks");Sleep(450);
+        mouse(WM_LBUTTONDOWN,liked);scrub(remixRail,soundPage);
+        scrub(history,L"History");scrub(remixRail,soundPage);
+        mouse(WM_LBUTTONUP,remixRail);find(soundControl);Sleep(450);
         invoke(L"Back");Sleep(470);checkRailRestored();
         click(L"Library");Sleep(500);
         if(position()>.6)throw std::runtime_error("Tap on the current rail icon failed to return to top");
@@ -3343,13 +3425,13 @@ int wmain(int argc,wchar_t** argv)try{
         };
         sideways(L"Song 02 · Bình",35,13);find(L"Diagnostics");expectHidden(L"An");
         sideways(L"Diagnostics",-120,1);find(L"Song 02 · Bình");
-        // Include two history entries for the same card. Dismiss both
+        // Visit the same destination twice. Dismiss both
         // visible neighbours and leave before either animation can settle.
-        invoke(L"History");invoke(L"Remix");invoke(L"History");invoke(L"Library");Sleep(490);
+        invoke(L"History");invoke(soundPage);invoke(L"History");invoke(L"Library");Sleep(490);
         invoke(L"Recent pages");find(L"Done");Sleep(380);
         expectHidden(L"Older page");expectHidden(L"Newer page");expectHidden(L"Open page");
         PostMessageW(hwnd,WM_KEYDOWN,VK_LEFT,1);Sleep(495);
-        auto recent=point(L"Open History"),older=point(L"Open Remix");
+        auto recent=point(L"Open History"),older=point(recentSoundPage);
         mouse(WM_LBUTTONDOWN,recent);mouse(WM_MOUSEMOVE,{recent.x,recent.y-110});
         PostMessageW(hwnd,WM_CANCELMODE,0,0);Sleep(490);
         find(L"Open History");
@@ -3363,7 +3445,7 @@ int wmain(int argc,wchar_t** argv)try{
         escape();
         invoke(L"Recent pages");Sleep(485);
         find(L"Open Library");expectHidden(L"Older page");
-        expectHidden(L"Open History");expectHidden(L"Open Remix");
+        expectHidden(L"Open History");expectHidden(recentSoundPage);
         expectHidden(L"Open Home");find(L"Close Library");find(L"Clear all");
         escape();find(L"Song 02 · Bình");
         invoke(L"Home");invoke(L"Recent pages");Sleep(470);
@@ -3538,10 +3620,16 @@ int wmain(int argc,wchar_t** argv)try{
         click(L"An; Bình");find(L"An");click(L"Bình");find(L"Back");
         find(L"Song 01 · An; Bình");find(L"Song 02 · Bình");expectHidden(L"Song 03 · Test");
         drag(L"Back",229,2);find(L"Folders");
-        invoke(L"Control center");invoke(L"Settings");find(L"Reduce motion");
+        auto openMotionSettings=[&]{
+            invoke(L"Settings");invoke(L"Themes");
+            find(L"Material 3 Expressive");Sleep(330);
+            scrollBy(1000);
+            find(L"Reduce motion");
+        };
+        invoke(L"Control center");openMotionSettings();
         drag(L"Back",217,1);find(L"Close control center");
-        invoke(L"Settings");invoke(L"Reduce motion");
-        drag(L"Back",213,0);find(L"Close control center");invoke(L"Settings");invoke(L"Reduce motion");
+        openMotionSettings();invoke(L"Reduce motion");
+        drag(L"Back",213,0);find(L"Close control center");openMotionSettings();invoke(L"Reduce motion");
         invoke(L"Back");invoke(L"Close control center");Sleep(495);
         drag(L"Expand artwork",1,-287);find(L"Collapse Up next");
         // The docked queue pins the transport above its header. Only the
@@ -3551,7 +3639,7 @@ int wmain(int argc,wchar_t** argv)try{
         drag(L"Queue, Song 04 · Test",1,74,false,-199);find(L"Queue, Song 05 · Test");
         if(firstY-point(L"Queue, Song 05 · Test").y<110)throw std::runtime_error("Reversed swipe did not return to the queue");
         drag(L"Queue, Song 05 · Test",0,390);find(L"Expand Up next");find(L"Seek");
-        drag(L"Expand artwork",-207,7);find(L"Bình");find(L"Play");
+        drag(L"Expand artwork",-207,7);find(L"Song 02");find(L"Bình");find(L"Play");
         drag(L"Expand artwork",210,0);find(L"An; Bình");
         drag(L"Expand artwork",2,194);find(L"Open player");
         drag(L"Open player",0,-161);find(L"Expand artwork");
@@ -3864,7 +3952,12 @@ int wmain(int argc,wchar_t** argv)try{
         constexpr View artist=L"https://music.youtube.com/channel/UC0123456789012345678901";
         for(wchar_t ch:artist)PostMessageW(hwnd,WM_CHAR,ch,0);
         invoke(L"Open");
-        checkLink(L"Open in YouTube Music",artist);
+        auto before=readText(profile/L"test-browser-url.txt");
+        invoke(L"Copy link");
+        auto copied=profile/L"test-clipboard.txt";
+        for(auto until=now()+3;now()<until&&readText(copied)!=artist;)Sleep(40);
+        if(readText(copied)!=artist||readText(profile/L"test-browser-url.txt")!=before)
+            throw std::runtime_error("Copy link must copy the artist URL without opening a browser");
         invoke(L"Back");
         invoke(L"Control center");invoke(L"Settings");invoke(L"Library settings");
         checkLink(L"Downloads in YouTube Music",L"https://music.youtube.com/downloads");
@@ -3923,14 +4016,14 @@ int wmain(int argc,wchar_t** argv)try{
             throw std::runtime_error("No live row ending in "+utf8(suffix));
         };
         find(L"Refresh music results");
-        invoke(L"Search filter, Albums");row(L" · Album",true);find(L"Open in YouTube Music");
+        invoke(L"Search filter, Albums");row(L" · Album",true);find(L"Copy link");
         invoke(L"Back");
-        invoke(L"Search filter, Artists");row(L" · Artist",true);find(L"Open in YouTube Music");invoke(L"Back");
+        invoke(L"Search filter, Artists");row(L" · Artist",true);find(L"Copy link");invoke(L"Back");
         invoke(L"Search filter, Playlists");find(L"Search filter, Featured playlists");row(L" · Playlist");
         invoke(L"Search filter, Community playlists");row(L" · Playlist");
         invoke(L"Search filter, Videos");row(L" · Video");
         invoke(L"Search filter, Songs");row(L" · Song",true);find(L"Pause");
-        invoke(L"Song options");invoke(L"Song radio");find(L"Song options");find(L"Open in YouTube Music");
+        invoke(L"Song options");invoke(L"Song radio");find(L"Song options");find(L"Copy link");
         invoke(L"Back");invoke(L"Song options");invoke(L"Related music");find(L"Song options");invoke(L"Back");
         invoke(L"Song options");invoke(L"Play next");
         invoke(L"Play queue");invoke(L"Move down");

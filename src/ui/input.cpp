@@ -356,7 +356,8 @@ void App::key(UINT vk,bool ctrl,bool shift){
         if(auto n=byKey(focus)){
             if(n->edit)action(n->action);
             if(dest.page==Page::Remix&&!modal&&scroller.has(n->bounds.cx(),n->bounds.cy())){
-                auto top=n->unclipped.y-scroller.y,bottom=n->unclipped.b()-scroller.b();
+                auto area=scroller.intersect(pageContent());
+                auto top=n->unclipped.y-area.y,bottom=n->unclipped.b()-area.b();
                 if(!shift&&bottom>-65)setScroll(scroll.get()+bottom+84,false);
                 if(shift&&top<65)setScroll(scroll.get()+top-84,false);
             }
@@ -403,8 +404,9 @@ void App::key(UINT vk,bool ctrl,bool shift){
                 reorder.id=n->action.arg;
                 orderRows(from,target);
                 auto top=dest.page==Page::Queue?queueSections(false).top(target,68):target*68.f;
+                float extent=scroller.intersect(pageContent()).h;
                 if(top<scroll.get())setScroll(top,false);
-                else if(top+63>scroll.get()+scroller.h)setScroll(top+64-scroller.h,false);
+                else if(top+63>scroll.get()+extent)setScroll(top+64-extent,false);
             }
             return;
         }

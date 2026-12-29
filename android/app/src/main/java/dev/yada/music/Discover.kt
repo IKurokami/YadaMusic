@@ -3,7 +3,8 @@
 package dev.yada.music
 
 import android.content.Intent
-import android.net.Uri
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -15,7 +16,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -289,13 +289,11 @@ private fun EntryActions(item: Entry, model: PlayerModel) {
     val state = model.discover
     val saved = state.saved.any { it.key == item.key }
     fun dismiss() { state.selected = null }
-    fun launch(share: Boolean) {
-        val intent = if (share) Intent.createChooser(Intent(Intent.ACTION_SEND)
+    fun shareLink() {
+        val intent = Intent.createChooser(Intent(Intent.ACTION_SEND)
             .setType("text/plain").putExtra(Intent.EXTRA_TEXT, item.url), "Chia sẻ")
-            else Intent(Intent.ACTION_VIEW, Uri.parse(item.url))
         try {
             context.startActivity(intent)
-            if (!share) state.rememberItem(item)
         } catch (_: android.content.ActivityNotFoundException) {
             model.notifyUser("Không có ứng dụng phù hợp để mở liên kết.")
         }
@@ -311,10 +309,17 @@ private fun EntryActions(item: Entry, model: PlayerModel) {
                     Text(item.sub, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Button({ launch(false) }, Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 52.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.OpenInNew, null)
+            Button({
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText(item.name, item.url))
+                    if (android.os.Build.VERSION.SDK_INT < 33) model.notifyUser("Đã sao chép liên kết")
+                    dismiss()
+                } else model.notifyUser("Không thể sao chép liên kết")
+            }, Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 52.dp)) {
+                Icon(Icons.Rounded.ContentCopy, null)
                 Spacer(Modifier.width(10.dp))
-                Text("Mở trong YouTube Music")
+                Text("Sao chép liên kết")
             }
             if (item != state.page.detail)
                 Option(if (item.video) Icons.Rounded.Radio else Icons.Rounded.Explore,
@@ -331,7 +336,7 @@ private fun EntryActions(item: Entry, model: PlayerModel) {
             if (item.album.isNotEmpty()) Option(Icons.Rounded.Album, "Xem album", item.albumName) {
                 state.open(Entry(item.album, item.albumName, art = item.art))
             }
-            Option(Icons.Rounded.Share, "Chia sẻ liên kết") { launch(true) }
+            Option(Icons.Rounded.Share, "Chia sẻ liên kết") { shareLink() }
         }
     }
 }

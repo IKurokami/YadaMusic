@@ -4,6 +4,7 @@
 #include "taskbar/labels.h"
 #include "taskbar/style.h"
 #include "groups.h"
+#include "ui/sur_symbols.h"
 #include <dcomp.h>
 #include <d2d1_1helper.h>
 #include <cmath>
@@ -84,6 +85,25 @@ struct Graphics {
     ComPtr<IWICImagingFactory> wic;
     ComPtr<ID2D1Bitmap> cover;
     std::shared_ptr<const std::string> source;
+    // The compact strip owns a separate D2D device. Build the same paths
+    // as the main Canvas once per device, never in Explorer or over IPC.
+    std::map<wchar_t,ComPtr<ID2D1PathGeometry>> glyphs;
+    void symbol(wchar_t glyph,float x,float y,float size,ID2D1Brush* brush){
+        auto& geometry=glyphs[glyph];
+        if(!geometry){
+            ComPtr<ID2D1Factory> shapes;dc->GetFactory(&shapes);
+            require(shapes->CreatePathGeometry(&geometry));
+            ComPtr<ID2D1GeometrySink> sink;require(geometry->Open(&sink));
+            sink->SetFillMode(D2D1_FILL_MODE_ALTERNATE);
+            sur::symbol(glyph,true,[&](bool,auto paint){paint(sink.Get());});
+            require(sink->Close());
+        }
+        D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+        dc->SetTransform(D2D1::Matrix3x2F::Scale(size/24,size/24)*
+                         D2D1::Matrix3x2F::Translation(x-size/2,y-size/2)*old);
+        dc->FillGeometry(geometry.Get(),brush);
+        dc->SetTransform(old);
+    }
     Graphics(){
         for(auto driver:{D3D_DRIVER_TYPE_HARDWARE,D3D_DRIVER_TYPE_WARP}){
             if(SUCCEEDED(D3D11CreateDevice(nullptr,driver,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
@@ -172,7 +192,9 @@ struct Graphics {
                 dc->FillRoundedRectangle(RoundedRect(art,edge*.2f,edge*.2f),brush.Get());
                 if(cover)image(art,edge*.2f,1);
                 else{
-                    brush->SetColor(accent);text(L"\xe8d6",art,edge*.52f,false,true);
+                    brush->SetColor(accent);
+                    if(song.bigSur)symbol(ic::music_note,(art.left+art.right)*.5f,(art.top+art.bottom)*.5f,edge*.63f,brush.Get());
+                    else text(L"\xe8d6",art,edge*.52f,false,true);
                 }
             }
             if(ui.labels){
@@ -201,6 +223,14 @@ struct Graphics {
                     auto color=[](Color c){return ColorF(c.r,c.g,c.b);};
                     fill=color(style.colors[pair]);ink=color(style.colors[pair+1]);
                 }
+                // The collapsed strip sits on the shell backdrop. Use the
+                // shell foreground here, even if the player uses another mode.
+                const bool plain=song.bigSur&&!(box.flags&ipc::HighContrast);
+                if(plain){
+                    ink=accent;
+                    fill=fg;
+                    fill.a=.12f*focus;
+                }
                 if(box.flags&ipc::HighContrast){
                     fill=fg;auto bg=GetSysColor(COLOR_WINDOW);
                     ink=ColorF(GetRValue(bg)/255.f,GetGValue(bg)/255.f,GetBValue(bg)/255.f);
@@ -210,7 +240,7 @@ struct Graphics {
                 fill.b=std::lerp(fill.b,ink.b,.085f*focus);
                 brush->SetColor(fill);
                 float rx=cell.w*.5f,ry=cell.h*.5f;
-                if(!lift.slot){
+                if(!plain&&!lift.slot){
                     if(vertical)rx+=std::min(minor*.035f*focus,std::max(0.f,ry-rx));
                     else ry+=std::min(minor*.035f*focus,std::max(0.f,rx-ry));
                 }
@@ -220,14 +250,17 @@ struct Graphics {
                 for(int end=0;end<2;++end){
                     auto cut=vertical?RectF(x-rx-1,end?y:y-ry-1,x+rx+1,end?y+ry+1:y):
                                       RectF(end?x:x-rx-1,y-ry-1,end?x+rx+1:x,y+ry+1);
-                    float radius=end?outline.trailing:outline.leading;
+                    float radius=plain?std::min(6.f,depth):end?outline.trailing:outline.leading;
                     dc->PushAxisAlignedClip(cut,D2D1_ANTIALIAS_MODE_ALIASED);
                     dc->FillRoundedRectangle(RoundedRect(rect,radius,radius),brush.Get());
                     dc->PopAxisAlignedClip();
                 }
                 brush->SetColor(ink);
                 float unit=std::min(1.f,depth/14.f)*(1+.09f*focus);
-                if(main&&song.playing){
+                if(song.bigSur){
+                    auto glyph=main?(song.playing?ic::pause:ic::play_arrow):i?ic::skip_next:ic::skip_previous;
+                    symbol(glyph,x,y,(main?19.f:20.f)*unit,brush.Get());
+                }else if(main&&song.playing){
                     for(float dx:{-3.4f,3.4f}){
                         float cx=x+dx*unit;
                         dc->FillRoundedRectangle(RoundedRect(RectF(cx-1.8f*unit,y-6.4f*unit,cx+1.8f*unit,y+6.4f*unit),

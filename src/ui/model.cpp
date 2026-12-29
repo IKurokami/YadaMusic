@@ -1,4 +1,6 @@
 #include "ui/app.h"
+#include "ui/sur.h"
+#include "ui/control_center.h"
 #include "ui/setup_layout.h"
 #include "startup.h"
 #if YADA_NEW_YEAR
@@ -240,6 +242,9 @@ void App::restore(ResumeState lib){
 #endif
     volume=std::clamp(num(L"volume",68)*.01f,0.f,1.f);muted=cfg.muted||num(L"muted",0);
     playback.repeat=std::clamp(num(L"repeat",0),0,2);playback.shuffled=num(L"shuffle",0)!=0;
+    // Missing preference (fresh setup or a pre-layout profile). A saved
+    // Material selection is an explicit zero and survives every restart.
+    canvas.bigSur=num(L"interfaceStyle",1)==1;
     dynamic=num(L"dynamic",1)!=0;themeMode=cfg.dark?2:cfg.light?1:std::clamp(num(L"theme",0),0,2);
     canvas.glassDim=std::clamp(num(L"glassDim",num(L"glassBlur",0)),0,100);
     glassEnabled=num(L"liquidGlass",1)!=0;
@@ -442,7 +447,7 @@ void App::hydrate(Hydration lib){
     if(!trayActive&&!textWaiting&&lyrics.lines.empty())readLines();
     // Never steal focus from file launches, automation or a pending dialog.
     // An older profile keeps its existing preferences and selected channel.
-    guide.paused=_wtoi(settings[L"setupDraft"].c_str())>0;
+    guide.paused=Guide::resumable(_wtoi(settings[L"setupDraft"].c_str()));
     bool demo=cfg.preview&&cfg.setupStep>=0;
     if(demo||(!cfg.hidden&&!cfg.preview&&!cfg.exercise&&!cfg.seconds&&cfg.paths.empty()&&
        !cfg.listen&&!cfg.focusSearch&&!cfg.controls&&!cfg.overview&&!cfg.drawer&&!cfg.audioDevices&&
@@ -450,10 +455,10 @@ void App::hydrate(Hydration lib){
         startGuide();
         if(demo){
             guide.open.jump(1);
-            guide.step=Guide::next(cfg.setupStep-1,1);
+            guide.step=Guide::available(cfg.setupStep);
             guide.from=std::max(0,Guide::next(guide.step,-1));
             if(cfg.setupProgress>=0){
-                if(!guide.step)guide.open.jump(cfg.setupProgress);
+                if(guide.step==Guide::Welcome)guide.open.jump(cfg.setupProgress);
                 else guide.progress=cfg.setupProgress;
             }
             if(guide.step==Guide::Folder&&cfg.hoverX<0)guide.fan.jump(1);
@@ -605,6 +610,7 @@ void App::persist(Id changedBookmark){
     const auto& sound=local?local->fx:fx;
     set(L"volume",int(std::round(volume*100)));set(L"muted",muted);
     set(L"repeat",orderToSave.repeat);set(L"theme",themeMode);set(L"dynamic",dynamic);
+    set(L"interfaceStyle",canvas.bigSur);
     set(L"musicQuality",int(quality));set(L"onlineSuggestions",onlineSuggestions);set(L"autoplayRadio",autoplayRadio);
     set(L"syncSources",syncSources);
     set(L"lyricTheme",int(lyricTheme));set(L"panelLyrics",panelLyrics.enabled);
@@ -748,6 +754,7 @@ void App::updateTheme(bool immediate){
     previous=theme;
     seed=dynamic&&seeds.contains(current)?seeds[current]:0x5364b7;
     desired=Theme::make(seed,dark);
+    if(canvas.bigSur)desired=sur::palette(dark,desired,dynamic&&seeds.contains(current));
     // Cover decoding and theme changes can finish after the last media event.
     publishTaskbar();
     palette.jump(immediate||reduce?1:0);palette.to(1);if(immediate||reduce)theme=desired;request();
@@ -767,7 +774,7 @@ void App::rebuild(){
     retireGroups(groups);
     items.clear();groups.clear();artistsByName.clear();quick.clear();daily.clear();speedDial.clear();
     itemsRevision=0;
-    if(!previewScope&&dest.page==Page::Tuner)stationRequest.request_stop();
+    if(!previewScope&&dest.page==Page::Tuner){stationRequest.request_stop();stationPreview.clear();}
     grouping=false;
     // Search also shows the top local hit above the online results.
     // Keep its local order available when switching sources.
@@ -884,13 +891,7 @@ void App::open(Destination next,bool returning,bool restore){
         pageRequest.request_stop();
     }
     if(!returning){
-        if(backstack.size()>=20){
-            auto& old=backstack.front().music;
-            if(old&&old.use_count()==1)retireMusic(std::move(old->result));
-            backstack.erase(backstack.begin());
-        }
-        if(!pages.inOverview())captureItems();
-        backstack.push_back(dest);
+        rememberDestination(next,restore);
     }else if(dest.music&&dest.music.use_count()==1)retireMusic(std::move(dest.music->result));
     stationRequest.request_stop();pendingSort.reset();groupMembers.reset();
     if(dest.page==Page::Settings&&next.page!=Page::Settings){
@@ -898,7 +899,7 @@ void App::open(Destination next,bool returning,bool restore){
         if(!searchFocus&&!modal&&typing){typing=false;editor.release();KillTimer(hwnd,10);}
     }
     startupWheel=0;
-    dest=std::move(next);dest.preview.Reset();
+    dest=std::move(next);dest.preview.Reset();dest.redrawPreview=false;
 #if YADA_FULL
     if(dest.page==Page::Osu){
         if(!pulse.indexed&&!pulse.scanning)scanOsu();
@@ -981,12 +982,31 @@ void App::back(){
 #if YADA_FULL
     if(dest.page==Page::Remix&&deckKeys.open){deckKeyAction(A::DeckKeys);return;}
 #endif
-    if(backstack.empty()){if(dest.page!=Page::Home)go(Page::Home);return;}
+    // A deep link or an evicted root can leave a non-Home page without a
+    // parent. Treat this last step as a pop too, or Back recreates its source.
+    if(backstack.empty()){
+        if(dest.page!=Page::Home)open({Page::Home},true);
+        return;
+    }
     bool restoreControls=dest.viaPanel&&dest.page==Page::Settings;
+    const bool reverse=restoreControls&&shade.entering;
+    const bool beforeLayout=reverse&&dest.previewWidth<=0;
     auto d=std::move(backstack.back());backstack.pop_back();open(std::move(d),true);
     if(restoreControls){
-        toggleControls(true);shade.returning=!reduce;
-        shade.launch.jump(1);shade.launch.to(0);
+        toggleControls(true);
+        pageEntry=1;
+        // Retarget from the last presented frame, including cancellation
+        // before the first Settings frame has even been composed.
+        if(!reverse){
+            shade.origin=controls::settings(controls::destination(canvas.w(),canvas.h()));
+            shade.launch.jump(1);
+        }
+        shade.launch.to(0);
+        shade.returning=!reduce&&canvas.hasPrevious()&&shade.launch.active();
+        if(shade.returning&&beforeLayout){
+            dockOrigin=pageBounds(float(sidePlayer(Page::Settings)));
+        }
+        if(!shade.returning)nav.jump(1);
     }
 }
 }

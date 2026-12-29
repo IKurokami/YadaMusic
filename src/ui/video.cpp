@@ -96,7 +96,7 @@ void App::videoToggleControls(Rect slot,Color ink,Color sub){
         bool paleInk=ink.g>.5f;
         canvas.box(slot,slot.h*.5f,(paleInk?black:white).alpha(.46f));
         canvas.gradient(slot,slot.h*.5f,ink.alpha(.055f),ink.alpha(.15f+.04f*over),true);
-        if(!season::festive())canvas.box(slot.inset(.5f),slot.h*.5f,ink.alpha(.15f),1);
+        if(!canvas.bigSur&&!season::festive())canvas.box(slot.inset(.5f),slot.h*.5f,ink.alpha(.15f),1);
 
         // Draw the magnified glyphs through a single moving glass lens.
         // The reflection follows the pointer independently of the spring.

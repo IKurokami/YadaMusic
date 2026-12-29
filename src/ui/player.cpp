@@ -296,7 +296,7 @@ void App::reportPlaybackError(){
     auto reason=audio->failureReason();
     auto code=audio->error.load();
     if(reason.empty()){
-        if(active()&&active()->music())reason=L"Direct audio is unavailable. Open this track in YouTube Music.";
+        if(active()&&active()->music())reason=L"Direct audio is unavailable. You can copy the track link.";
         else if(active()&&active()->online())reason=code==E_ACCESSDENIED?
             L"Stream access expired or was denied. Use a fresh link.":L"Stream unavailable. Check the connection.";
         else reason=std::format(L"Playback failed · Check the file, codec or audio output ({:08X})",unsigned(code));

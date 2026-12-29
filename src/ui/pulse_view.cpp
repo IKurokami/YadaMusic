@@ -60,7 +60,7 @@ void App::pulsePull(float open){
 // The glass shader samples the composited window, never a clipped
 // off-screen page. During a page gesture the controls travel in the pane.
 bool App::osuGlassReady()const{
-    return dest.page==Page::Osu&&!previewScope&&!sidebar.active&&!pages.visible()&&
+    return dest.page==Page::Osu&&!backPreview&&!previewScope&&!sidebar.active&&!pages.visible()&&
            !pullRefresh.active()&&!pagePull.x&&!shade.entering&&!shade.returning&&
            nav.unit()>=.999f&&pages.quick.unit()>=.999f&&!pages.swapping;
 }
@@ -117,7 +117,7 @@ void App::osuFilters(Rect r,bool popupOnly){
         if(osuGlassReady())canvas.panelGlass(revealed,9,theme,mx,my,open);
         canvas.mask(revealed,std::min(9.f,revealed.h*.5f),open);
         canvas.box(body,9,base.alpha(.76f));
-        if(!season::festive())canvas.box(body.inset(.5f),9,white.alpha(.2f),1);
+        if(!canvas.bigSur&&!season::festive())canvas.box(body.inset(.5f),9,white.alpha(.2f),1);
         for(int j=0;j<rows;++j){
             int i=first+j;
             Rect item{body.x+4,body.y+4+j*32,body.w-8,32};
@@ -140,7 +140,7 @@ void App::osuFilters(Rect r,bool popupOnly){
     float focusAmount=motion.search.step(typing&&!modal&&!searchFocus,clock,.22f,.24f,snap,moving);
     if(osuGlassReady())canvas.panelGlass(r,21,theme,mx,my);
     canvas.box(r,21,Color::rgb(0x12131e).alpha(.42f));
-    if(!season::festive())canvas.box(r.inset(.5f),20.5f,white.alpha(.16f),1);
+    if(!canvas.bigSur&&!season::festive())canvas.box(r.inset(.5f),20.5f,white.alpha(.16f),1);
     auto fieldBg=Color::rgb(0x15161d);
     if(!previewScope)for(int k=0;k<4;++k)cells[k].x+=90*(escape.at(4+k)-travel);
     float searchMove=previewScope?0:110*(escape.at(1)-travel);
@@ -273,12 +273,16 @@ void App::osuView(){
         auto dim=Color::rgb(0).alpha(.30f);
         canvas.gradient(surface,0,mix(scrim.alpha(.25f),dim,align),mix(scrim.alpha(.68f),dim,align));
     }
+    // Wallpaper fills the window behind both floating bars. Keep controls
+    // and the selected difficulty in the unobstructed part of the column.
+    r=pageContent();
     float width=std::min(r.w-18,std::clamp(r.w*.70f,556.f,780.f));
     Rect column{r.r()-width,r.y,width,r.h};
-    button(A::Back,{r.x+12-(previewScope?0:85*p.flight.at(1)),r.y+12,36,36},ic::arrow_back,L"Back",scrim.alpha(.72f),ink,21);
-    Rect filters{std::max(r.x+54,column.x),r.y+6,r.w-std::max(54.f,column.x-r.x)-7,119};
+    if(canvas.bigSur)heading(L"osu! Library",ic::arrow_back);
+    else button(A::Back,{r.x+12-(previewScope?0:85*p.flight.at(1)),r.y+12,36,36},ic::arrow_back,L"Back",scrim.alpha(.72f),ink,21);
+    float filterLeft=std::max(r.x+(canvas.bigSur?10.f:54.f),column.x);
+    Rect filters{filterLeft,r.y+6,r.r()-filterLeft-7,119};
     if(osuGlassReady())p.filters=filters;
-    else osuFilters(filters,false);
     float top=filters.b()+5;
     if(!p.status.empty()||p.scanning||p.filtered.empty()){
         Str message=p.scanning?L"Finding local beatmaps…":!p.status.empty()?p.status:L"No matching beatmaps";
@@ -290,7 +294,7 @@ void App::osuView(){
     }
     float extra=motion.height;
     if(!previewScope&&p.revealSong&&p.expandedIndex>=0){
-        float viewport=r.b()-top;
+        float viewport=std::max(1.f,r.b()-top);
         scroll.bounds(std::max(0.f,p.songHeight+p.detailsHeight()-viewport+22),viewport,reduce);
         float destination=p.tops[p.expandedIndex]+std::max(0.f,(p.choice+1)*Pulse::mapStride+Pulse::songStride-viewport+8);
         if(cfg.preview||reduce)scroll.jump(destination);else scroll.to(destination);
@@ -298,7 +302,7 @@ void App::osuView(){
     }
     beginScroll(top,0,0);scope=51;
     float offset=scroll.get();
-    auto start=std::lower_bound(p.tops.begin(),p.tops.end(),offset-extra-Pulse::songStride);
+    auto start=std::lower_bound(p.tops.begin(),p.tops.end(),offset+scroller.y-top-extra-Pulse::songStride);
     int first=std::max(0,int(start-p.tops.begin()));
     for(int i=first;i<int(p.filtered.size());++i){
         float y=top+p.tops[i]+motion.before(i);
@@ -312,10 +316,10 @@ void App::osuView(){
             highlight=g.highlight.value;
             float h=g.extent*g.amount;
             float detailsY=y+Pulse::songStride;
-            if(h>1&&detailsY+h>top+offset&&detailsY<scroller.b()+offset)
+            if(h>1&&detailsY+h>scroller.y+offset&&detailsY<scroller.b()+offset)
                 osuDifficulties({column.x,detailsY,width,h},id,g.amount,!selected);
         }
-        if(y+Pulse::songStride<top+offset)continue;
+        if(y+Pulse::songStride<scroller.y+offset)continue;
         const auto& maps=p.maps.at(id);
         auto& indices=p.matches.at(id);
         const auto* track=song(id);
@@ -384,7 +388,10 @@ void App::osuView(){
     // The scroll target uses the final expansion. Preserve the tail of
     // collapsing panels until the last row actually leaves the viewport.
     endScroll(top+p.songHeight+std::max(extra,p.detailsHeight()));
-    if(!osuGlassReady()&&motion.menu.value>0)osuFilters(filters,true);
+    if(!osuGlassReady()){
+        osuFilters(filters,false);
+        if(motion.menu.value>0)osuFilters(filters,true);
+    }
     // Ambient particles need no full-rate loop while the library is idle.
     if(motion.ambient&&!snap&&!modal&&!expanded&&!p.preparing()&&GetForegroundWindow()==hwnd)
         SetTimer(hwnd,osuAmbientTimer,33,nullptr);

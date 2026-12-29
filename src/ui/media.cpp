@@ -143,6 +143,7 @@ void App::publishTaskbar(){
         snapshot.playing=playing||playPending;
     }
     snapshot.reduce=reduce;
+    snapshot.bigSur=canvas.bigSur;
     snapshot.transport=taskbar::transportColors(desired.accent.a?desired:theme,snapshot.playing);
     taskbarPlayer.publish(std::move(snapshot));
 }

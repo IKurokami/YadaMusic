@@ -167,10 +167,15 @@ void App::revealSearch(){
 void App::islandMotion(){
     auto& i=island;
     float w=canvas.w();
-    TitleBar toolbar{w};
+    TitleBar toolbar{w,canvas.bigSur};
     roomNoticeMotion();
     auto& notice=together.notices;
     i.home=toolbar.home();
+    if(canvas.bigSur){
+        rail::MusicBar slots(w);
+        i.home.w=slots.width;
+        i.home.x=slots.centre-slots.width*.5f;
+    }
     bool wasOpen=i.presenting();
     auto before=i.mode;
     auto track=active();
@@ -242,6 +247,12 @@ void App::islandMotion(){
     // Retargeting the existing geometry spring avoids two stacked springs
     // stalling on a short hover or snapping when the window changes width.
     auto wanted=i.mode==IslandMode::Rest?i.home:toolbar.expanded(searchFocus||showSearch);
+    if(canvas.bigSur&&i.mode!=IslandMode::Rest){
+        if(searchFocus||showSearch)
+            wanted.x=std::clamp(i.home.cx()-wanted.w*.5f,toolbar.minimum(),
+                                std::max(toolbar.minimum(),toolbar.right()-wanted.w));
+        else wanted=i.home;
+    }
     wanted=wanted.move(i.pointerX.get(),i.pointerY.get());
     wanted.y-=3*strength+3*i.compact.unit();
     wanted.h+=9*strength+6*i.compact.unit();
@@ -260,15 +271,15 @@ void App::islandMotion(){
     if(notice.reveal.goal>0){
         wanted=toolbar.expanded(true);
         wanted.w=std::min(520.f,wanted.w);
-        wanted.x=std::clamp(i.home.cx()-wanted.w*.5f,TitleBar::left,
-                            std::max(TitleBar::left,toolbar.right()-wanted.w-6));
+        wanted.x=std::clamp(i.home.cx()-wanted.w*.5f,toolbar.minimum(),
+                            std::max(toolbar.minimum(),toolbar.right()-wanted.w-6));
         wanted.y=12;
         wanted.h=130.f+51.f*notice.options.unit();
     }
     // Preserve the island's position and velocity across expansion and dismissal.
     moving|=i.geometry.follow(wanted,dt,{940,notice.reveal.goal>0?.74:.86},reduce);
     i.shell=i.geometry.get();
-    i.shell.x=std::clamp(i.shell.x,TitleBar::left,std::max(TitleBar::left,i.home.x+5));
+    i.shell.x=std::clamp(i.shell.x,toolbar.minimum(),std::max(toolbar.minimum(),i.home.x+5));
     i.shell.w=std::clamp(i.shell.w,100.f,toolbar.right()-i.shell.x);
     i.bar.x=i.shell.x;i.bar.y=i.shell.y;i.bar.w=i.shell.w;
     i.bar.h=std::min(i.shell.h,i.bar.h);
@@ -327,8 +338,19 @@ void App::drawIsland(){
     }
 #endif
     bool stretching=pull>.001f&&(active()||islandPull.shortcuts);
+    const auto& grip=islandPull;
+    const float weight=reduce||i.presenting()||pages.landing()?0:grip.squeezeWeight();
+    const bool squeezing=weight*(grip.pressure.unit()+grip.core.unit())>.002f;
+    auto squeeze=[&](Rect pill,float radius){
+        if(squeezing)canvas.squeezeIsland(pill,radius,grip.x,grip.y,
+            weight*grip.pressure.unit(),weight*grip.core.unit());
+    };
     if(stretching){
-        if(islandPull.shortcuts){islandShortcuts();return;}
+        if(islandPull.shortcuts){
+            islandShortcuts();
+            squeeze(islandPanel,islandPanelRadius);
+            return;
+        }
         islandPlayer();
         if(pull>=.32f)return;
     }
@@ -354,12 +376,17 @@ void App::drawIsland(){
     auto& search=node(A::Search,top,L"Search music",searchFocus);
     search.edit=true;
     float corner=std::min(std::min(r.w,r.h)*.5f,std::lerp(top.h*.5f,32.f,reveal));
+    if(canvas.bigSur)corner=std::lerp(12.f,18.f,reveal);
     bool submit=!query.empty()&&open&&top.w>265;
     // Share the exact animated contour between optics and content masking.
     auto tint=mix(theme.surface,theme.low,.10f*reveal);
     Lens lens{corner,reduce?0:i.lighting.unit(),float(i.phase),rhythm.unit(),mx,my};
     if(!stretching){
         if(previewing)canvas.previewGlass(r,corner,theme,mx,my);
+        else if(canvas.bigSur&&!open&&!pages.landing()){
+            // Preserve the search contrast over scrolling covers and artist art.
+            canvas.box(r,corner,mix(theme.surface,theme.ink,.073f).alpha(canvas.solidMaterials?1.f:.89f));
+        }
         else if(!open)islandGlass(r,corner);
         else canvas.glass(r,tint.alpha(std::lerp(.26f,.57f,reveal)),lens);
         if(season::festive()){
@@ -557,15 +584,18 @@ void App::drawIsland(){
         }
         canvas.unclip();
     }
-    if(stretching){
+    if(stretching||squeezing){
         // The sync line is normally painted by the cached overlay. During
         // transfer it must leave under the very same mask as the old text.
-        islandOverlay();i.indicator={};visible.resize(retained);
+        islandOverlay();i.indicator={};
+        if(stretching)visible.resize(retained);
     }
     if(dimming.sample)visible.resize(retained);
     canvas.unmask();
     hitClip={0,0,canvas.w(),canvas.h()};
     if(!stretching)islandVolume(r,corner);
+    if(stretching)squeeze(islandPanel,islandPanelRadius);
+    else squeeze(r,corner);
 }
 void App::islandOverlay(){
     auto& i=island;

@@ -91,7 +91,7 @@ struct Lens {
     float pointerX=-500, pointerY=-500;
     Rect joined{};
     float softness=0;
-    enum class Material { Clear, Cover, Preview, Slider, Folder, Taskbar } material=Material::Clear;
+    enum class Material { Clear, Cover, Preview, Slider, Folder, Taskbar, Squeeze, FolderBackdrop, MusicDock } material=Material::Clear;
     float rimExtension=0;
     float opacity=1;
     float angle=0;
@@ -196,7 +196,8 @@ public:
         ComPtr<ID3D11RenderTargetView> view;
         ComPtr<ID3D11ShaderResourceView> sample;
     };
-    bool revealSetup(Layer& before,Layer& after,float progress,bool finish,bool toLight);
+    enum class Reveal {Account,Material,Music};
+    bool revealSetup(Layer& before,Layer& after,float progress,Reveal effect,bool toLight);
     void tilt(float angle,float x,float y);
 private:
     void selectScene();
@@ -299,6 +300,7 @@ public:
     bool stored()const{return scene!=nullptr;}
     void clearScene(){if(!recording){scene.Reset();optics.cacheView.Reset();optics.cache.Reset();}}
     bool solidMaterials=false;
+    bool bigSur=false;
     int glassDim=0;
     // Only the controls painted inside a lens opt in. Nested menus share
     // one exposure. A bitmap, a glass backdrop and a later page do not.
@@ -312,6 +314,7 @@ public:
         ~GlassItems(){target.itemLight=prior;}
     };
     void glass(Rect,Color tint,const Lens&);
+    void squeezeIsland(Rect,float radius,float x,float y,float pressure,float core);
     void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0,float angle=0,
                     const GlassContour& contour={});
     void previewGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1);
@@ -326,6 +329,7 @@ public:
     void drawPreviewPane(const Pane&,Rect destination,float opacity=1);
     void endPage();
     void turnPage(){std::swap(page,prior);}
+    void blendPrevious(float opacity);
     void swapPage(Pane& other){std::swap(page,other);}
     bool hasPage(Rect r)const{return page.bitmap&&page.source.w==r.w&&page.source.h==r.h;}
     bool hasPrevious()const{return prior.bitmap!=nullptr;}
@@ -360,6 +364,7 @@ public:
     void blob(Rect r,std::span<const float> radii,Color fill,Color stroke={},float strokeWidth=0);
     void maskBlob(Rect r,std::span<const float> radii);
     void maskEdge(Rect,bool bottom=false);
+    void maskFolder(Rect front,float taper);
     void arc(float cx,float cy,float radius,float start,float sweep,float stroke,Color ink,float wave=0,float phase=0);
     void quadratic(shape::P from,shape::P control,shape::P to,float stroke,Color ink);
     void curve(std::span<const shape::P>,float stroke,Color ink);
@@ -385,6 +390,7 @@ public:
         auto size=p->bitmap->GetPixelSize();return float(size.width)/std::max(1u,size.height);
     }
     bool image(size_t key,Rect r,float radius=0,float opacity=1,float focusY=.5f);
+    bool scrollImage(size_t key,Rect r,float radius,ComPtr<ID2D1BitmapBrush>& brush);
     void uploadVideo(UINT width,UINT height,const uint8_t* bgra,UINT stride,uint64_t serial);
     bool drawVideo(Rect r,float radius=0,float opacity=1);
     void clearVideo(){videoSurface={};}

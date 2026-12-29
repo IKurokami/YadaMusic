@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "ui/sur_symbols.h"
 #include "startup.h"
 #include "dib.h"
 #include "letter_wave.h"
@@ -391,6 +392,25 @@ float Canvas::edit(View str,Rect r,Color ink,Color selection,Color accent,size_t
     unclip();return cx-offset;
 }
 void Canvas::icon(wchar_t code,Rect r,float size,Color c,bool filled){
+    if(bigSur&&size>0&&sur::symbol(code,filled,[&](bool fill,auto paint){
+        auto key=keyOf({0x535552,size_t(code),size_t(filled)});
+        auto geometry=paths.find(key);
+        if(!geometry){
+            ComPtr<ID2D1PathGeometry> g;check(d2->CreatePathGeometry(&g));
+            ComPtr<ID2D1GeometrySink> sink;check(g->Open(&sink));
+            sink->SetFillMode(fill?D2D1_FILL_MODE_ALTERNATE:D2D1_FILL_MODE_WINDING);
+            paint(sink.Get());check(sink->Close());
+            geometry=std::addressof(paths.add(key,g));
+        }
+        const float k=size/24.f,weight=filled?2.25f:1.85f;
+        auto map=Matrix3x2F::Scale(k,k)*Matrix3x2F::Translation(r.cx()-size*.5f,r.cy()-size*.5f);
+        if(framebuffer()){dib->path(geometry->Get(),map,c,fill?0.f:weight);return;}
+        D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+        dc->SetTransform(map*old);
+        if(fill)dc->FillGeometry(geometry->Get(),pen(c));
+        else dc->DrawGeometry(geometry->Get(),pen(c),weight,round.Get());
+        dc->SetTransform(old);
+    }))return;
     if(code>=ic::people&&code<=ic::mic_add){
         // Compose at the requested size so the shapes inherit colour, DPI,
         // filled state and the caller's rotation without a second font.
@@ -407,7 +427,7 @@ void Canvas::icon(wchar_t code,Rect r,float size,Color c,bool filled){
     if(code)text(View(&code,1),r.center(size+8,size+8),size,c,400,Mid,filled?2:1);
 }
 void Canvas::rotatingIcon(wchar_t code,Rect r,float size,Color c,float angle,bool filled){
-    if(std::abs(angle)<.01f){icon(code,r,size,c,filled);return;}
+    if(std::abs(angle)<.01f||(bigSur&&framebuffer())){icon(code,r,size,c,filled);return;}
     if(framebuffer()){
         auto b=r.center(size+8,size+8);
         return dib->glyphs(typeset(View(&code,1),b.w,b.h,size,400,Mid,filled?2:1),b.x,b.y,c,angle);
@@ -464,6 +484,7 @@ void Canvas::sceneTiles(std::span<const SceneTile> tiles,const Theme& theme){
 }
 void Canvas::form(Rect r,Color c,shape::Form form,float amount,float angle,shape::Start origin){
     if(c.a<=0||r.w<=0||r.h<=0)return;
+    if(bigSur)return box(r,.21f*std::min(r.w,r.h),c);
     auto geometry=outline(form,amount,origin);
     if(framebuffer())return dib->path(geometry,formTransform(r,angle),c);
     D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
@@ -471,6 +492,7 @@ void Canvas::form(Rect r,Color c,shape::Form form,float amount,float angle,shape
     dc->FillGeometry(geometry,pen(c));dc->SetTransform(old);
 }
 void Canvas::maskForm(Rect r,shape::Form form,float amount,float angle,shape::Start origin){
+    if(bigSur)return mask(r,.21f*std::min(r.w,r.h));
     if(framebuffer())return dib->push(outline(form,amount,origin),formTransform(r,angle));
     dc->PushLayer(LayerParameters1(InfiniteRect(),outline(form,amount,origin),
         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,formTransform(r,angle)),nullptr);
@@ -597,7 +619,32 @@ ID2D1Geometry* Canvas::path(size_t key,const shape::Path& path,const shape::Path
     draw(path);if(extra)draw(*extra);
     check(s->Close());return paths.add(key,g).Get();
 }
+// Cache the projected outline in unit coordinates for both solid and
+// translucent pockets. The lower corners always stay on the hinge.
+void Canvas::maskFolder(Rect r,float taper){
+    auto step=size_t(std::round(std::clamp(taper,0.f,.12f)*1024));
+    auto id=keyOf({0x666f6c64,step});
+    auto p=paths.find(id);
+    if(!p){
+        float inset=step/1024.f;
+        shape::Vertex outline[]={
+            {{0,0},.058f},{{.365f,0},.062f},{{.547f,.166f},.064f},
+            {{1-.166f*inset,.166f},.058f},{{1-inset,1},.058f},{{inset,1},.058f}};
+        path(id,shape::polygon(outline));
+        p=paths.find(id);
+    }
+    auto transform=Matrix3x2F::Scale(r.w,r.h)*Matrix3x2F::Translation(r.x,r.y);
+    if(framebuffer())return dib->push(p->Get(),transform,1);
+    dc->PushLayer(LayerParameters1(InfiniteRect(),p->Get(),D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,transform),nullptr);
+}
 void Canvas::play(Rect r,float t,Color c){
+    if(bigSur){
+        float size=std::min(r.w,r.h)*.69f;
+        float u=std::clamp(t,0.f,1.f);
+        if(u<1)icon(ic::play_arrow,r,size*(1-.24f*u),c.alpha(1-u),true);
+        if(u>0)icon(ic::pause,r,size*(.76f+.24f*u),c.alpha(u),true);
+        return;
+    }
     size_t i=size_t(std::round(std::clamp(t,0.f,1.f)*96));size_t id=keyOf({2,i});
     auto p=paths.find(id);
     if(!p){
@@ -624,6 +671,12 @@ void Canvas::organic(Rect r,Color c,float t,float angle){
 void Canvas::wave(Rect r,float f,float amp,float phase,Color c,Color rest){
     if(r.w<20)return;
     auto x=std::lerp(r.x+4,r.r()-4,std::clamp(f,0.f,1.f)),y=r.cy();
+    if(bigSur){
+        box(r.center(r.w-8,4),2,rest);
+        box({r.x+4,y-2,x-r.x-4,4},2,c);
+        circle(x,y,5,c);
+        return;
+    }
     if(x+10<r.r()-3)line(x+10,y,r.r()-3,y,5,rest);
     circle(r.r()-3,y,2,c);
     if(x>r.x+12){
@@ -800,6 +853,23 @@ void Canvas::logo(Rect r,float phase){
         dc->FillGeometry(left,shine);dc->FillGeometry(right,shine);
     }
     dc->SetTransform(old);
+}
+// During a grid scroll, sample resident thumbnails through a single brush
+// instead of allocating an opacity layer and a cubic resample per cell.
+bool Canvas::scrollImage(size_t key,Rect r,float radius,ComPtr<ID2D1BitmapBrush>& tileBrush){
+    if(framebuffer()||r.w<=0||r.h<=0)return false;
+    auto entry=images.find(key);
+    if(!entry||!entry->bitmap)return false;
+    auto bitmap=entry->bitmap.Get();
+    if(tileBrush)tileBrush->SetBitmap(bitmap);
+    else if(FAILED(dc->CreateBitmapBrush(bitmap,nullptr,nullptr,tileBrush.GetAddressOf())))return false;
+    entry->seen=imageFrame;
+    auto size=bitmap->GetSize();
+    float fit=std::max(r.w/size.width,r.h/size.height);
+    tileBrush->SetTransform(Matrix3x2F::Scale(fit,fit)*Matrix3x2F::Translation(
+        r.cx()-.5f*size.width*fit,r.cy()-.5f*size.height*fit));
+    dc->FillRoundedRectangle(RoundedRect(r.raw(),radius,radius),tileBrush.Get());
+    return true;
 }
 bool Canvas::image(size_t key,Rect r,float radius,float alpha,float focusY){
     if(framebuffer()){

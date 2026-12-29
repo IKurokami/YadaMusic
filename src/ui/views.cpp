@@ -14,10 +14,10 @@ float App::collectionIntro(float x,float y,float w){
     auto glyph=liked?ic::favorite:history?ic::history:dest.page==Page::Daily?ic::wb_sunny:ic::queue_music;
     Color tint=liked?theme.alt:theme.tint,ink=liked?theme.onAlt:theme.onTint;
     Rect box{x,y,w,119};
-    canvas.box(box,29,tint);
+    canvas.box(box,canvas.bigSur?10:29,tint);
     auto text=std::format(L"{} {}",items.size(),items.size()==1?L"song":L"songs");
     if(collectionSeconds>0)text+=L"  ·  "+timeText(collectionSeconds);
-    float u=reduce?1.f:nav.unit();
+    float u=reduce||canvas.bigSur?1.f:nav.unit();
     Rect stamp{x+15,y+13,36,36};
     canvas.form(stamp,ink.alpha(.12f),liked?shape::Form::Cookie:shape::Form::SoftSquare,u,-84+66*u);
     canvas.rotatingIcon(glyph,stamp,19,ink,24*(1-u),true);
@@ -37,7 +37,7 @@ float App::collectionIntro(float x,float y,float w){
     stack.artwork=screen(sleeves).intersect(hitClip);followPointer(stack,sleeves);
     float h=stack.hover.unit(),p=stack.press.unit();
     float dx=stack.tiltX.get(),dy=stack.tiltY.get();
-    canvas.mask(box,29);
+    canvas.mask(box,canvas.bigSur?10:29);
     auto sun=art.move(22,12).inset(-39);
     canvas.form(sun,ink.alpha(.081f),shape::Form::Sunny,.85f+.15f*h,-15+65*(1-u)+26*h);
     for(int i=count-1;i>=0;--i){
@@ -73,39 +73,50 @@ void App::library(){
     default:break;
     }
     bool detail=page==Page::Collection||page==Page::Daily||page==Page::Queue||page==Page::Duplicates;
+    const bool librarySidebar=canvas.bigSur&&canvas.w()>=820&&page==Page::Library;
+    if(librarySidebar){
+        constexpr View names[]={L"Songs",L"Albums",L"Artists",L"Folders",L"Genres"};
+        caption=names[size_t(dest.tab)];
+    }
     heading(caption,detail?ic::arrow_back:0);
-    float x=mainRect.x+24,y=mainRect.y+24,w=mainRect.w-48;
-    if(!filter.empty()&&page==Page::Library){
-        pill(A::ClearFilter,{x+w-115,y,115,41},ic::check,L"Done",theme.accent,theme.onAccent);
-    }else if(page==Page::Playlists){
-        pill(A::CreateList,{x+w-107,y,107,41},ic::add,L"New",theme.accent,theme.onAccent);
-    }else if(page==Page::Queue){
-        connected({x+w-94,y,94,42},{
-            {A::SaveQueue,ic::playlist_add,L"Save as playlist",false,Tone::Soft},
-            {A::ClearQueue,ic::playlist_remove,L"Clear upcoming songs",false,Tone::Soft}
-        });
-    }else if(dest.playlist){
-        connected({x+w-146,y,94,42},{
-            {A::AddList,ic::add,L"Add songs",false,Tone::Soft},
-            {A::Export,ic::download,L"Export playlist",false,Tone::Soft}
-        });
-        button(A::DeleteList,{x+w-43,y,42,42},ic::delete_,L"Delete playlist",theme.low,theme.red);
-    }else if(page==Page::History){
-        button(A::ClearHistory,{x+w-42,y,42,42},ic::delete_,L"Clear history",theme.low,theme.ink);
-    }else if(page==Page::Library||page==Page::Liked){
-        button(A::Sort,{x+w-42,y,42,42},ic::sort,L"Sort",theme.low,theme.ink);
+    float x=mainRect.x+24,y=pageContent().y+24,w=mainRect.w-48;
+    if(canvas.bigSur){
+        barTools=Tools::Library;
+        y=pageContent().y+10;
+    }else{
+        if(!filter.empty()&&page==Page::Library){
+            pill(A::ClearFilter,{x+w-115,y,115,41},ic::check,L"Done",theme.accent,theme.onAccent);
+        }else if(page==Page::Playlists){
+            pill(A::CreateList,{x+w-107,y,107,41},ic::add,L"New",theme.accent,theme.onAccent);
+        }else if(page==Page::Queue){
+            connected({x+w-94,y,94,42},{
+                {A::SaveQueue,ic::playlist_add,L"Save as playlist",false,Tone::Soft},
+                {A::ClearQueue,ic::playlist_remove,L"Clear upcoming songs",false,Tone::Soft}
+            });
+        }else if(dest.playlist){
+            connected({x+w-146,y,94,42},{
+                {A::AddList,ic::add,L"Add songs",false,Tone::Soft},
+                {A::Export,ic::download,L"Export playlist",false,Tone::Soft}
+            });
+            button(A::DeleteList,{x+w-43,y,42,42},ic::delete_,L"Delete playlist",theme.low,theme.red);
+        }else if(page==Page::History){
+            button(A::ClearHistory,{x+w-42,y,42,42},ic::delete_,L"Clear history",theme.low,theme.ink);
+        }else if(page==Page::Library||page==Page::Liked){
+            button(A::Sort,{x+w-42,y,42,42},ic::sort,L"Sort",theme.low,theme.ink);
+        }
+        if(account.signedIn()&&page==Page::Library){
+            float right=x+w-51;
+            if(w>460)pill({A::Catalog,Id(yt::Page::Library)},{right-156,y,156,41},ic::cloud,L"From account",theme.tint,theme.onTint);
+            else button({A::Catalog,Id(yt::Page::Library)},{right-42,y,42,41},ic::cloud,L"From account",theme.tint,theme.onTint);
+        }else if(accountSection(page)&&!dest.music){
+            float right=x+w-(page==Page::Playlists?114:51);
+            if(w>460)pill({A::Nav,Id(Page::Accounts)},{right-126,y,126,41},ic::cloud,L"Sign in",theme.tint,theme.onTint);
+            else button({A::Nav,Id(Page::Accounts)},{right-42,y,42,41},ic::cloud,L"Music accounts",theme.tint,theme.onTint);
+        }
+        y+=59;
     }
-    if(account.signedIn()&&page==Page::Library){
-        float right=x+w-51;
-        if(w>460)pill({A::Catalog,Id(yt::Page::Library)},{right-156,y,156,41},ic::cloud,L"From account",theme.tint,theme.onTint);
-        else button({A::Catalog,Id(yt::Page::Library)},{right-42,y,42,41},ic::cloud,L"From account",theme.tint,theme.onTint);
-    }else if(accountSection(page)&&!dest.music){
-        float right=x+w-(page==Page::Playlists?114:51);
-        if(w>460)pill({A::Nav,Id(Page::Accounts)},{right-126,y,126,41},ic::cloud,L"Sign in",theme.tint,theme.onTint);
-        else button({A::Nav,Id(Page::Accounts)},{right-42,y,42,41},ic::cloud,L"Music accounts",theme.tint,theme.onTint);
-    }
-    y=librarySources(x,y+59,w);
-    if(page==Page::Library){
+    y=librarySources(x,y,w);
+    if(page==Page::Library&&!librarySidebar){
         constexpr View names[]={L"Songs",L"Albums",L"Artists",L"Folders",L"Genres"};
         constexpr wchar_t icons[]={ic::music_note,ic::album,ic::artist,ic::folder,ic::piano};
         std::array<Part,5> buttons{};
@@ -132,7 +143,7 @@ void App::library(){
         return;
     }
     if((page==Page::Collection||page==Page::Daily||page==Page::Liked||page==Page::History)
-       &&mainRect.h>=536&&w>=428){
+       &&pageContent().h>=536&&w>=428){
         y=collectionIntro(x,y,w);
     }else if(page!=Page::Queue){
         connected({x,y,232,42},{
@@ -155,11 +166,12 @@ void App::library(){
 }
 void App::lyricView(){
     heading(L"Lyrics",ic::arrow_back);
-    button(A::LyricSettings,{mainRect.r()-(current?217.f:68.f),mainRect.y+23,42,42},ic::settings,L"Lyrics list settings",theme.low,theme.ink,21);
+    if(canvas.bigSur)barTools=Tools::Lyrics;
+    else button(A::LyricSettings,{mainRect.r()-(current?217.f:68.f),pageContent().y+23,42,42},ic::settings,L"Lyrics list settings",theme.low,theme.ink,21);
     auto t=active();
     if(!t){empty(ic::lyrics,L"Choose a song",L"Lyrics follow the current track.");return;}
-    float x=mainRect.x+26,w=mainRect.w-52,top=mainRect.y+23;
-    connected({x+w-141,top,141,42},{
+    float x=mainRect.x+26,w=mainRect.w-52,top=pageContent().y+23;
+    if(!canvas.bigSur)connected({x+w-141,top,141,42},{
         {A::ImportLyrics,ic::upload_file,L"Import LRC, TTML, SRT, VTT, QRC or text"},
         {A::FindLyrics,ic::search,L"Find lyrics for this song"},
         {{A::LyricSources,1},ic::manage_search,L"Lyrics sources"}
@@ -176,7 +188,7 @@ void App::lyricView(){
         else empty(ic::lyrics,L"No lyrics yet",lyricStatus.empty()?View(L"Import a file or choose a lyrics source."):View(lyricStatus),A::FindLyrics,L"Find lyrics");
         return;
     }
-    float offset=top+53;
+    float offset=canvas.bigSur?pageContent().y+10:top+53;
     if(lyrics.timed){
         canvas.text(L"Sync",{x,offset,49,34},14,theme.sub,630);
         Rect delay{x+43,offset,96,34};
@@ -198,7 +210,7 @@ void App::lyricView(){
     }
     beginScroll(offset);
     float step=lyrics.timed?(w>600?94.f:99.f):64.f;
-    float center=std::max(0.f,(scroller.h-step)*.43f);
+    float center=std::max(0.f,((canvas.bigSur?pageContent().b()-offset:scroller.h)-step)*.43f);
     auto pos=lyricPosition();
     auto cursor=lyrics.playhead(pos,t->offset);
     int index=cursor.displayed;
@@ -219,13 +231,13 @@ void App::lyricView(){
             moving=true;
         }
     }
-    int a=std::max(0,int((scroll.get()-(lyrics.timed?center:0))/step)-1);
+    int a=std::max(0,int((scroll.get()+scroller.y-offset-(lyrics.timed?center:0))/step)-1);
     int end=std::min(int(lyrics.lines.size()),a+int(scroller.h/step)+4);
     float padding=lyrics.timed?center:0;
     for(int i=a;i<end;i++){
         auto& line=lyrics.lines[i];
         float amount=lyrics.timed&&index>=0?std::clamp(1-std::abs(i-lyricFocus.get()),0.f,1.f):0.f;
-        auto r=Rect{x,scroller.y+padding+i*step,w,step-4};
+        auto r=Rect{x,offset+padding+i*step,w,step-4};
         auto lineMotion=motion(r);
         if(lyrics.timed){
             auto& n=node({A::SeekLyric,Id(i)},r,line.text,i==index);
@@ -255,6 +267,6 @@ void App::lyricView(){
         }else canvas.text(line.text,box,font,ink,weight,Left,face,true);
         canvas.unclip();
     }
-    endScroll(scroller.y+lyrics.lines.size()*step+(lyrics.timed?scroller.h-step:0));
+    endScroll(offset+lyrics.lines.size()*step+(lyrics.timed?(canvas.bigSur?pageContent().b()-offset:scroller.h)-step:0));
 }
 }

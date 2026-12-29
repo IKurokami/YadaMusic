@@ -82,6 +82,10 @@ bool App::gestureStart(float x,float y){
     auto n=at(x,y);
     auto target=n?n->action:Action{};
     auto type=target.type;
+    // An empty hit on the moving Settings mask must not start a scroll,
+    // rail scrub or player gesture in the layout behind it.
+    if(!n&&!shade.active&&controls::SettingsFlight::blocksInput(shade.entering,shade.returning,shade.launch.unit()))
+        return true;
     if(queueSwipe.motion.phase==QueueSwipeMotion::Phase::Removing)return true;
     bool closingRow=queueSwipe.motion.open();
     if(closingRow){
@@ -108,7 +112,7 @@ bool App::gestureStart(float x,float y){
         }
     }
     const float edge=touching?42.f:32.f;
-    const rail::Track track(canvas.w(),canvas.h());
+    const rail::Track track(canvas.w(),canvas.h(),canvas.bigSur);
     const bool inPlayer=current&&playerRect.has(x,y);
     if(islandStart(n,x,y))return true;
     if(islandPull.pinned)return false;
@@ -164,7 +168,7 @@ bool App::gestureStart(float x,float y){
     }else if(appleLyrics()){
         if(canScroll&&scroller.has(x,y))vertical=T::PageScroll;
         if(x<edge)horizontal=T::Back;
-    }else if(!expanded&&(type==A::Nav||!n)&&track.hit(x,y)>=0){
+    }else if(!expanded&&(!canvas.bigSur||track.w<150)&&(type==A::Nav||!n)&&track.hit(x,y)>=0){
         drag.slot=track.hit(x,y);
         vertical=T::Rail;
         if(x<edge)horizontal=T::Drawer;
@@ -290,7 +294,7 @@ void App::cancelGesture(){
     request();
 }
 bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
-    if(guide.active&&!modal)return setupGesture(msg,x,y);
+    if(guide.coversPlayer()&&!modal)return setupGesture(msg,x,y);
     using T=Drag::Type;
     // Dismiss before page gestures, previews or toolbar controls can claim
     // the press. Mouse, double-click and touch all enter through this path.
@@ -569,7 +573,7 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
         if(last.pull&&pullRefresh.release(last.velocity)&&canRefresh())refreshMusic();
         else if(!pullRefresh.running())pullRefresh.cancel();
         break;
-    case T::Rail:finishRail(rail::Track(canvas.w(),canvas.h()).within(last.lastX));break;
+    case T::Rail:finishRail(rail::Track(canvas.w(),canvas.h(),canvas.bigSur).within(last.lastX));break;
     case T::QueueSheet:{
         auto velocity=last.vertical==T::QueueList&&dy<28?0.:-last.velocity/upNext.travel;
         auto projected=upNext.lift.x+velocity*.16;
@@ -840,7 +844,7 @@ void App::touchInput(UINT message,WPARAM w,LPARAM l){
     UINT msg=down?WM_LBUTTONDOWN:end?WM_LBUTTONUP:WM_MOUSEMOVE;
     bool handled=directGesture(msg,x,y,timestamp);
     if(!handled)pointer(msg,x,y);
-    if(!guide.active&&down&&!handled&&pressed)previewPointer(x,y);
+    if(!guide.coversPlayer()&&down&&!handled&&pressed)previewPointer(x,y);
     if(end||(down&&handled&&!decks.contact.active&&!mixDrag.held&&!mixState.compare&&drag.type==Drag::Type::None)){
         if(dwell.inside)cancelPreviewDwell();
         else if(dwell.key)closePreview(true);

@@ -1,4 +1,6 @@
 #include "ui/app.h"
+#include "ui/folder_motion.h"
+#include "ui/sur.h"
 #include <ctime>
 namespace pm {
 void App::body(){
@@ -32,14 +34,14 @@ void App::body(){
     }
 }
 void App::empty(wchar_t icon,View label,View sub,Action act,View command){
-    auto b=mainRect.inset(23);
+    auto b=pageContent().inset(23);
     bool compact=b.h<395;
     float d=compact?65.f:112.f;
     if(dest.page==Page::Library||dest.page==Page::Search||dest.page==Page::Lyrics||
        (accountSection(dest.page)&&dest.music)){
         b.y+=compact?104:115;b.h-=compact?104:115;
     }else{b.y+=48;b.h-=48;}
-    float enter=reduce?1:std::min(nav.unit(),tabArrival.unit());
+    float enter=reduce?1:std::min(canvas.bigSur?1.f:nav.unit(),tabArrival.unit());
     enter=std::min(enter,entryProgress(3));
     auto r=b.center(d,d).move(0,(compact?-59.f:-68.f)+28*(1-enter));
     canvas.form(r.inset(-4).move(-d*.44f,7),theme.alt.alpha(.57f),shape::Form::SoftSquare,.12f,-35-48*(1-enter));
@@ -54,7 +56,12 @@ void App::empty(wchar_t icon,View label,View sub,Action act,View command){
     dest.previewBottom=std::min(mainRect.h,bottom-mainRect.y+32);
 }
 void App::heading(View name,wchar_t icon){
-    float x=mainRect.x+27,y=mainRect.y+22;
+    if(canvas.bigSur){
+        barTitle=name;
+        barBack=icon||(!backstack.empty()&&dest.page!=Page::Home);
+        return;
+    }
+    float x=mainRect.x+27,y=pageContent().y+22;
     if(icon){button(A::Back,{x,y+2,40,40},icon,L"Back",theme.low,theme.ink,22);x+=52;}
     auto t=entryProgress(0);
     canvas.text(name,{x,y+17*(1-t),mainRect.r()-x-154,44},mainRect.w>570?33.f:27.f,theme.ink.alpha(.38f+.62f*t),730);
@@ -70,6 +77,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     auto& n=node({inQueue?A::Jump:A::Select,id,int(index)},r,t.label(),selected);
     LiftOrigin origin(*this,n);
     auto fill=mix(theme.low.alpha(.73f),theme.tint,n.color.unit());
+    if(canvas.bigSur&&!lifted)fill=mix(theme.low.alpha(index%2?.55f:0.f),theme.tint,n.color.unit());
     if(lifted){
         auto amount=moved?pageRows.emphasis.unit():reorder.lift.unit();
         if(!season::festive())canvas.box(r.move(0,5*amount).inset(-3*amount),20,Color::rgb(0x080816).alpha(.18f*amount));
@@ -94,7 +102,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     groupCell(r,outline,fill,&n,theme.ink);
     float x=r.x+9;
     Rect thumb{x,r.cy()-22,44,44};
-    auto thumbRadius=11+8*n.select.unit()+3*n.hover.unit();
+    auto thumbRadius=canvas.bigSur?6.f:11+8*n.select.unit()+3*n.hover.unit();
     albumCard(n,id,{},thumb,thumbRadius,0);
     if(selected&&playing){
         canvas.box(thumb,thumbRadius,Color::rgb(0).alpha(.48f));
@@ -135,7 +143,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
         right-=85;
         connected({right,r.cy()-20,85,40},{
             {{A::Like,id,int(index)},ic::favorite,t.liked?L"Unlike":L"Like",t.liked,Tone::Row},
-            {{A::More,id,int(index)},ic::more_vert,L"Song options",false,Tone::Row}
+            {{A::More,id,int(index)},canvas.bigSur?ic::more_horiz:ic::more_vert,L"Song options",false,Tone::Row}
         });
     }
     if(tools>0&&tools<1){
@@ -211,11 +219,12 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
 }
 void App::collections(float y){
     beginScroll(y);scope=4;
-    int col=std::max(2,int((mainRect.w-30)/170));
+    bool sleeves=canvas.bigSur&&(dest.tab==Tab::Albums||dest.page==Page::Playlists);
+    int col=std::max(2,int((mainRect.w-30)/(sleeves?162:170)));
     bool artists=dest.page==Page::Library&&dest.tab==Tab::Artists;
-    float gap=artists?groups::gap:3.f,pad=8,d=(mainRect.w-48-(col-1)*gap)/col,artSide=std::max(16.f,d-2*pad),cardH=artSide+53+2*pad,stride=cardH+gap;
+    float gap=sleeves?18.f:artists?groups::gap:3.f,pad=sleeves?0.f:8.f,d=(mainRect.w-48-(col-1)*gap)/col,artSide=std::max(16.f,d-2*pad),cardH=artSide+53+2*pad,stride=cardH+gap;
     int total=int(groups.size());
-    int top=std::max(0,int(scroll.get()/stride)-1)*col;
+    int top=std::max(0,int((scroll.get()+scroller.y-y)/stride)-1)*col;
     int end=std::min(total,top+(int(scroller.h/stride)+4)*col);
     for(int i=top;i<end;i++){
         auto& g=groups[i];
@@ -225,7 +234,12 @@ void App::collections(float y){
         float enter=std::min(entryProgress(float(i-top)+1),std::clamp((tabArrival.unit()-lag)/(1-lag),0.f,1.f));
         r.x+=tabDirection*(1-enter)*53;r.y+=(1-enter)*18;
         auto tileMotion=motion(r,enter,float(i-top));
-        auto& n=node({A::Collection,Id(i)},r,g.title);
+        View collectionName=g.title;
+        if(sleeves&&collectionName.empty()){
+            auto only=g.ids.size()==1?song(g.ids.front()):nullptr;
+            collectionName=only?View(only->title):L"Unknown album";
+        }
+        auto& n=node({A::Collection,Id(i)},r,collectionName);
         LiftOrigin origin(*this,n);
         float h=n.hover.unit(),p=n.press.unit();
         int inRow=std::min(col,std::max(0,total-rowIdx*col));
@@ -237,14 +251,46 @@ void App::collections(float y){
             artistTile(n,r,g.title,summary,artistPhoto(g.ids),false,corners);
             continue;
         }
-        groupTile(r,corners,mix(theme.low.alpha(.64f),theme.tint,n.color.unit()),n,theme.ink);
-        float rad=16+h*8;
+        const bool folderTile=dest.page==Page::Library&&dest.tab==Tab::Folders;
+        if(folderTile){
+            if(keyboard&&focus==n.key)focusLayer(r,18,theme.accent,2,-2);
+        }else if(sleeves)state(n,r,10,theme.ink,false);
+        else groupTile(r,corners,mix(theme.low.alpha(.64f),theme.tint,n.color.unit()),n,theme.ink);
+        float rad=canvas.bigSur?8.f:16+h*8;
         Rect art{r.x+pad,r.y+pad,artSide,artSide};
-        art=art.inset(2*p);
+        if(!folderTile)art=art.inset(2*p);
         n.artwork=screen(art).intersect(hitClip);
         auto playlist=dest.page==Page::Playlists?lists.find(g.title):lists.end();
         const auto& ids=playlist!=lists.end()?playlist->second:g.ids;
-        if(playlist!=lists.end()&&ids.size()>=4){
+        bool liftingFolder=n.key==peek.key&&!peek.parent&&peek.stack.size()==1&&
+            peek.stack.back().kind==PreviewKind::Folder&&folderTile;
+        if(folderTile){
+            // Reuse the tile's vertical motion spring to carry the fan through
+            // quick pointer changes and the hand-off to the folder preview.
+            n.tiltY.to(hot==n.key||pressed==n.key||(keyboard&&focus==n.key)||(liftingFolder&&peek.shown()));
+            tick(n.tiltY,{210,.87});
+            folder::Pocket pocket(art,n.tiltY.unit());
+            if(!canvas.solidMaterials&&!canvas.framebuffer()){
+                float w=pocket.rear.w;
+                canvas.glow(pocket.rear.center(w*1.35f,w*.98f).move(-.08f*w,-.10f*w),
+                            Color::rgb(0x7e88ff).alpha(.19f+.09f*pocket.fan));
+                canvas.glow(pocket.rear.center(w*1.14f,w*.78f).move(.15f*w,-.12f*w),
+                            Color::rgb(0xff8ec0).alpha(.14f+.06f*pocket.fan));
+            }
+            auto back=Color::rgb(dark?0x575760:0xe1e3ed);
+            canvas.box(pocket.tab,pocket.radius,back);
+            canvas.gradient(pocket.rear,pocket.radius,back,Color::rgb(dark?0x303551:0xc3d2f4),true);
+            if(!liftingFolder){
+                int count=int(ids.size());
+                for(int j=std::min(3,count)-1;j>=0;--j){
+                    auto [face,angle]=pocket.sleeve(j,count);
+                    folder::Turn turn(canvas,face,angle);
+                    cover(ids[j],face,canvas.bigSur?sur::artworkRadius(face.w):pocket.radius,false,true);
+                }
+                folder::lip(canvas,pocket,dark);
+            }
+            n.artwork=screen(art);
+        }else if(playlist!=lists.end()&&ids.size()>=4){
             followPointer(n,art);
             canvas.mask(art,rad);
             float half=(art.w-3)*.5f;
@@ -259,11 +305,34 @@ void App::collections(float y){
         }else if(!ids.empty())albumCard(n,ids.front(),{},art,rad,0);else{
             canvas.box(art,rad,theme.tint);canvas.icon(dest.tab==Tab::Folders?ic::folder:ic::queue_music,art,54,theme.onTint);
         }
+        if(sleeves){
+            auto albumArtist=dest.tab==Tab::Albums&&!ids.empty()?song(ids.front()):nullptr;
+            auto detail=albumArtist?albumArtist->artist:std::format(L"{} {}",ids.size(),ids.size()==1?L"song":L"songs");
+            canvas.box(art,rad,Color::rgb(0).alpha(.18f*n.hover.unit()));
+            titleLine(n,collectionName,{r.x,art.b()+5,d,21},14,theme.ink,590);
+            canvas.text(detail,{r.x,art.b()+25,d,19},13,theme.sub,450);
+            continue;
+        }
         auto label=dest.tab==Tab::Folders?fs::path(g.title).filename().wstring():g.title;
         if(label.empty()&&dest.tab==Tab::Folders)label=g.title;
-        titleLine(n,label,{r.x+pad+2,r.y+pad+artSide+7,artSide-4,22},15.5f,theme.ink,670);
+        Rect caption{r.x+pad+2,r.y+pad+artSide+7,artSide-4,22};
+        if(liftingFolder)n.caption=screen(caption);
+        else titleLine(n,label,caption,15.5f,theme.ink,670);
         canvas.text(std::format(L"{} {}",ids.size(),ids.size()==1?L"song":L"songs"),{r.x+pad+2,r.y+pad+artSide+30,artSide-4,20},13,theme.sub);
     }
     endScroll(y+((total+col-1)/col)*stride);
+}
+void App::folderLenses(size_t first){
+    if(canvas.solidMaterials||pages.visible()||sidebar.active||pagePull.x||pullRefresh.active()||
+       nav.unit()<.999f||backPreview||shade.entering||pages.swapping||pages.quick.unit()<1)return;
+    for(size_t index=first;index<visible.size();++index){
+        auto& item=*visible[index];
+        if(item.action.type!=A::Collection)continue;
+        folder::Pocket pocket(item.artwork,item.tiltY.unit());
+        auto r=pocket.front;
+        if(r.y<scroller.y||r.b()>scroller.b()||r.w<4)continue;
+        if(item.key!=peek.key)
+            folder::glass(canvas,pocket,dark,mx,my,std::min(tabArrival.unit(),pageEntry));
+    }
 }
 }

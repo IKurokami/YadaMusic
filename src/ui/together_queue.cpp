@@ -29,8 +29,11 @@ void App::roomRequestDetail(const lan::Suggestion& req,Rect r,float s){
     auto edge=std::min({body.w-46*s,166*s,std::max(48*s,body.h-160*s)});
     float y=body.y+std::max(9*s,(body.h-edge-138*s)*.44f);
     auto photo=Rect{body.cx()-edge/2,y,edge,edge};
-    canvas.form(photo.inset(-4*s),theme.tint,shape::Form::SoftSquare,t.tab.unit(),0,shape::Start::Circle);
-    canvas.maskForm(photo,shape::Form::SoftSquare,t.tab.unit(),0,shape::Start::Circle);
+    if(canvas.bigSur)canvas.mask(photo,8*s);
+    else{
+        canvas.form(photo.inset(-4*s),theme.tint,shape::Form::SoftSquare,t.tab.unit(),0,shape::Start::Circle);
+        canvas.maskForm(photo,shape::Form::SoftSquare,t.tab.unit(),0,shape::Start::Circle);
+    }
     musicCover(stableId(L"ytm:"+req.video),L"https://i.ytimg.com/vi/"+req.video+L"/hqdefault.jpg",photo,0,false);
     canvas.unmask();
     y=photo.b()+9*s;
@@ -57,7 +60,7 @@ void App::roomRequestDetail(const lan::Suggestion& req,Rect r,float s){
     canvas.text(credit,{by.x+22*s,by.y,by.w-22*s,by.h},13*s,accent,645);
     y+=6*s;
     auto voters=line(41);
-    canvas.box(voters,20*s,ink.alpha(.07f));
+    canvas.box(voters,(canvas.bigSur?9:20)*s,ink.alpha(.07f));
     auto count=std::format(L"{} {}",req.votes.size(),req.votes.size()==1?L"vote":L"votes");
     auto stamp=Rect{voters.x+12*s,voters.cy()-12*s,24*s,24*s};
     canvas.icon(ic::favorite,stamp,18*s,accent,!req.votes.empty());
@@ -114,7 +117,7 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
         canvas.icon(ic::queue_music,{header.x+14*s,header.y,28*s,header.h},22*s,blue);
         canvas.text(L"Up next",{header.x+53*s,header.y,header.w-120*s,header.h},17*s,ink,680);
         Rect tag{header.r()-57*s,header.cy()-14*s,44*s,28*s};
-        canvas.box(tag,14*s,soft);
+        canvas.box(tag,(canvas.bigSur?7:14)*s,soft);
         canvas.text(upcoming>999?L"999+":std::to_wstring(upcoming),tag,13*s,blue,680,Mid);
         list.y+=53*s;list.h-=53*s;
     }
@@ -191,10 +194,12 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
     if(total==0){
         groupCell(list,{(!room.live&&!narrow?6:25)*s,25*s},surface);
         auto mark=list.center(72*s,72*s).move(0,-31*s);
-        float turn=0;
-        canvas.form(mark.move(-22*s,3*s),theme.alt.alpha(.40f),shape::Form::Clover,t.tab.unit(),-24+turn);
-        canvas.form(mark.move(22*s,0),soft,shape::Form::SoftSquare,t.tab.unit(),26-turn);
-        canvas.form(mark,theme.tint,requests?shape::Form::Clover:shape::Form::Cookie,t.tab.unit(),turn-12);
+        if(canvas.bigSur)canvas.box(mark,12*s,theme.tint);
+        else{
+            canvas.form(mark.move(-22*s,3*s),theme.alt.alpha(.40f),shape::Form::Clover,t.tab.unit(),-24);
+            canvas.form(mark.move(22*s,0),soft,shape::Form::SoftSquare,t.tab.unit(),26);
+            canvas.form(mark,theme.tint,requests?shape::Form::Clover:shape::Form::Cookie,t.tab.unit(),-12);
+        }
         canvas.icon(requests?ic::playlist_add:history?ic::history:ic::queue_music,mark,30*s,theme.onTint,true);
         View hint=requests?L"No requests yet":
                   history?L"No changes yet":loadingQueue?L"Loading queue…":L"No upcoming songs";
@@ -219,11 +224,11 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
         if(row.b()<=list.y||row.y>=list.b())return;
         auto rowMotion=motion(row,t.tab.unit(),float(i-first),flow::Axis::Y,held>=0);
         bool lead=i==0&&queue;
-        if(held==i&&!season::festive())canvas.box(row.move(0,5*s),22*s,Color::rgb(0x0b0916).alpha(.24f));
+        if(held==i&&!canvas.bigSur&&!season::festive())canvas.box(row.move(0,5*s),22*s,Color::rgb(0x0b0916).alpha(.24f));
         else if(held!=i&&lead&&!reduce){
             float raise=t.rows.emphasis.unit();
             row=row.inset(1.6f*s*raise).move(0,-2*s*raise);
-            if(raise>0&&!season::festive())canvas.box(row.move(0,6*s),22*s,Color::rgb(0x0b0916).alpha(.20f*raise));
+            if(raise>0&&!canvas.bigSur&&!season::festive())canvas.box(row.move(0,6*s),22*s,Color::rgb(0x0b0916).alpha(.20f*raise));
         }
         float lifted=held==i?1.f:lead?t.rows.emphasis.unit():0;
         auto ends=groups::ends(i,total,22*s,5*s,lifted);
@@ -249,13 +254,13 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
             float d=std::min(40*s,row.h-15*s);
             Rect art{row.x+9*s,row.cy()-d/2,d,d};
             auto path=L"ytm:"+suggestion.video;
-            musicCover(stableId(path),L"https://i.ytimg.com/vi/"+suggestion.video+L"/hqdefault.jpg",art,11*s,false);
+            musicCover(stableId(path),L"https://i.ytimg.com/vi/"+suggestion.video+L"/hqdefault.jpg",art,(canvas.bigSur?5:11)*s,false);
             float controls=(t.hosting?108:42)*s;
             Rect label{art.r()+9*s,row.y,row.r()-art.r()-controls-22*s,row.h};
             auto name=person?person->name:Str{};
             auto votes=std::format(L"{} · {} {}",name,suggestion.votes.size(),suggestion.votes.size()==1?L"vote":L"votes");
             auto& requestRow=node({A::Listen,T::RequestDetail,id},row,suggestion.song.title);
-            state(requestRow,art,11*s,ink);
+            state(requestRow,art,(canvas.bigSur?5:11)*s,ink);
             titleLine(requestRow,suggestion.song.title,{label.x,row.cy()-30*s,label.w,21*s},14*s,ink,680);
             canvas.text(votes,{label.x,row.cy()-9*s,label.w,19*s},12*s,sub,510);
             auto placement=roomIcons::placement(suggestion.placement);
@@ -296,7 +301,7 @@ void App::roomList(DialogLayer& layer,Rect r,float s,float open,bool activePanel
         float d=std::min((queue&&room.live?49:45)*s,row.h-10*s);
         Rect art{row.x+8*s,row.cy()-d/2,d,d};
         n.artwork=art;
-        float artRadius=(lead?16+6*(1-t.queueSlide.unit()):11)*s+2*s*n.hover.unit();
+        float artRadius=canvas.bigSur?5*s:(lead?16+6*(1-t.queueSlide.unit()):11)*s+2*s*n.hover.unit();
         if(id)cover(id,art,artRadius);
         float x=art.r()+10*s;
         float right=row.r()-8*s;

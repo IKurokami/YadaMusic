@@ -14,6 +14,9 @@ using flow::smooth;
 void photosIn(const std::vector<Control*>& controls,Rect viewport,std::vector<Rect>& out){
     out.clear();
     for(auto n:controls){
+        // Explore shortcuts use an artwork rectangle for their hover pose,
+        // but have no photo. Only collect the actual content below them.
+        if(n->action.type==A::Catalog||n->action.type==A::Nav)continue;
         auto photo=n->artwork.intersect(viewport);
         if(photo.w>=4&&photo.h>=4)out.push_back(photo);
     }
@@ -42,7 +45,9 @@ void App::refreshMusic(){
         // Capture the native, unshifted pane. The sky displaces its
         // composite only, so the last visible row is never lost to clipping.
         if(!season::festive()){
-            photosIn(accessible,mainRect,pullRefresh.photos);
+            // During a drag, layout deliberately removes the page's hit
+            // targets. Keep the last painted covers when the user releases.
+            if(pullRefresh.photos.empty())photosIn(accessible,mainRect,pullRefresh.photos);
             pullRefresh.origin=mainRect;
         }
         canvas.swapPage(pullRefresh.before);
@@ -101,7 +106,7 @@ void App::drawRefresh(){
     View label=!f.running()?(f.armed()?L"Release to launch":L"Pull to launch"):
                failed?L"Couldn’t refresh":L"Receiving the latest music";
     if(reduce){
-        Rect caption{view.cx()-104,view.y+5,208,32};
+        Rect caption{view.cx()-104,pageContent().y+5,208,32};
         canvas.box(caption,16,theme.tint);
         canvas.text(label,caption,14,theme.onTint,650,Mid);
         return;
@@ -122,21 +127,23 @@ void App::drawRefresh(){
     cy+=1.65f*std::sin(motion*2)*lift*(1-smooth((t-1.4f)/.52f));
     float width=std::min(view.w*.87f,(view.h-h)*1.35f);
     auto field=view.center(width,width*.53f).move(0,h*.48f);
-    if(t<0)photosIn(visible,view,f.photos);
-    else if(t>=WingFlight::burst)photosIn(visible,view,f.targets);
+    if(t<0)photosIn(visible,mainRect,f.photos);
+    else if(t>=WingFlight::burst)photosIn(visible,mainRect,f.targets);
     float glance=f.exitProgress(clock);
+    auto corners=paneCorners(view);
+    if(canvas.bigSur)corners.top={0,0};
     bool drawn=canvas.stardust({view,field,age,t,offset,cy,wingScale,open,
                                motion,mainRect,f.origin,theme.bg,
-                               f.photos,f.targets,glance,f.side},f.before,paneCorners(mainRect));
+                               f.photos,f.targets,glance,f.side},f.before,corners);
     if(drawn&&offset>1){
         GlassContour sky{};
         sky.horizon=true;
         sky.head=open;
         canvas.panelGlass({view.x,view.y,view.w,offset},0,theme,mx,my,smooth(offset/32),{},0,0,sky);
     }else if(!drawn){
-        canvas.mask(mainRect,paneCorners(mainRect));
+        canvas.mask(view,corners);
         canvas.box(view,0,canvas.pageColor());
-        canvas.drawPage(view.move(0,offset));
+        canvas.drawPage(mainRect.move(0,offset));
         canvas.box({view.x,view.y,view.w,offset},0,Color::rgb(0x0b1836));
         auto route=WingFlight::at(t,view.w,offset,glance,f.side);
         canvas.clip({view.x,view.y,view.w,offset});

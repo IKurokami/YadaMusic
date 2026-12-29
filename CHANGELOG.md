@@ -1,5 +1,15 @@
 # YadaMusic changelog
 
+## Windows v2.6.0 · December 29, 2026
+
+[Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.6.0) · [Player guide](https://yadamusic.pages.dev/guide) · [Apple Music layout](media/v260-home.png) · [Setup](media/v260-layout.png)
+
+- **Two layouts** · Apple Music is the default when no layout is saved. Browse full-height pages with a library sidebar, Mac-style window controls and a floating player. Switch back to Material 3 Expressive in **Settings → Themes**. This is a visual layout for YadaMusic and does not connect to Apple’s streaming service.
+- **Interactive Setup** · Try a layout for 1.5 seconds before the drawer returns. Choose light, dark or system colours and adjust motion independently. Settings now groups controls into seven tabs.
+- **Library and sharing** · Hover over a folder to fan out its covers. Right-click or hold to browse a scrollable preview. Track menus now offer **Copy link**.
+- **Navigation and playback** · Radio responds to Focused, Balanced and Discovery. Recent pages, refresh previews and taskbar controls follow the layout. Back history is bounded, and pressing Settings again closes it.
+- **Windows updates** · With automatic updates enabled, installed copies check on launch, when reopened from the tray and every six hours while running. Use **Settings → About → Restart to update** when ready. Portable copies update manually.
+
 ## Windows v2.5.3 · December 28, 2026
 
 [Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.5.3) · [Setup preview](media/v253-setup.png) · [Recent pages](media/v253-recent.png)

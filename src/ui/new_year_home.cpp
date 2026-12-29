@@ -229,7 +229,7 @@ float App::newYearHome(float x,float y,float w){
     if(!dark)theme=Theme::make(seed,true);
     auto cream=Color::rgb(0xfff5dc),gold=Color::rgb(0xffd27e);
     auto blue=Color::rgb(0x152747),ink=Color::rgb(0x101933);
-    float enter=reduce?1.f:std::min(arrival.unit(),nav.unit());
+    float enter=reduce||canvas.bigSur?1.f:std::min(arrival.unit(),nav.unit());
     float shift=(1-enter)*19;
     float left=banner.x+(compact?18:28);
     float top=banner.y+14;

@@ -7,7 +7,7 @@ namespace pm {
 void Canvas::tilt(float angle,float x,float y){
     dc->SetTransform(D2D1::Matrix3x2F::Rotation(angle,{x,y}));
 }
-bool Canvas::revealSetup(Layer& before,Layer& after,float progress,bool finish,bool toLight){
+bool Canvas::revealSetup(Layer& before,Layer& after,float progress,Reveal effect,bool toLight){
     auto gpu=optics.gpu.Get();
     auto output=optics.windowView.Get();
     auto& fx=onboarding;
@@ -26,7 +26,7 @@ bool Canvas::revealSetup(Layer& before,Layer& after,float progress,bool finish,b
         if(!layer->sample&&FAILED(d3->CreateShaderResourceView(layer->texture.Get(),nullptr,&layer->sample)))return false;
     const SetupLayout layout(w(),h(),0);
     const float scale=dpi/96.f;
-    Params data{float(width),float(height),progress,scale,float(finish),float(toLight),
+    Params data{float(width),float(height),progress,scale,float(effect),float(toLight),
                 layout.width*scale,(layout.bottom+layout.buttonH*.5f)*scale};
     check(dc->EndDraw());
     gpu->UpdateSubresource(fx.uniforms.Get(),0,nullptr,&data,0,0);

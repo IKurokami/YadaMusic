@@ -6,7 +6,7 @@ Experimental Windows 11 x64 integration for desktop Full and Lite. The app and b
 
 1. On a [supported Windows 11 x64 build](#compatibility-and-limits), open [Windhawk](https://windhawk.net/) **2.0 beta 1 or newer**. In **Settings**, turn on **Show external mods**.
 2. In **Explore**, search for **YadaMusic Taskbar Now Playing** by **IKurokami**. This [external listing is awaiting review](https://github.com/ramensoftware/windhawk-mods/pull/9392#issuecomment-8146874327). Check the [source](https://raw.githubusercontent.com/IKurokami/windhawk-mods/90997d782794e30bf705f3c89ec1d8ad8543197b/mods/yadamusic-taskbar.wh.cpp) before you install it. Enable only one copy. If you already run local mod **0.2.1**, you can keep it.
-3. In YadaMusic Full or Lite, enable **Settings → General → Startup and closing → Taskbar Now Playing**. Start a song. The first connection can take up to 30 seconds.
+3. In YadaMusic Full or Lite, enable **Settings → General → Windows taskbar → Taskbar Now Playing**. Start a song. The first connection can take up to 30 seconds.
 4. Hover over the cover near the system tray to open Now Playing. Click the microphone to show lyrics or the cover to open the app. Right-click anywhere on the compact player and choose **Exit** to quit. Click outside the menu to dismiss it.
 
 The mod reserves space in the taskbar. YadaMusic draws the controls. Turning off the setting, quitting the player or disabling the mod releases that space. If you use tray mode, the tray icon remains available until the slot appears.

@@ -9,7 +9,21 @@ inline constexpr int count=8;
 inline constexpr int count=7;
 #endif
 inline constexpr float top=88;
-inline float width(float w){return w<740?76.f:98.f;}
+inline float width(float w,bool bigSur=false){return bigSur&&w>=820?std::clamp(w*.17f,170.f,226.f):w<740?76.f:98.f;}
+// Reserve independent lanes for the page title and page-specific commands.
+// Both search and playback stay inside the centre lane until editing starts.
+struct MusicBar {
+    float left,centre,width;
+    explicit MusicBar(float w){
+        left=std::max(138.f,rail::width(w,true)+16);
+        float available=w-16-left;
+        float pad=std::clamp((available-230.f)*.5f,0.f,194.f);
+        width=std::min(526.f,available-2*pad);
+        float right=std::clamp(available-width-pad,0.f,194.f);
+        centre=std::clamp((w+rail::width(w,true))*.5f,
+                          left+pad+width*.5f,std::max(left+pad+width*.5f,w-16-right-width*.5f));
+    }
+};
 inline int nearest(float position){return std::clamp(int(std::floor(position+.5f)),0,count-1);}
 // Times are relative to impact. The drop arrives before the ink spreads.
 struct Splash {
@@ -43,8 +57,10 @@ struct Splash {
 };
 struct Track {
     float w,pitch;
-    Track(float windowWidth,float height):
-        w(width(windowWidth)),pitch(std::clamp((height-173)/count,count==8?48.f:54.f,82.f)){}
+    Track(float windowWidth,float height,bool bigSur=false):
+        w(width(windowWidth,bigSur)),pitch(bigSur&&w<150?
+            std::clamp((height-160)/count,36.f,76.f):
+            std::clamp((height-173)/count,count==8?48.f:54.f,bigSur&&windowWidth>=1160?54.f:82.f)){}
     float row(int slot)const{return top+pitch*slot;}
     float center(int slot)const{return row(slot)+(pitch-4)*.5f;}
     int hit(float x,float y)const{

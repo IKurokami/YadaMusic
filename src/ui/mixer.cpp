@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/sur.h"
 #include "ui/beat_strip.h"
 #include "audio/auto_tempo.h"
 #include <numbers>
@@ -43,8 +44,8 @@ void App::deckLibrary(DialogLayer& layer,Rect body,bool active){
     Rect search{body.x,body.y,body.w,45};
     auto& field=node(A::Field,search,L"Search DJ library");
     field.edit=true;
-    canvas.box(search,20,theme.low);
-    if(active&&typing)focusLayer(search,20,theme.accent,1.5f);
+    canvas.box(search,canvas.bigSur?9:20,theme.low);
+    if(active&&typing)focusLayer(search,canvas.bigSur?9:20,theme.accent,1.5f);
     canvas.icon(ic::search,{search.x+4,search.y,38,search.h},20,theme.sub);
     Rect text{search.x+42,search.y,search.w-84,search.h};
     if(input.empty())canvas.text(L"Song, artist or album",text.move(2,0),14.5f,theme.sub);
@@ -85,7 +86,7 @@ void App::deckLibrary(DialogLayer& layer,Rect body,bool active){
     for(int j=first;j<end;++j){
         auto id=rows[j];auto t=song(id);if(!t)continue;
         Rect row{view.x,view.y+j*step-list.get(),view.w-6,step-3};
-        canvas.box(row,15,theme.low);
+        canvas.box(row,canvas.bigSur?9:15,theme.low);
         cover(id,{row.x+7,row.cy()-21,42,42},10);
         float width=row.w<380?54.f:72.f;
         float labelW=row.w-targets*width-76;
@@ -112,7 +113,7 @@ void App::beatStrip(Rect r){
     if(screen(r).intersect(hitClip).h<=0)return;
     auto& m=decks.mix;
     const bool compact=r.w<610;
-    canvas.box(r,22,theme.low);
+    canvas.box(r,canvas.bigSur?9:22,theme.low);
     const bool shortStrip=r.h<60;
     const float label=compact?34.f:87.f,tools=shortStrip?196.f:compact?105.f:146.f;
     Rect graph{r.x+label,r.y+6,r.w-label-tools,r.h-12};
@@ -178,7 +179,7 @@ void App::beatStrip(Rect r){
     if(cfg.deckProject.empty())
         pill(A::DeckLibrary,action,compact?0:ic::search,L"Find tracks",theme.tint,theme.onTint,false,13);
     else{
-        canvas.box(action,18,theme.tint);
+        canvas.box(action,canvas.bigSur?9:18,theme.tint);
         canvas.text(std::format(L"{:.1f} BPM",m.tempo(0)),action,15,theme.onTint,740,Mid);
     }
 }
@@ -245,7 +246,10 @@ void App::deckSurface(float x,float& y,float w){
     };
     float indicator=std::clamp(feedback.selected.get(),0.f,2.f);
     float trail=std::clamp(feedback.trail.get(),0.f,2.f);
-    canvas.box({left,y+barH-1,3*tabW,1},.5f,theme.muted.alpha(.25f));
+    if(canvas.bigSur){
+        canvas.box({left,y,3*tabW,barH},8,theme.ink.alpha(.105f));
+        canvas.box({left+indicator*tabW+2,y+2,tabW-4,barH-4},6,dark?theme.muted:theme.surface);
+    }else canvas.box({left,y+barH-1,3*tabW,1},.5f,theme.muted.alpha(.25f));
     for(int i=0;i<3;i++){
         Action a{A::Deck,D::ManualMix+Id(i)};
         Rect tab{left+tabW*i,y,tabW,barH};
@@ -295,7 +299,7 @@ void App::deckSurface(float x,float& y,float w){
         }
     }
     float leading=std::min(indicator,trail),stretch=std::abs(indicator-trail);
-    canvas.box({left+(leading+.5f)*tabW-17,y+barH-3,34+stretch*tabW,3},1.5f,theme.accent);
+    if(!canvas.bigSur)canvas.box({left+(leading+.5f)*tabW-17,y+barH-3,34+stretch*tabW,3},1.5f,theme.accent);
     y+=barH+(tight?2:6);
     const float top=y;
     float automaticAmount=feedback.automatic.unit();
@@ -343,7 +347,7 @@ void App::deckSurface(float x,float& y,float w){
             auto t=deckTracks[i];
             auto color=i?theme.alt:theme.accent;
             Rect card{x+(stackAuto?0:i*(cardW+8)),y,cardW,176};
-            canvas.box(card,24,mix(theme.low,color,.055f));
+            canvas.box(card,canvas.bigSur?9:24,mix(theme.low,color,.055f));
             Rect r{card.x+16,y+16,cardW-32,144};
             if(t)cover(t->id,{r.x,r.y,54,54},15,true);
             else canvas.icon(ic::queue_music,{r.x,r.y,54,54},26,color);
@@ -494,7 +498,7 @@ void App::drawDeck(Rect r,int i){
     auto c=i?theme.alt:theme.accent,on=i?theme.onAlt:theme.onAccent;
     auto plate=mix(theme.low,c,i?.067f:.04f);
     auto text=theme.ink;
-    canvas.box(r,31,plate);
+    canvas.box(r,canvas.bigSur?9:31,plate);
     auto b=r.inset(12);
     auto key=[&](Id id,Rect area,View label,View help,bool checked=false,float corner=12,float size=12){
         auto& n=node({A::Deck,id,i},area,prefix+Str(help),checked);
@@ -612,7 +616,7 @@ void App::drawDeck(Rect r,int i){
     key(D::Cue,{b.x,base+5,transport,transport},L"CUE",L"cue",!live&&d.cue>0,28);
     auto play=Rect{b.x,b.b()-transport,transport,transport};
     auto& n=node({A::Deck,D::Start,i},play,prefix+(live?L"pause":L"play"),live);
-    float corner=play.h*(.5f-n.shape.unit()*.18f);
+    float corner=canvas.bigSur?8.f:play.h*(.5f-n.shape.unit()*.18f);
     canvas.box(play,corner,c);state(n,play,corner,on);
     canvas.play(play.center(26,26),n.select.unit(),on);
     constexpr View modes[]{L"Hot cue",L"Pad FX",L"Jump",L"Sample",L"Keys",L"FX 2",L"Loop",L"Key ±"};
@@ -678,7 +682,7 @@ void App::drawMixer(Rect r){
     if(screen(r).intersect(hitClip).h<=0)return;
     auto& m=decks.mix;
     auto ink=theme.ink;
-    canvas.box(r,28,theme.high);
+    canvas.box(r,canvas.bigSur?9:28,theme.high);
     auto b=r.inset(10);
     float col=std::min(100.f,b.w*.218f);
     float left=b.x+col*.5f,right=b.r()-col*.5f,channel=(b.w-2*col)/2;
@@ -802,9 +806,14 @@ void App::drawMixer(Rect r){
     auto& f=node({A::DeckValue,D::Cross},rail,L"Crossfader");
     f.range=true;f.lo=0;f.hi=100;f.value=m.cross;f.track=screen(rail);
     float xpos=rail.x+4+(rail.w-8)*m.cross*.01f;
-    canvas.box({rail.x,rail.cy()-5,rail.w,10},5,theme.surface);
-    canvas.box({rail.x,rail.cy()-5,xpos-rail.x,10},5,theme.accent);
-    canvas.box({rail.cx()-1.5f,rail.cy()-8,3,16},1,theme.sub);
-    canvas.box({xpos-6,rail.cy()-15,12,30},5,ink);state(f,rail,18,ink);
+    if(canvas.bigSur){
+        sur::slider(canvas,rail,m.cross*.01f,theme.accent,theme.surface,false,f.press.unit());
+        state(f,rail,7,ink);
+    }else{
+        canvas.box({rail.x,rail.cy()-5,rail.w,10},5,theme.surface);
+        canvas.box({rail.x,rail.cy()-5,xpos-rail.x,10},5,theme.accent);
+        canvas.box({rail.cx()-1.5f,rail.cy()-8,3,16},1,theme.sub);
+        canvas.box({xpos-6,rail.cy()-15,12,30},5,ink);state(f,rail,18,ink);
+    }
 }
 }

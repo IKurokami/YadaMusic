@@ -16,7 +16,7 @@ Bản cài thử Android 0.2.0 (preview, mã cập nhật 2) chạy trên Androi
 ## Khám phá trên YouTube Music
 
 - Mở **Khám phá** để xem xu hướng tại Việt Nam, bản mới phát hành, bảng xếp hạng, tâm trạng và thể loại. Nhấn kính lúp để tìm và lọc theo bài hát, album, nghệ sĩ, danh sách phát, cộng đồng hoặc video. Có thể chuyển sang tìm trực tuyến từ tab Tìm kiếm và từ menu của bài hát trên máy.
-- Chạm một album, nghệ sĩ hay danh sách phát để duyệt. Chạm một bài hát để mở menu. **Radio theo bài hát** hiển thị gợi ý của YouTube Music. **Mở trong YouTube Music** chuyển liên kết sang ứng dụng xử lý liên kết hoặc trình duyệt. Âm thanh trực tuyến không đi qua trình phát hoặc EQ của YadaMusic.
+- Chạm một album, nghệ sĩ hay danh sách phát để duyệt. Chạm một bài hát để mở menu. **Radio theo bài hát** hiển thị gợi ý của YouTube Music. **Sao chép liên kết** lưu đường dẫn YouTube Music vào bộ nhớ tạm. Âm thanh trực tuyến không đi qua trình phát hoặc EQ của YadaMusic.
 - Chạm biểu tượng đánh dấu cạnh nút tìm kiếm để xem các liên kết đã lưu và lịch sử xem. **Lưu trên máy** chỉ lưu thông tin và liên kết. Có thể bỏ lưu trong menu, xóa lịch sử hoặc dùng bảng chia sẻ của Android.
 - [Catalog.kt](app/src/main/java/dev/yada/music/Catalog.kt) đọc các trang danh mục. [Online.kt](app/src/main/java/dev/yada/music/Online.kt) gửi yêu cầu HTTPS theo định dạng khách của dự án máy tính. Đây là giao diện web không chính thức, có thể thay đổi hoặc bị giới hạn theo vùng. Không đăng nhập hoặc đồng bộ tài khoản. Ứng dụng sử dụng quyền Internet cho danh mục và ảnh thu nhỏ. Tìm kiếm cục bộ không tự gửi nội dung nhập. Khi tìm trong Khám phá, từ khóa được gửi để lấy gợi ý và kết quả. Ảnh lưu tạm trong bộ nhớ, liên kết đã lưu và lịch sử xem nằm trong bộ nhớ riêng của ứng dụng.
 

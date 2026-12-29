@@ -611,12 +611,12 @@
         }
       }
     },
-    "Open in YouTube Music": {
+    "Copy link": {
       "localizations": {
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mở trong YouTube Music"
+            "value": "Sao chép liên kết"
           }
         }
       }

@@ -26,4 +26,26 @@ inline float reveal(float progress,float start){
 inline Rect settings(Rect panel){
     return {panel.r()-117,panel.y+17,46,46};
 }
+
+// The gear is square but the destination is a responsive page. Grow the
+// clip independently and keep the page at a single, uniform scale inside.
+struct SettingsFlight {
+    Rect frame,content;
+    float scale;
+    static bool blocksInput(bool entering,bool returning,float t){
+        return (entering&&t<.985f)||(returning&&t>.02f);
+    }
+    SettingsFlight(Rect gear,Rect page,float t):frame(mix(gear,page,t)){
+        scale=std::max(frame.w/page.w,frame.h/page.h);
+        content={frame.x,frame.y,page.w*scale,page.h*scale};
+    }
+    Rect hit(Rect button,Rect page)const{
+        return Rect{content.x+(button.x-page.x)*scale,content.y+(button.y-page.y)*scale,
+                    button.w*scale,button.h*scale}.intersect(frame);
+    }
+};
+inline Rect parentClip(Rect parent,Rect page,float rise){
+    parent.w=std::lerp(parent.w,std::min(parent.w,page.w),rise);
+    return parent;
+}
 }

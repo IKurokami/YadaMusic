@@ -95,7 +95,8 @@ void App::render(){
     else{volumeFill.to(muted?0:volume);tick(volumeFill,fastEffect);}
     const bool roomCovering=dialogs.size()==1&&dialogs.front().kind==Dialog::Together&&loaded&&
         dialogs.front().background.covered();
-    if(!roomCovering)tick(nav,{280,.94},.0006);
+    if(!roomCovering)tick(nav,musicTransition.active?Token{510,1}:Token{280,.94},.0006);
+    if(!nav.active()&&nav.unit()>=1&&!musicTransition.pending)musicTransition.active=false;
     if(reduce||dest.page==Page::Home)pageEntry=1;
     else if(loaded&&pageEntry<1&&!roomCovering){
         pageEntry=std::min(1.f,pageEntry+float(std::min(.04,dt)/.55));
@@ -166,6 +167,8 @@ void App::render(){
     // Animation, a new lyric, or a change to the visible controls invalidates it.
     bool lifting=peek.key&&!peek.removed&&!peek.retarget&&peek.open.active()&&lift::separation(peek.open.unit())==1&&
         !loading.waiting&&loading.progress>=1&&(!dest.music||!dest.music->busy);
+    if(dest.page==Page::Library&&dest.tab==Tab::Folders&&peek.action.type==A::Collection)
+        lifting=false; // The backing and glass lip remain live until the covers land.
     if(lifting){
         // An active hover or tilt changes the live image crop. Replaying
         // it frozen until the first landing frame makes the art jump.
@@ -173,7 +176,12 @@ void App::render(){
         lifting=n&&(n->hover.goal>0)==(hot==peek.key)&&!n->hover.active()&&
             !n->tiltX.active()&&!n->tiltY.active()&&n->press.unit()==0;
     }
-    bool stable=!guide.active&&!roomOverlay&&(peek.key?lifting:playing)&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
+    if(styleReveal.active()&&(reduce||guide.active||modal||dest.page!=Page::Settings||
+       dest.settings!=SettingsTab::Themes||expanded||pages.visible()||shade.visible()||peek.key)){
+        if(styleReveal.pending)applyInterfaceStyle(styleReveal.toMusic);
+        styleReveal={};
+    }
+    bool stable=!styleReveal.active()&&!guide.active&&!roomOverlay&&(peek.key?lifting:playing)&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
         &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
     if(islandPull.shown()||(dest.page==Page::Remix&&scroll.get()<decks.sections[1]&&!expanded))stable=false;
     if(auto n=byKey(hot);n&&(n->action.type==A::Seek||n->action.type==A::GlassDim||n->action.type==A::Drawer||
@@ -187,7 +195,7 @@ void App::render(){
     // During a sustained drag the underlying glass, artwork, library rows
     // and Control center are identical. Refresh ambient motion independently
     // of pointer updates. A real scene change always wins over this cache.
-    bool faderLive=!guide.active&&onVolume&&!modal&&!returning&&!pulse.active()&&!peek.key&&!pages.visible()&&!sidebar.active&&
+    bool faderLive=!styleReveal.active()&&!guide.active&&onVolume&&!modal&&!returning&&!pulse.active()&&!peek.key&&!pages.visible()&&!sidebar.active&&
         !coverLyrics&&!stage.reveal.active()&&!upNext.open&&!upNext.lift.active()&&!expand.active()&&!panel.active()&&
         (!shade.visible()||(shade.active&&!shade.open.active()&&!shade.entering&&!shade.returning))&&
         canvas.w()*canvas.h()*scale*scale<9000000;
@@ -196,6 +204,25 @@ void App::render(){
     fader.recording=faderLive&&!justLevel;
     if(!justLevel)fader.kind=Fader::None;
     if(!faderLive)fader.key=0;
+    // A pinned folder covers the whole client. While its grid is moving,
+    // replay only the background captured for this gesture. Never skip the
+    // underlying layout on a resize, navigation, dismissal or dialog frame.
+    auto& background=previewSlide.folderBackdrop;
+    previewSlide.cacheFolder=peek.shown()&&peek.pinned&&!peek.removed&&!peek.parent&&
+        peek.open.unit()>=1&&peek.action.type==A::Collection&&peek.stack.size()==1&&
+        peek.stack.back().kind==PreviewKind::Folder&&dest.page==Page::Library&&dest.tab==Tab::Folders&&
+        peek.origin.key==peek.key&&peek.action.arg<groups.size()&&groups[peek.action.arg].title==peek.origin.label&&
+        loaded&&!importing&&!reduce&&!canvas.solidMaterials&&!canvas.framebuffer()&&
+        !pageAnimating&&!expanded&&!guide.active&&dialogs.empty()&&!pages.visible()&&!sidebar.active&&!shade.visible()&&
+        peek.stack.back().list.maximum()>0&&(peek.stack.back().list.active()||peek.stack.back().list.held());
+    if(!previewSlide.cacheFolder||background.source.w!=canvas.w()||background.source.h!=canvas.h())
+        background={};
+    if(background.bitmap){
+        float dx,dy;
+        background.bitmap->GetDpi(&dx,&dy);
+        if(dx!=canvas.dpi||dy!=canvas.dpi)background={};
+    }
+    auto folderAnchor=background.bitmap?byKey(peek.key):nullptr;
     if(justLevel){
         canvas.replay(true);
         held->value=muted?0:volume;
@@ -224,6 +251,14 @@ void App::render(){
         overlay(dialogs[level],level);
         paintEnd();
         if(automation)automation->sync(*this,scale);
+    }else if(folderAnchor){
+        cachedFrame=recordFrame=false;
+        canvas.begin(theme.bg);
+        *folderAnchor=peek.origin;
+        retain(*folderAnchor);
+        drawPreview();
+        paintEnd();
+        if(automation)automation->sync(*this,scale);
     }else if(reuse){
         canvas.replay(true);
         animatedLayer();
@@ -249,19 +284,29 @@ void App::render(){
     brandDisc={};
     meterBounds=waveBounds=island.indicator=island.activeLyric={};
     canvas.begin(theme.bg,recordFrame||fader.recording||capturePlayer||captureShortcuts);
+    auto& revealStyle=styleReveal;
+    const bool reverseStyle=!revealStyle.pending&&revealStyle.toMusic!=canvas.bigSur;
+    auto& liveStyle=revealStyle.pending||reverseStyle?revealStyle.before:revealStyle.after;
+    if(revealStyle.active())canvas.beginLayer(liveStyle,theme.bg);
     bool cursorWasIdle=stage.controls.unit()<.01f;
     shade.trigger={};
+    const bool refreshHeader=fullEdition&&canvas.bigSur&&pullRefresh.active()&&!reduce;
     // The complete client (including caption buttons and both rails) travels
     // as one image. Only capture it once per pull, never reflow while dragging.
     const bool showPlayerLayer=guide.playerVisible()&&!guide.player.bitmap;
     if(showPlayerLayer)canvas.beginLayer(guide.player,theme.bg);
-    if(!guide.active||showPlayerLayer){
+    if(!guide.coversPlayer()||showPlayerLayer){
         startup::once(trace.layout);
         layout();
         startup::once(trace.laidOut);
         if(!immersive&&!coverLyrics&&!appleLyrics()&&(!stage.reveal.active()||island.presenting())&&!pages.covered()&&!pages.landing()){
-            drawIsland();
-            if(!recordFrame)islandOverlay();
+            float alpha=refreshHeader?1-flow::smooth(pullRefresh.drop.unit()*2):1;
+            if(alpha>0){
+                if(alpha<1)canvas.mask({0,0,canvas.w(),canvas.h()},0,alpha);
+                drawIsland();
+                if(!recordFrame)islandOverlay();
+                if(alpha<1)canvas.unmask();
+            }
 #if YADA_FULL
             if((pulse.launching&&islandPull.committing)||pulse.returning){
                 blockBelow();
@@ -295,7 +340,7 @@ void App::render(){
             drawIsland();islandOverlay();
         }
         if(shade.visible())controlCenter();
-        if(shade.entering||shade.returning)settingsLayer();
+        if(!canvas.bigSur&&(shade.entering||shade.returning))settingsLayer();
         if(peek.key){
             peek.cached=false;
             if(recordFrame){
@@ -307,8 +352,31 @@ void App::render(){
             drawPreview();
         }
     }
+    if(revealStyle.active()){
+        canvas.endLayer(liveStyle);
+        Rect window{0,0,canvas.w(),canvas.h()};
+        if(revealStyle.pending){
+            canvas.drawLayer(revealStyle.before,window,window);
+            revealStyle.pending=false;
+            applyInterfaceStyle(revealStyle.toMusic);
+            moving=true;
+        }else{
+            auto effect=revealStyle.toMusic?Canvas::Reveal::Music:Canvas::Reveal::Material;
+            float step=float(std::min(.045,dt))/(revealStyle.toMusic?1.16f:1.04f);
+            auto& t=revealStyle.progress;
+            t=std::clamp(t+(reverseStyle?-step:step),0.f,1.f);
+            if(!revealStyle.after.bitmap){
+                canvas.drawLayer(liveStyle,window,window);
+            }else if(!canvas.revealSetup(revealStyle.before,revealStyle.after,t,effect,dark)){
+                canvas.drawLayer(revealStyle.before,window,window);
+                canvas.drawLayer(revealStyle.after,window,window,flow::smooth(t));
+            }
+            if(reverseStyle?t<=0:t>=1)revealStyle={};
+            moving=true;
+        }
+    }
     if(showPlayerLayer)canvas.endLayer(guide.player);
-    if(guide.active)drawGuide();
+    if(guide.coversPlayer())drawGuide();
     if(captureShortcuts){
         canvas.finishScene(theme.bg);
         dialogs.back().shortcuts.frozen=true;
@@ -373,7 +441,7 @@ void App::render(){
     moving|=peek.open.active();
     // Distinguish the media clock from a live gesture or layout animation.
     // Timed lyrics need a fresh scene even while the viewport is still.
-    const bool advancePlayback=!guide.active&&playing&&!reduce&&dialog()!=Dialog::Together&&dialog()!=Dialog::Shortcuts;
+    const bool advancePlayback=!guide.coversPlayer()&&playing&&!reduce&&dialog()!=Dialog::Together&&dialog()!=Dialog::Shortcuts;
     playbackOnly=advancePlayback&&!moving;
     moving|=advancePlayback;
     if(!island.presenting()&&island.delayedNotice>0&&!modal){dismissSearch();}
@@ -452,6 +520,13 @@ void App::render(){
         if(settled||wait>(dest.music||scanning||waitingRoom||previewPending?12.:loadingLocal?6.:2.8)){
             if(cfg.hidden&&cfg.preview&&GetEnvironmentVariableW(L"YADAMUSIC_LAUNCH_SNAPSHOT",nullptr,0))
                 drawDesktopLaunch();
+            if(cfg.hidden&&cfg.overview&&pages.order.size()==1){
+                // The single-card visual regression test compares only exposed
+                // background. Its content-dependent bounds are in logical units.
+                auto face=pages.order.front().face;
+                writeText(cfg.root/L"overview-face.txt",std::format(L"{} {} {} {} {}",
+                    face.x,face.y,face.w,face.h,scale));
+            }
             canvas.capture(cfg.snapshot);cfg.snapshot.clear();PostMessageW(hwnd,WM_CLOSE,0,0);
         }
     }
@@ -542,26 +617,54 @@ void App::composePage(){
 #endif
     dest.previewWidth=surface.w;
     dest.previewHeight=dest.previewBottom=surface.h;
+    if(!previewScope&&musicTransition.pending){
+        musicTransition.pending=false;
+        if(musicTransition.carry>0){
+            // Keep Recents' thumbnail clean before flattening the overlap.
+            if(previewReady&&!backstack.empty()&&!backstack.back().preview)
+                backstack.back().preview=canvas.previewPage();
+            canvas.blendPrevious(musicTransition.carry);
+            previewReady=false;
+            musicTransition.carry=0;
+        }
+    }
     canvas.beginPage(surface,theme.surface);
     // The composited page already has a rounded mask. A second inset
     // scissor left flat strips at the top and bottom while scrolling.
     canvas.clip(surface);
     hitClip=mainRect;scope=2;canScroll=false;
+    barTitle.clear();barTools=Tools::None;barBack=false;
+    // Page introductions and filters share the list transform. The floating
+    // toolbar is composed separately and keeps the top hit targets.
+    if(canvas.bigSur&&dest.page!=Page::Osu){
+        hitClip=pageContent();
+        translate(0,-scroll.get());
+    }
     picks.bounds={};
     if(dest.music)for(auto& row:dest.music->shelves)row.bounds={};
     auto refreshPhase=pullRefresh.phase(clock);
     if(!season::festive()&&!reduce&&refreshPhase>=2.16f)canvas.revealPageText(refreshPhase-3.015f);
     body();
+    if(continuousPage()&&!canScroll){
+        translate();
+        scroll.jump(0);
+    }
     if(!season::festive())canvas.revealPageText(1);
     canvas.unclip();
     hitClip={0,0,canvas.w(),canvas.h()};
-    if(canScroll&&surface.w==mainRect.w)guideScroll(scroll,{mainRect.r()-21,scroller.y+15,20,scroller.h-30},L"Scroll",.2f);
+    if(canScroll&&surface.w==mainRect.w){
+        auto track=scroller.intersect(pageContent());
+        guideScroll(scroll,{mainRect.r()-21,track.y+15,20,track.h-30},L"Scroll",.2f);
+    }
     canvas.endPage();
 }
 Rect App::pageBounds(float split)const{
-    const float w=canvas.w(),h=canvas.h(),rail=pm::rail::width(w);
+    const float w=canvas.w(),h=canvas.h(),rail=pm::rail::width(w,canvas.bigSur);
     const float gap=w<740?10.f:16.f,dock=h<660?80.f:96.f,top=76;
     const float pw=std::clamp(w*.298f,328.f,440.f);
+    // The floating dock overlays a single continuous canvas. Only the
+    // scroll range reserves space for it, never the page texture.
+    if(canvas.bigSur)return {rail,0,w-rail,h};
     const float bottomSpace=current?gap+(dock+paneGap)*(1-split):56.f;
     return {rail,top,w-rail-gap-(pw+paneGap)*split,h-top-bottomSpace};
 }
@@ -616,7 +719,7 @@ void App::layout(){
 #endif
     if(!panel.goal&&!expand.goal&&upNext.open)toggleUpNext(false);
     tick(panel,dock::settle,.00025);tick(expand,spatial);
-    if(!current||reduce||apple||(!panel.active()&&!nav.active()))dockOrigin={};
+    if(!current||reduce||apple||(!panel.active()&&!nav.active()&&!shade.entering&&!shade.returning))dockOrigin={};
     panelLyrics.reveal.to(showPanelLyrics());
     tick(panelLyrics.reveal,{305,.96});
     syncVideo();
@@ -640,7 +743,7 @@ void App::layout(){
         lastArtRect=artRect;
         return;
     }
-    float rail=pm::rail::width(w);
+    float rail=pm::rail::width(w,canvas.bigSur);
     float gap=w<740?10.f:16.f;
     float pw=std::clamp(w*.298f,328.f,440.f);
     float split=panel.unit(),grown=expand.unit();
@@ -648,6 +751,12 @@ void App::layout(){
     float dock=h<660?80.f:96.f;
     Rect side{w-gap-pw,top,pw,h-top-gap};
     Rect bottom{rail,h-dock-gap,w-rail-gap,dock};
+    if(canvas.bigSur){
+        float width=std::min(828.f,w-rail-30);
+        bottom={rail+(w-rail-width)*.5f,h-TitleBar::dockHeight-TitleBar::dockOffset,width,TitleBar::dockHeight};
+        // A continuous music canvas underneath the toolbar and shelves.
+        if(!immersive&&!pages.covered())canvas.box({rail,0,w-rail,h},0,theme.surface);
+    }
     Rect full{gap,top,w-gap*2,h-top-gap};
     if(immersive)full={0,0,w,h};
     else full=mix(full,Rect{0,0,w,h},stage.reveal.unit());
@@ -674,7 +783,11 @@ void App::layout(){
         playerRect.y+=slide;
     }
 #endif
-    if(!covered&&!immersive&&(!coverLyrics||blending))chrome();
+    const bool showChrome=!covered&&!immersive&&(!coverLyrics||blending);
+    // Keep the buttons in front of the full-bleed library during both
+    // directions of a slide, including a cancelled Control Center launch.
+    const bool overArt=canvas.bigSur;
+    if(showChrome&&!overArt)chrome();
     startup::once(startup::log.chrome);
     auto topControls=visible.size();
     if(grown<.999f&&!immersive&&(!coverLyrics||blending)){
@@ -691,6 +804,8 @@ void App::layout(){
             pages.trail.active()||(covered&&std::ranges::any_of(pages.order,[](auto& card){return card.dismiss.active();}));
         if(covered&&pages.recent&&pan&&canvas.hasPage(mainRect)&&!loading.waiting&&
            loading.progress>=1&&pending.empty()&&!flying&&pageEntry>=1&&!arrival.active())return;
+        if(!styleReveal.active()&&!sidebar.active&&!peek.key&&!modal&&!guide.active&&!nav.active()&&!expand.active()&&!pullRefresh.active()&&!canvas.framebuffer()&&!recordFrame)
+            refreshRecentPreview();
         auto firstControl=visible.size();
         // Keep the origin still under the finger. Player controls and audio
         // stay live, but a long drag does not lay out a hidden feed each frame.
@@ -702,10 +817,11 @@ void App::layout(){
             if(drag.type==Drag::Type::Rail||sidebar.lift.unit()>.12f)visible.resize(firstControl);
         }else if(fullEdition&&pullRefresh.active()&&!reduce){
             drawRefresh();
-            // The entire pane travels, including the page title and filters.
-            if(pullRefresh.running())visible.resize(firstControl);
+            // The texture has moved away from its normal hit targets.
+            if(pullRefresh.running()||pullRefresh.drop.unit()>.01f)visible.resize(firstControl);
         }else{
             pageLayer();
+            if(dest.page==Page::Library&&dest.tab==Tab::Folders)folderLenses(firstControl);
             if(fullEdition&&pullRefresh.active())drawRefresh();
         }
 #if YADA_FULL
@@ -723,7 +839,10 @@ void App::layout(){
             }
         }
         if(pages.swapping||pages.quick.unit()<1)visible.resize(firstControl);
-        if(!reduce&&nav.unit()<1&&canvas.hasPrevious()&&!shade.entering&&!shade.returning){
+        if(musicTransition.active&&!reduce&&nav.unit()<.45f&&!shade.entering&&!shade.returning){
+            // No click-through into invisible content. The rail stays live.
+            visible.resize(firstControl);
+        }else if(!musicTransition.active&&!reduce&&nav.unit()<1&&canvas.hasPrevious()&&!shade.entering&&!shade.returning){
             // During the push, controls travel with their pane. Never let a
             // click on an outgoing row activate a hidden destination.
             float priorWidth=dockOrigin.w>0?dockOrigin.w:mainRect.w;
@@ -737,6 +856,25 @@ void App::layout(){
                 visible[j]->bounds=visible[j]->bounds.move(dx,0).intersect(exposed);
         }
     }
+    if(overArt&&(shade.entering||shade.returning))settingsLayer();
+    if(showChrome&&overArt){
+        float alpha=1;
+#if YADA_FULL
+        if(dest.page==Page::Osu)alpha-=pulse.frame;
+        if(pullRefresh.active()&&!reduce)alpha*=1-flow::smooth(pullRefresh.drop.unit()*2);
+#endif
+        if(alpha>0){
+            // A single fade let scrolling titles show through the fixed title.
+            // Hold a translucent tint through the text baseline, then taper
+            // smoothly below the toolbar instead of cutting the list there.
+            constexpr float base=TitleBar::musicCenter+13;
+            auto tint=theme.surface.alpha(.89f*alpha);
+            canvas.gradient({mainRect.x,0,mainRect.w,base},0,theme.surface.alpha(.96f*alpha),tint,true);
+            canvas.gradient({mainRect.x,base,mainRect.w,TitleBar::musicTop+15-base},0,
+                            tint,theme.surface.alpha(0),true);
+        }
+        chrome();
+    }
     if(covered)return;
     if(blending){
         drawIsland();
@@ -746,7 +884,15 @@ void App::layout(){
         if(coverLyrics||stage.reveal.unit()>.5f){visible.clear();topControls=0;}
     }
     if(grown>.01f){
-        if(grown>.5f&&visible.size()>topControls)visible.resize(topControls);
+        if(grown>.5f&&visible.size()>topControls){
+            if(overArt)std::erase_if(visible,[](const Control* n){
+                switch(n->action.type){
+                case A::Close:case A::Minimize:case A::Maximize:case A::Import:case A::Controls:case A::Drawer:case A::UpdateReady:return false;
+                default:return true;
+                }
+            });
+            else visible.resize(topControls);
+        }
         if(!immersive&&!blending&&!coverLyrics)canvas.box({0,69,w,h-69},0,theme.ink.alpha(.13f*grown));
     }
     scope=5;
@@ -761,7 +907,7 @@ void App::layout(){
 #if YADA_FULL
     if(dest.page==Page::Osu)gripY+=32*pulse.flight.at(11);
 #endif
-    if((!guide.active||guide.step==Guide::Done)&&!expanded&&grown<.01f&&loaded&&!pages.inOverview()&&!pages.recent)homeIndicator({0,gripY,w,gap});
+    if((!guide.coversPlayer()||guide.peeking()||guide.step==Guide::Done)&&!expanded&&grown<.01f&&loaded&&!pages.inOverview()&&!pages.recent)homeIndicator({0,gripY,w,gap});
     else pages.grip={};
     if(importing){
         auto r=Rect{mainRect.x+32,mainRect.b()-21,mainRect.w-64,16};
@@ -770,10 +916,12 @@ void App::layout(){
     }
 }
 Rect App::brandRect()const{
+    if(canvas.bigSur)return {};
     auto width=TitleBar{canvas.w()}.wordmark()?std::clamp(island.shell.x-27,49.f,200.f):49.f;
     return {16,13,width,49};
 }
 void App::drawBrand(){
+    if(canvas.bigSur)return;
     scope=0;
     Rect brand=brandRect();
 #if YADA_FULL
@@ -827,21 +975,146 @@ void App::drawBrand(){
         }
     }
 }
+void App::musicBar(){
+    if(expanded||expand.unit()>.01f||pages.visible()||island.presenting())return;
+#if YADA_FULL
+    if(dest.page==Page::Osu&&pulse.flight.live())return;
+#endif
+    const auto slots=rail::MusicBar(canvas.w());
+    const auto search=island.shell;
+    float x=slots.left;
+    constexpr float cy=TitleBar::musicCenter;
+    if(barBack&&search.x>x+42){
+        Action pop=A::Back;
+#if YADA_FULL
+        if(dest.page==Page::Remix&&deckKeys.open)pop=A::DeckKeys;
+#endif
+        auto& previousPage=button(pop,{x,cy-18,34,36},ic::chevron_left,
+                                  pop.type==A::Back?L"Back":L"Back to Remix",{},theme.accent,20,8);
+        previousPage.connected=dest.viaPanel;
+        previousPage.hideTooltip=true;
+        x+=38;
+    }
+    const float room=search.x-x-10;
+    if(!barTitle.empty()&&room>34){
+        float size=room<100?16.f:room<150?18.f:21.f;
+        canvas.text(barTitle,{x+2,cy-20,room-2,40},size,theme.ink,720,Left,0,false,-.35f);
+    }
+    float right=canvas.w()-16;
+    const float available=right-search.r()-6;
+    if(available<28)return;
+    const float slot=std::min(42.f,available/4);
+    auto command=[&](Action act,wchar_t icon,View label,bool warning=false){
+        float w=std::min(40.f,slot);
+        if(right-w<search.r()+3)return;
+        right-=w;
+        button(act,{right,cy-18,w,36},icon,label,{},warning?theme.red:theme.accent,19,8,true);
+    };
+    auto page=dest.page;
+    switch(barTools){
+    case Tools::Home:case Tools::Catalog:
+        if(dest.music){
+            bool home=barTools==Tools::Home;
+            float group=std::min(128.f,available*(home?.75f:1.f));
+            if(group<78)return;
+            musicTools({right-group,cy-18,group,36},Tone::Surface,
+                       dest.music->busy||(home&&dest.music->local));
+            if(home&&available-group>=26)
+                button({A::Nav,Id(Page::Stats)},{right-group-slot,cy-18,slot,36},ic::history,
+                       L"Listening stats",{},theme.accent,19,8,true);
+        }
+        break;
+    case Tools::Radio:{
+        bool enabled=!tunerArtists.empty();
+        auto box=Rect{right-std::min(142.f,available),cy-17,std::min(142.f,available),34};
+        auto& create=node(A::BuildStation,box,L"Create radio");
+        create.disabled=!enabled;
+        auto face=box.inset(1.5f*create.press.unit());
+        auto ink=enabled?theme.onAccent:theme.sub;
+        canvas.box(face,8,enabled?theme.accent:theme.low);state(create,face,8,ink);
+        const bool label=face.w>=90;
+        canvas.icon(ic::radio,label?Rect{face.x+6,face.y,24,face.h}:face,18,ink,true);
+        if(label)canvas.text(face.w>=124?L"Create radio":L"Create",
+                             {face.x+31,face.y,face.w-37,face.h},13,ink,620,Mid);
+        break;
+    }
+    case Tools::Library:
+        if(page==Page::Library&&!filter.empty())command(A::ClearFilter,ic::check,L"Done");
+        else if(page==Page::Playlists)command(A::CreateList,ic::add,L"New");
+        else if(page==Page::Queue){
+            command(A::ClearQueue,ic::playlist_remove,L"Clear upcoming songs");
+            command(A::SaveQueue,ic::playlist_add,L"Save as playlist");
+        }else if(dest.playlist){
+            command(A::DeleteList,ic::delete_,L"Delete playlist",true);
+            command(A::Export,ic::download,L"Export playlist");
+            command(A::AddList,ic::add,L"Add songs");
+        }else if(page==Page::History)command(A::ClearHistory,ic::delete_,L"Clear history");
+        else if(page==Page::Library||page==Page::Liked)command(A::Sort,ic::sort,L"Sort");
+        if(account.signedIn()&&page==Page::Library)
+            command({A::Catalog,Id(yt::Page::Library)},ic::cloud,L"From account");
+        else if(accountSection(page)&&!dest.music)
+            command({A::Nav,Id(Page::Accounts)},ic::cloud,L"Music accounts");
+        break;
+    case Tools::Bookmarks:command(A::Bookmark,ic::bookmark_add,L"Bookmark current position");break;
+    case Tools::Lyrics:
+        if(current){
+            command({A::LyricSources,1},ic::manage_search,L"Lyrics sources");
+            command(A::FindLyrics,ic::search,L"Find lyrics for this song");
+            command(A::ImportLyrics,ic::upload_file,L"Import lyrics");
+        }
+        command(A::LyricSettings,ic::settings,L"Lyrics list settings");break;
+    case Tools::Equalizer:command(A::StudioReset,ic::refresh,L"Reset EQ");break;
+    default:break;
+    }
+}
 void App::chrome(){
     float w=canvas.w();
     scope=0;
-    const TitleBar toolbar{w};
+    const TitleBar toolbar{w,canvas.bigSur};
     const auto search=island.shell;
     if(pages.drawer.unit()<=.001f)drawBrand();
-    const float space=toolbar.right()-search.r();
+    const bool updateReady=!updateVersion.empty()&&!roomInFlight()&&!pulse.active();
+    constexpr auto restartLabel=L"Update ready · Restart YadaMusic";
+    if(canvas.bigSur){
+        if(updateReady){
+            Rect target{TitleBar::lights().r(),TitleBar::lights().y,26,TitleBar::lights().h};
+            auto& n=node(A::UpdateReady,target,restartLabel);
+            float radius=10.f+n.hover.unit()-.9f*n.press.unit();
+            auto badge=target.center(2*radius,2*radius);
+            canvas.box(badge,radius,theme.accent);
+            state(n,badge,radius,theme.onAccent);
+            canvas.icon(ic::arrow_upward,badge,15,theme.onAccent,true);
+        }
+        shade.grouped=false;
+        float fade=0;
+#if YADA_FULL
+        if(pullRefresh.active()&&!reduce)fade=flow::smooth(pullRefresh.drop.unit()*2);
+#endif
+        if(fade<1){
+            if(fade>0)canvas.mask({0,0,w,TitleBar::musicTop},0,1-fade);
+            musicBar();
+            if(fade>0)canvas.unmask();
+        }
+        if(!roomInFlight())windowButtons({},0,theme.ink);
+        return;
+    }
+    float right=toolbar.right();
+    if(updateReady&&right-search.r()>=48){
+        bool label=right-search.r()>=320;
+        Rect update{right-(label?106.f:44.f),16,label?106.f:44.f,44};
+        if(label)pill(A::UpdateReady,update,ic::arrow_upward,L"Update",theme.accent,theme.onAccent);
+        else button(A::UpdateReady,update,ic::arrow_upward,restartLabel,theme.accent,theme.onAccent,23,22);
+        right=update.x-6;
+    }
+    const float space=right-search.r();
     const float extra=std::clamp((space-110)/24,0.f,1.f);
     const float controlsWidth=44+20*extra;
-    Rect trigger{toolbar.right()-controlsWidth,16,controlsWidth,44};
+    Rect trigger{right-controlsWidth,16,controlsWidth,44};
     float addEnd=trigger.x-groups::gap;
     float addWidth=std::min(toolbar.addLabel()?133.f:44.f,addEnd-search.r()-7);
     shade.grouped=addWidth>=40;
     if(shade.grouped){
-        Rect add{addEnd-addWidth,16,addWidth,44};
+        Rect add{addEnd-addWidth,trigger.y,addWidth,trigger.h};
 #if YADA_FULL
         if(dest.page==Page::Osu)add.y-=78*pulse.flight.at(1);
 #endif
@@ -872,14 +1145,41 @@ void App::windowButtons(Rect first,float progress,Color playerInk){
     };
     auto oldScope=std::exchange(scope,0);
     auto ink=mix(playerInk,theme.onTint,progress);
+    const bool cluster=canvas.bigSur&&progress<.01f&&TitleBar::lights().has(mx,my);
+    const bool highlight=cluster||(!progress&&keyboard&&std::ranges::any_of(buttons,[&](const Part& b){
+        auto target=byKey(focus);return target&&target->action.type==b.action.type;
+    }));
     for(int i=0;i<3;i++){
         const auto& part=buttons[i];
         auto r=roomMotion::windowButton(i,canvas.w(),first,progress);
+        if(canvas.bigSur){
+            r=mix(TitleBar::light(i),roomMotion::windowButton(i,canvas.w(),first,1),progress);
+        }
 #if YADA_FULL
         if(dest.page==Page::Osu)r.y-=80*pulse.flight.at(i+4);
 #endif
         auto& n=node(part.action,r,part.name);
         float down=n.press.unit(),over=n.hover.unit();
+        if(canvas.bigSur){
+            n.hideTooltip=true;
+            constexpr uint32_t colors[]={0xffbd2e,0x28c840,0xff5f57};
+            constexpr uint32_t marks[]={0x885300,0x045b13,0x800804};
+            const float x=r.cx(),y=r.cy(),d=8.25f-.85f*down;
+            auto colour=mix(Color::rgb(colors[i]),Color::rgb(marks[i]),.27f*down);
+            canvas.gradient(r.center(2*d,2*d),d,mix(colour,Color::rgb(0xffffff),.075f),colour,true);
+            if(keyboard&&focus==n.key)focusLayer(r.center(20,20),10,theme.accent,1.5f,1);
+            auto glyph=Color::rgb(marks[i]).alpha(highlight?1.f:over);
+            if(i==0)canvas.line(x-4.2f,y,x+4.2f,y,1.85f,glyph);
+            if(i==2)for(float sign:{-1.f,1.f})canvas.line(x-3.1f,y-3.1f*sign,x+3.1f,y+3.1f*sign,1.85f,glyph);
+            if(i==1&&glyph.a>0)for(float sign:{-1.f,1.f}){
+                float a=sign*(zoomed?1.f:3.6f),b=sign*(zoomed?4.f:-1.1f);
+                canvas.line(x+a,y+a,x+a,y+b,1.35f,glyph);
+                canvas.line(x+a,y+a,x+b,y+a,1.35f,glyph);
+                canvas.line(x+a,y+b,x+b,y+a,1.35f,glyph);
+                canvas.line(x+a,y+(a+b)*.5f,x+(a+b)*.5f,y+a,1.8f,glyph);
+            }
+            continue;
+        }
         float seam=std::lerp(20.f,.15f*r.h,progress)+1.6f*over-2*down;
         auto ends=groups::ends(i+1,4,r.h*.5f,seam);
         groupCell(r,ends,theme.surface.alpha(.64f*progress),&n,ink,false);
@@ -919,7 +1219,7 @@ bool App::drawArt(size_t key,Rect r,float radius,float focusY){
     if(radius>0)canvas.unmask();else canvas.unclip();
     return ok;
 }
-void App::substituteArt(Id id,Rect r,float radius){
+void App::substituteArt(Id id,Rect r,float radius,bool folderTile){
     // Keep a distinct visual identity for songs with no embedded cover,
     // unavailable thumbnails and radio seeds that have only an artist name.
     auto identity=id^(id>>32);
@@ -928,6 +1228,18 @@ void App::substituteArt(Id id,Rect r,float radius){
     auto d=std::min(r.w,r.h);
     auto fill=mix(theme.tint,theme.alt,float((identity*7)%17)/16);
     auto ink=mix(theme.onTint,theme.onAlt,float((identity*7)%17)/16);
+    if(folderTile){
+        // The seated sleeve and its projected face share the same artwork.
+        // Keep a whole screen of missing covers within the brush cache.
+        // The same song keeps its colour in the pocket and the open grid.
+        auto shade=uint32_t(identity*0x9e3779b9u)>>29;
+        auto tint=Color::rgb((shade*0x9e3779b9u)&0xffffffu);
+        auto base=mix(theme.tint,theme.alt,shade/7.f);
+        ink=mix(theme.onTint,theme.onAlt,shade/7.f);
+        canvas.gradient(r,radius,mix(base,tint,.24f),mix(base,theme.accent,.27f));
+        canvas.icon(ic::music_note,r,d*.43f,ink,true);
+        return;
+    }
     if(previewControls){
         // Real artwork stays visible. A missing image only needs a glyph.
         canvas.icon(ic::music_note,r,d*.43f,theme.accent,true);
@@ -946,21 +1258,29 @@ void App::substituteArt(Id id,Rect r,float radius){
     }else canvas.icon(ic::music_note,r,d*.32f,ink,true);
     if(radius>0)canvas.unmask();else canvas.unclip();
 }
-void App::cover(Id id,Rect r,float radius,bool full){
+void App::cover(Id id,Rect r,float radius,bool full,bool folderTile){
 #if YADA_FULL
     if(pulse.maps.contains(id)){osuCover(id,r,radius);return;}
 #endif
     if(r.w<1||r.h<1||!id)return;
     size_t key=full?(id|0x8000000000000000ull):id;
-    int size=artworkSize(std::max(r.w,r.h)*scale,full);
+    float edge=std::max(r.w,r.h)*scale;
+    int size=artworkSize(edge,full);
+    // Avoid a 384px decode for each small folder tile. Keep a little
+    // headroom for hover and quantise requests across nearby window sizes.
+    if(folderTile&&edge>100&&edge<=224)size=edge<=144?192:288;
     if(canvas.imageSize(key)>=size&&drawArt(key,r,radius))return;
     if(!full&&drawArt(id|0x8000000000000000ull,r,radius))return;
+    if(folderTile&&noArt.contains(key)&&!canvas.imageSize(key)&&!together.keys.contains(id)){
+        substituteArt(id,r,radius,true);
+        return;
+    }
     queueCover(id,size,full);
     if(drawArt(key,r,radius)||(full&&drawArt(id,r,radius)))return;
     auto remote=together.keys.find(id);
     if(pending.contains(key)||(remote!=together.keys.end()&&
         together.downloading.contains(remote->second|(full?lan::fullArt:0))))loadingArt(r,radius,key);
-    else substituteArt(id,r,radius);
+    else substituteArt(id,r,radius,folderTile);
 }
 // Request pixels independently of the normal player's placeholders.
 // Pulse shares the same cache and background workers for both sources.
@@ -1007,8 +1327,24 @@ void App::queueCover(Id id,int size,bool full){
     }
 }
 void App::beginScroll(float y,float bottomInset,float sideInset){
+    rowsTop=y;
+    if(canvas.bigSur){
+        // Push the viewport in pane coordinates, independent of the header's
+        // current scroll translation. Only the children should move.
+        translate();
+        y=mainRect.y;sideInset=0;
+    }
     scroller={mainRect.x+sideInset,y,mainRect.w-2*sideInset,mainRect.b()-y-bottomInset};
     canvas.clip(scroller);hitClip=scroller;canScroll=true;
+    if(canvas.bigSur){
+        hitClip=scroller.intersect(pageContent());
+        if(dest.page==Page::Osu){
+            // Maps scroll under the fixed glass filters. Only exposed rows
+            // should be selectable through the floating sheet.
+            hitClip.h=std::max(0.f,hitClip.b()-rowsTop);
+            hitClip.y=rowsTop;
+        }
+    }
     translate(0,-scroll.get()+12*(1-entryProgress(1)));
 }
 void App::endScroll(float bottom){
@@ -1024,9 +1360,12 @@ void App::endScroll(float bottom){
         break;
     default:break;
     }
+    if(canvas.bigSur)contentBottom+=std::max(0.f,scroller.b()-pageContent().b());
     maxScroll=std::max(0.f,contentBottom-scroller.b()+22);
     float before=scroll.get();
-    scroll.bounds(maxScroll,scroller.h,reduce);
+    const float viewport=canvas.bigSur?std::max(1.f,pageContent().b()-
+        (dest.page==Page::Osu?rowsTop:pageContent().y)):scroller.h;
+    scroll.bounds(maxScroll,viewport,reduce);
     moving|=scroll.active()||before!=scroll.get();
 }
 void App::guideScroll(ScrollMotion& list,Rect track,View name,float opacity){

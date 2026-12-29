@@ -1,17 +1,22 @@
-#include "ui/ui.h"
+#include "ui/sur.h"
+#include "ui/sur_commands.h"
 #include "ui/taskbar_flight.h"
 #include "groups.h"
 namespace pm {
 void UI::groupCell(Rect b,groups::Ends ends,Color bg,Control* control,Color ink,bool vertical){
     if(b.w<=0||b.h<=0)return;
-    if(control&&!control->connected&&!control->disabled&&!previewControls)
+    if(canvas.bigSur){
+        float radius=vertical?sur::tileRadius(b):sur::controlRadius(b);
+        ends={radius,radius};
+    }
+    else if(control&&!control->connected&&!control->disabled&&!previewControls)
         ends=groups::morphEnds(ends,b.w,b.h,control->shape.unit());
     auto paint=[&](float radius){
         if(bg.a>0)canvas.box(b,radius,bg);
         if(!control||control->disabled)return;
         auto& n=*control;
         if(!n.connected){state(n,b,radius,ink);return;}
-        if(!reduce&&n.rippleAge<.46f){
+        if(!canvas.bigSur&&!reduce&&n.rippleAge<.46f){
             float f=n.rippleAge/.46f;
             canvas.mask(b,radius);
             canvas.circle(b.x+n.rippleX,b.y+n.rippleY,std::hypot(b.w,b.h)*(1-std::pow(1-f,3.f)),ink.alpha(.16f*(1-f)));
@@ -19,7 +24,7 @@ void UI::groupCell(Rect b,groups::Ends ends,Color bg,Control* control,Color ink,
         }
         if(keyboard&&focus==n.key){
             focusLayer(b,std::max(3.f,radius),ink,2,2);
-            if(!season::festive())canvas.box(b.inset(4),std::max(1.f,radius-4),bg,1);
+            if(!canvas.bigSur&&!season::festive())canvas.box(b.inset(4),std::max(1.f,radius-4),bg,1);
         }
     };
     if(ends.leading==ends.trailing){paint(ends.leading);return;}
@@ -34,7 +39,11 @@ void UI::groupCell(Rect b,groups::Ends ends,Color bg,Control* control,Color ink,
 
 void UI::groupTile(Rect b,groups::Corners corners,Color bg,Control& control,Color ink){
     if(b.w<=0||b.h<=0)return;
-    if(!control.connected&&!control.disabled&&!previewControls)
+    if(canvas.bigSur){
+        float radius=sur::tileRadius(b);
+        corners={{radius,radius},{radius,radius}};
+    }
+    else if(!control.connected&&!control.disabled&&!previewControls)
         corners=groups::morphCorners(corners,b.w,b.h,control.shape.unit());
     auto emit=[&](groups::Ends ends){
         auto paint=[&](float radius){
@@ -64,6 +73,7 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
     std::array<groups::Cell,groups::capacity> cells{};
     std::array<float,groups::capacity> textWidth{};
     std::array<View,groups::capacity> labels{};
+    if(canvas.bigSur)font*=.95f;
     float main=vertical?group.h:group.w,cross=vertical?group.w:group.h;
     // Reserve the largest animated gap so hovering a neighbour cannot
     // flip an entire row between its short and long labels.
@@ -93,7 +103,24 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
             controls[i]->compactCaption=true;
         }
     }
-    groups::distribute(main,cross,vertical,{springs.data(),parts.size()},cells);
+    // Keep a stable target for each segment. Feedback changes the face, not
+    // the widths of all its neighbours.
+    auto layout=springs;
+    if(canvas.bigSur)for(auto& item:layout)item.hover=item.down=item.checked=0;
+    groups::distribute(main,cross,vertical,{layout.data(),parts.size()},cells);
+    bool segments=canvas.bigSur&&!vertical&&!flight&&parts.size()>1&&
+        std::all_of(parts.begin(),parts.end(),[](const Part& p){
+            return p.caption&&(p.tone==Tone::Soft||p.tone==Tone::Surface||p.tone==Tone::Row||p.tone==Tone::Role);
+        });
+    if(segments){
+        auto track=group.center(group.w,std::min(group.h,34.f));
+        canvas.box(track,10,theme.ink.alpha(.105f));
+        for(size_t i=1;i<parts.size();++i){
+            float show=1-std::max(controls[i-1]->color.unit(),controls[i]->color.unit());
+            float x=track.x+(cells[i-1].start+cells[i-1].size+cells[i].start)*.5f;
+            canvas.box({x-.5f,track.y+9,1,track.h-18},.5f,theme.ink.alpha(.16f*show));
+        }
+    }
     for(size_t i=0;i<parts.size();i++){
         auto& p=parts[i];auto& n=*controls[i];auto cell=cells[i];
         float hover=springs[i].hover,press=springs[i].down;
@@ -138,24 +165,60 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         else if(vertical&&modal&&p.tone!=Tone::Glass&&p.tone!=Tone::Soft)bg=bg.alpha(.69f);
         // Assigned roles are read-only but still need to identify the singer.
         if(p.disabled&&!(p.tone==Tone::Role&&p.checked)){bg=bg.alpha(.50f);ink=ink.alpha(.36f);}
-        groupCell(b,{cell.leading,cell.trailing},bg,&n,ink,vertical);
-        auto center=b.move(0,-.8f*hover+press);
+        if(canvas.bigSur){
+            float h=n.hover.unit(),down=n.press.unit(),sel=n.color.unit();
+            auto face=b.center(b.w,std::min(32.f,b.h));
+            if(vertical){
+                face=b.inset(2);
+                auto hot=p.disabled?0.f:std::max(h,down);
+                canvas.box(face,6,mix(theme.tint.alpha(sel),theme.accent,hot));
+                ink=mix(p.tone==Tone::Danger?theme.red:theme.ink,theme.onAccent,hot);
+            }else if(segments){
+                canvas.box(face.inset(1),8,mix(theme.ink.alpha(.05f*h+.12f*down),theme.accent,sel));
+                ink=mix(theme.ink,theme.onAccent,sel);
+            }else if(p.tone==Tone::Play||p.tone==Tone::Transport||(!p.caption&&p.icon&&
+                      p.tone!=Tone::Negative&&p.tone!=Tone::Filled&&p.tone!=Tone::Accent)){
+                face=b.center(std::min(48.f,b.w),std::min(40.f,b.h));
+                ink=p.tone==Tone::Danger?theme.red:mix(theme.ink,theme.accent,p.tone==Tone::Play?0.f:sel);
+                canvas.box(face,8,ink.alpha(.08f*h+.11f*down));
+            }else{
+                bool primary=p.tone==Tone::Filled||p.tone==Tone::Accent||p.tone==Tone::Negative;
+                if(primary&&p.tone!=Tone::Negative){
+                    bg=theme.accent.alpha(p.disabled?.5f:1.f);
+                    ink=theme.onAccent;
+                }else if(!primary){
+                    bg=mix(theme.high,theme.accent,sel);
+                    ink=mix(p.tone==Tone::Danger?theme.red:theme.ink,theme.onAccent,sel);
+                }
+                sur::button(canvas,face,bg,ink,down,h,primary||p.checked);
+            }
+            if(p.disabled&&!(p.tone==Tone::Role&&p.checked))ink=ink.alpha(.4f);
+            state(n,face,7,ink,false);
+        }else groupCell(b,{cell.leading,cell.trailing},bg,&n,ink,vertical);
+        auto center=canvas.bigSur?b:b.move(0,-.8f*hover+press);
+        bool command=canvas.bigSur&&!segments&&sur::command(p.action,p.icon);
+        auto glyphInk=command?sur::commandInk(ink,theme):ink;
+        bool filled=p.checked||p.filled||command;
         if(p.tone==Tone::Play){
-            float d=std::min(45.f,.79f*std::min(b.w,b.h))*(1-.055f*press);
-            canvas.play(center.center(d,d),n.select.unit(),ink);
+            float d=std::min(canvas.bigSur?34.f:45.f,.79f*std::min(b.w,b.h))*(1-.055f*press);
+            canvas.play(center.center(d,d),n.select.unit(),glyphInk);
         }else if(vertical){
             float left=p.icon?51.f:18.f;
-            if(p.icon)canvas.icon(p.icon,{center.x+12,center.y,30,center.h},21, p.tone==Tone::Danger?ink:theme.accent,p.filled||p.checked);
+            if(p.icon)canvas.icon(p.icon,{center.x+12,center.y,30,center.h},canvas.bigSur?18:21, canvas.bigSur||p.tone==Tone::Danger?glyphInk:theme.accent,filled);
             titleLine(n,p.name,{center.x+left,center.y,b.w-left-(p.checked?40:14),b.h},font,ink,620);
             if(p.checked)canvas.icon(ic::check,{b.r()-39,center.y,30,b.h},20,ink,true);
         }else if(p.caption||!p.icon){
             float prefix=p.icon?24.f:0.f;
             float width=std::min(b.w-8,textWidth[i]+prefix+2);
             float x=center.cx()-width*.5f;
-            if(p.icon)canvas.icon(p.icon,{x,center.y,19,b.h},19,ink,p.checked||p.filled);
+            if(p.icon)canvas.icon(p.icon,{x,center.y,19,b.h},19,glyphInk,filled);
             canvas.text(labels[i],{x+prefix,center.y,width-prefix,b.h},font,ink,620,Mid);
         }else{
             float iconSize=p.tone==Tone::Transport?std::min(32.f,b.h*.56f):std::min(22.f,b.h*.56f);
+            if(canvas.bigSur){
+                canvas.icon(p.icon,center,iconSize*(.93f-.06f*press),glyphInk,filled);
+                continue;
+            }
             float size=iconSize*(1+.045f*hover-.065f*press+.025f*n.select.get());
             float angle=0;
             if(p.icon==ic::favorite){

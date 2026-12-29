@@ -11,7 +11,7 @@ cbuffer Surface : register(b0) {
     float4 animation; // backdrop dimming, copy dimensions, opacity
     float4 rotation;  // cos(angle), sin(angle), left and top edge radii
     float4 outline,flight,indent;
-    float4 style; // x: flat seasonal glass
+    float4 style; // x: flat seasonal glass, y: projected folder inset per side
 };
 float2 rotateToLocal(float2 v) {
     return float2(v.x*rotation.x+v.y*rotation.y,-v.x*rotation.y+v.y*rotation.x);
@@ -48,22 +48,28 @@ float3 readAt(float2 pos) {
     float2 px=clamp(pos-sampleBox.xy,.5,animation.yz-.5);
     return scene.SampleLevel(linearClamp,px*sampleBox.zw,0).rgb;
 }
-// The popup has no opaque scene behind it. Refract its artwork and return
-// premultiplied color so Windows can still composite the desktop underneath.
-float4 taskbarLens(float2 pos,float d,float2 normal){
+// Share the bevel and pointer response. Only the taskbar popup needs frost.
+float4 playerLens(float2 pos,float d,float2 normal,bool clearDock){
     float dp=optics.z;
     float depth=max(0.,-d/dp);
     float bevel=exp2(-depth*.115);
     float2 mouse=(pos-interaction.xy)/dp;
     float nearPointer=exp2(-dot(mouse,mouse)/16600.)*interaction.z;
     float2 q=pos-normal*dp*(bevel*17.+nearPointer*4.)-mouse*nearPointer*.055*dp;
-    // Restrict trilinear reads to complete texels, including the coarser LOD.
-    float lod=clamp(log2(18.*dp)-bevel*2.4,1.,5.);
-    float grid=exp2(ceil(lod));
-    float2 uv=clamp(q-sampleBox.xy,grid*.5,(floor(animation.yz/grid)-.5)*grid)*sampleBox.zw;
-    float3 color=scene.SampleLevel(linearClamp,uv,lod).rgb;
+    float3 color;
+    if(clearDock){
+        color=readAt(q);
+    }else{
+        // Restrict trilinear reads to complete texels, including the coarser LOD.
+        float lod=clamp(log2(18.*dp)-bevel*2.4,1.,5.);
+        float grid=exp2(ceil(lod));
+        float2 uv=clamp(q-sampleBox.xy,grid*.5,(floor(animation.yz/grid)-.5)*grid)*sampleBox.zw;
+        color=scene.SampleLevel(linearClamp,uv,lod).rgb;
+    }
     float light=smoothstep(.38,.68,tint.g);
-    float3 body=lerp(color,tint.rgb,lerp(.61,.75,light)-.18*bevel);
+    // Keep text scrolling under the dock from competing with the track title.
+    float coating=clearDock?lerp(.86,.91,light)-.38*bevel:lerp(.61,.75,light)-.18*bevel;
+    float3 body=lerp(color,tint.rgb,coating);
     float facing=saturate(dot(normal,float2(-.5,-.87)));
     float rim=exp2(-depth*1.25);
     float shine=rim*(.13+.32*facing+.18*nearPointer)+bevel*(.026+.057*facing)+.06*nearPointer;
@@ -130,10 +136,71 @@ float4 sliderLens(float2 pos,float2 p,float distance,float2 gradient){
     float3 face=lerp(1.,lens,lift);
     return float4(lerp(base,lerp(outside,face,mask),animation.w),1);
 }
+// Inverse map of the finished Island. A broad, delayed pair of lobes
+// takes up the material displaced by a narrower contact patch. All
+// lengths are physical pixels, including on a per-monitor DPI change.
+float4 squeezeIsland(float2 p,float2 halfSize){
+    float dp=optics.z;
+    float radius=optics.x;
+    float thickness=min(halfSize.y,27.*dp);
+    float span=min(halfSize.x*.52,lerp(84.,118.,interaction.w)*dp);
+    float reach=max(0.,halfSize.x-radius);
+    float center=clamp(interaction.x-bounds.x,-reach,reach);
+    float q=(p.x-center)/span;
+    float contact=exp2(-3.8*q*q);
+    float side=abs(q)-1.05;
+    float lobes=(1.-contact)*exp2(-4.4*side*side);
+    float load=.13*interaction.z+.39*interaction.w;
+    float spread=.035*interaction.z+.19*interaction.w;
+    float height=halfSize.y+thickness*(spread*lobes-load*contact);
+    float bias=clamp((bounds.y-interaction.y)/thickness,-1.,1.);
+    float y=p.y-thickness*contact*load*(.14+.33*bias);
+    // Continue at unit slope beyond the rim. This erases the old outline
+    // without pulling adjacent toolbar pixels into the compressed area.
+    float ny=clamp(y/height,-1.,1.);
+    float2 src=float2(p.x-q*exp2(-1.85*q*q)*thickness*load*.92,
+                      y+ny*(halfSize.y-height));
+    float original=roundBox(p,halfSize,radius);
+    float warped=roundBox(src,halfSize,radius);
+    clip(1.-min(original,warped));
+    return float4(readAt(bounds.xy+src),1.);
+}
+// Blend adjacent mip levels of the live app. A small tent kernel smooths
+// the enlarged texels. Never sample the unused capacity of the scratch map.
+float4 folderBackdrop(float2 pos){
+    float u=animation.w;
+    float level=clamp(log2(1.+u*13.*optics.z),0.,5.);
+    // A continuous inset prevents the edge jumping on LOD changes.
+    float pad=exp2(level)*1.5+1.;
+    // The library recedes as the covers approach. Ease the displacement
+    // to zero at the window edges so no strip of clamped pixels appears.
+    float2 v=pos-bounds.xy;
+    float2 extent=saturate(abs(v)/max(bounds.zw,1.));
+    float2 recessed=pos+v*(1.-extent*extent)*(.145*u);
+    float3 soft=0.;
+    [unroll] for(int y=-1;y<=1;++y)[unroll] for(int x=-1;x<=1;++x){
+        float2 px=recessed-sampleBox.xy+float2(x,y)*exp2(level);
+        float2 uv=clamp(px,pad,animation.yz-pad)*sampleBox.zw;
+        soft+=scene.SampleLevel(linearClamp,uv,level).rgb*((x==0?2.:1.)*(y==0?2.:1.)/16.);
+    }
+    float3 base=scene.Load(int3(int2(pos-sampleBox.xy),0)).rgb;
+    return float4(lerp(base,lerp(soft,tint.rgb,tint.a),u),1.);
+}
 float4 psMain(float4 vertex:SV_Position):SV_Target {
     float2 pos=vertex.xy;
     float2 halfSize=bounds.zw;
     float2 pWorld=pos-bounds.xy;
+    // Unlike the desktop popup, the music dock is composited directly
+    // into an opaque window. Keep the pixels outside the capsule intact.
+    [branch] if(optics.w>7.5){
+        float dist=roundBox(pWorld,halfSize,optics.x);
+        float2 normal=float2(ddx(dist),ddy(dist));
+        clip(.5-dist);
+        float3 body=playerLens(pos,dist,normal,true).rgb;
+        return float4(lerp(readAt(pos),body,saturate(.5-dist)*animation.w),1.);
+    }
+    [branch] if(optics.w>6.5)return folderBackdrop(pos);
+    [branch] if(optics.w>5.5)return squeezeIsland(pWorld,halfSize);
     float2 p=rotateToLocal(pWorld);
     float r=p.y<0.?rotation.w:optics.x;
     if(p.x<0.)r=min(r,rotation.z);
@@ -147,9 +214,12 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         // The tab and the pocket form one continuous refracting surface.
         // Compute the gradient after shaping the lip so the bend follows it.
         float width=2.*halfSize.x;
-        float drop=.094*width*smoothstep(-.135,.047,p.x/width);
+        float2 extent=halfSize;
+        float hinge=saturate(.5+.5*p.y/halfSize.y);
+        extent.x-=style.y*width*hinge;
+        float drop=lerp(.094*width,.332*halfSize.y,saturate(style.y*80.))*smoothstep(-.135,.047,p.x/width);
         float2 shift=float2(0.,.5*drop);
-        d=roundBox(p-shift,halfSize-shift,optics.x);
+        d=roundBox(p-shift,extent-shift,optics.x);
     }else if(landing){
         float4 dst=float4(bounds.xy-bounds.zw,bounds.zw*2.)/optics.z;
         LandingShape throat=dock(pos/optics.z,outline,dst,flight,d/optics.z,0,float4(0,0,0,0));
@@ -173,7 +243,7 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         d=max(d,notch*optics.z-p.y-halfSize.y);
     }
     float2 dd=float2(ddx(d),ddy(d));
-    [branch] if(taskbar)return taskbarLens(pos,d,dd);
+    [branch] if(taskbar)return playerLens(pos,d,dd,false);
     [branch] if(!folder && optics.w>2.5)return sliderLens(pos,p,d,dd);
     float aa=max(.45,abs(dd.x)+abs(dd.y));
     clip(.5-d);
@@ -192,7 +262,7 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         // into the continuous rim without a second capsule fading over it.
         if(depthDip>13.+extra && rightEdge < -13.*dp) discard;
         float shoulder=1.-smoothstep(other.w,other.w+24.*dp,abs(pos.y-other.y));
-        float side=smoothstep(-12.*dp,2.*dp,rightEdge)*saturate(interaction.z)*shoulder;
+        float side=smoothstep(-12.*dp,2.*dp,rightEdge)*smoothstep(0.,1.,interaction.z)*shoulder;
         float2 sourcePos=pos-normal*(5.+7.*bevel)*dp*bevel;
         // Map the extra lip back onto real pixels. The inner part of the
         // photograph remains a 1:1 sample, independent of hover and lyrics.

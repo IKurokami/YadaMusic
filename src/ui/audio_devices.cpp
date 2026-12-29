@@ -370,7 +370,7 @@ void App::devicePanel(DialogLayer& layer,Rect body){
             Rect b{x,y,w,pitch-3};
             auto& n=node({A::Devices,SelectDevice,index},b,name,on);
             n.disabled=disabled;n.status=detail;
-            if(setup){
+            if(setup||canvas.bigSur){
                 bool lit=!disabled&&(hot==n.key||(keyboard&&focus==n.key));
                 auto color=lit?Color::rgb(0xffffff):menuInk.alpha(disabled?.44f:1.f);
                 if(lit)canvas.box(b,6,Color::rgb(0x007aff));

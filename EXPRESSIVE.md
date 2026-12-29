@@ -74,7 +74,7 @@ Với nhạc YouTube Music, ứng dụng dùng mã kênh của từng người �
 
 Với nhạc trên máy, ứng dụng chỉ tìm ảnh trong thư viện của bạn. Đặt `artist.jpg` trong thư mục bài nhạc hoặc thư mục mang tên nghệ sĩ ngay phía trên thư mục album. Ứng dụng cũng nhận `artist.png`, `artist.jpeg` và `artist.webp`. Khi thiếu ảnh riêng, ứng dụng tìm bìa của một bài chỉ có nghệ sĩ đó. Nếu chỉ có bài hát chung, thẻ hiện chữ cái đầu của tên. Nếu Windows hỗ trợ, ứng dụng tự căn chân dung trên máy và chỉ giữ vị trí cắt theo chiều dọc cùng ảnh trong bộ nhớ.
 
-Trong **Settings → General → Appearance**, nhấn giữ **Liquid Glass dimming** để xem trực tiếp trên Island. Nếu đang có bài, Island mở trình phát thu nhỏ. Nếu chưa có bài, Island hiển thị tìm kiếm. Tỉ lệ phần trăm nằm trong nút kéo. Ở **0%**, màu gốc được giữ nguyên. Tăng giá trị để giảm ánh sáng hắt từ nền và làm chữ, biểu tượng, nút trong kính sáng hơn. Chi tiết nền vẫn sắc nét.
+Trong **Settings → Themes → Motion and transparency**, nhấn giữ **Liquid Glass dimming** để xem trực tiếp trên Island. Nếu đang có bài, Island mở trình phát thu nhỏ. Nếu chưa có bài, Island hiển thị tìm kiếm. Tỉ lệ phần trăm nằm trong nút kéo. Ở **0%**, màu gốc được giữ nguyên. Tăng giá trị để giảm ánh sáng hắt từ nền và làm chữ, biểu tượng, nút trong kính sáng hơn. Chi tiết nền vẫn sắc nét.
 
 Các bảng **Add music**, **Sort**, **Sleep timer** và tùy chọn bài hát mở gần nút vừa bấm. Các bảng này và **Control center** dùng kính trong. Viền kính khúc xạ hình ảnh phía sau, còn phần phẳng giữ nguyên màu và độ nét của nền. Khi bật chế độ tương phản cao của Windows, ứng dụng có thể thay kính bằng màu đặc để dễ đọc.
 

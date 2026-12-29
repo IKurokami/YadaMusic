@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 extension MusicLink.Kind {
     var title: LocalizedStringKey {
@@ -95,7 +96,9 @@ struct BookmarkRow: View {
                 .buttonStyle(.plain)
             }
             Menu {
-                Button("Open in YouTube Music", systemImage: "arrow.up.right") { open() }
+                Button("Copy link", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = item.link.url.absoluteString
+                }
                 if let channel, channel.id != item.id {
                     Link("View channel", destination: channel.link.url)
                 }

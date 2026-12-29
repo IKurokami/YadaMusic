@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/sur.h"
 #include "models/profile_photo.h"
 #include "http.h"
 
@@ -49,7 +50,7 @@ void App::musicTools(Rect group,Tone tone,bool busy){
 void App::accounts(){
     using P=yt::Page;using Op=yt::Action;
     heading(L"Accounts",ic::arrow_back);
-    float x=mainRect.x+24,w=mainRect.w-48,y=mainRect.y+81;
+    float x=mainRect.x+24,w=mainRect.w-48,y=pageContent().y+(canvas.bigSur?0.f:81.f);
     bool compact=w<660;
     bool starting=webState==WebState::Opening,opened=webState==WebState::Ready;
     auto who=account.signedIn()?&account.channels[account.active]:nullptr;
@@ -90,8 +91,36 @@ void App::accounts(){
     };
     // Keep the primary action in the first viewport even with a mini-player.
     float t=entryProgress(order++);
-    Rect hero{x,y+18*(1-t),w,compact?156.f:182.f};
-    {
+    Rect hero{x,y+18*(1-t),w,canvas.bigSur?116.f:compact?156.f:182.f};
+    auto primaryLabel=starting||opened?L"Show window":who?L"Add account":!websiteError.empty()?L"Try again":L"Sign in";
+    auto label=opened?L"Show YouTube Music window":starting?L"Connecting to YouTube Music":
+        who?L"Add YouTube Music account":L"Sign in to YouTube Music";
+    if(canvas.bigSur){
+        auto heroMotion=motion(hero,t);
+        canvas.box(hero,sur::tileRadius(hero),theme.low);
+        float d=w<430?46.f:64.f;
+        Rect photo{hero.x+16,hero.cy()-d*.5f,d,d};
+        if(who)profileAvatar(photo,who->picture,who->name);
+        else canvas.icon(ic::account_circle,photo,d,theme.accent,true);
+        float left=photo.r()+16,room=hero.r()-left-16;
+        canvas.text(L"YouTube Music",{left,hero.y+12,room,26},20,theme.ink,700);
+        View hint=accountBusy?L"Updating account…":starting?L"Opening YouTube Music…":opened?L"Continue in the YouTube Music window.":
+            who?View(who->name):L"Sign in to connect your account";
+        canvas.text(hint,{left,hero.y+38,room,20},13,theme.sub,500);
+        Rect primaryBox{left,hero.b()-46,std::min(room*.5f,139.f),32};
+        auto& primary=node(A::MusicWebSignIn,primaryBox,label);
+        primary.disabled=accountBusy;
+        auto blue=accountBusy?theme.muted:theme.accent;
+        sur::button(canvas,primaryBox,blue,theme.onAccent,primary.press.unit(),primary.hover.unit(),true);
+        state(primary,primaryBox,sur::controlRadius(primaryBox),theme.onAccent,false);
+        bool plus=who&&!starting&&!opened&&primaryBox.w>=112;
+        if(plus)canvas.icon(ic::add,{primaryBox.x+9,primaryBox.y,18,32},16,theme.onAccent,true);
+        float pad=plus?18.f:0.f;
+        canvas.text(primaryLabel,{primaryBox.x+pad,primaryBox.y,primaryBox.w-pad,32},13.5f,theme.onAccent,590,Mid);
+        Rect secondary{primaryBox.r()+8,primaryBox.y,std::min(room-primaryBox.w-8,who?96.f:142.f),32};
+        if(who)pill({A::MusicAccount,Id(Op::SignOut)},secondary,0,L"Sign out",theme.high,theme.ink,false,14);
+        else pill(A::MusicBrowser,secondary,0,L"Open in browser",theme.high,theme.ink,false,14);
+    }else{
         auto heroMotion=motion(hero,t);
         auto textX=hero.x+(compact?19:30);
         auto colWidth=hero.w-(compact?38.f:232.f);
@@ -120,10 +149,7 @@ void App::accounts(){
             who?View(who->name):L"Sign in here to connect YadaMusic. Your browser uses a separate account.";
         canvas.text(hint,{textX,top+(compact?34.f:47.f),textWidth,compact?38.f:32.f},
             compact?13.5f:15.f,theme.onTint.alpha(.86f),520,Left,0,true);
-        auto primaryLabel=starting||opened?L"Show window":who?L"Add account":!websiteError.empty()?L"Try again":L"Sign in";
         float bottom=hero.b()-(compact?63.f:73.f);
-        auto label=opened?L"Show YouTube Music window":starting?L"Connecting to YouTube Music":
-            who?L"Add YouTube Music account":L"Sign in to YouTube Music";
         auto& primary=node(A::MusicWebSignIn,{textX,bottom,166,46},label);
         primary.disabled=accountBusy;
         auto box=Rect{textX,bottom,166,46}.inset(1.6f*primary.press.unit());

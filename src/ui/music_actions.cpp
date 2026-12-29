@@ -216,10 +216,11 @@ void App::musicAction(Action a){
         if(source.valid())openMusic({a.type==A::MusicRadio?P::Radio:P::Related,{},source});
         break;
     }
-    case A::MusicOfficial:{
-        auto target=selected?metadata(selected):entry();
-        if(!target.valid()&&page)target=page->query.source;
-        hide();if(target.valid())openOfficial(target);
+    case A::MusicCopyLink:{
+        // Never substitute the surrounding page for an unavailable row.
+        auto target=a.arg?metadata(selected):a.slot<0&&page?page->query.source:entry();
+        hide();
+        copyMusicLink(target);
         break;
     }
     case A::MusicPlay:case A::MusicShuffle:

@@ -75,6 +75,14 @@ void Canvas::previewGlass(Rect r,float radius,const Theme& theme,float x,float y
     pane.material=Lens::Material::Preview;
     glass(r,theme.surface.alpha(0),pane);
 }
+// This pass reads the completed pill (glass, glyphs and artwork) from the
+// same small GPU scratch texture as the lens. No second layer or readback.
+void Canvas::squeezeIsland(Rect r,float radius,float x,float y,float pressure,float core){
+    if(pressure+core<.002f||r.w<80||r.h<1||temporary||!optics.ps)return;
+    Lens lens{radius,pressure,0,core,x,y};
+    lens.material=Lens::Material::Squeeze;
+    glass(r,{},lens);
+}
 // Finish the D2D batch before interop. Call outside of a clip/layer. No Map of a
 // rendered image, pipeline query, CPU blur or runtime shader compilation.
 void Canvas::glass(Rect r,Color tint,const Lens& l){
@@ -82,7 +90,9 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     auto& g=optics;
     // Use the existing solid style while the temporary renderer is active.
     // This avoids CPU refraction and the extra scene copy on startup.
-    if(temporary||!g.ps||solidMaterials){
+    const bool squeezing=l.material==Lens::Material::Squeeze;
+    if(temporary||!g.ps||(solidMaterials&&!squeezing)){
+        if(squeezing)return;
         if(l.contour.horizon)return;
         if(l.material==Lens::Material::Preview){
             // A missing shader must never turn a clear preview opaque.
@@ -103,6 +113,7 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     const float cosA=l.angle!=0?std::cos(rad):1.f;
     const float sinA=l.angle!=0?std::sin(rad):0.f;
     auto b=r;
+    if(squeezing){b.y-=8;b.h+=16;}
     if(l.material==Lens::Material::Slider)b=b.inset(-17);
     const auto& contour=l.contour;
     if(contour.page.w>0)b.h+=31;
@@ -121,9 +132,9 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     auto region=area.inset(-22.f).intersect({0,0,w(),h()});
     D3D11_BOX source{UINT(region.x*s),UINT(region.y*s),0,
         std::min(width,UINT(std::ceil(region.r()*s))),std::min(height,UINT(std::ceil(region.b()*s))),1};
-    const bool taskbarLens=l.material==Lens::Material::Taskbar;
+    const bool mipmaps=l.material==Lens::Material::Taskbar||l.material==Lens::Material::FolderBackdrop;
     const UINT headroom=l.material==Lens::Material::Cover?UINT(std::ceil(6*s)):0;
-    g.reserve(d3.Get(),source.right-source.left+headroom,source.bottom-source.top,taskbarLens);
+    g.reserve(d3.Get(),source.right-source.left+headroom,source.bottom-source.top,mipmaps);
     auto shape=[s](Rect v){return Surface::Row{v.cx()*s,v.cy()*s,v.w*s*.5f,v.h*s*.5f};};
     auto radius=[&](float value){return std::min({value,r.w*.5f,r.h*.5f})*s;};
     Surface values{shape(r),shape(l.joined),
@@ -135,7 +146,7 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
         {contour.page.x,contour.page.y,contour.page.w,contour.page.h},
         {contour.head,contour.tail,contour.weight,contour.phase},
         {contour.center,contour.span,contour.depth,contour.horizon?1.f:0.f},
-        {season::festive()?1.f:0.f,0,0,0}};
+        {season::festive()?1.f:0.f,l.material==Lens::Material::Folder?l.phase:0.f,0,0}};
     auto c=g.gpu.Get();
     D3D11_MAPPED_SUBRESOURCE mapped{};
     check(c->Map(g.constants.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped));
@@ -145,7 +156,7 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     check(dc->EndDraw());
     c->OMSetRenderTargets(0,nullptr,nullptr);
     c->CopySubresourceRegion(g.copy.Get(),0,0,0,0,src,0,&source);
-    if(taskbarLens)c->GenerateMips(g.input.Get());
+    if(mipmaps)c->GenerateMips(g.input.Get());
     D3D11_VIEWPORT vp{std::floor(area.x*s),std::floor(area.y*s),std::ceil(area.w*s)+1,std::ceil(area.h*s)+1,0,1};
     c->RSSetViewports(1,&vp);c->RSSetState(nullptr);
     c->OMSetRenderTargets(1,&dst,nullptr);c->OMSetDepthStencilState(nullptr,0);c->OMSetBlendState(nullptr,nullptr,~0u);

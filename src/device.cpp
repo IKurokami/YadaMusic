@@ -547,6 +547,21 @@ void Canvas::replay(bool start){
     if(start)dc->BeginDraw();
     dc->DrawBitmap(scene.Get(),RectF(0,0,w(),h()),1,D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
 }
+void Canvas::blendPrevious(float opacity){
+    // After turnPage(), prior is the last live page, and page still holds
+    // the fading predecessor. Composite it once before reusing page.
+    if(framebuffer()||!page.bitmap||!prior.bitmap||opacity<=0||
+       page.source.w!=prior.source.w||page.source.h!=prior.source.h)return;
+    ComPtr<ID2D1Image> targetBefore;
+    dc->GetTarget(&targetBefore);
+    D2D1_MATRIX_3X2_F transform;
+    dc->GetTransform(&transform);
+    dc->SetTarget(prior.bitmap.Get());
+    dc->SetTransform(Matrix3x2F::Identity());
+    drawPage(prior.source,false,opacity);
+    dc->SetTarget(targetBefore.Get());
+    dc->SetTransform(transform);
+}
 void Canvas::beginPage(Rect r,Color background){
     if(framebuffer()){page.base=background;page.source=r;dib->beginPage(r,background);return;}
     // The live and previous panes persist. A rail drag temporarily lends us

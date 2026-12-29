@@ -45,14 +45,41 @@ PageLabel captionFor(const Destination& d){
 }
 bool samePage(const Destination& a,const Destination& b){
     if(a.page!=b.page||a.title!=b.title||a.playlist!=b.playlist)return false;
+    if(a.page==Page::Collection&&a.tab!=b.tab)return false;
     if(!a.music||!b.music)return !a.music&&!b.music;
     auto& x=a.music->query;auto& y=b.music->query;
     return x.page==y.page&&x.source.id==y.source.id&&x.text==y.text&&x.source.params==y.source.params;
 }
 }
+void App::rememberDestination(const Destination& next,bool restoring){
+    // History also owns the Recent thumbnails. Keep the newest visit to each
+    // destination and remap any live cards during a flick back to Home.
+    constexpr size_t limit=8;
+    auto remove=[&](int i){
+        if(pages.inOverview()&&!restoring){
+            std::erase_if(pages.order,[&](const auto& card){return card.index==i;});
+            for(auto& card:pages.order)if(card.index>i)--card.index;
+        }
+        auto& old=backstack[i].music;
+        if(old&&old.use_count()==1)retireMusic(std::move(old->result));
+        backstack.erase(backstack.begin()+i);
+    };
+    if(!restoring){
+        for(int i=int(backstack.size())-1;i>=0;--i){
+            auto& entry=backstack[i];
+            if(samePage(entry,next)||samePage(entry,dest)||
+               (entry.page==Page::Home&&(next.page==Page::Home||dest.page==Page::Home)))
+                remove(i);
+        }
+        if(samePage(dest,next))return;
+    }
+    if(backstack.size()>=limit)remove(0);
+    if(!pages.inOverview())captureItems();
+    backstack.push_back(dest);
+}
 void App::arriveHome(){
     if(dest.page!=Page::Home||modal||shade.active||expanded||pages.active()||searchFocus)return;
-    arrival.jump(reduce?1:0);arrival.to(1);
+    arrival.jump(reduce||canvas.bigSur?1:0);arrival.to(1);
     request();
 }
 void App::homeIndicator(Rect area){
@@ -148,10 +175,6 @@ void App::flickHome(double speed){
         pages.overview.to(0);
         if(dest.page!=Page::Home)go(Page::Home);
         return;
-    }
-    if(backstack.size()>=20){
-        std::erase_if(pages.order,[](auto& c){return c.index==0;});
-        for(auto& card:pages.order)if(card.index>0)--card.index;
     }
     go(Page::Home);
     nav.jump(1);arrival.jump(1);pageEntry=1;
@@ -779,8 +802,9 @@ void App::drawOverview(){
         auto cardScale=std::min(face.w/r.w,face.h/r.h);
         auto corners=[&](float outset=0.f){
             auto result=overview::cardCorners(edges,cardProgress,cardScale,outset);
-            if(pages.wide){
-                float round=std::clamp(face.h*.036f,5.f,12.f)+outset;
+            if(pages.wide||canvas.bigSur){
+                float round=(canvas.bigSur?std::clamp(face.h*.029f,5.f,10.f):
+                             std::clamp(face.h*.036f,5.f,12.f))+outset;
                 for(auto pair:{&result.top,&result.bottom}){
                     pair->leading=std::lerp(pair->leading,round,cardProgress);
                     pair->trailing=std::lerp(pair->trailing,round,cardProgress);
@@ -865,7 +889,8 @@ void App::drawOverview(){
             }
         }else{
             Rect mark=face.center(85,85);
-            canvas.form(mark,theme.tint,shape::Form::Cookie,1,-20+20*t);
+            if(canvas.bigSur)canvas.box(mark,12,theme.tint);
+            else canvas.form(mark,theme.tint,shape::Form::Cookie,1,-20+20*t);
             canvas.icon(icon,mark,38,theme.onTint,true);
         }
         canvas.box(face,0,Color::rgb(0x050614).alpha(.085f*depth*t));
@@ -879,7 +904,7 @@ void App::drawOverview(){
         if(season::festive()){
             if(highlight)canvas.box(face,corners(),hue.alpha(.22f));
         }else{
-            canvas.box(face,corners(),theme.surface.alpha(.34f*t*opacity),1);
+            if(!canvas.bigSur)canvas.box(face,corners(),theme.surface.alpha(.34f*t*opacity),1);
             if(highlight)canvas.box(face.inset(-3),corners(3),hue,3);
         }
         if(header>0&&pages.wide){
@@ -894,10 +919,10 @@ void App::drawOverview(){
                 if(face.h>104){
                     auto label=face.center(std::min(face.w-20,40.f+8.f*float(titleText.size())),32);
                     label.y=face.b()-label.h-9;
-                    canvas.box(label,16,shadeColor.alpha(.82f));
+                    canvas.box(label,canvas.bigSur?7:16,shadeColor.alpha(.82f));
                     canvas.text(titleText,label.inset(5),14,ink,620,Mid);
                 }
-                canvas.box(closeBox,16,shadeColor.alpha(.78f+.2f*closeNode.hover.unit()));
+                canvas.box(closeBox,canvas.bigSur?7:16,shadeColor.alpha(.78f+.2f*closeNode.hover.unit()));
                 canvas.icon(ic::close,closeBox,16,ink);
                 canvas.unmask();
             }
@@ -915,8 +940,9 @@ void App::drawOverview(){
                     overview::smooth(lift*full.h/std::max(12.f,card.tether.contact*.8f)):overview::smooth(pull*4);
                 canvas.mask(full,0,header*(1-depth*.4f)*opacity*(1-fade));
                 Rect stamp{anchor.x-6*delay,anchor.y+springY(card.badge),37,37};
-                canvas.form(stamp,theme.accent,i%2?shape::Form::SoftSquare:shape::Form::Cookie,
-                            1,-12+distance*23);
+                if(canvas.bigSur)canvas.box(stamp,8,theme.accent);
+                else canvas.form(stamp,theme.accent,i%2?shape::Form::SoftSquare:shape::Form::Cookie,
+                                 1,-12+distance*23);
                 canvas.icon(icon,stamp,20,theme.onAccent,true);
                 bool showClose=width>=anchor.w-2;
                 float inset=46.f;

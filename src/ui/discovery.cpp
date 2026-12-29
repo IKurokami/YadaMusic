@@ -30,18 +30,25 @@ void App::openTuner(){
     if(!pool.empty())pool.insert(pool.begin(),all.begin(),all.end());
     open({Page::Tuner,Tab::Songs,L"Music tuner",std::move(pool)});
 }
-void App::buildStation(){
+void App::buildStation(bool preview){
+    if(preview){stationRequest.request_stop();stationPreview.clear();}
     if(dest.page!=Page::Tuner||grouping||tunerArtists.empty())return;
+    auto caption=tunerArtists.front()+L" radio";
+    if(tunerArtists.size()>1)caption=std::format(L"{} + {} radio",tunerArtists.front(),tunerArtists.size()-1);
+    if(!preview&&!stationPreview.empty()){
+        stationRequest.request_stop();
+        open({Page::Collection,Tab::Songs,std::move(caption),std::exchange(stationPreview,{})});
+        return;
+    }
     std::vector<Ids> selectedArtists;
     for(auto& name:tunerArtists)if(auto group=findArtist(groups,artistsByName,name))
         selectedArtists.push_back(group->ids);
     if(selectedArtists.empty())return;
-    auto caption=tunerArtists.front()+L" radio";
-    if(tunerArtists.size()>1)caption=std::format(L"{} + {} radio",tunerArtists.front(),tunerArtists.size()-1);
     stationRequest.request_stop();stationRequest=std::stop_source{};
     auto stop=stationRequest.get_token();
-    auto deliver=[this,stop,caption=std::move(caption)](Ids station)mutable{
+    auto deliver=[this,stop,preview,caption=std::move(caption)](Ids station)mutable{
         if(stop.stop_requested()||dest.page!=Page::Tuner||station.empty())return;
+        if(preview){stationPreview=std::move(station);request();return;}
         open({Page::Collection,Tab::Songs,std::move(caption),std::move(station)});
     };
     Ids pool=variety?items:Ids{};
@@ -62,34 +69,50 @@ void App::buildStation(){
     });
 }
 void App::tuner(){
-    heading(L"Music tuner",ic::arrow_back);
+    heading(canvas.bigSur?L"Radio":L"Music tuner",ic::arrow_back);
     if(grouping){empty(ic::radio,L"Gathering artists…",{});return;}
-    float x=mainRect.x+24,w=mainRect.w-48,y=mainRect.y+80;
+    float x=mainRect.x+24,w=mainRect.w-48,y=pageContent().y+80;
     if(groups.empty()){
         empty(ic::radio,L"Find an artist",L"Pick a song on Home or add music from your PC.",A::GoHome,L"Go to Home");
         return;
     }
-    auto canBuild=!tunerArtists.empty();
-    auto& playButton=node(A::BuildStation,{x+w-168,y-57,168,44},L"Create radio");
-    playButton.disabled=!canBuild;
-    Rect create=playButton.bounds.inset(2*playButton.press.unit());
-    auto bg=canBuild?theme.accent:theme.low,ink=canBuild?theme.onAccent:theme.sub;
-    canvas.box(create,22-8*playButton.press.unit(),bg);state(playButton,create,22,ink);
-    canvas.rotatingIcon(ic::radio,{create.x+12,create.y,30,create.h},21,ink,playButton.hover.unit()*15,true);
-    canvas.text(L"Create radio",{create.x+46,create.y,create.w-58,create.h},15,ink,650,Mid);
-    bool compact=w<560||mainRect.h<540;
+    if(canvas.bigSur){
+        barTools=Tools::Radio;
+        y=pageContent().y+10;
+    }else{
+        auto canBuild=!tunerArtists.empty();
+        auto& playButton=node(A::BuildStation,{x+w-168,y-57,168,44},L"Create radio");
+        playButton.disabled=!canBuild;
+        Rect create=playButton.bounds.inset(2*playButton.press.unit());
+        auto bg=canBuild?theme.accent:theme.low,ink=canBuild?theme.onAccent:theme.sub;
+        canvas.box(create,canvas.bigSur?7:22-8*playButton.press.unit(),bg);state(playButton,create,canvas.bigSur?7:22,ink);
+        canvas.rotatingIcon(ic::radio,{create.x+12,create.y,30,create.h},21,ink,playButton.hover.unit()*15,true);
+        canvas.text(L"Create radio",{create.x+46,create.y,create.w-58,create.h},15,ink,650,Mid);
+    }
+    bool compact=w<560||pageContent().h<540;
     auto feature=Rect{x,y,w,compact?80.f:112.f};
-    canvas.box(feature,28,theme.tint);
+    canvas.box(feature,canvas.bigSur?10:28,theme.tint);
     auto label=tunerArtists.empty()?Str(L"Choose artists"):std::format(L"{} selected",tunerArtists.size());
-    auto count=std::min(4,int(tunerArtists.size()));
+    const bool hasPreview=!stationPreview.empty()&&!previewScope;
+    auto count=std::min(4,int(hasPreview?stationPreview.size():tunerArtists.size()));
     float d=compact?49.f:73.f;
-    auto titleWidth=w-std::max(2,count)*d*.66f-82;
+    float step=std::min(d*.66f,std::max(0.f,(w-204-d)/std::max(1,count-1)));
+    auto titleWidth=w-d-std::max(1,count-1)*step-53;
+    if(hasPreview)label=std::format(L"{} {}",stationPreview.size(),stationPreview.size()==1?L"song":L"songs");
     canvas.text(label,{x+21,feature.cy()-31,titleWidth,35},compact?22.f:26.f,theme.onTint,760);
-    canvas.text(compact?L"Build your station":L"Make a station from your library and discoveries.",
-        {x+21,feature.cy()+6,titleWidth,24},14,theme.onTint.alpha(.82f),520);
+    constexpr View blends[]={L"Selected artists only",L"Mix in other artists",L"Explore more artists"};
+    canvas.text(blends[variety],{x+21,feature.cy()+6,titleWidth,24},14,theme.onTint.alpha(.82f),520);
     for(int i=std::max(2,count)-1;i>=0;--i){
-        auto b=Rect{feature.r()-d-23-i*d*.66f,feature.cy()-d*.5f,d,d};
-        auto angle=17.f-i*26.f+13*(1-nav.unit());
+        auto b=Rect{feature.r()-d-23-i*step,feature.cy()-d*.5f,d,d};
+        auto angle=17.f-i*26.f+13*(canvas.bigSur?0.f:1-nav.unit());
+        if(i&&step<10)continue;
+        if(hasPreview&&i<count){
+            auto trackId=stationPreview[i];
+            canvas.box(b.inset(-2),canvas.bigSur?9:15,theme.tint);
+            cover(trackId,b,canvas.bigSur?7:13);
+            continue;
+        }
+        if(hasPreview)continue;
         if(i>=count){
             canvas.form(b,i?theme.alt:theme.accent,i?shape::Form::SoftSquare:shape::Form::Sunny,.9f,angle);
             canvas.icon(i?ic::artist:ic::radio,b,26,i?theme.onAlt:theme.onAccent);
@@ -111,7 +134,7 @@ void App::tuner(){
     beginScroll(y);
     int cols=std::clamp(int(w/143),3,10);
     float gap=groups::gap,slot=(w+gap)/cols,s=std::min(slot-28,117.f),rh=s+55;
-    int first=std::max(0,int(scroll.get()/rh)-1)*cols;
+    int first=std::max(0,int((scroll.get()+scroller.y-y)/rh)-1)*cols;
     int total=int(groups.size());
     int end=std::min(total,first+(int(scroller.h/rh)+3)*cols);
     for(int i=first;i<end;++i){
@@ -211,12 +234,12 @@ float App::speedDialView(float x,float y,float w){
         corners=groups::clipCorners(corners,sb.y,sb.b(),scroller.y,scroller.b(),22.f,colIdx==0,colIdx+1==inRow);
         groupTile(b,corners,mix(theme.low,theme.tint,n.color.unit()),n,theme.ink);
         Rect photo{b.x+7,b.cy()-25,50,50};
-        albumCard(n,id,{},photo,13+10*h,0);
+        albumCard(n,id,{},photo,canvas.bigSur?7:13+10*h,0);
         titleLine(n,track->title,{b.x+68,b.cy()-23,b.w-80,24},15,id==current?theme.onTint:theme.ink,665);
         canvas.text(track->artist,{b.x+68,b.cy()+2,b.w-80,20},13,id==current?theme.onTint.alpha(.82f):theme.sub,520);
         if(h>.01f||id==current){
             float a=id==current?1:h;
-            canvas.box(photo,13+10*h,Color::rgb(0x080b14).alpha(a*.46f));
+            canvas.box(photo,canvas.bigSur?7:13+10*h,Color::rgb(0x080b14).alpha(a*.46f));
             canvas.play(photo.center(31,31),id==current?morph.unit():0,Color::rgb(0xffffff).alpha(a));
         }
     }
@@ -351,7 +374,7 @@ float App::detailHero(float x,float y,float w,View caption,View subtitle,View im
     if(screen(r).b()<scroller.y||screen(r).y>scroller.b())return y+height+14;
     bool artistSource=source.kind==yt::Kind::Channel;
     auto heroMotion=motion(r);
-    auto& n=node({A::MusicOfficial,0,-1},r,L"Open in YouTube Music");
+    auto& n=node({A::MusicCopyLink,0,-1},r,L"Copy link");
     LiftOrigin origin(*this,n);
     n.disabled=!source.valid();
     n.status=caption;
@@ -362,7 +385,7 @@ float App::detailHero(float x,float y,float w,View caption,View subtitle,View im
     }
     auto bg=theme.tint;
     auto ink=theme.onTint;
-    canvas.box(r,28,bg);canvas.mask(r,28);
+    canvas.box(r,canvas.bigSur?10:28,bg);canvas.mask(r,canvas.bigSur?10:28);
     float h=n.hover.unit();
     float s=height-23,drift=reduce?0:std::clamp(scroll.get()/height,-.5f,1.f);
     Rect art{x+14,y+12,s,s};
@@ -376,7 +399,7 @@ float App::detailHero(float x,float y,float w,View caption,View subtitle,View im
     auto tx=art.r()+25,tw=r.r()-tx-57;
     canvas.text(caption,{tx,r.cy()-53,tw,68},w<605?21.f:26.f,ink,755,Left,0,true,-.44f);
     canvas.text(subtitle,{tx,r.cy()+23,tw,25},14.5f,ink.alpha(.79f),550);
-    if(!n.disabled)canvas.rotatingIcon(ic::open_in_new,{r.r()-55,r.y+13,44,44},22,ink,14*h);
+    if(!n.disabled)canvas.rotatingIcon(ic::content_copy,{r.r()-55,r.y+13,44,44},22,ink,14*h);
     canvas.unmask();state(n,r,28,ink);
     return y+height+14;
 }

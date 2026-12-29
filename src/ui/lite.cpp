@@ -10,11 +10,16 @@ Str App::mixTitle()const{return fx.studio.eq.enabled?L"Equalizer":L"Original";}
 void App::remixPanel(){
     float inset=mainRect.w<690?16.f:24.f;
     float w=std::min(960.f,mainRect.w-2*inset);
-    float x=mainRect.cx()-w*.5f,y=mainRect.y+14;
-    button(A::Back,{x,y,42,42},ic::arrow_back,L"Back",theme.low,theme.ink);
-    canvas.text(L"Sound",{x+56,y,w-170,42},28,theme.ink,740);
-    pill(A::StudioReset,{x+w-104,y+1,104,40},ic::refresh,L"Reset EQ",theme.tint,theme.onTint,false,13);
-    y+=56;
+    float x=mainRect.cx()-w*.5f,y=pageContent().y+14;
+    if(canvas.bigSur){
+        heading(L"Sound",ic::arrow_back);
+        barTools=Tools::Equalizer;
+    }else{
+        button(A::Back,{x,y,42,42},ic::arrow_back,L"Back",theme.low,theme.ink);
+        canvas.text(L"Sound",{x+56,y,w-170,42},28,theme.ink,740);
+        pill(A::StudioReset,{x+w-104,y+1,104,40},ic::refresh,L"Reset EQ",theme.tint,theme.onTint,false,13);
+        y+=56;
+    }
     beginScroll(y);
     auto height=std::clamp(mainRect.b()-y-24,w<626?345.f:305.f,550.f);
     studioEq({x,y,w,height},fx.studio);

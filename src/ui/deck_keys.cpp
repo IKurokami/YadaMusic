@@ -156,8 +156,9 @@ void App::deckKeyAction(Action a){
 void App::deckKeyPanel(float x,float y,float w){
     auto& k=deckKeys;
     bool narrowPanel=w<680;
-    button(A::DeckKeys,{x,y,42,42},ic::arrow_back,L"Back to Remix",theme.low,theme.ink);
-    canvas.text(L"DJ keys",{x+52,y,130,42},narrowPanel?22.f:29.f,theme.ink,750);
+    if(canvas.bigSur){barTitle=L"DJ keys";barBack=true;}
+    else button(A::DeckKeys,{x,y,42,42},ic::arrow_back,L"Back to Remix",theme.low,theme.ink);
+    if(!canvas.bigSur)canvas.text(L"DJ keys",{x+52,y,130,42},narrowPanel?22.f:29.f,theme.ink,750);
     pill({A::DeckKeys,1},{x+w-224,y,108,42},ic::keyboard,k.enabled?L"Keys on":L"Keys off",
          k.enabled?theme.accent:theme.high,k.enabled?theme.onAccent:theme.ink,k.enabled);
     pill({A::DeckKeys,2},{x+w-110,y,110,42},ic::refresh,L"Defaults",theme.tint,theme.onTint);

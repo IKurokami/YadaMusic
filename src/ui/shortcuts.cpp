@@ -227,7 +227,7 @@ void App::shortcutHeader(DialogLayer& layer,float s,float margin,float top,bool 
             float radius=r.h*.5f;
             canvas.panelGlass(r,radius,theme,mx,my,hover*fold*fade);
             canvas.box(r,radius,mix(theme.high,theme.surface,hover).alpha(fade*fold*(1-.14f*hover)));
-            if(!season::festive())canvas.box(r.inset(.5f),radius-.5f,theme.ink.alpha(.18f*fold*hover*fade),1);
+            if(!canvas.bigSur&&!season::festive())canvas.box(r.inset(.5f),radius-.5f,theme.ink.alpha(.18f*fold*hover*fade),1);
         }
         return r;
     };

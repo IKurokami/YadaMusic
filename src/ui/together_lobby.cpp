@@ -10,8 +10,8 @@ void App::roomField(Rect r,int index,View hint,float s,bool active){
     auto& n=node({A::Field,Id(index)},r,hint);
     n.edit=true;
     bool editing=active&&typing&&editIndex==index;
-    canvas.box(r,17*s,theme.ink.alpha(index?.085f:.034f));
-    if(editing||(keyboard&&focus==n.key))focusLayer(r,17*s,theme.accent,1.5f);
+    canvas.box(r,(canvas.bigSur?8:17)*s,theme.ink.alpha(index?.085f:.034f));
+    if(editing||(keyboard&&focus==n.key))focusLayer(r,(canvas.bigSur?8:17)*s,theme.accent,1.5f);
     float start=(index?39:13)*s;
     if(index)canvas.icon(ic::content_paste,{r.x+10*s,r.y,22*s,r.h},18*s,theme.sub);
     else canvas.icon(ic::edit,{r.r()-31*s,r.y,22*s,r.h},16*s,theme.sub);
@@ -77,7 +77,9 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         auto networkName=valid?t.networks[t.network].name:Str(t.scanning?L"Checking networks…":L"No active network");
         auto address=valid?t.networks[t.network].address:Str(t.scanning?L"Looking for a LAN or VPN":L"Connect to a LAN or VPN");
         auto& n=node({A::Listen,T::Choose,nextIndex},line,networkName);
-        n.status=address;canvas.box(line,15*s,soft);state(n,line,15*s,ink);
+        n.status=address;
+        float corner=(canvas.bigSur?7:15)*s;
+        canvas.box(line,corner,soft);state(n,line,corner,ink);
         canvas.icon(valid&&t.networks[t.network].link==lan::Link::Lan?ic::settings_ethernet:ic::lock,
                     {line.x+8*s,line.y,26*s,line.h},19*s,blue);
         float w=line.w-(compact?111:76)*s;
@@ -211,7 +213,7 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         auto& copyNode=node({A::Listen,T::Copy},copyTarget,copied?L"Invite copied":L"Copy invite");
         float p=copyNode.press.unit(),h=copyNode.hover.unit();
         Rect face=copyDraw.inset(1.5f*p-.5f*h);
-        canvas.box(face,16*s,copied?theme.alt:theme.tint);
+        canvas.box(face,(canvas.bigSur?8:16)*s,copied?theme.alt:theme.tint);
         state(copyNode,face,16*s,copied?theme.onAlt:theme.onTint);
         canvas.icon(copied?ic::check:ic::content_copy,face,20*s,copied?theme.onAlt:theme.onTint);
         canvas.unclip();
@@ -327,7 +329,7 @@ void App::roomLobby(Rect r,float s,float open,bool activePanel){
         float ph=std::max(1.f,58*s*kv);
         Rect prompt{list.x,list.y,list.w,ph};
         canvas.clip(prompt);
-        canvas.box(fullPrompt,18*s,theme.tint);
+        canvas.box(fullPrompt,(canvas.bigSur?10:18)*s,theme.tint);
         float d=36*s;
         Rect portrait{fullPrompt.x+10*s,fullPrompt.cy()-d*.5f,d,d};
         drawRoomPhoto(guest.photo,portrait,guest.shape,guest.name,kv);
@@ -483,7 +485,7 @@ void App::avatarPanel(float s){
     auto target=full.center(w,h);
     auto r=mix(t.avatarBox,target,u);
     auto hero=target.center(94*s,94*s).move(0,-78*s);
-    auto radius=std::min(34*s,r.h*.5f);
+    auto radius=std::min((canvas.bigSur?15:34)*s,r.h*.5f);
     auto visibleBefore=visible.size();
     if(t.avatarOpen){
         blockBelow();scope=73;

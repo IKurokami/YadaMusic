@@ -172,10 +172,30 @@ void App::action(Action a){
     metrics.commands.push_back({a.type,op,ms,disable&&!audio->mic.active()});
     if(a.type==A::Listen&&a.arg==Together::Compose&&!metrics.firstComposeMs)metrics.firstComposeMs=ms;
 }
+void App::applyInterfaceStyle(bool music){
+    canvas.bigSur=music;
+    // A thumbnail is already painted in the old style. Keep its
+    // destination, but never replay those pixels after a switch.
+    for(auto& entry:backstack){
+        entry.preview.Reset();entry.items.clear();entry.redrawPreview=true;
+    }
+    sidebar={};
+    pullRefresh={};
+    musicTransition={};
+    cachedFrame=false;previewReady=false;
+    nav.jump(1);panel.jump(sidePlayer(dest.page));dockOrigin={};
+    updateTheme(true);
+}
 void App::performAction(Action a){
+    if(a.type!=A::InterfaceStyle&&styleReveal.active()){
+        if(styleReveal.pending)applyInterfaceStyle(styleReveal.toMusic);
+        styleReveal={};
+    }
     if(a.type==A::Setup){
         if(modal)return;
-        if(guide.active)setupAction(a.arg,a.slot);
+        if(guide.active&&guide.layoutPeek==Guide::Peek::Holding&&a.arg==Guide::Restart)
+            setupKey(VK_ESCAPE,false);
+        else if(guide.active)setupAction(a.arg,a.slot);
         else if(a.arg==Guide::Restart&&loaded&&dest.page==Page::Settings){
             lostFocus();
             startGuide();
@@ -261,9 +281,15 @@ void App::performAction(Action a){
                 if(tunerArtists.size()<30)tunerArtists.push_back(name);
                 else showToast(L"Choose up to 30 artists");
             }
+            buildStation(true);
         }
         break;
-    case A::TunerMode:stationRequest.request_stop();variety=std::clamp(int(id),0,2);break;
+    case A::TunerMode:
+        if(int(id)!=variety){
+            variety=std::clamp(int(id),0,2);
+            buildStation(true);
+        }
+        break;
     case A::BuildStation:buildStation();break;
     case A::Maximize:ShowWindow(hwnd,IsZoomed(hwnd)?SW_RESTORE:SW_MAXIMIZE);break;
     case A::Close:PostMessageW(hwnd,WM_CLOSE,0,0);break;
@@ -273,7 +299,17 @@ void App::performAction(Action a){
         if(immersive)fullscreen(false);
         if(upNext.open)toggleUpNext(false);
         hide();expanded=false;
-        if(Page(id)==Page::Queue&&dest.page==Page::Queue)back();
+        if(Page(id)==Page::Settings&&dest.page==Page::Settings){
+            // Toggling the Settings button closes the whole surface, including
+            // a Control Center that may have launched it before a style change.
+            if(searchFocus)dismissSearch();
+            dest.viaPanel=false;
+            back();
+        }else if(Page(id)==Page::Library&&a.slot>0&&a.slot<=int(Tab::Genres)+1){
+            auto tab=Tab(a.slot-1);
+            if(dest.page==Page::Library)performAction({A::Tab,Id(tab)});
+            else open({Page::Library,tab,{},{},false});
+        }else if(Page(id)==Page::Queue&&dest.page==Page::Queue)back();
         else go(Page(id));
         if(Page(id)==Page::Remix&&a.slot==1)remixJump={1,false};
         if(Page(id)==Page::Queue){scroll.bounds(double(playback.queue.size())*68,mainRect.h,reduce);scroll.jump(std::max(0.,double(playback.cursor)*68-70));}
@@ -380,7 +416,10 @@ void App::performAction(Action a){
     case A::Tab:
         if(dest.tab!=Tab(id)){
             tabDirection=int(id)>int(dest.tab)?1:-1;
-            tabArrival.jump(0);tabArrival.to(1);
+            if(canvas.bigSur&&dest.page==Page::Library){
+                pageMotion(false,dest.page);
+                previewReady=false; // Tabs do not push a destination onto Back.
+            }else{tabArrival.jump(0);tabArrival.to(1);}
             pendingSort.reset();dest.tab=Tab(id);pageRows={};libraryDirty=true;
         }
         scroll.jump(0);break;
@@ -492,7 +531,7 @@ void App::performAction(Action a){
         if(coverLyrics){toggleCoverLyrics(true);expanded=false;break;}
         if(expanded)expanded=false;
         else if(id==1&&panel.goal>0)mini=true;
-        else if(canvas.w()>=1030&&mini&&!bottomPlayer(dest.page))mini=false;
+        else if(!canvas.bigSur&&canvas.w()>=1030&&mini&&!bottomPlayer(dest.page))mini=false;
         else expanded=true;
         break;
     case A::Lyrics:
@@ -793,6 +832,26 @@ void App::performAction(Action a){
         break;
     case A::ResetTimer:stopAt=0;KillTimer(hwnd,4);hide();break;
     case A::CycleTheme:themeMode=id?int(id-1):(dark?1:2);updateTheme();break;
+    case A::InterfaceStyle:
+        if(id>1)break;
+        if(styleReveal.pending&&canvas.bigSur==bool(id))styleReveal={};
+        if(canvas.bigSur!=bool(id)){
+            if(!guide.active&&!reduce&&!cfg.preview&&dest.page==Page::Settings&&
+               dest.settings==SettingsTab::Themes&&!modal&&!canvas.framebuffer()){
+                if(styleReveal.before.bitmap){
+                    // Reverse the exact same wave on a rapid second click.
+                    applyInterfaceStyle(bool(id));
+                }else{
+                    styleReveal.pending=true;
+                    styleReveal.toMusic=bool(id);
+                    request();
+                }
+            }else{
+                styleReveal={};
+                applyInterfaceStyle(bool(id));
+            }
+        }
+        break;
     case A::Dynamic:dynamic=!dynamic;updateTheme();break;
     case A::GlassEnabled:
         if(!highContrast){glassEnabled=!glassEnabled;canvas.solidMaterials=!glassEnabled;}
@@ -851,6 +910,17 @@ void App::performAction(Action a){
         if(!updates::root().empty()){
             showToast(L"Checking for updates…");
             openExternal((exeDir()/L"YadaUpdate.exe").native(),L"Could not start the updater");
+        }
+        break;
+    case A::UpdateReady:
+        if(!modal&&!updateVersion.empty())show(Dialog::UpdateReady);
+        break;
+    case A::RestartUpdate:
+        if(dialog()==Dialog::UpdateReady&&!closing&&!restartRequested&&!cfg.preview&&loaded){
+            refreshUpdate();
+            if(updateVersion.empty()){messageError(L"The update is no longer available.");break;}
+            restartRequested=PostMessageW(hwnd,WM_CLOSE,0,0)!=FALSE;
+            if(!restartRequested)messageError(L"Could not restart YadaMusic. Try again.");
         }
         break;
     case A::Project:

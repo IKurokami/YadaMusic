@@ -17,12 +17,13 @@ Str byline(const yt::Entry& e){
 }
 }
 float App::searchHeading(bool local){
-    float x=mainRect.x+24,y=mainRect.y+19,w=mainRect.w-48;
+    float x=mainRect.x+24,y=pageContent().y+19,w=mainRect.w-48;
     bool stack=w<471,miniSource=w<576&&!stack;
     float sources=std::min(w-49,miniSource?209.f:268.f);
     auto target=Rect{x+2,y,stack?w-3:w-sources-69,43};
     float size=w>636?31.f:26.f;
     auto& i=island;
+    if(canvas.bigSur)barBack=!backstack.empty();
     auto queryWidth=canvas.text(i.submitted,{0,0,2048,45},size,{},725);
     if(queryWidth>target.w)size=std::max(21.f,size*target.w/queryWidth);
     if(i.title.advance(target,size,725,dt,reduce))moving=true;
@@ -146,7 +147,7 @@ void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
     float capw=canvas.text(caption,{0,0,184,h},14,{},680);
     Rect go{r.x+pad,actionTop,std::min(tw,capw+54),h};
     auto goInk=theme.onAccent;
-    canvas.box(go,h*.5f-6*down,theme.accent);
+    canvas.box(go,canvas.bigSur?7:h*.5f-6*down,theme.accent);
     canvas.icon(adding?ic::add:playable?(selected&&playing?ic::pause:ic::play_arrow):ic::arrow_forward,
         {go.x+11+2*hotness,go.y,23,h},21,goInk,true);
     canvas.text(caption,{go.x+38,go.y,go.w-41,h},14,goInk,680);
@@ -154,7 +155,7 @@ void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
         auto left=go.r()+7;
         if(tw>=go.w+2*h+12){
             if(local)button({A::Like,id,slot},{left,go.y,h,h},ic::favorite,track->liked?L"Unlike":L"Like",ink.alpha(.09f),ink,20,99,track->liked,track->liked);
-            else button({A::MusicOfficial,0,slot},{left,go.y,h,h},ic::open_in_new,L"Open in YouTube Music",ink.alpha(.09f),ink,19);
+            else button({A::MusicCopyLink,0,slot},{left,go.y,h,h},ic::content_copy,L"Copy link",ink.alpha(.09f),ink,19);
             left+=h+4;
         }
         if(left+h<photo.x-3)button({local?A::More:A::MusicMore,id,slot},{left,go.y,h,h},ic::more_vert,L"Song options",ink.alpha(.09f),ink,20);
@@ -181,15 +182,15 @@ void App::searchTrack(Rect r,size_t index,int rank,groups::Ends outline){
         left+=27;
     }
     Rect photo{left,r.cy()-23,entry.kind==K::Video?71.f:46.f,46};
-    albumCard(n,id,entry.image,photo,12+4*hover,0,true);
+    albumCard(n,id,entry.image,photo,canvas.bigSur?7:12+4*hover,0,true);
     if(hover>.01f||selected||roomSearch()){
         auto a=selected||roomSearch()?1.f:hover;
-        canvas.box(photo,12+4*hover,Color::rgb(0).alpha(.36f*a));
+        canvas.box(photo,canvas.bigSur?7:12+4*hover,Color::rgb(0).alpha(.36f*a));
         canvas.rotatingIcon(roomSearch()?ic::add:selected&&playing?ic::graphic_eq:ic::play_arrow,photo,23,Color::rgb(0xffffff).alpha(a),-17*(1-a),true);
     }
     float right=r.r()-91;
     connected({right,r.cy()-20,83,40},{
-        {{A::MusicOfficial,0,slot},ic::open_in_new,L"Open in YouTube Music",false,Tone::Row},
+        {{A::MusicCopyLink,0,slot},ic::content_copy,L"Copy link",false,Tone::Row},
         {{A::MusicMore,id,slot},ic::more_vert,L"Song options",false,Tone::Row}
     });
     if(entry.seconds&&r.w>427){
@@ -220,7 +221,7 @@ void App::searchTile(Rect r,size_t index,groups::Corners corners){
     Rect inner=r.inset(8);
     auto d=std::max(24.f,inner.h-57.f);
     auto source=Rect{inner.x,inner.y,inner.w,d};
-    float radius=std::min(d*.19f,20.f)+5*hover-4*down;
+    float radius=canvas.bigSur?8.f:std::min(d*.19f,20.f)+5*hover-4*down;
     if(e.kind==K::Album){
         // Give an album a visible vinyl edge without cutting the square art.
         source.w=d;
@@ -254,8 +255,8 @@ void App::searchTile(Rect r,size_t index,groups::Corners corners){
     if(video){
         button({A::MusicMore,id,slot},{inner.r()-35,source.b()+10,36,36},ic::more_vert,L"Song options",
             theme.surface.alpha(.76f),ink,19);
-        button({A::MusicOfficial,0,slot},{source.x+7,source.y+7,32,32},ic::open_in_new,
-            L"Open in YouTube Music",Color::rgb(0x11111a).alpha(.73f),Color::rgb(0xffffff),17);
+        button({A::MusicCopyLink,0,slot},{source.x+7,source.y+7,32,32},ic::content_copy,
+            L"Copy link",Color::rgb(0x11111a).alpha(.73f),Color::rgb(0xffffff),17);
     }
 }
 float App::searchResults(float x,float y,float w){
@@ -346,7 +347,7 @@ float App::searchGroup(size_t g,float x,float y,float w){
                 Rect target{x+w-120,y+2,120,36};
                 auto caption=expandedGroup?Str(L"Show less"):std::format(L"Show all {}",count);
                 auto& n=node({A::SearchExpand,g},target,caption+L" · "+Str(names[g]),expandedGroup);
-                canvas.box(target,18-5*n.press.unit(),theme.low);
+                canvas.box(target,canvas.bigSur?7:18-5*n.press.unit(),theme.low);
                 state(n,target,18,theme.ink);
                 canvas.text(caption,{target.x+8,target.y,83,target.h},13,theme.ink,640,Mid);
                 canvas.rotatingIcon(ic::expand_more,{target.r()-34,target.y,28,target.h},19,theme.ink,180*u);

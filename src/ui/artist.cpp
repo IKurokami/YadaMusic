@@ -193,6 +193,7 @@ App::ArtistPhoto App::artistPhoto(const Ids& ids)const{
 // A page and the artist currently being peeked at can be different.
 // Keep each palette warm while the list scrolls or the player changes.
 Theme App::artistTheme(View name,ArtistPhoto photo){
+    if(canvas.bigSur)return theme;
     auto& cached=artistPalettes[previewControls?1:0];
     auto artistKey=stableId(name);
     bool same=cached.artist==artistKey&&cached.dark==dark&&cached.target.surface.a>0;
@@ -290,9 +291,11 @@ App::ArtistColors App::artistImage(Rect r,View name,ArtistPhoto photo,ArtistLayo
     if(hero){
         // The last pixel is the same live background as the song list.
         // Anchor the ramp to the caption on short and wide windows alike.
-        float start=previewControls?std::clamp(r.h-166.f,r.h*.35f,r.h*.5f):
-                                    std::clamp(r.h*.5f-100.f,r.h*.10f,r.h*.31f);
-        canvas.fadeMask({r.x,r.y+start,r.w,r.h-start});
+        float start=previewControls?r.h*.105f:std::clamp(r.h*.5f-100.f,r.h*.10f,r.h*.31f);
+        // In a preview, clear busy artwork behind the name and controls
+        // with one continuous opacity ramp into the tinted sheet.
+        float end=previewControls?std::clamp(r.h-112.f,r.h*.50f,r.h*.66f):r.h;
+        canvas.fadeMask({r.x,r.y+start,r.w,end-start});
     }else if(row&&previewControls){
         canvas.fadeMask({r.x+r.w*.54f,r.y,r.w*.46f,r.h},true);
     }
@@ -343,7 +346,8 @@ void App::artistTile(Control& n,Rect bounds,View name,View info,ArtistPhoto phot
     auto b=outline?bounds:bounds.inset(1.7f*p);
     if(b.w<4||b.h<4)return;
     float radius=std::min({b.w*.5f,b.h*.5f,topResult?26.f:20.f+3*h-5*p});
-    if(outline)canvas.mask(b,*outline);
+    if(canvas.bigSur)canvas.mask(b,sur::tileRadius(b));
+    else if(outline)canvas.mask(b,*outline);
     else canvas.mask(b,radius);
     bool shortTile=b.h<102;
     if(shortTile&&b.w>=164){
@@ -447,11 +451,15 @@ float App::artistPage(View name){
     auto catalog=dest.music.get();
     bool hasSongs=online?catalog->hasTracks:!items.empty();
     bool limited=online&&(!catalog->result->more.empty()||catalog->result->limited);
-    float height=lift::artistHeight(mainRect);
+    float height=lift::artistHeight(mainRect)+pageContent().y-mainRect.y;
     Rect hero{mainRect.x,mainRect.y,mainRect.w,height};
     bool section=!online||(!catalog->result->rows.empty()&&
                  (catalog->lines.empty()||!catalog->lines.front().header));
     float bottom=hero.b()+12+(section?42.f:0.f);
+    if(canvas.bigSur){
+        barBack=true;
+        if(online)barTools=Tools::Catalog;
+    }
     if(screen({hero.x,hero.y,hero.w,bottom-hero.y}).b()<=scroller.y)return bottom;
     auto photo=online?artistPhoto(catalog->query.source,catalog->result->image):artistPhoto(items);
     Str info;
@@ -465,8 +473,8 @@ float App::artistPage(View name){
     }
     auto hit=hero;
     if(hasSongs)hit.h-=74;
-    auto& n=node(online?Action{A::MusicOfficial,0,-1}:Action{A::PlayAll,1},hit,
-                 online?L"Open in YouTube Music":L"Play collection");
+    auto& n=node(online?Action{A::MusicCopyLink,0,-1}:Action{A::PlayAll,1},hit,
+                 online?L"Copy link":L"Play collection");
     n.disabled=online?!catalog->query.source.valid():!hasSongs;
     n.status=name;n.artwork=screen(hero).intersect(hitClip);
     ArtistColors colors;
@@ -475,12 +483,12 @@ float App::artistPage(View name){
         canvas.clip(hero);
         colors=artistImage(hero,name,photo,ArtistLayout::Hero);
         artistCaption(hero,name,info,colors);
-        if(online)canvas.icon(ic::open_in_new,{hero.r()-62,hit.b()-46,42,42},21,theme.ink.alpha(.83f));
+        if(online)canvas.icon(ic::content_copy,{hero.r()-62,hit.b()-46,42,42},21,theme.ink.alpha(.83f));
         if(keyboard&&focus==n.key)focusLayer(hit,25,theme.ink,2,4);
         canvas.unclip();
     }
-    button(A::Back,{hero.x+18,hero.y+16,44,44},ic::arrow_back,L"Back",colors.shade.alpha(.73f),theme.ink,22);
-    if(online)musicTools({hero.r()-158,hero.y+17,136,42},Tone::Soft,catalog->busy);
+    if(!canvas.bigSur)button(A::Back,{hero.x+18,pageContent().y+16,44,44},ic::arrow_back,L"Back",colors.shade.alpha(.73f),theme.ink,22);
+    if(online&&!canvas.bigSur)musicTools({hero.r()-158,pageContent().y+17,136,42},Tone::Soft,catalog->busy);
     if(hasSongs){
         Part parts[]={
             {online?A::MusicPlay:A::PlayAll,ic::play_arrow,online?L"Play":L"Play all"},

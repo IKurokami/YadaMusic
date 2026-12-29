@@ -9,7 +9,7 @@ struct IslandMotion {
     static constexpr double hold=.33;
     enum class Axis { Free, Pull, Volume, Search, Ignore };
     Axis axis=Axis::Free;
-    Spring pressure,panel,stage,sway,meter;
+    Spring pressure,core,panel,stage,sway,meter;
     double down{},meterUntil{};
     // The held state has a square sleeve with its playback controls in the
     // lower colour falloff. Keep the controls above the shortest window.
@@ -18,10 +18,15 @@ struct IslandMotion {
     bool touching{},moved{},held{},pinned{},committing{},queued{},searching{},shortcuts{};
     bool overlay()const{return pinned||committing||searching;}
     bool shown()const{return touching||overlay()||panel.active()||panel.x>.001||
-                            pressure.active()||stage.active()||meter.active()||meter.x>0;}
+                            pressure.active()||core.active()||stage.active()||meter.active()||meter.x>0;}
     bool pulling()const{return touching&&axis==Axis::Pull;}
     static float travel(float h){return std::clamp(.31f*h,158.f,250.f);}
     static float ease(float x){x=std::clamp(x,0.f,1.f);return x*x*(3-2*x);}
+    // Transfer the indentation into the expanding panel, before its
+    // transport controls appear. Never deform a pinned player's buttons.
+    float squeezeWeight()const{
+        return (1-ease(panel.unit()/.29f))*(1-ease(meter.unit()/.65f));
+    }
     float bottom(float shellBottom,float h)const{
         return std::lerp(shellBottom,h,stage.unit());
     }
@@ -32,7 +37,7 @@ struct IslandMotion {
         dy=0;touching=true;moved=held=false;
         restBottom=rest;
         grabOffset=visible>0?visible-py:0;
-        pressure.to(1);sway.to(0);
+        pressure.to(!pinned);sway.to(0);
     }
     void holdIfReady(double time,bool playable){
         if(!touching||moved||held||time-down<hold)return;
@@ -78,7 +83,7 @@ struct IslandMotion {
     }
     Result release(double time,float speed,float h,bool playable,bool osu=false){
         holdIfReady(time,playable);
-        touching=false;pressure.to(0);sway.to(0);
+        touching=false;pressure.to(0);core.to(0);sway.to(0);
         if(axis==Axis::Volume){
             meterUntil=time+.44;
             pinned=held||pinned;
@@ -110,18 +115,23 @@ struct IslandMotion {
     void cancel(){
         touching=committing=pinned=held=moved=queued=searching=false;
         axis=Axis::Free;meterUntil=0;meter.to(0);
-        pressure.to(0);panel.to(0);stage.to(0);sway.to(0);
+        pressure.to(0);core.to(0);panel.to(0);stage.to(0);sway.to(0);
     }
     bool step(double time,double dt,bool reduce,bool playable){
         holdIfReady(time,playable);
         double seconds=std::clamp(dt,0.,.05);
         if(!touching&&time>=meterUntil)meter.to(0);
         meter.step(seconds,{530,.91},reduce,.001);
-        pressure.step(seconds,{465,.72},reduce);
+        // A quick tap only loads the skin. Under sustained contact the
+        // slower core yields, then releases without a rubbery overshoot.
+        bool pressing=touching&&!pinned&&!moved&&!held&&!reduce;
+        pressure.to(pressing);core.to(pressing);
+        pressure.step(seconds,{1700,1},reduce,.001);
+        core.step(seconds,pressing?Token{147,1}:Token{86,1},reduce,.001);
         sway.step(seconds,{385,.78},reduce,.03);
         panel.step(seconds,held||pinned?Token{189,.83}:Token{319,.815},reduce,.001);
         stage.step(seconds,{248,.916},reduce,.001);
-        return touching||committing||searching||panel.active()||stage.active()||pressure.active()||
+        return touching||committing||searching||panel.active()||stage.active()||pressure.active()||core.active()||
                sway.active()||meter.active()||meter.x>0;
     }
 };

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(YadaMusic VERSION 2.5.3 LANGUAGES C CXX RC)
+project(YadaMusic VERSION 2.6.0 LANGUAGES C CXX RC)
 if(NOT MSVC OR NOT WIN32)
     message(FATAL_ERROR "YadaMusic requires MSVC and the Windows SDK")
 endif()
@@ -373,7 +373,17 @@ target_compile_definitions(desktop PUBLIC YADA_FULL=$<BOOL:${YADA_LYRIC_EFFECTS}
 target_sources(desktop PRIVATE src/taskbar/client.cpp)
 target_link_libraries(desktop PUBLIC dcomp dxgi d3d11 d2d1 dwrite windowscodecs)
 target_link_libraries(desktop PUBLIC library listening music_site dwmapi uiautomationcore oleaut32 advapi32 imm32 comctl32 uuid gdi32)
-set_property(SOURCE src/YadaMusic.rc PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/YadaMusic.ico;${CMAKE_CURRENT_SOURCE_DIR}/assets/setup-light.png;${CMAKE_CURRENT_SOURCE_DIR}/assets/setup-dark.png")
+if(YADA_LYRIC_EFFECTS)
+    set(setup_edition full)
+else()
+    set(setup_edition lite)
+endif()
+set_property(SOURCE src/YadaMusic.rc PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/YadaMusic.ico"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/setup-light.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/setup-dark.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/setup-apple-${setup_edition}-light.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/setup-apple-${setup_edition}-dark.png")
 add_executable(YadaMusic WIN32 src/main.cpp src/entry.cpp src/YadaMusic.rc src/app.manifest)
 include(cmake/Notices.cmake)
 target_link_libraries(YadaMusic PRIVATE desktop wtsapi32 delayimp)
@@ -504,6 +514,8 @@ if(YADA_INTERACTIVE_TESTS)
     add_test(NAME preview_layers COMMAND desktop_test $<TARGET_FILE:YadaMusic> --preview-layers)
     set_tests_properties(preview preview_compact preview_layers PROPERTIES TIMEOUT 100 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
     set_tests_properties(gestures gestures_compact PROPERTIES TIMEOUT 125 FIXTURES_REQUIRED signals RUN_SERIAL TRUE)
+    # The wide gesture flow also covers the Settings drawer and queue handoff.
+    set_tests_properties(gestures PROPERTIES TIMEOUT 160)
     set_tests_properties(compact_chrome PROPERTIES TIMEOUT 65 FIXTURES_REQUIRED signals)
     add_test(NAME cover_lyrics COMMAND desktop_test $<TARGET_FILE:YadaMusic> --stage)
     add_test(NAME desktop_lyrics_list COMMAND desktop_test $<TARGET_FILE:YadaMusic> --lyrics-list)

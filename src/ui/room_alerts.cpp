@@ -209,7 +209,7 @@ void App::drawRoomNotice(Rect r){
     // followed by identity, decision buttons and finally the role chooser.
     if(!season::festive())canvas.box(r.move(0,5*u),radius,Color::rgb(0x05070b).alpha(.2f*u));
     canvas.box(r,radius,mix(theme.surface,theme.high,u));
-    if(!season::festive())canvas.box(r,radius,theme.ink.alpha(.11f*u),1);
+    if(!canvas.bigSur&&!season::festive())canvas.box(r,radius,theme.ink.alpha(.11f*u),1);
     auto key=n.current;
     auto songIt=std::ranges::find(room.requests,key.id,&lan::Suggestion::id);
     auto guest=std::ranges::find(room.knocks,key.id,&lan::Member::id);

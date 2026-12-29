@@ -97,7 +97,7 @@ void App::beginRail(int slot){
     if(canScroll)scroll.jump(scroll.get());
 }
 void App::moveRail(float y){
-    const rail::Track track(canvas.w(),canvas.h());
+    const rail::Track track(canvas.w(),canvas.h(),canvas.bigSur);
     float pos=track.position(drag.slot,drag.y,y);
     float residual=drag.initial*std::max(0.f,1-std::abs(y-drag.y)/track.pitch);
     sidebar.position.jump(pos+residual);
@@ -130,6 +130,46 @@ void App::advanceRail(){
     tick(sidebar.position,{510,.97},.0001);
     if(drag.type!=Drag::Type::Rail&&!sidebar.lift.active()&&!sidebar.blend.active()&&!sidebar.position.active())
         sidebar={};
+}
+
+// Repaint one stale history entry at a time using the same isolated page
+// context as the rail. Neither the active page nor Back's texture is replaced.
+void App::refreshRecentPreview(){
+    auto entry=std::find_if(backstack.rbegin(),backstack.rend(),[](auto& d){
+        return d.redrawPreview&&d.page!=Page::Home;
+    });
+    if(entry==backstack.rend())return;
+    auto& live=static_cast<PageContent&>(*this);
+    auto saved=std::exchange(live,PageContent{});
+    auto savedScope=scope;
+    auto clip=hitClip;
+    auto savedTheme=theme;
+    // A transition can still be blending the two palettes for several
+    // frames. The snapshot outlives it, so use the destination colours.
+    theme=desired;
+    previewScope=1;
+    pageEntry=1;
+    dest=*entry;
+    if(dest.music)dest.music=std::make_shared<CatalogPage>(*dest.music);
+    rebuild();
+    if(!grouping){
+        scroll.bounds(dest.scrollY+1,mainRect.h,true);
+        scroll.jump(dest.scrollY);
+        Canvas::Pane temporary;
+        canvas.swapPage(temporary);
+        composePage();
+        canvas.turnPage();
+        entry->preview=canvas.previewPage();
+        canvas.turnPage();
+        canvas.swapPage(temporary);
+        entry->previewWidth=dest.previewWidth;entry->previewHeight=dest.previewHeight;
+        entry->previewBottom=dest.previewBottom;
+        entry->redrawPreview=false;
+        request();
+    }
+    retireGroups(groups);
+    live=std::move(saved);
+    theme=savedTheme;scope=savedScope;previewScope=0;hitClip=clip;
 }
 
 void App::prepareRailPage(int slot){
@@ -216,8 +256,78 @@ void App::railLayer(){
 
 void App::navigation(){
     scope=1;
-    const rail::Track track(canvas.w(),canvas.h());
+    const rail::Track track(canvas.w(),canvas.h(),canvas.bigSur);
     float w=track.w;
+    if(canvas.bigSur&&w>=150){
+        // Direct library destinations share the existing library tab actions.
+        // Derive pitch from available height so the account stays pinned.
+        float pitch=std::clamp((canvas.h()-88)/(17.f+YADA_FULL),21.f,36.f);
+        float y=64;
+        float slide=0;
+#if YADA_FULL
+        if(dest.page==Page::Osu)slide=-(w+10)*pulse.flight.at(2);
+#endif
+        auto section=[&](View text){
+            canvas.text(text,{slide+20,y+2,w-28,pitch-2},11.5f,theme.sub,600);
+            y+=pitch;
+        };
+        auto item=[&](Action action,wchar_t icon,View name,bool on){
+            Rect box{slide+10,y,w-20,pitch-2};
+            auto& n=node(action,box,name,on);
+            n.hideTooltip=true;
+            float selected=n.color.unit();
+            // Retarget from the live highlight, including rapid reversals.
+            // Keep the pointer target fixed while its selection settles.
+            auto fill=mix(theme.ink.alpha(.055f*n.hover.unit()+.10f*n.press.unit()),theme.accent,selected);
+            float inset=reduce?0.f:3.f*selected*(1-selected);
+            canvas.box(box.inset(inset),8,fill);
+            if(keyboard&&focus==n.key)focusLayer(box,8,theme.accent,1.6f);
+            canvas.icon(icon,{box.x+8,box.y,24,box.h},18,mix(theme.accent,theme.onAccent,selected),on);
+            canvas.text(name,{box.x+39,box.y,box.w-44,box.h},13.5f,mix(theme.ink,theme.onAccent,selected),on?625:515);
+            y+=pitch;
+        };
+        auto link=[&](Page page,wchar_t icon,View text){item({A::Nav,Id(page)},icon,text,dest.page==page);};
+        link(Page::Home,ic::home,L"Home");
+        link(Page::Music,ic::explore,L"Explore");
+        link(Page::Tuner,ic::radio,L"Radio");
+        section(L"Library");
+        link(Page::History,ic::history,L"Recently played");
+        auto tab=[&](Tab kind,wchar_t icon,View title){
+            item({A::Nav,Id(Page::Library),int(kind)+1},icon,title,dest.page==Page::Library&&dest.tab==kind);
+        };
+        tab(Tab::Artists,ic::artist,L"Artists");
+        tab(Tab::Albums,ic::album,L"Albums");
+        tab(Tab::Songs,ic::music_note,L"Songs");
+        tab(Tab::Folders,ic::folder,L"Folders");
+        tab(Tab::Genres,ic::piano,L"Genres");
+#if YADA_FULL
+        link(Page::Osu,ic::album,L"osu! Library");
+#endif
+        section(L"Playlists");
+        link(Page::Playlists,ic::queue_music,L"All playlists");
+        link(Page::Liked,ic::star,L"Favourite songs");
+        section(L"Tools");
+        link(Page::Remix,ic::graphic_eq,soundTitle);
+        item(A::Listen,ic::headphones,L"Listen together",together.status.live);
+        y=canvas.h()-pitch-11;
+        Rect profile{slide+10,y,w-62,pitch};
+        auto& user=node({A::Nav,Id(Page::Accounts)},profile,L"Music accounts",dest.page==Page::Accounts);
+        canvas.box(profile,9,theme.accent.alpha(user.color.unit()));
+        state(user,profile,9,theme.ink);
+        auto photo=profile.center(24,24);photo.x=profile.x+7;
+        View name=L"Sign in";
+        if(account.signedIn()){
+            const auto& channel=account.channels[account.active];
+            profileAvatar(photo,channel.picture,channel.name);
+            name=channel.name;
+        }else{
+            canvas.circle(photo.cx(),photo.cy(),12,theme.surface);
+            canvas.icon(ic::person,photo,17,theme.accent,true);
+        }
+        canvas.text(name,{profile.x+38,y,profile.w-41,pitch},13,mix(theme.ink,theme.onAccent,user.color.unit()),540);
+        controlTrigger(node({A::Nav,Id(Page::Settings)},{slide+w-47,y,36,pitch},L"Settings",dest.page==Page::Settings));
+        return;
+    }
     int selected=railIndex(dest.page);
     bool following=sidebar.active&&!sidebar.cancelled&&
         (drag.type!=Drag::Type::Rail||sidebar.lift.goal>0);
@@ -250,14 +360,20 @@ void App::navigation(){
         buttons[i]=&n;
         n.hideTooltip=true; // The caption is always visible below the icon.
         auto& splash=railSplashes[i];
-        if(reduce||sidebar.active)splash={};
+        if(reduce||sidebar.active||canvas.bigSur)splash={};
         else{
             splash.update(clock,(!touching&&hot==n.key)||(keyboard&&focus==n.key),
                           pressed==n.key||n.pulseEnd>clock||n.rippleAge<.06f);
             moving|=splash.animating(clock);
         }
     }
-    if(selected>=0){
+    if(canvas.bigSur){
+        if(selected>=0){
+            float y=track.center(0)+marker.get()*track.pitch;
+            canvas.box({9+offset(selected),y-track.pitch*.5f+4,w-18,track.pitch-8},8,
+                       theme.accent);
+        }
+    }else if(selected>=0){
         auto tint=mix(theme.bg,links[selected].color(dark),dark?.20f:.13f);
         float d=60-15*markerMorph.unit();
         float cy=rail::top+marker.get()*track.pitch+18;
@@ -283,6 +399,16 @@ void App::navigation(){
         const auto& link=links[i];
         auto accent=link.color(dark);
         bool highlighted=selected==i;
+        if(canvas.bigSur){
+            auto b=Rect{9+offset(i),track.row(i)+2,w-18,track.pitch-8};
+            state(n,b,8,theme.ink,!highlighted);
+            auto icon=b.center(30,24).move(0,-9);
+            canvas.icon(link.glyph,icon,21,highlighted?theme.onAccent:theme.accent,highlighted);
+            auto label=Rect{b.x,b.cy()+3,b.w,18};
+            canvas.text(link.page==Page::Osu?View(L"osu!"):link.label,label,11.5f,
+                        highlighted?theme.onAccent:theme.ink,highlighted?620:470,Mid);
+            continue;
+        }
         float distance=std::abs(marker.get()-i);
         float proximity=overview::smooth(std::clamp(1-distance,0.f,1.f));
         float influence=lift*proximity;
@@ -337,6 +463,11 @@ void App::navigation(){
         canvas.text(captionText,{offset(i),stateRect.y+labelY+(room*5-3)*influence,w,19},12,caption,int(550+180*tone),Mid);
     }
     Rect listen{w*.5f-23+offset(rail::count),canvas.h()-66,46,46};
+    if(canvas.bigSur){
+        float left=offset(rail::count)+(w-72)*.5f;
+        listen={left,canvas.h()-55,34,36};
+        controlTrigger(node({A::Nav,Id(Page::Settings)},{left+38,listen.y,34,36},L"Settings",dest.page==Page::Settings));
+    }
     bool live=together.status.live;
     if(launchingFrom(RoomEntry::Rail)){
         // Keep the live anchor for a resize. The expanding layer owns the

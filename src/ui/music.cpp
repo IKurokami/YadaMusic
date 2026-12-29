@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/clipboard.h"
 #include "ui/music_site.h"
 #include "lyric_sources.h"
 #include "ui/portato.h"
@@ -699,8 +700,12 @@ void App::extendRadio(int chip,bool fresh){
         });
     },true);
 }
-void App::openOfficial(const yt::Entry& entry){
-    openMusicInBrowser(entry.link());
+void App::copyMusicLink(const yt::Entry& entry){
+    auto url=entry.link();
+    if(url.empty()){showToast(L"No link available");return;}
+    // Hidden UI tests must leave the desktop clipboard untouched.
+    bool copied=cfg.hidden?writeText(cfg.root/L"test-clipboard.txt",url):copyClipboardText(hwnd,url);
+    showToast(copied?L"Link copied":L"Clipboard busy. Try again.");
 }
 MusicSite& App::musicSite(){
     if(!site)site=std::make_unique<MusicSite>(hwnd,cfg.root,[this](MusicSite::Event event,View detail){

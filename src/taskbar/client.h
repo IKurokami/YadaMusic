@@ -33,6 +33,7 @@ struct Song {
     bool playing{};
     bool reduce{};
     std::array<unsigned,4> transport{};
+    bool bigSur{};
     bool operator==(const Song&)const=default;
 };
 class Client {

@@ -154,6 +154,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::Remove:headline=L"Remove song?";height=221;break;
     case Dialog::DeleteList:headline=L"Delete playlist?";height=218;break;
     case Dialog::ConfirmClear:headline=L"Clear history?";height=218;break;
+    case Dialog::UpdateReady:headline=L"Update ready";height=226;break;
     case Dialog::ResetProfile:
         headline=L"Delete all app data?";height=354;w=std::min(480.f,canvas.w()-32);break;
     case Dialog::Details:headline=L"Track details";height=330;break;
@@ -191,7 +192,8 @@ void App::overlay(DialogLayer& layer,size_t level){
         anchor.y=top;
     }
     if(rows)w=popover::menuWidth(full,anchor,w,height);
-    const bool confirmation=showing==Dialog::VocalSettings||showing==Dialog::ResetProfile||showing==Dialog::RemoveFolder;
+    const bool confirmation=showing==Dialog::VocalSettings||showing==Dialog::ResetProfile||
+        showing==Dialog::RemoveFolder||showing==Dialog::UpdateReady;
     auto target=popover::place(full,confirmation?Rect{}:anchor,w,height,level>0);
     auto origin=dialogSource.w>0?dialogSource.center(std::min(92.f,dialogSource.w),std::min(48.f,dialogSource.h)):
         target.box.center(88,48);
@@ -203,12 +205,15 @@ void App::overlay(DialogLayer& layer,size_t level){
     auto shell=mix(origin,target.box,playlistPicker?u:1-(1-u)*(1-u));
     auto r=playlistPicker?target.box:shell.center(w,height).move(0,(1-sheet.get())*14.f);
     if(active){popup=shell;menuList={};}
-    auto radius=std::min({18+10*u,shell.w*.5f,shell.h*.5f});
+    auto radius=std::min({canvas.bigSur?13.f:18+10*u,shell.w*.5f,shell.h*.5f});
     if(confirmation)canvas.box(full,0,Color::rgb(0x000000).alpha(.32f*u));
     if(setupAlert){
         radius=17;
         canvas.box(shell,radius,Color::rgb(dark?0x303033:0xf7f7f9).alpha(u));
-    }else popover::surface(canvas,theme,target,shell,radius,u,mx,my,layer.fromPreview);
+    }else{
+        popover::surface(canvas,theme,target,shell,radius,u,mx,my,layer.fromPreview);
+        if(canvas.bigSur)canvas.box(shell,radius,theme.surface.alpha(.77f*u));
+    }
     hitClip=shell;
     canvas.mask(shell,radius,std::clamp((u-.19f)*1.68f,0.f,1.f));
     ItemScope content(*this,playlistPicker?lift::pickerPose(shell,r):pose);
@@ -346,7 +351,7 @@ void App::overlay(DialogLayer& layer,size_t level){
             break;
         }
         if(t->music()){
-            option({A::MusicOfficial,chosen},ic::open_in_new,L"Open in YouTube Music");
+            option({A::MusicCopyLink,chosen},ic::content_copy,L"Copy link");
             option({A::MusicRadio,chosen},ic::radio,L"Song radio");
             option({A::MusicRelated,chosen},ic::library_music,L"Related music");
             flush();
@@ -611,6 +616,12 @@ void App::overlay(DialogLayer& layer,size_t level){
         if(layer.forgetSongs)canvas.icon(ic::check,mark,16,theme.surface);
         canvas.text(label,{x+40,optionBox.y,wide-49,optionBox.h},13.5f,color,610,Left,0,true);
         ok(A::ConfirmFolder,L"Remove",true);
+    }break;
+    case Dialog::UpdateReady:{
+        canvas.text(L"YadaMusic "+updateVersion+L" is ready. Restart now, or keep listening and update when you quit and reopen the app.",
+            {x+4,y,wide-8,72},15,theme.sub,510,Left,0,true);
+        pill(A::Cancel,{body.r()-245,body.b()-44,102,44},0,L"Later",theme.low,theme.sub);
+        pill(A::RestartUpdate,{body.r()-133,body.b()-44,133,44},0,L"Restart now",theme.accent,theme.onAccent);
     }break;
     case Dialog::Remove:case Dialog::DeleteList:case Dialog::ConfirmClear:{
         bool list=showing==Dialog::DeleteList,history=showing==Dialog::ConfirmClear;

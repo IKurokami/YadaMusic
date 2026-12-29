@@ -36,6 +36,30 @@ App::App(Config c,double start):cfg(std::move(c)){
     playback.lookup=[this](Id id){return song(id);};
 }
 App::~App(){shutdown();}
+void App::refreshUpdate(){
+    auto version=updates::readyVersion();
+    if(version==updateVersion)return;
+    updateVersion=std::move(version);
+    request();
+    if(updateVersion.empty()){
+        if(dialog()==Dialog::UpdateReady)hide();
+        return;
+    }
+    Str message=L"YadaMusic "+updateVersion+L" is ready. Restart to update.";
+    if(!trayActive){showToast(message,6);return;}
+    NOTIFYICONDATAW data{};
+    data.cbSize=sizeof(data);data.hWnd=hwnd;data.uID=2;
+    data.uFlags=NIF_INFO;
+    data.dwInfoFlags=NIIF_INFO|NIIF_NOSOUND|NIIF_RESPECT_QUIET_TIME;
+    wcscpy_s(data.szInfoTitle,L"Update ready");
+    wcscpy_s(data.szInfo,message.c_str());
+    Shell_NotifyIconW(NIM_MODIFY,&data);
+}
+void App::checkOnOpen(){
+    if(cfg.hidden||cfg.preview||cfg.exercise||cfg.seconds||updates::root().empty())return;
+    refreshUpdate();
+    if(updateVersion.empty())updates::checkForUpdates(hwnd,shellWorker,updates::Trigger::Startup);
+}
 void App::syncTrayIcon(){
     if(!trayActive||closing)return;
     if(!taskbarPlayer.visible()){
@@ -67,6 +91,7 @@ bool App::setTray(bool enable){
     return true;
 }
 void App::showPlayer(){
+    const bool fromTray=trayActive;
     if(!initialized){
         canvas.init(hwnd,false);
         scale=canvas.dpi/96;
@@ -77,18 +102,22 @@ void App::showPlayer(){
     setTray(false);
     canvas.occluded=false;
     ShowWindow(hwnd,IsIconic(hwnd)?SW_RESTORE:SW_SHOW);
+    // A hidden startup hint can override the first ShowWindow of a tray session.
+    if(fromTray&&!IsWindowVisible(hwnd))ShowWindow(hwnd,SW_SHOW);
     SetForegroundWindow(hwnd);
+    if(fromTray)checkOnOpen();
     if(restored&&dest.page==Page::Home&&!dest.music)loadMusic();
     if(current&&!textWaiting&&lyrics.lines.empty())readLines();
     request();
 }
 void App::trayEvent(LPARAM event){
     if(taskbarHover.menu||(!trayActive&&event!=WM_CONTEXTMENU))return;
-    if(event==WM_LBUTTONUP||event==WM_LBUTTONDBLCLK){showPlayer();return;}
+    if(event==WM_LBUTTONUP||event==WM_LBUTTONDBLCLK||event==NIN_BALLOONUSERCLICK){showPlayer();return;}
     if(event!=WM_RBUTTONUP&&event!=WM_CONTEXTMENU)return;
     auto menu=CreatePopupMenu();
     if(!menu)return;
     AppendMenuW(menu,MF_STRING,1,L"Open YadaMusic");
+    if(!updateVersion.empty())AppendMenuW(menu,MF_STRING,6,L"Restart to update…");
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
     auto flags=MF_STRING|(current?0:MF_GRAYED);
     AppendMenuW(menu,flags,2,L"Previous");
@@ -116,6 +145,7 @@ void App::trayEvent(LPARAM event){
     case 3:play();break;
     case 4:skip(1);break;
     case 5:trayExit=true;PostMessageW(hwnd,WM_CLOSE,0,0);break;
+    case 6:showPlayer();action(A::UpdateReady);break;
     }
 }
 void App::shutdown(){
@@ -135,6 +165,7 @@ void App::shutdown(){
     stopRoomScan();
     stopSoundCheck();
     KillTimer(hwnd,devicesTimer);
+    KillTimer(hwnd,Guide::peekTimer);
     if(scanningDevices||endpoints.ready||deviceError)
         deviceWorker.enqueue([this]{deviceMonitor.reset();});
     if(watchUnlock){WTSUnRegisterSessionNotification(hwnd);watchUnlock=false;}
@@ -230,6 +261,8 @@ bool App::canSwitchGraphics(){
 void App::resetGraphics(){
     desktopLaunch.reset();
     guide.release();
+    if(styleReveal.pending)applyInterfaceStyle(styleReveal.toMusic);
+    styleReveal={};
     pullRefresh={};
     for(auto& d:backstack)d.preview.Reset();
     for(auto& card:pages.order)card.preview.Reset();
@@ -282,7 +315,7 @@ int App::run(HINSTANCE instance,int show){
             }
         }
     }
-    const bool background=ordinary&&startInTray;
+    const bool background=ordinary&&startInTray&&!cfg.afterUpdate;
     // Reuse the shell STA for immutable DirectWrite resources. No window
     // or device-bound object crosses the thread boundary.
     std::shared_ptr<Canvas::FontJob> fonts;
@@ -415,7 +448,11 @@ int App::run(HINSTANCE instance,int show){
     collectingArtwork=!cfg.preview;
     render();
     collectingArtwork=false;
-    if(!cfg.hidden&&!cfg.preview&&!cfg.exercise&&!cfg.seconds)updates::schedule(hwnd);
+    updates::Watch updateWatch;
+    if(!cfg.hidden&&!cfg.preview&&!cfg.exercise&&!cfg.seconds&&!updates::root().empty()){
+        updateWatch.start();
+        checkOnOpen();
+    }
     if(initialized&&footprint::log){
         canvas.recordMemory("firstFrame");
         SetTimer(hwnd,diagnosticTimer,1300,nullptr);
@@ -516,7 +553,7 @@ int App::run(HINSTANCE instance,int show){
         HANDLE event=cadence.wait(canvas.waitable(),drawable,moving&&!dirty);
         // A shell dialog has its own STA and modal loop. Wait for its
         // thread alongside the frame clock, including when minimized.
-        HANDLE events[4];
+        HANDLE events[5];
         DWORD n=0;
         auto picked=filePicker.completion();
         if(picked)events[n++]=picked;
@@ -528,6 +565,8 @@ int App::run(HINSTANCE instance,int show){
         auto panelEvent=taskbarPanel?taskbarPanel->wait():nullptr;
         const auto panelIndex=n;
         if(panelEvent)events[n++]=panelEvent;
+        const auto updateIndex=n;
+        if(updateWatch.handle())events[n++]=updateWatch.handle();
         if(event)events[n++]=event;
         DWORD timeout=drawable&&!event?0:INFINITE;
         if(taskbarPanel&&taskbarPanel->scheduled()&&!panelEvent)timeout=0;
@@ -561,6 +600,9 @@ int App::run(HINSTANCE instance,int show){
             }
         }else if(panelEvent&&result==WAIT_OBJECT_0+panelIndex){
             taskbarPanel->pacing.received(panelEvent);
+        }else if(updateWatch.handle()&&result==WAIT_OBJECT_0+updateIndex){
+            updateWatch.rearm();
+            refreshUpdate();
         }else if(event&&result==WAIT_OBJECT_0+n-1)cadence.received(event);
         bool mail=false;
         int processed=0;
@@ -768,6 +810,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
     case restoreMessage:
         if(trayActive)showPlayer();
         else if(initialized){
+            checkOnOpen();
             if(IsIconic(hwnd))ShowWindow(hwnd,SW_RESTORE);
             SetForegroundWindow(hwnd);
         }
@@ -828,7 +871,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         // While the Island owns input, a click on bare title-bar space
         // dismisses it. Native resize borders above remain available.
-        if(guide.active||islandPull.overlay())return HTCLIENT;
+        if(guide.coversPlayer()||islandPull.overlay())return HTCLIENT;
         if(pulse.active())return HTCLIENT;
         if(dialog()==Dialog::Together)return y<55&&!at(x,y)?HTCAPTION:HTCLIENT;
         if(coverLyrics&&!modal&&!shade.active&&!pages.active()){
@@ -837,6 +880,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             if(y<32&&!upNext.open&&!stage.tools)return HTCAPTION;
             return HTCLIENT;
         }
+        if(canvas.bigSur&&pullRefresh.running()&&mainRect.has(x,y))return HTCLIENT;
         if(y<71&&!modal&&!shade.active&&!pages.active()&&!at(x,y))return HTCAPTION;
         return HTCLIENT;
     }
@@ -876,6 +920,8 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             previewSlide={};
             together.discardSurfaces();
             guide.release();
+            if(styleReveal.pending)applyInterfaceStyle(styleReveal.toMusic);
+            styleReveal={};
             try{canvas.resize(LOWORD(l),HIWORD(l),96*scale);}
             catch(...){
                 resetGraphics();
@@ -976,7 +1022,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale))return 0;
         if(msg==WM_LBUTTONDOWN&&modal&&!popup.has(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale)){hide(true);return 0;}
         if(msg==WM_MOUSEMOVE||msg==WM_MOUSELEAVE){
-            if(!guide.active&&!immersive&&!coverLyrics&&!appleLyrics())islandPointer(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale,msg==WM_MOUSELEAVE);
+            if(!guide.coversPlayer()&&!immersive&&!coverLyrics&&!appleLyrics())islandPointer(GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale,msg==WM_MOUSELEAVE);
             if(msg==WM_MOUSEMOVE&&dialog()==Dialog::Shortcuts){
                 // Text is transparent to at(). Wake an idle page only on
                 // crossing a row's original bounds, even as its face grows.
@@ -992,11 +1038,11 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         if(fieldPointer(msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale))return 0;
         pointer(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale);
-        if(!guide.active&&msg==WM_LBUTTONDOWN&&pressed)previewPointer(mx,my);
+        if(!guide.coversPlayer()&&msg==WM_LBUTTONDOWN&&pressed)previewPointer(mx,my);
         return 0;
     }
     case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:{
-        if(guide.active&&!modal){
+        if(guide.coversPlayer()&&!modal){
             if(guide.step==Guide::AudioIO&&!guide.busy()&&msg==WM_MOUSEWHEEL){
                 POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
                 ScreenToClient(hwnd,&point);
@@ -1028,7 +1074,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         wheel(delta,fine,sideways);return 0;
     }
     case WM_XBUTTONUP:
-        if(guide.active&&!modal){setupAction(Guide::Back);return TRUE;}
+        if(guide.coversPlayer()&&!modal){setupAction(Guide::Back);return TRUE;}
         if(GET_XBUTTON_WPARAM(w)==XBUTTON1){if(pulse.active())pulseKey(VK_ESCAPE,true,false);else back();}
         return TRUE;
     case NativeEdit::command:
@@ -1056,7 +1102,10 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(w!=VK_F10||GetKeyState(VK_SHIFT)>=0)break;
         [[fallthrough]];
     case WM_KEYDOWN:
-        if(guide.active&&!modal){if(!(l&(1u<<30)))setupKey(UINT(w),GetKeyState(VK_SHIFT)<0);return 0;}
+        if(!modal&&(guide.coversPlayer()||(guide.layoutPeek==Guide::Peek::Holding&&w==VK_ESCAPE))){
+            if(!(l&(1u<<30)))setupKey(UINT(w),GetKeyState(VK_SHIFT)<0);
+            return 0;
+        }
         if(!editor.bound()&&!typing&&!searchFocus){
             w=shortcut::key(UINT(w),l,shortcut::language());
             // AltGr presents as Ctrl+Alt, never as an app shortcut.
@@ -1077,7 +1126,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(!inputStamp)inputStamp=lastInteraction;
         key(UINT(w),GetKeyState(VK_CONTROL)<0,GetKeyState(VK_SHIFT)<0);return 0;
     case WM_CHAR:
-        if(guide.active&&!modal)return 0;
+        if(guide.coversPlayer()&&!modal)return 0;
         if(editor.bound()){
             if(!inputStamp&&w>=32)inputStamp=lastInteraction;
             SendMessageW(editor.handle(),msg,w,l);
@@ -1086,7 +1135,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     case WM_APPCOMMAND:{
         int command=GET_APPCOMMAND_LPARAM(l);
-        if(guide.active&&!modal&&command==APPCOMMAND_BROWSER_BACKWARD){setupAction(Guide::Back);return TRUE;}
+        if(guide.coversPlayer()&&!modal&&command==APPCOMMAND_BROWSER_BACKWARD){setupAction(Guide::Back);return TRUE;}
         // Some mouse and touchpad drivers send the application command
         // directly, without a VK_BROWSER_BACK or XBUTTON1 event.
         if(command==APPCOMMAND_BROWSER_BACKWARD&&peek.shown()){back();return TRUE;}
@@ -1127,7 +1176,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         switch(w){
         case updates::timer:
-            if(!closing&&updates::tick(hwnd))shellWorker.enqueue(updates::launch);
+            if(!closing)updates::checkForUpdates(hwnd,shellWorker,updates::Trigger::Periodic);
             break;
 #if YADA_NEW_YEAR
         case seasonTimer:syncSeason();break;
@@ -1141,6 +1190,13 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
                 footprint::Sample::trackBytes=sizeof(Track)*tracks.size();
                 footprint::Sample::pendingArt=artworkBudget.bytes();
                 canvas.recordMemory("settled");
+            }
+            break;
+        case Guide::peekTimer:
+            KillTimer(hwnd,w);
+            if(guide.active&&guide.layoutPeek==Guide::Peek::Holding){
+                guide.layoutPeek=Guide::Peek::WaitingForRelease;
+                request();
             }
             break;
         case soundCheckTimer:pollSoundCheck();break;
@@ -1265,7 +1321,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
                 TaskbarPanel(*this).snapshot(folder,{{1295,170,1343,450},96,true},L"right");
             }
         }
-        if(closeToTray&&!trayExit&&!resetRequested&&!cfg.hidden&&!cfg.preview&&!cfg.seconds){
+        if(closeToTray&&!trayExit&&!resetRequested&&!restartRequested&&!cfg.hidden&&!cfg.preview&&!cfg.seconds){
             if(trayActive)return 0;
             if(setTray(true)){
                 releaseDeckKeys();endDeckContact(false);

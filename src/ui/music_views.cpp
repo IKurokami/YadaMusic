@@ -64,7 +64,7 @@ void App::musicView(){
     auto& page=*dest.music;
     auto p=page.query.page;
     auto& result=*page.result;
-    float x=mainRect.x+24,w=mainRect.w-48,y=mainRect.y+23;
+    float x=mainRect.x+24,w=mainRect.w-48,y=pageContent().y+23;
     bool search=dest.page==Page::Search,home=dest.page==Page::Home;
     bool guestHome=home&&account.active<0&&!accountBusy;
     bool accountHome=home&&account.signedIn();
@@ -91,9 +91,12 @@ void App::musicView(){
     else if(artistDetail)y=mainRect.y;
     else{
         heading(caption,p==P::Discover||accountSection(dest.page)?0:ic::arrow_back);
-        if(p!=P::Details||page.query.source.valid())musicTools({x+w-136,y,136,42},Tone::Soft,page.busy);
+        if(p!=P::Details||page.query.source.valid()){
+            if(canvas.bigSur)barTools=Tools::Catalog;
+            else musicTools({x+w-136,y,136,42},Tone::Soft,page.busy);
+        }
     }
-    if(!home&&!search&&!artistDetail)y=librarySources(x,y+57,w);
+    if(!home&&!search&&!artistDetail)y=librarySources(x,canvas.bigSur?pageContent().y+10:y+57,w);
     if(browse&&p!=P::Explore&&(!home||guestHome||accountHome)){
         constexpr P sections[]={P::Explore,P::Trending,P::Releases,P::Moods};
         constexpr View titles[]={L"Explore",L"Charts",L"Releases",L"Moods"};
@@ -104,7 +107,15 @@ void App::musicView(){
         if(accountHome)options[count++]={{A::LibrarySource,1},0,L"On this device",page.local,Tone::Surface,false,1.4f};
         for(size_t i=0;i<std::size(sections);++i)
             options[count++]={{A::Catalog,Id(sections[i])},0,titles[i],p==sections[i]};
-        connected({x,y,w,40},std::span{options}.first(count),false,w<555?13.f:14.f);y+=53;
+        auto tabs=std::span{options}.first(count);
+        if(canvas.bigSur){
+            for(auto& tab:tabs)tab.caption=true;
+            if(accountHome)tabs[1].compactName=L"Device";
+            connected({x,y,std::min(w,count*106.f),36},tabs,false,w<510?13.f:14.f);
+            y+=48;
+        }else{
+            connected({x,y,w,40},tabs,false,w<555?13.f:14.f);y+=53;
+        }
     }
     // Device rankings and mixes have their own tab. The default signed-in
     // Home contains only the ordered shelves returned by YouTube Music.
@@ -127,8 +138,8 @@ void App::musicView(){
     if(active()&&active()->music()&&!playbackProblem.empty()){
         if(visibleLine(y,72)){
             canvas.box({x,y,w,71},20,theme.alt);
-            canvas.text(playbackProblem,{x+17,y+6,w-143,58},14,theme.onAlt,580,Left,0,true);
-            pill({A::MusicOfficial,current},{x+w-115,y+15,101,41},ic::open_in_new,L"Open",theme.surface,theme.ink);
+            canvas.text(playbackProblem,{x+17,y+6,w-168,58},14,theme.onAlt,580,Left,0,true);
+            pill({A::MusicCopyLink,current},{x+w-140,y+15,126,41},ic::content_copy,L"Copy link",theme.surface,theme.ink,false,14);
         }
         y+=83;
     }
@@ -214,7 +225,7 @@ void App::musicView(){
             const auto& group=result.shelves[section];
             if(group.first>=result.rows.size()||!group.count)continue;
             bool cards=guestHome||(accountHome&&(compactHome||group.trackList));
-            y=cards?homeSection(x,y,w,section):shelf(x,y,w,group.title,int(section));
+            y=cards&&!canvas.bigSur?homeSection(x,y,w,section):shelf(x,y,w,group.title,int(section));
         }
     }else{
         float top=y;
@@ -268,7 +279,7 @@ void App::musicView(){
                 }
                 right-=84;
                 connected({right,offset+12,84,39},{
-                    {{A::MusicOfficial,0,slot},ic::open_in_new,L"Open in YouTube Music",false,Tone::Row},
+                    {{A::MusicCopyLink,0,slot},ic::content_copy,L"Copy link",false,Tone::Row},
                     {{A::MusicMore,id,slot},ic::more_vert,L"Song options",false,Tone::Row}
                 });
                 if(e.seconds&&w>430){

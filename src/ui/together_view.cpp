@@ -92,15 +92,17 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
     moving|=t.rows.advance(dt,reduce);
     for(auto& row:t.presence){tick(row.appear,spatial);tick(row.slot,spatial);}
     std::erase_if(t.presence,[](const auto& row){return !row.appear.active()&&row.appear.goal==0;});
-    if(t.paletteReady)theme=t.before.blend(t.palette,t.color.unit());
+    if(t.paletteReady&&!canvas.bigSur)theme=t.before.blend(t.palette,t.color.unit());
     const auto origin=layer.source.w>0?layer.source:Rect{20,full.h-66,46,46};
-    const auto transition=roomMotion::at(origin,board,40*s,u);
+    const float boardRadius=(canvas.bigSur?16.f:40.f)*s;
+    const auto transition=roomMotion::at(origin,board,boardRadius,u);
     const bool badge=layer.subject.slot!=int(RoomEntry::Rail);
     const bool karaoke=fullEdition&&room.live&&room.music.karaoke.singer;
     const auto coverBox=playerArt(player,s,karaoke).box;
     const float headerY=std::min(20*s,(board.y-39*s)*.5f);
-    const float trailing=full.w-(immersive?59:205)*s;
-    const Rect screenButton{trailing,headerY,(immersive?42.f:45.5f)*s,40*s};
+    const bool singleButton=immersive||canvas.bigSur;
+    const float trailing=full.w-(singleButton?59:205)*s;
+    const Rect screenButton{trailing,headerY,(singleButton?42.f:45.5f)*s,40*s};
     const auto& roomPalette=t.paletteReady?t.palette:theme;
     auto cardSurface=roomPalette.bg.alpha(dark?.55f:.59f);
     // Sample the cover wallpaper and liquid glass once at full resolution.
@@ -129,8 +131,8 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
         t.wallDim=canvas.glassDim;t.solid=canvas.solidMaterials;
         canvas.beginLayer(t.glass,roomPalette.bg);
         wallpaper(full);
-        canvas.panelGlass(board,40*s,roomPalette,-500,-500,1);
-        canvas.box(board,40*s,cardSurface);
+        canvas.panelGlass(board,boardRadius,roomPalette,-500,-500,1);
+        canvas.box(board,boardRadius,cardSurface);
         canvas.endLayer(t.glass);
     }
     // Lay out text and controls once at their final resolution.
@@ -193,7 +195,7 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
                 {{A::Listen,T::Remix},ic::graphic_eq,soundTitle,false,Tone::Track,true}
             },false,13.5f*s);
             auto& screenMode=node(A::Fullscreen,screenButton,immersive?L"Exit full screen":L"Full screen");
-            groupCell(screenButton,groups::ends(0,immersive?1:4,20*s,6*s),
+            groupCell(screenButton,groups::ends(0,singleButton?1:4,20*s,6*s),
                 theme.surface.alpha(.64f),&screenMode,theme.onTint,false);
             canvas.icon(immersive?ic::close_fullscreen:ic::open_in_full,
                 screenButton.move(0,screenMode.press.unit()-screenMode.hover.unit()),21*s,theme.onTint);
@@ -209,7 +211,7 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
                 auto text=error?View(t.error):View(t.feedback);
                 float w=std::min(full.w-25*s,canvas.text(text,{0,0,700*s,40*s},13.5f*s,{},610)+43*s);
                 Rect notice{full.cx()-w/2,board.b()+8*s,w,33*s};
-                canvas.box(notice,17*s,error?theme.red:theme.tint);
+                canvas.box(notice,(canvas.bigSur?8:17)*s,error?theme.red:theme.tint);
                 canvas.text(text,notice,13.5f*s,error?theme.surface:theme.onTint,610,Mid);
             }
 #if YADA_FULL
@@ -278,7 +280,7 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
         canvas.drawLayer(t.glass,full,full);
         for(int part=0;part<4;++part)paintGroup(part,activePanel);
         emptyPlayerMark();
-        if(!immersive)windowButtons(screenButton,1,restore.saved.ink);
+        if(!immersive&&!canvas.bigSur)windowButtons(screenButton,1,restore.saved.ink);
         if(activePanel&&t.avatar.unit()>.001f)avatarPanel(s);
         return;
     }
@@ -356,7 +358,7 @@ void App::roomPanel(DialogLayer& layer,bool activePanel){
         }
     }
     if(activePanel)blockBelow();
-    if(!immersive)windowButtons(screenButton,u,colors.ink);
+    if(!immersive&&!canvas.bigSur)windowButtons(screenButton,u,colors.ink);
 }
 
 void App::roomPlayer(Rect area,float s,float open){
@@ -422,7 +424,7 @@ void App::roomPlayer(Rect area,float s,float open){
         auto stamp=std::format(L"{:02}:{:02}",(time.wHour+11)%12+1,time.wMinute);
         auto clockBox=line(y,33).center(196*a,32*a);
         auto day=Rect{clockBox.x,clockBox.y+2*a,69*a,28*a};
-        canvas.box(day,14*a,theme.tint.alpha(.82f));
+        canvas.box(day,(canvas.bigSur?7:14)*a,theme.tint.alpha(.82f));
         canvas.text(calendar,day,12.5f*a,theme.onTint,680,Mid);
         canvas.text(stamp,{day.r()+7*a,clockBox.y,78*a,clockBox.h},23.5f*a,theme.ink,710,Mid);
         canvas.text(time.wHour<12?L"AM":L"PM",{clockBox.r()-40*a,clockBox.y+2*a,36*a,clockBox.h},14*a,theme.accent,730,Mid);
@@ -441,7 +443,8 @@ void App::roomPlayer(Rect area,float s,float open){
         if(t.priorCover&&fresh<1){
             auto old=coverArea.inset(coverEdge*.15f*fresh).move(-28*a*fresh,0);
             canvas.mask(old,0,1-fresh);
-            canvas.maskForm(old,shape::Form::SoftSquare,radius*(1-fresh),-16*fresh,shape::Start::Circle);
+            if(canvas.bigSur)canvas.mask(old,std::min(13*a,old.w*.07f));
+            else canvas.maskForm(old,shape::Form::SoftSquare,radius*(1-fresh),-16*fresh,shape::Start::Circle);
             cover(t.priorCover,old.inset(-coverEdge*.03f),0,true);
             canvas.unmask();canvas.unmask();
         }
@@ -449,65 +452,71 @@ void App::roomPlayer(Rect area,float s,float open){
         float punch=reactive*(.068f*t.bassEnv+.022f*t.energyEnv);
         auto box=coverArea.inset(coverEdge*(.088f*(1-t.sleeve.get())+.10f*(1-open)-lift*.012f-punch*.5f))
                           .move(23*a*(1-fresh),0);
-        // Build 64-point vertically mirrored NCS-style reactive wave rings.
-        constexpr size_t pts=64;
-        constexpr float pi=3.14159265358979323846f;
-        std::array<float,pts> artRadii{},midRadii{},outerRadii{},ringBars{};
-        auto bandAt=[&](size_t k,const auto& src){
-            k=std::min(k,AudioScope::bandCount-1);
-            size_t lo=k?k-1:0,hi=std::min(AudioScope::bandCount-1,k+1);
-            return (src[lo]+2.f*src[k]+src[hi])*.25f;
-        };
-        const float bassWave=.55f*t.bassEnv+.45f*t.energyEnv;
-        for(size_t i=0;i<pts;++i){
-            size_t halfIdx=i<=pts/2?i:pts-i;
-            size_t bin=std::min<size_t>(AudioScope::bandCount-1,halfIdx*(AudioScope::bandCount-1)/(pts/2));
-            float b=bandAt(bin,t.spec)*reactive;
-            float pk=bandAt(bin,t.specPeak)*reactive;
-            float ang=-pi*.5f+2.f*pi*float(i)/float(pts);
-            float harm=std::sin(ang*3.f+t.wavePhase)*t.midEnv+std::cos(ang*5.f-t.wavePhase*1.3f)*t.highEnv*.5f;
-            float harm2=std::cos(ang*4.f-t.wavePhase*.9f)*bassWave+std::sin(ang*6.f+t.wavePhase*1.4f)*t.midEnv*.45f;
-            float lowBlend=std::lerp(t.bassEnv,b,.62f)*reactive;
-            artRadii[i]=1.f+reactive*(.036f*lowBlend+.022f*b+.010f*harm+.008f*breathe);
-            midRadii[i]=1.032f+reactive*(.038f*t.bassEnv+.115f*b+.018f*harm);
-            outerRadii[i]=1.076f+reactive*(.066f*t.bassEnv+.175f*pk+.026f*harm2);
-            ringBars[i]=b;
-        }
         if(fresh<1)canvas.mask(coverArea.inset(-edge*.22f),0,fresh);
-        if(!reduce&&(t.bassEnv>.005f||t.energyEnv>.005f)){
-            canvas.glow(box.inset(-edge*(.06f+.16f*t.bassEnv)),theme.accent.alpha(.14f+.26f*t.bassEnv));
-        }
-        // Layered translucent NCS echo waves behind the morphing artwork.
-        if(reactive>.01f&&(t.bassEnv>.004f||t.midEnv>.004f||t.highEnv>.004f)){
-            canvas.blob(box,outerRadii,theme.accent.alpha(.15f+.20f*t.bassEnv),
-                theme.accent.alpha(.38f*t.bassEnv),1.4f*a);
-            canvas.blob(box,midRadii,mix(theme.tint,theme.alt,t.highEnv).alpha(.32f+.25f*t.energyEnv),
-                mix(theme.onTint,theme.accent,.5f).alpha(.26f+.34f*t.midEnv),1.6f*a);
-            // Symmetric radial NCS spectrum ticks orbiting the cover rim.
-            const float cx=box.cx(),cy=box.cy(),baseR=std::min(box.w,box.h)*.5f;
-            const float strokeW=std::clamp(edge*.011f,1.8f,3.4f);
+        if(canvas.bigSur){
+            // Match the rectangular sleeve in the player and queue. Keep
+            // the beat response in the scale, including on track changes.
+            cover(current,box,std::min(13*a,box.w*.07f),true);
+        }else{
+            // Build 64-point vertically mirrored NCS-style reactive wave rings.
+            constexpr size_t pts=64;
+            constexpr float pi=3.14159265358979323846f;
+            std::array<float,pts> artRadii{},midRadii{},outerRadii{},ringBars{};
+            auto bandAt=[&](size_t k,const auto& src){
+                k=std::min(k,AudioScope::bandCount-1);
+                size_t lo=k?k-1:0,hi=std::min(AudioScope::bandCount-1,k+1);
+                return (src[lo]+2.f*src[k]+src[hi])*.25f;
+            };
+            const float bassWave=.55f*t.bassEnv+.45f*t.energyEnv;
             for(size_t i=0;i<pts;++i){
-                float b=ringBars[i];
-                float len=(2.5f+21.f*std::pow(b,1.15f))*a*reactive;
-                if(len<=1.2f*a)continue;
                 size_t halfIdx=i<=pts/2?i:pts-i;
-                float sym=float(halfIdx)/float(pts/2);
+                size_t bin=std::min<size_t>(AudioScope::bandCount-1,halfIdx*(AudioScope::bandCount-1)/(pts/2));
+                float b=bandAt(bin,t.spec)*reactive;
+                float pk=bandAt(bin,t.specPeak)*reactive;
                 float ang=-pi*.5f+2.f*pi*float(i)/float(pts);
-                float ca=std::cos(ang),sa=std::sin(ang);
-                float r0=baseR*(midRadii[i]*.98f);
-                float r1=r0+len;
-                auto tickInk=mix(theme.onTint,theme.accent,.32f+.55f*sym*(1.f-.35f*t.highEnv))
-                    .alpha(std::clamp(.40f+.55f*b,0.f,.95f));
-                canvas.line(cx+ca*r0,cy+sa*r0,cx+ca*r1,cy+sa*r1,strokeW,tickInk);
+                float harm=std::sin(ang*3.f+t.wavePhase)*t.midEnv+std::cos(ang*5.f-t.wavePhase*1.3f)*t.highEnv*.5f;
+                float harm2=std::cos(ang*4.f-t.wavePhase*.9f)*bassWave+std::sin(ang*6.f+t.wavePhase*1.4f)*t.midEnv*.45f;
+                float lowBlend=std::lerp(t.bassEnv,b,.62f)*reactive;
+                artRadii[i]=1.f+reactive*(.036f*lowBlend+.022f*b+.010f*harm+.008f*breathe);
+                midRadii[i]=1.032f+reactive*(.038f*t.bassEnv+.115f*b+.018f*harm);
+                outerRadii[i]=1.076f+reactive*(.066f*t.bassEnv+.175f*pk+.026f*harm2);
+                ringBars[i]=b;
             }
+            if(!reduce&&(t.bassEnv>.005f||t.energyEnv>.005f)){
+                canvas.glow(box.inset(-edge*(.06f+.16f*t.bassEnv)),theme.accent.alpha(.14f+.26f*t.bassEnv));
+            }
+            // Layered translucent NCS echo waves behind the morphing artwork.
+            if(reactive>.01f&&(t.bassEnv>.004f||t.midEnv>.004f||t.highEnv>.004f)){
+                canvas.blob(box,outerRadii,theme.accent.alpha(.15f+.20f*t.bassEnv),
+                    theme.accent.alpha(.38f*t.bassEnv),1.4f*a);
+                canvas.blob(box,midRadii,mix(theme.tint,theme.alt,t.highEnv).alpha(.32f+.25f*t.energyEnv),
+                    mix(theme.onTint,theme.accent,.5f).alpha(.26f+.34f*t.midEnv),1.6f*a);
+                // Symmetric radial NCS spectrum ticks orbiting the cover rim.
+                const float cx=box.cx(),cy=box.cy(),baseR=std::min(box.w,box.h)*.5f;
+                const float strokeW=std::clamp(edge*.011f,1.8f,3.4f);
+                for(size_t i=0;i<pts;++i){
+                    float b=ringBars[i];
+                    float len=(2.5f+21.f*std::pow(b,1.15f))*a*reactive;
+                    if(len<=1.2f*a)continue;
+                    size_t halfIdx=i<=pts/2?i:pts-i;
+                    float sym=float(halfIdx)/float(pts/2);
+                    float ang=-pi*.5f+2.f*pi*float(i)/float(pts);
+                    float ca=std::cos(ang),sa=std::sin(ang);
+                    float r0=baseR*(midRadii[i]*.98f);
+                    float r1=r0+len;
+                    auto tickInk=mix(theme.onTint,theme.accent,.32f+.55f*sym*(1.f-.35f*t.highEnv))
+                        .alpha(std::clamp(.40f+.55f*b,0.f,.95f));
+                    canvas.line(cx+ca*r0,cy+sa*r0,cx+ca*r1,cy+sa*r1,strokeW,tickInk);
+                }
+            }
+            // Subtle soft backdrop + audio-reactive liquid-morphing album art mask.
+            canvas.blob(box.inset(-4*a),artRadii,theme.ink.alpha(.20f));
+            canvas.maskBlob(box,artRadii);
+            cover(current,box.inset(-coverEdge*(.025f+.12f*(1-fresh)+punch*.3f)),0,true);
+            canvas.unmask();
+            canvas.blob(box,artRadii,{},mix(theme.onTint,theme.accent,.35f+.5f*t.bassEnv)
+                .alpha(.54f+.40f*t.bassEnv),2.1f*a);
         }
-        // Subtle soft backdrop + audio-reactive liquid-morphing album art mask.
-        canvas.blob(box.inset(-4*a),artRadii,theme.ink.alpha(.20f));
-        canvas.maskBlob(box,artRadii);
-        cover(current,box.inset(-coverEdge*(.025f+.12f*(1-fresh)+punch*.3f)),0,true);
-        canvas.unmask();
-        canvas.blob(box,artRadii,{},mix(theme.onTint,theme.accent,.35f+.5f*t.bassEnv)
-            .alpha(.54f+.40f*t.bassEnv),2.1f*a);
         float hint=keyboard&&focus==sleeve.key?1.f:sleeve.hover.unit();
         if(hint>0){
             auto badge=box.center(47*a,47*a).move(0,(1-hint)*8*a);
@@ -518,9 +527,12 @@ void App::roomPlayer(Rect area,float s,float open){
     }else{
         float turn=reduce?0:float(std::sin(clock*.78)*6);
         auto r=art.inset(edge*.11f);
-        canvas.form(r.move(-edge*.105f,edge*.025f),theme.alt.alpha(.58f),shape::Form::Clover,.83f,-27-turn);
-        canvas.form(r.move(edge*.105f,-edge*.02f),theme.ink.alpha(.13f),shape::Form::Fan,open,26+turn);
-        canvas.form(r,theme.tint,shape::Form::Cookie,open,-9+turn);
+        if(canvas.bigSur)canvas.box(r,std::min(13*a,r.w*.07f),theme.tint);
+        else{
+            canvas.form(r.move(-edge*.105f,edge*.025f),theme.alt.alpha(.58f),shape::Form::Clover,.83f,-27-turn);
+            canvas.form(r.move(edge*.105f,-edge*.02f),theme.ink.alpha(.13f),shape::Form::Fan,open,26+turn);
+            canvas.form(r,theme.tint,shape::Form::Cookie,open,-9+turn);
+        }
     }
     y=art.b()+18*a+space*.18f;
     auto songTitle=line(y,34);

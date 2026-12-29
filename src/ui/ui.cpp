@@ -1,4 +1,5 @@
-#include "ui/ui.h"
+#include "ui/sur.h"
+#include "ui/sur_commands.h"
 
 #include "ui/decks.h"
 #include "groups.h"
@@ -84,6 +85,7 @@ void UI::titleLine(Control& n,View text,Rect box,float font,Color ink,int weight
 }
 void UI::toggle(Rect r,Control& n){
     float t=n.select.unit(),p=n.press.unit();
+    if(canvas.bigSur)return sur::toggle(canvas,r,theme,t,p);
     auto track=mix(theme.muted,theme.accent,n.color.unit());
     canvas.box(r,r.h*.5f,track);
     float d=r.h-11+5*t+2*p;
@@ -104,7 +106,7 @@ void UI::focusLayer(Rect bounds,float radius,Color ink,float width,float inset){
 void UI::state(Control& n,Rect r,float radius,Color c,bool overlay){
     float alpha=n.hover.unit()*.09f+n.press.unit()*.08f;
     if(overlay&&alpha>0)canvas.box(r,radius,c.alpha(alpha));
-    if(!reduce&&n.rippleAge<.46f){
+    if(!canvas.bigSur&&!reduce&&n.rippleAge<.46f){
         float t=n.rippleAge/.46f;
         canvas.mask(r,std::min(radius,std::min(r.w,r.h)*.5f));
         canvas.circle(n.rippleX+r.x,n.rippleY+r.y,std::hypot(r.w,r.h)*(1-std::pow(1-t,3.f)),c.alpha(.17f*(1-t)));canvas.unmask();
@@ -117,6 +119,14 @@ void UI::state(Control& n,Rect r,float radius,Color c,bool overlay){
 Control& UI::button(Action a,Rect r,wchar_t glyph,View name,Color bg,Color ink,float size,float radius,bool filled,bool selected){
     auto& n=node(a,r,name,selected);
     float p=n.press.unit(),h=n.hover.unit();
+    if(canvas.bigSur){
+        auto box=r.center(std::min(r.w,36.f),std::min(r.h,34.f));
+        sur::button(canvas,box,previewControls?previewFill(bg):bg,ink,p,h,selected);
+        state(n,box,sur::controlRadius(box),ink,false);
+        bool command=sur::command(a,glyph);
+        canvas.icon(glyph,box,size*.92f,command?sur::commandInk(ink,theme):ink,filled||selected||command);
+        return n;
+    }
     auto b=r.inset(1.9f*p-.55f*h);float rad=std::min(radius,b.h*.5f)*(1-.38f*p-.12f*h);
     if(previewControls){
         // Preserve the entire touch target, including the clear gutter.
@@ -138,6 +148,19 @@ Control& UI::button(Action a,Rect r,wchar_t glyph,View name,Color bg,Color ink,f
 }
 void UI::pill(Action a,Rect r,wchar_t icon,View name,Color bg,Color ink,bool selected,float font){
     auto& n=node(a,r,name,selected);float press=n.press.unit();
+    if(canvas.bigSur){
+        Rect box=r.center(r.w,std::min(32.f,r.h));
+        if(selected){bg=theme.accent;ink=theme.onAccent;}
+        sur::button(canvas,box,previewControls?previewFill(bg):bg,ink,press,n.hover.unit(),selected);
+        state(n,box,sur::controlRadius(box),ink,false);
+        if(icon){
+            bool command=sur::command(a,icon);
+            canvas.icon(icon,{box.x+7,box.y,20,box.h},17,command?sur::commandInk(ink,theme):ink,selected||command);
+        }
+        float pad=icon?30.f:5.f;
+        canvas.text(name,{box.x+pad,box.y,box.w-pad-6,box.h},font*.95f,ink,550,Mid);
+        return;
+    }
     Rect b=r.inset(press*1.5f-.6f*n.hover.unit());auto rad=b.h*(.5f-.23f*press-.06f*n.hover.unit());
     canvas.box(b,rad,previewControls?previewFill(bg):bg);
     state(n,b,rad,ink);
@@ -151,7 +174,9 @@ void UI::slider(Action a,Rect r,View name,float value,float low,float high,Color
     n.track=screen(r);
     float f=std::clamp((value-low)/(high-low),0.f,1.f);
     if(a.type==A::DeckValue&&a.arg==Decks::Tempo)f=1-f;
-    if(vertical){
+    if(canvas.bigSur&&a.type!=A::GlassDim){
+        sur::slider(canvas,r,f,c,rest,vertical,n.press.unit());
+    }else if(vertical){
         auto y=std::lerp(r.b()-4,r.y+4,f);
         canvas.box({r.cx()-6,r.y,12,r.h},6,rest);
         canvas.box({r.cx()-6,y,12,r.b()-y},6,c);
@@ -181,6 +206,8 @@ void UI::slider(Action a,Rect r,View name,float value,float low,float high,Color
 }
 void UI::drawFader(const Fader& f,float level){
     auto r=f.track;
+    if(canvas.bigSur&&f.kind==Fader::Panel)
+        return sur::slider(canvas,r,level,theme.accent,theme.ink.alpha(.2f),false);
     if(f.kind==Fader::Cover){
         canvas.mask(r,r.w*.5f,f.opacity);
         canvas.box(r,0,Color::rgb(0x05060a).alpha(.5f+.07f*f.emphasis));

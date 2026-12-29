@@ -53,8 +53,8 @@ constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
     return {};
 }
-enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,VoiceLevels,LyricSettings,DeckLibrary,LyricSources,LyricApi,ResetProfile,RemoveFolder,VocalSettings};
-enum class SettingsTab {General,Playback,Library,Privacy,About};
+enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,VoiceLevels,LyricSettings,DeckLibrary,LyricSources,LyricApi,ResetProfile,RemoveFolder,VocalSettings,UpdateReady};
+enum class SettingsTab {General,Playback,Library,Lyrics,Themes,Privacy,About};
 enum class LyricTheme {Classic,AppleMusic};
 struct Carousel {
     struct Slot {
@@ -112,6 +112,7 @@ struct Destination {
     // Logical size before thumbnail downsampling, and the last occupied
     // vertical coordinate relative to the top of this page.
     float previewWidth{},previewHeight{},previewBottom{};
+    bool redrawPreview{};
 };
 struct Config {
     Paths paths;
@@ -125,7 +126,7 @@ struct Config {
     bool deckAudio{};
     fs::path root,previousLibrary,snapshot,report;
     int width=1330,height=858,dpi=0;
-    bool hidden=false,autoplay=false,muted=false,dark=false,light=false;
+    bool hidden=false,autoplay=false,muted=false,dark=false,light=false,afterUpdate=false;
     double seconds=0;
     Page page=Page::Home;
     yt::Page section=yt::Page::Explore;
@@ -197,7 +198,12 @@ struct PageContent {
     Carousel picks;
     ScrollMotion scroll;
     Rect thumbRect{},scrollTrack{},scroller{};
-    float maxScroll=0,contentBottom=0;
+    float maxScroll=0,contentBottom=0,rowsTop=0;
+    // Keep toolbar metadata with its page, including rail previews.
+    enum class Tools { None, Home, Catalog, Library, Radio, Bookmarks, Lyrics, Equalizer };
+    Str barTitle;
+    Tools barTools=Tools::None;
+    bool barBack=false;
     int settingsFocus=0;
     bool canScroll=false;
     Spring nav{1},tabArrival{1},arrival{1};
@@ -219,6 +225,10 @@ class App final:public UI,private PageContent {
     static constexpr UINT mediaMessage=WM_APP+2;
     Config cfg;
     bool resetRequested{};
+    Str updateVersion;
+    bool restartRequested{};
+    void refreshUpdate();
+    void checkOnOpen();
     bool startInTray{},closeToTray{},playOnStartup{};
     bool trayActive{},trayExit{};
     taskbar::Client taskbarPlayer;
@@ -407,7 +417,7 @@ class App final:public UI,private PageContent {
     void updateDuration(Track&,double);
     Source playSource(const Track&);
     void markPlayed();
-    void openOfficial(const yt::Entry&);
+    void copyMusicLink(const yt::Entry&);
     void lookupMusicLyrics(const Track&,bool manual=false);
     // Only accepted queue edits and their shuffle completions may still
     // run between hiding the window and writing the final resume state.
@@ -573,6 +583,7 @@ class App final:public UI,private PageContent {
     Id flying=0;
     std::mt19937 rng{unsigned(GetTickCount64())};
     std::vector<Destination> backstack;
+    void rememberDestination(const Destination& next,bool restoring);
     struct DialogLayer {
         Dialog kind;
         Rect source;
@@ -957,7 +968,8 @@ class App final:public UI,private PageContent {
     // Shared by the current stack and its nested players. Retain one
     // composited foreground, independent of the number of parent pages.
     struct PreviewSlide {
-        Canvas::Pane face,previous;
+        Canvas::Pane face,previous,folderBackdrop;
+        bool cacheFolder{};
         Rect frame{},from{};
         float time=1;
         bool back{},recording{};
@@ -1034,6 +1046,8 @@ class App final:public UI,private PageContent {
     void previewQueueEdit(int from,int to,int inserted=1);
     void queueCollection(Ids,bool next);
     void previewPageView(Control&,Rect window,Rect original);
+    void folderPreview(Control&,Rect window,Rect original);
+    void folderLenses(size_t first);
     void previewPlayerView(Control&,Rect window,Rect original);
     flow::Pose previewSurface(Rect target,Rect destination,float progress,float opacity);
     void previewPageArt(PreviewPage&,Rect);
@@ -1294,6 +1308,12 @@ class App final:public UI,private PageContent {
     Spring palette{1},morph,panel{1},expand,flight{1},lyricFocus,amplitude,nowArt{1},marker;
     Spring backDrag,markerMorph,markerAngle;
     bool returningPage=false,backPreview=false,previewReady=false;
+    // An interrupted Apple Music transition starts from the last displayed
+    // blend, even when several destinations arrive before the next frame.
+    struct MusicTransition {
+        bool active{},pending{};
+        float carry{};
+    } musicTransition;
     Spring artSwipe;
     Id previousCover{};
     int trackDirection=1,tabDirection=1;
@@ -1390,22 +1410,50 @@ class App final:public UI,private PageContent {
     void drawDrawer();
     void drawOverview();
     void homeIndicator(Rect area);
+    // The outgoing frame is painted once on the native target before the
+    // layout flips. The incoming frame stays live until the wave settles.
+    struct StyleReveal {
+        Canvas::Layer before,after;
+        bool pending{},toMusic{};
+        float progress{};
+        bool active()const{return pending||before.bitmap;}
+    } styleReveal;
+    void applyInterfaceStyle(bool music);
     struct Guide {
         // Stable step numbers allow a paused setup to move between editions.
-        enum Step:int {Look,Startup,Folder,AudioIO,Remix,Account,Support,Done};
-        static int page(int step){return step-int(!fullEdition&&step>Remix);}
-        static int next(int step,int delta){
-            int target=step+delta;
-            return !fullEdition&&target==Remix?target+delta:target;
+        enum Step:int {Look,Startup,Folder,AudioIO,Remix,Account,Support,Done,Welcome,Layout};
+        // Saved drafts and --setup-step use Step IDs, never the display order.
+        static constexpr Step order[]{Welcome,Layout,Look,Folder,AudioIO,
+#if YADA_FULL
+            Remix,
+#endif
+            Startup,Account,Support,Done};
+        static constexpr int available(int step){return !fullEdition&&step==Remix?Startup:step;}
+        static constexpr bool resumable(int draft){
+            return draft>0&&draft<=Layout+1&&draft-1!=Done;
+        }
+        static constexpr int page(int step){
+            return int(std::ranges::find(order,available(step))-order);
+        }
+        static constexpr int next(int step,int delta){
+            return order[std::clamp(page(step)+delta,0,int(std::size(order))-1)];
         }
         enum Command:Id {Skip,Back,Next,Grip,Glass,Motion,SignIn,Import,Output,Input,Donate,Restart,Pause,
-                         LaunchTray,CloseTray,LaunchPlay,Compact,Gain,ManualMix,AutoMashup,AutoVina,PreviewFolder,TestSound,RemoveFolder,LookSystem,LookLight,LookDark};
+                         LaunchTray,CloseTray,LaunchPlay,Compact,Gain,ManualMix,AutoMashup,AutoVina,PreviewFolder,TestSound,RemoveFolder,LookSystem,LookLight,LookDark,MaterialLayout,MusicLayout};
         bool active{},closing{},down{},dragging{};
-        int step{},from{};
+        int step=Welcome,from=Welcome;
         Spring open,fan;
         float progress=1,origin{},start{},last{},velocity{};
         double stamp{};
         bool paused{},lifting{};
+        enum class Peek {None,Lowering,Holding,WaitingForRelease,Returning};
+        Peek layoutPeek=Peek::None;
+        static constexpr UINT_PTR peekTimer=61;
+        static constexpr UINT peekMs=1500;
+        bool peeking()const{return layoutPeek!=Peek::None;}
+        bool coversPlayer()const{
+            return active&&layoutPeek!=Peek::Holding&&layoutPeek!=Peek::WaitingForRelease;
+        }
         struct Sleeve {Id id{};double arrived{};};
         struct MusicFolder {
             Str name,prefix;
@@ -1425,8 +1473,8 @@ class App final:public UI,private PageContent {
         bool testError{};
         Canvas::Layer player,oldPage,newPage;
         void release(){player={};oldPage={};newPage={};}
-        bool playerVisible()const{return active&&(open.unit()<1||step==Done);}
-        bool busy()const{return closing||step==Done||progress<1;}
+        bool playerVisible()const{return coversPlayer()&&(open.unit()<1||step==Done);}
+        bool busy()const{return peeking()||closing||step==Done||progress<1;}
     } guide;
     bool glassEnabled=true,highContrast=false;
     void startGuide(bool folderOnly=false);
@@ -1454,7 +1502,9 @@ class App final:public UI,private PageContent {
     std::stop_source stationRequest;
     int variety=1;
     void openTuner();
-    void buildStation();
+    Ids stationPreview;
+    void buildStation(bool preview=false);
+    void refreshRecentPreview();
     float discoveryLinks(float x,float y,float w);
     flow::Pose rankedCard(Rect,Id,int slot,bool dial);
     float speedDialView(float x,float y,float w);
@@ -1714,8 +1764,11 @@ class App final:public UI,private PageContent {
     void settingsLayer();
     void toggleControls(bool open);
     void openPanelSettings();
-    bool sidePlayer(Page page)const{return current&&!mini&&canvas.w()>=1030&&!bottomPlayer(page);}
+    bool sidePlayer(Page page)const{return !canvas.bigSur&&current&&!mini&&canvas.w()>=1030&&!bottomPlayer(page);}
     Rect pageBounds(float split)const;
+    Rect pageContent()const{
+        return canvas.bigSur?TitleBar::content(mainRect,canvas.h(),current!=0):mainRect;
+    }
     Rect dockOrigin{};
     void pageMotion(bool back,Page next);
     void render();
@@ -1723,6 +1776,10 @@ class App final:public UI,private PageContent {
     Rect brandRect()const;
     void drawBrand();
     void chrome();
+    void musicBar();
+    bool continuousPage()const{
+        return canvas.bigSur&&dest.page!=Page::Settings&&dest.page!=Page::Osu;
+    }
     void windowButtons(Rect first,float progress,Color playerInk);
     void navigation();
     void body();
@@ -1744,10 +1801,10 @@ class App final:public UI,private PageContent {
     void player(Rect bottom,Rect side,Rect full,taskbar::Flight* flight=nullptr);
     void transport(Rect r,taskbar::Flight* flight=nullptr);
     void seekBar(Rect r);
-    void cover(Id,Rect,float radius,bool full=false);
+    void cover(Id,Rect,float radius,bool full=false,bool folderTile=false);
     void queueCover(Id,int size,bool full);
     bool drawArt(size_t,Rect,float,float focusY=.5f);
-    void substituteArt(Id,Rect,float);
+    void substituteArt(Id,Rect,float,bool folderTile=false);
     void uploadArt(size_t,Pixels&,int requested);
     void overlay(DialogLayer&,size_t level);
     void devicePanel(DialogLayer&,Rect);
@@ -1775,5 +1832,6 @@ public:
     ~App();
     int run(HINSTANCE,int);
     bool resettingProfile()const{return resetRequested;}
+    bool restartingForUpdate()const{return restartRequested;}
 };
 }
