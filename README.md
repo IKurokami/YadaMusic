@@ -6,6 +6,15 @@
   <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-260">What’s new in 2.6.0</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="#set-up-windhawk">Windhawk setup</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
+## YadaMusic in action
+
+Watch [Kuro Kami’s demos in the gallery](https://yadamusic.pages.dev/#videos) or select a thumbnail to watch on YouTube.
+
+| [Apple Music layout](https://youtu.be/X1vPlCx_LRQ) | [osu! library](https://youtu.be/wH3aKpmU8xc) | [bite! × overdose](https://youtu.be/qaWCia3q-rs) |
+| :---: | :---: | :---: |
+| [![Watch the Apple Music layout demo](https://i.ytimg.com/vi/X1vPlCx_LRQ/mqdefault.jpg)](https://youtu.be/X1vPlCx_LRQ) | [![Watch the osu! interface demo](https://i.ytimg.com/vi/wH3aKpmU8xc/mqdefault.jpg)](https://youtu.be/wH3aKpmU8xc) | [![Listen to the mashup](https://i.ytimg.com/vi/qaWCia3q-rs/mqdefault.jpg)](https://youtu.be/qaWCia3q-rs) |
+| Full & Lite · 3:57 | Full · 0:36 | Remix · Full · 3:30 |
+
 ## Get YadaMusic
 
 **Windows 2.6.0 is now available (December 29, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.6.0/SHA256SUMS-Windows.txt).
