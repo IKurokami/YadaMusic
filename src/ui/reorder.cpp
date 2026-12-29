@@ -2,7 +2,6 @@
 
 namespace pm {
 namespace {
-constexpr float stride=68;
 constexpr float trayStep=62;
 }
 bool App::validQueueHold(const Drag::QueueHold& hold)const{
@@ -156,6 +155,7 @@ void App::orderRows(int from,int to){
 void App::dragOrder(float y){
     if(reorder.from<0||items.empty())return;
     reorder.y=y;
+    const float stride=songStride();
     float centre=y-reorder.grab-rowsTop+scroll.get();
     if(dest.page==Page::Queue)centre=queueSections(false).contentY(centre,stride);
     reorder.to=std::clamp(int(std::floor(centre/stride)),0,int(items.size())-1);
@@ -183,6 +183,7 @@ void App::reorderMotion(){
         }
     }
     if(!tick(reorder.lift,fast,.002)&&reorder.from<0)reorder.settling=-1;
+    const float stride=songStride();
     std::erase_if(reorder.neighbors,[&](const auto& p){
         return !sortable()||std::abs(rowsTop-scroller.y+p.first*stride-scroll.get()-scroller.h*.5f)>scroller.h*.5f+3*stride||
             (reorder.from<0&&!p.second.active()&&p.second.x==0);
@@ -194,7 +195,9 @@ void App::finishOrder(bool commit){
     int to=commit?reorder.to:from;
     bool valid=sortable()&&from<int(items.size())&&to>=0&&to<int(items.size())&&items[from]==reorder.id;
     if(!valid){reorder={};return;}
-    float centre=std::clamp(reorder.y-reorder.grab,scroller.y+31.5f,scroller.b()-31.5f);
+    const float stride=songStride(),half=(stride-3)*.5f;
+    auto area=scroller.intersect(pageContent());
+    float centre=std::clamp(reorder.y-reorder.grab,area.y+half,area.b()-half);
     // Transfer each visible row's current displacement to its new slot.
     // A fast release (before the neighbours settle) stays continuous.
     auto old=std::move(reorder.neighbors);
@@ -205,7 +208,7 @@ void App::finishOrder(bool commit){
         reorder.neighbors.emplace(target,offset);
     }
     auto& released=reorder.neighbors[to];
-    released.jump(centre-rowsTop-31.5f+scroll.get()-to*stride);released.to(0);
+    released.jump(centre-rowsTop-half+scroll.get()-(dest.page==Page::Queue?queueSections(false).top(to,stride):to*stride));released.to(0);
     if(commit)orderRows(from,to);
     reorder.from=reorder.to=-1;reorder.settling=to;reorder.lift.to(0);request();
 }

@@ -39,8 +39,7 @@ be started. Reinstall to repair a damaged installation or upgrade the launcher.
 ## Build and verify
 
 Use a VS 2022 x64 developer shell with CMake, Ninja, Roslyn, Windows PowerShell
-5.1 and Inno Setup 6. The worker uses the Windows .NET Framework. Full also
-needs the usual .NET runtime for osu! scanning. Configure two Release trees with
+5.1 and Inno Setup 6. The worker uses the Windows .NET Framework. The optional osu plugin includes its own C++ reader. Configure two Release trees with
 `YADA_LYRIC_EFFECTS=ON` for Full and `OFF` for Lite.
 
 The release machine needs the matching RSA private key at

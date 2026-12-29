@@ -23,6 +23,28 @@ inline bool commit(float distance,double velocity,float span){
 inline float resistance(float distance,float reach=36.f){
     return distance/(1.f+std::abs(distance)/reach);
 }
+// Windows can alternate sub-detents with whole detents during one
+// precision scroll. Buffer only the first few units to reject diagonal
+// noise, then preserve every delta on the chosen axis through inertia.
+struct WheelStream {
+    double last=-1;
+    int dx{},dy{};
+    Axis axis=Axis::Pending;
+    bool precision{};
+    int filter(double time,int delta,bool horizontal,bool fine){
+        if(time-last>.195)*this={};
+        last=time;
+        precision|=fine;
+        if(!precision)return delta;
+        Axis input=horizontal?Axis::Horizontal:Axis::Vertical;
+        if(axis!=Axis::Pending)return axis==input?delta:0;
+        (horizontal?dx:dy)+=delta;
+        int x=std::abs(dx),y=std::abs(dy);
+        if(std::max(x,y)<5||(std::max(x,y)<16&&std::max(x,y)*4<std::min(x,y)*5))return 0;
+        axis=x>y?Axis::Horizontal:Axis::Vertical;
+        return axis==Axis::Horizontal?dx:dy;
+    }
+};
 // WM_MOUSEHWHEEL includes the precision touchpad's inertial tail. Count a
 // continuous horizontal sweep once, ignoring diagonal noise while scrolling.
 struct WheelTabs {

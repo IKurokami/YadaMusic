@@ -1,7 +1,9 @@
 #include "ui/app.h"
 #include "ui/sur.h"
+#include "ui/plugin_tree.h"
 #include "ui/control_center.h"
 #include "ui/setup_layout.h"
+#include "background_work.h"
 #include "startup.h"
 #if YADA_NEW_YEAR
 #include "ui/year_welcome.h"
@@ -11,15 +13,15 @@
 #include <numeric>
 #include <sstream>
 namespace pm {
-void App::post(Call work,DuringClose onClose){
+void App::post(Call work,DuringClose onClose,bool invalidates){
     if(closing)return;
     std::scoped_lock lock(mailbox);
-    ready.push_back({std::move(work),onClose});
+    ready.push_back({std::move(work),onClose,invalidates});
     if(ready.size()==1)PostMessageW(hwnd,dispatchMessage,0,0);
 }
 void App::drain(bool firstFrame){
     auto until=now()+.001;
-    bool changed=false;
+    bool changed=false,invalidate=false;
     for(;;){
         Deferred<Call> next;
         {
@@ -38,9 +40,14 @@ void App::drain(bool firstFrame){
         // waiting forever for an empty-to-nonempty transition.
         if(finishingQueue&&next.onClose==DuringClose::Discard)continue;
         try{next.run();}catch(const std::exception& e){messageError(wide(e.what()));}
-        changed=true;
+        changed=true;invalidate|=next.invalidates;
     }
-    if(changed)request();
+    if(invalidate){
+        // Cover successes and misses also complete while the main window
+        // isn't presenting. Prune once per mailbox batch in that case.
+        if(taskbarEnabled&&(trayActive||canvas.occluded||IsIconic(hwnd)))pruneArtworkHints();
+        request();
+    }
 }
 void App::showToast(Str text,double seconds){
     island.problem=false;
@@ -117,11 +124,12 @@ void App::load(){
     // Install the initial destination once. A late resume callback must
     // never overwrite a query or a page the user has already selected.
     dest.page=cfg.page;pageEntry=1;libraryDirty=true;
+    if(cfg.previewThemes)dest.settings=SettingsTab::Themes;
     if(dest.page==Page::Music){
         dest.music=std::make_shared<CatalogPage>();
         dest.music->query.page=cfg.section;
     }
-    if(!cfg.searchText.empty())query=cfg.searchText;
+    if(!cfg.pluginPage&&!cfg.searchText.empty())query=cfg.searchText;
     if(dest.page==Page::Search){island.submitted=query;dest.title=query;}
     if(cfg.paths.empty()&&cfg.autoplay&&cfg.page!=Page::Search)playPending=true;
     // Gate remote commands until the restore task has actually completed.
@@ -129,6 +137,10 @@ void App::load(){
     accountBusy=true;
     files.enqueueInteractive([this,startTrack=cfg.startTrack,stop=operations.get_token()]{
         store.open(cfg.root,cfg.previousLibrary);
+        plugins::Store initial;
+        std::error_code pluginError;
+        if(cfg.pluginPage||fs::exists(cfg.root/L"plugins.json",pluginError))
+            initial.load(cfg.root,cfg.safePlugins);
         auto state=store.resume(startTrack,fullEdition);
         // A profile can have a preference per song. Parse that unbounded
         // range on the file worker, keeping the small UI preference map.
@@ -137,8 +149,8 @@ void App::load(){
         auto& prefs=state.settings;
 #if YADA_FULL
         // Validate one local file on the file worker. The first frame never
-        // waits for Realm, .NET or a walk of the stable Songs directory.
-        if(startTrack<0&&cfg.paths.empty()&&!cfg.listen&&!cfg.osuSong&&cfg.osuFixture.empty()&&
+        // waits for Realm or a walk of the stable Songs directory.
+        if(initial.active("native-osu")&&startTrack<0&&cfg.paths.empty()&&!cfg.listen&&!cfg.osuSong&&cfg.osuFixture.empty()&&
            prefs[L"osuActive"]==L"1"){
             const auto& path=prefs[L"osuAudio"];
             auto id=std::wcstoull(prefs[L"osuLastSong"].c_str(),nullptr,10);
@@ -174,7 +186,29 @@ void App::load(){
             it=prefs.erase(it);
         }
         auto stamp=now();
-        post([this,state=std::move(state),overrides=std::move(overrides),osuChoices=std::move(osuChoices),stamp]()mutable{
+        post([this,state=std::move(state),overrides=std::move(overrides),osuChoices=std::move(osuChoices),initial=std::move(initial),stamp]()mutable{
+            extensions=std::move(initial);
+            if(cfg.pluginPage&&!cfg.searchText.empty()){
+                auto arg=utf8(cfg.searchText);auto id=arg.substr(0,arg.find(':'));
+                if(extensions.find(id)){
+                    extensions.selected=id;
+                    if(arg.ends_with(":docs"))extensions.section=plugins::Docs;
+                    if(arg.ends_with(":code"))extensions.section=plugins::Code;
+                    if(arg.starts_with(id+":code:")){
+                        auto& p=extensions.find(id)->display();
+                        if(p.bundle){
+                            auto files=plugins::projectTree(p);
+                            auto pos=std::ranges::find(files,arg.substr(id.size()+6),&plugins::FileRow::name);
+                            if(pos!=files.end()){
+                                extensions.section=plugins::Code;
+                                extensions.file=int(pos-files.begin());
+                            }
+                        }
+                    }
+                    if(arg.ends_with(":panel")&&extensions.active(id))extensions.section=plugins::Panel;
+                    if(arg.ends_with(":settings"))extensions.section=plugins::Preferences;
+                }
+            }
 #if YADA_FULL
             pulse.preferredMaps=std::move(osuChoices);
 #endif
@@ -223,12 +257,14 @@ void App::restore(ResumeState lib){
         auto it=settings.find(name);return it==settings.end()?fallback:_wtoi(it->second.c_str());
     };
 #if YADA_FULL
+    pulse.enabled=extensions.active("native-osu");
+    settings.erase(L"osuReader");
     pulse.sort=std::clamp(num(L"osuSort",0),0,4);
     pulse.group=std::clamp(num(L"osuGroup",0),0,4);
     pulse.mode=std::clamp(num(L"osuMode",0),0,4);
     pulse.collectionName=settings[L"osuCollection"];
     pulse.lastSong=std::wcstoull(settings[L"osuLastSong"].c_str(),nullptr,10);
-    if(cfg.paths.empty()&&cfg.startTrack<0&&!cfg.listen&&!cfg.osuSong&&num(L"osuActive",0))
+    if(pulse.enabled&&cfg.paths.empty()&&cfg.startTrack<0&&!cfg.listen&&!cfg.osuSong&&num(L"osuActive",0))
         pulse.resumeSong=pulse.lastSong;
     if(pulse.resumeSong){
         if(lib.track.id==pulse.resumeSong&&lib.track.path==settings[L"osuAudio"]){
@@ -236,6 +272,7 @@ void App::restore(ResumeState lib){
             pulse.restoringQueue=true;
             osu::Difficulty sleeve;
             sleeve.background=settings[L"osuCover"];
+            pulse.session.insert(pulse.track);
             pulse.maps[pulse.track].push_back(std::move(sleeve));
         }else lib.track.id=0;
     }
@@ -288,7 +325,7 @@ void App::restore(ResumeState lib){
 #endif
     if(playOnStartup&&!cfg.hidden&&!cfg.preview&&!cfg.listen&&cfg.paths.empty()&&
        cfg.page==Page::Home&&cfg.startTrack<0&&!cfg.autoplay&&startupTransport.empty()&&
-       (lib.track.id||num(L"osuActive",0))){
+       (lib.track.id||(extensions.active("native-osu")&&num(L"osuActive",0)))){
         cfg.autoplay=true;
         playPending=true;
     }
@@ -409,6 +446,9 @@ void App::hydrate(Hydration lib){
         panel.jump(sidePlayer(dest.page));
     }
     libraryDirty=loaded=true;
+    pluginsChanged();
+    if(dest.page==Page::Plugins&&!extensions.ready&&!extensions.busy)
+        pluginAction({A::Plugin,plugins::Browse});
     if(taskbarEnabled&&!cfg.hidden&&!cfg.preview)mediaUpdate();
     startup::log.hydrated=startup::ticks();
     if(readyToPlay)syncNext();
@@ -437,7 +477,7 @@ void App::hydrate(Hydration lib){
         if(cfg.showQueue)toggleUpNext(true);
     }
 #if YADA_FULL
-    if(cfg.osuLibrary){go(Page::Osu);}else
+    if(cfg.osuLibrary&&pulse.enabled){go(Page::Osu);}else
 #endif
     if(cfg.audioDevices)deviceAction(A::Devices);
     else if(cfg.listen)roomAction(A::Listen);
@@ -449,7 +489,7 @@ void App::hydrate(Hydration lib){
     // An older profile keeps its existing preferences and selected channel.
     guide.paused=Guide::resumable(_wtoi(settings[L"setupDraft"].c_str()));
     bool demo=cfg.preview&&cfg.setupStep>=0;
-    if(demo||(!cfg.hidden&&!cfg.preview&&!cfg.exercise&&!cfg.seconds&&cfg.paths.empty()&&
+    if(demo||(!cfg.pluginPage&&!cfg.hidden&&!cfg.preview&&!cfg.exercise&&!cfg.seconds&&cfg.paths.empty()&&
        !cfg.listen&&!cfg.focusSearch&&!cfg.controls&&!cfg.overview&&!cfg.drawer&&!cfg.audioDevices&&
        !modal&&!searchFocus&&!expanded&&!pages.active()&&settings[L"setupComplete"]!=L"1")){
         startGuide();
@@ -485,6 +525,8 @@ void App::scan(Paths paths,bool launch){
     ++importing;request();
     auto scanFiles=[this,paths=std::move(paths),launch]{
         auto status=MFStartup(MF_VERSION);
+        std::optional<BackgroundWork> priority;
+        if(!launch)priority.emplace(BackgroundWork::Kind::BulkRead);
         auto ids=std::make_shared<Ids>();
         store.scan(paths,[this,launch,ids](Batch batch){
             for(auto& t:batch.tracks)t.prepare();
@@ -532,7 +574,7 @@ void App::saveTrack(Id id){
     if(id==midnight::clipId)return;
 #endif
 #if YADA_FULL
-    if(pulse.maps.contains(id))return;
+    if(pulse.session.contains(id))return;
 #endif
     if(together.temporary.contains(id))return;
     dirtyMusic.erase(id);
@@ -542,6 +584,7 @@ void App::saveTrack(Id id){
     });
 }
 void App::saveOrder(const Str& name,const Ids& ids,OrderChange change){
+    if(!name.empty()&&(pluginHost||nativeEnabled))pluginEvent("playlists");
     // A single unrelated online edit used to cause a hash lookup per
     // occurrence on every queue change. Match IDs on the file worker.
     // Writes carrying a new snapshot always form a FIFO boundary.
@@ -569,6 +612,7 @@ void App::saveList(const Str& name,OrderChange change){
     saveOrder(name,list,change);
 }
 void App::saveQueue(bool keepRadio,OrderChange change){
+    if(pluginHost||nativeEnabled)pluginEvent("queue");
     if(together.guest())return;
     if(shuffling)change=OrderChange::Contents;
     resetShuffle();
@@ -581,7 +625,7 @@ void App::saveQueue(bool keepRadio,OrderChange change){
 #if YADA_FULL
     // osu! entries are session-local. Never overwrite the normal playlist
     // with IDs absent from the songs table, even for a mixed queue.
-    if(!pulse.maps.empty()&&std::ranges::any_of(playback.queue,[this](Id id){return pulse.maps.contains(id);})){
+    if(!pulse.session.empty()&&std::ranges::any_of(playback.queue,[this](Id id){return pulse.session.contains(id);})){
         syncNext();return;
     }
 #endif
@@ -659,7 +703,7 @@ void App::persist(Id changedBookmark){
         }
         if(!local)set(L"osuDuration",int(length*1000));
     }
-    saveOrderState=!localOsu&&!pulse.resumeSong;
+    saveOrderState=!pulse.session.contains(resumeId)&&!pulse.resumeSong;
 #else
     if(resumeId&&settings.contains(L"osuActive"))set(L"osuActive",0);
 #endif
@@ -673,11 +717,11 @@ void App::persist(Id changedBookmark){
         auto cursor=orderToSave.cursor;
         auto end=orderToSave.pending()?orderToSave.sourceStart():0;
 #if YADA_FULL
-        if(!pulse.maps.empty()&&cursor<orderToSave.queue.size()){
+        if(!pulse.session.empty()&&cursor<orderToSave.queue.size()){
             // Project a mixed queue onto the regular library slots.
             auto regularBefore=[&](size_t n){
                 return n-std::count_if(orderToSave.queue.begin(),orderToSave.queue.begin()+n,
-                                       [this](Id id){return pulse.maps.contains(id);});
+                                       [this](Id id){return pulse.session.contains(id);});
             };
             cursor=regularBefore(cursor);
             if(end){end=regularBefore(end);if(end<=cursor+1)end=0;}
@@ -755,9 +799,12 @@ void App::updateTheme(bool immediate){
     seed=dynamic&&seeds.contains(current)?seeds[current]:0x5364b7;
     desired=Theme::make(seed,dark);
     if(canvas.bigSur)desired=sur::palette(dark,desired,dynamic&&seeds.contains(current));
+    if(!highContrast)extensions.style(desired);
+    if(!highContrast&&nativeEnabled)nativeTheme(desired);
     // Cover decoding and theme changes can finish after the last media event.
     publishTaskbar();
     palette.jump(immediate||reduce?1:0);palette.to(1);if(immediate||reduce)theme=desired;request();
+    if(pluginHost||nativeEnabled)pluginEvent("theme");
 }
 void App::rebuild(){
     if(!previewScope){libraryDirty=false;island.dirty=true;}
@@ -778,7 +825,7 @@ void App::rebuild(){
     grouping=false;
     // Search also shows the top local hit above the online results.
     // Keep its local order available when switching sources.
-    if(dest.page==Page::Osu||dest.page==Page::Settings||dest.page==Page::Accounts||
+    if(dest.page==Page::Osu||dest.page==Page::Settings||dest.page==Page::Plugins||dest.page==Page::Accounts||
        dest.page==Page::Remix||dest.page==Page::Lyrics||dest.page==Page::Bookmarks||
        dest.page==Page::Music||((dest.page==Page::Liked||
        (dest.page==Page::Home&&account.signedIn()))&&dest.music&&!dest.music->local)){
@@ -859,6 +906,7 @@ void App::rebuild(){
 void App::open(Destination next,bool returning,bool restore){
     bool keepPull=false;
 #if YADA_FULL
+    if(next.page==Page::Osu&&!pulse.enabled)return;
     keepPull=next.page==Page::Osu&&drag.type==Drag::Type::Island&&islandPull.pulling()&&canPulse();
     if(next.page==Page::Osu&&appleLyrics())panel.jump(0);
     pulse.menu=0;
@@ -890,11 +938,12 @@ void App::open(Destination next,bool returning,bool restore){
         dest.music->busy=false;
         pageRequest.request_stop();
     }
+    const bool leavingSettings=(dest.page==Page::Settings||dest.page==Page::Plugins)&&next.page!=dest.page;
     if(!returning){
         rememberDestination(next,restore);
     }else if(dest.music&&dest.music.use_count()==1)retireMusic(std::move(dest.music->result));
     stationRequest.request_stop();pendingSort.reset();groupMembers.reset();
-    if(dest.page==Page::Settings&&next.page!=Page::Settings){
+    if(leavingSettings){
         settingsQuery.clear();
         if(!searchFocus&&!modal&&typing){typing=false;editor.release();KillTimer(hwnd,10);}
     }
@@ -928,6 +977,9 @@ void App::open(Destination next,bool returning,bool restore){
     if(dest.page!=Page::Lyrics)island.lyric.flying=false;
     expanded=false;
     if(dest.page==Page::Home&&!returning&&!restore)arriveHome();
+    if(dest.page==Page::Plugins&&!extensions.ready&&!extensions.busy)
+        pluginAction({A::Plugin,plugins::Browse});
+    if(pluginHost||nativeEnabled)pluginEvent("page");
     request();
 }
 void App::go(Page page){
@@ -975,6 +1027,19 @@ void App::back(){
         islandPull.x=island.shell.cx();islandPull.y=island.shell.cy();
         request();return;
     }
+    if(dest.page==Page::Plugins&&!extensions.selected.empty()){
+        if(extensions.confirm!=plugins::Cancel)extensions.confirm=plugins::Cancel;
+        else if(extensions.section==plugins::Code||extensions.section==plugins::Panel){
+            extensions.section=plugins::Overview;
+            extensions.file=extensions.sheet=0;
+            pluginTreeScroll.reset();
+        }else{
+            extensions.selected.clear();
+            extensions.section=plugins::Overview;
+        }
+        backPreview=false;backDrag.jump(0);
+        scroll.jump(0);request();return;
+    }
     if(immersive){fullscreen(false);return;}
     if(expanded){expanded=false;request();return;}
     if(searchFocus){dismissSearch();return;}
@@ -988,7 +1053,7 @@ void App::back(){
         if(dest.page!=Page::Home)open({Page::Home},true);
         return;
     }
-    bool restoreControls=dest.viaPanel&&dest.page==Page::Settings;
+    bool restoreControls=canvas.bigSur&&dest.viaPanel&&dest.page==Page::Settings;
     const bool reverse=restoreControls&&shade.entering;
     const bool beforeLayout=reverse&&dest.previewWidth<=0;
     auto d=std::move(backstack.back());backstack.pop_back();open(std::move(d),true);

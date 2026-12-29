@@ -82,12 +82,15 @@ Str& App::field(){
     if(searchFocus)return query;
     if(dialog()==Dialog::Together)return editIndex?together.invite:together.name;
     if(dialog()==Dialog::Edit)return editIndex==0?title:editIndex==1?artist:album;
-    if(!modal&&dest.page==Page::Settings)return settingsQuery;
+    if(!modal&&(dest.page==Page::Settings||dest.page==Page::Plugins)){
+        if(editIndex>=200&&dest.page==Page::Plugins&&!extensions.selected.empty())return extensions.draft;
+        return settingsQuery;
+    }
     return input;
 }
 void App::focusField(bool selectAll){
     if(!typing&&!searchFocus)return;
-    const int id=searchFocus?1:!modal&&dest.page==Page::Settings?2:10+int(dialog())*4+editIndex;
+    const int id=searchFocus?1:!modal&&(dest.page==Page::Settings||dest.page==Page::Plugins)?2:10+int(dialog())*4+editIndex;
     editor.changed=[this]{textChanged();};
     editor.scrollKeys=dialog()==Dialog::Shortcuts;
     if(!editor.bound())textOffset=0;
@@ -111,7 +114,7 @@ void App::textChanged(){
         if(searchFocus&&canvas.starting())graphicsIdleAt=now()+graphicsQuietPeriod;
         if(searchFocus&&!cfg.report.empty()){startup::once(startup::log.text);++startup::log.textChanges;}
         if(dialog()==Dialog::Shortcuts||dialog()==Dialog::DeckLibrary)menuScroll().jump(0);
-        if(!modal&&dest.page==Page::Settings)scroll.jump(0);
+        if(!modal&&(dest.page==Page::Settings||dest.page==Page::Plugins)&&editIndex<200)scroll.jump(0);
         if(dialog()==Dialog::Together&&editIndex==0)together.editedName=true;
         if(searchFocus){
             island.dirty=true;island.energyUntil=now()+2.5;
@@ -146,11 +149,11 @@ bool App::fieldPointer(UINT msg,float x,float y){
 void App::editField(Rect r,View value,Action a,bool selected){
     if(a.type!=A::Search){
         auto& n=node(a,r,L"Text field");n.edit=true;
-        if(!previewControls)canvas.box(r,15,theme.low);
+        if(!previewControls)canvas.box(r,canvas.bigSur?7:15,theme.low);
         if(season::festive()){
-            if(selected)focusLayer(r,15,theme.accent);
+            if(selected)focusLayer(r,canvas.bigSur?7:15,theme.accent);
         }else{
-            canvas.box(r,15,selected?theme.accent:theme.muted,selected?2.f:1.f);
+            canvas.box(r,canvas.bigSur?7:15,selected?theme.accent:theme.muted,selected?2.f:1.f);
         }
         r=r.inset(12);
     }
@@ -196,6 +199,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
         return;
     }
     if(dest.page==Page::Osu&&!modal&&!searchFocus&&!islandPull.overlay()&&!shade.active&&!pages.active()){
+        if(vk==VK_F5&&!ctrl&&!shift){if(!pulse.busy)scanOsu(true);return;}
         if(vk==VK_ESCAPE&&pulse.menu){pulse.menu=0;request();return;}
         if(ctrl&&vk=='F'){pulse.menu=0;typing=true;focusField(true);return;}
         if(vk==VK_ESCAPE&&(typing||!pulse.query.empty())){
@@ -232,7 +236,8 @@ void App::key(UINT vk,bool ctrl,bool shift){
             return;
         }
         if(!modal&&!immersive&&!coverLyrics&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active&&
-           dest.page==Page::Settings&&(typing||!settingsQuery.empty())){
+           (dest.page==Page::Settings||dest.page==Page::Plugins)&&
+           (typing||(!settingsQuery.empty()&&(dest.page!=Page::Plugins||extensions.selected.empty())))){
             settingsQuery.clear();typing=false;editor.release();KillTimer(hwnd,10);
             scroll.jump(0);request();return;
         }
@@ -342,6 +347,9 @@ void App::key(UINT vk,bool ctrl,bool shift){
         if(vk==VK_RETURN&&(!focus||!keyboard)){chooseRecent(pages.slot(int(std::round(pages.offset.goal))));return;}
     }
     if(ctrl&&vk=='J'&&!modal&&!typing){toggleControls(!shade.active);return;}
+    if(ctrl&&shift&&vk=='P'&&!modal&&!typing&&!guide.active&&!peek.shown()){
+        action({A::Nav,Id(Page::Plugins)});return;
+    }
     if(ctrl&&vk==VK_OEM_COMMA&&!modal&&!typing){if(shade.active)openPanelSettings();else go(Page::Settings);return;}
     if(searchFocus&&(vk==VK_DOWN||vk==VK_UP||vk==VK_TAB)){
         auto n=int(island.suggestions.size());
@@ -364,9 +372,10 @@ void App::key(UINT vk,bool ctrl,bool shift){
         }
         return;
     }
-    if(ctrl&&vk=='F'&&!modal&&dest.page==Page::Settings&&!shade.active&&!pages.active()){
+    if(ctrl&&vk=='F'&&!modal&&(dest.page==Page::Settings||dest.page==Page::Plugins)&&!shade.active&&!pages.active()){
         if(searchFocus)dismissSearch();
-        typing=true;editIndex=99;focusField(true);return;
+        if(dest.page==Page::Plugins&&!extensions.selected.empty()){extensions.selected.clear();extensions.section=plugins::Overview;scroll.jump(0);}
+        scroll.jump(0);typing=true;editIndex=99;focusField(true);return;
     }
     if(ctrl&&(vk=='K'||vk=='F')&&!modal){
         if(shade.active)toggleControls(false);
@@ -385,7 +394,9 @@ void App::key(UINT vk,bool ctrl,bool shift){
             else if(dialog()==Dialog::Source)action(A::StreamPlay);
             else if(dialog()==Dialog::LyricApi)action(A::SaveLyricApi);
             else if(dialog()==Dialog::Together)action({A::Listen,editIndex?Together::Join:Together::Create});
-            else if(!modal&&dest.page==Page::Settings){typing=false;editor.release();KillTimer(hwnd,10);}
+            else if(!modal&&dest.page==Page::Plugins&&editIndex>=200)
+                action({A::Plugin,plugins::SaveField,editIndex-200});
+            else if(!modal&&(dest.page==Page::Settings||dest.page==Page::Plugins)){typing=false;editor.release();KillTimer(hwnd,10);}
         }
         request();return;
     }
@@ -403,10 +414,11 @@ void App::key(UINT vk,bool ctrl,bool shift){
             if(target>=0&&target<int(items.size())){
                 reorder.id=n->action.arg;
                 orderRows(from,target);
-                auto top=dest.page==Page::Queue?queueSections(false).top(target,68):target*68.f;
-                float extent=scroller.intersect(pageContent()).h;
+                const auto area=scroller.intersect(pageContent());
+                float stride=songStride();
+                float top=rowsTop-area.y+(dest.page==Page::Queue?queueSections(false).top(target,stride):target*stride);
                 if(top<scroll.get())setScroll(top,false);
-                else if(top+63>scroll.get()+extent)setScroll(top+64-extent,false);
+                else if(top+stride>scroll.get()+area.h)setScroll(top+stride-area.h,false);
             }
             return;
         }

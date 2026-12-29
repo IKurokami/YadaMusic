@@ -57,8 +57,8 @@ void App::lyricSourcePicker(DialogLayer& layer,Rect body){
         float q=n.select.unit();
         auto ink=mix(theme.ink,theme.onTint,q);
         auto sub=mix(theme.sub,theme.onTint.alpha(.82f),q);
-        canvas.box(tile,13,mix(theme.low,theme.tint,q));
-        if(!n.disabled)state(n,tile,13,ink);
+        canvas.box(tile,canvas.bigSur?7:13,mix(theme.low,theme.tint,q));
+        if(!n.disabled)state(n,tile,canvas.bigSur?7:13,ink);
         else{ink=mix(theme.low,theme.sub,.72f);sub=mix(theme.low,theme.sub,.65f);}
         if(src==selected)canvas.icon(ic::check,{tile.r()-34,tile.y,30,tile.h},19,ink);
         canvas.text(label,{tile.x+13,tile.cy()-20,width-47,23},14.5f,ink,660);
@@ -302,7 +302,7 @@ void App::overlay(DialogLayer& layer,size_t level){
         canvas.text(note,{x+5,y,wide-10,39*gap},13*gap,theme.sub,510,Left,0,true);
         y+=41*gap;
         Rect warning{x,y,wide,bottom-y-10};
-        canvas.box(warning,15,mix(theme.surface,theme.red,.075f));
+        canvas.box(warning,canvas.bigSur?9:15,mix(theme.surface,theme.red,.075f));
         Str message=std::format(L"AI runs on this PC. First use downloads up to {} MB. It uses extra GPU or CPU and RAM. Some vocals may remain. Original audio plays while AI catches up.",lead?69:83);
         node({A::Text,707},warning,message);
         canvas.text(message,warning.inset(11*gap),14*gap,theme.ink,520,Left,0,true);
@@ -438,7 +438,7 @@ void App::overlay(DialogLayer& layer,size_t level){
         // The viewport is one continuous group, even halfway through a
         // scroll. The last gap belongs outside its rounded bottom edge.
         bool curvedClip=artists&&total>shown;
-        if(curvedClip)canvas.mask(area,21);else canvas.clip(area);
+        if(curvedClip)canvas.mask(area,canvas.bigSur?10:21);else canvas.clip(area);
         hitClip=screen(area).intersect(shell);
         auto base=pose;
         place(base.then({0,-listScroll.get()}));
@@ -530,8 +530,8 @@ void App::overlay(DialogLayer& layer,size_t level){
         Rect ack{x,body.b()-111,wide,50};
         auto& n=node(A::AcknowledgeReset,ack,L"I understand this cannot be undone",checked);
         n.status=checked?L"Checked":L"Unchecked";
-        canvas.box(ack,15,mix(theme.surface,theme.red,.08f+.04f*n.hover.unit()));
-        state(n,ack,15,theme.red);
+        canvas.box(ack,canvas.bigSur?8:15,mix(theme.surface,theme.red,.08f+.04f*n.hover.unit()));
+        state(n,ack,canvas.bigSur?8:15,theme.red);
         Rect box{ack.x+15,ack.cy()-10,20,20};
         if(season::festive()){
             canvas.box(box,5,checked?theme.red:theme.red.alpha(.24f));
@@ -610,7 +610,7 @@ void App::overlay(DialogLayer& layer,size_t level){
         auto& n=node(A::ForgetFolderSongs,optionBox,label,layer.forgetSongs);
         n.disabled=locked;
         auto color=locked?theme.sub:theme.red;
-        canvas.box(optionBox,12,color.alpha(.08f+.04f*n.hover.unit()));
+        canvas.box(optionBox,canvas.bigSur?8:12,color.alpha(.08f+.04f*n.hover.unit()));
         Rect mark{x+12,optionBox.cy()-9,18,18};
         canvas.box(mark,5,color,layer.forgetSongs?0.f:1.5f);
         if(layer.forgetSongs)canvas.icon(ic::check,mark,16,theme.surface);

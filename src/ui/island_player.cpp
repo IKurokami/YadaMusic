@@ -367,12 +367,16 @@ void App::islandPlayer(){
     float railHeight=std::lerp(4.8f,std::clamp(destFrame.d*.0075f,3.f,5.f),u);
     float pad=std::lerp(44.f,4.f,u);
     auto progressTrack=rail.center(rail.w-pad*2,railHeight);
-    canvas.box(progressTrack,railHeight*.5f,foreground.alpha(.22f*appear));
-    auto fill=progressTrack;fill.w*=fraction;
-    if(fill.w>0)canvas.box(fill,railHeight*.5f,foreground.alpha(.88f*appear));
+    auto touch=rail.center(progressTrack.w,27);
     if(interactive){
-        auto& seek=node(A::Seek,rail.center(progressTrack.w,27),L"Seek in Island");
+        auto& seek=node(A::Seek,touch,L"Seek in Island");
         seek.range=true;seek.value=pos;seek.lo=0;seek.hi=std::max(length,1.);seek.disabled=length<=0;
+        if(liquidSliders())glassTrack(seek,touch,fraction);
+    }
+    if(!interactive||!liquidSliders()){
+        canvas.box(progressTrack,railHeight*.5f,foreground.alpha(.22f*appear));
+        auto fill=progressTrack;fill.w*=fraction;
+        if(fill.w>0)canvas.box(fill,railHeight*.5f,foreground.alpha(.88f*appear));
     }
     auto timeBox=Rect{rail.x,rail.cy()-std::lerp(9.f,meta*1.53f,u),rail.w,std::lerp(18.f,meta,u)};
     float timeSize=std::lerp(11.5f,std::max(11.f,meta*.65f),u);
@@ -383,13 +387,15 @@ void App::islandPlayer(){
         auto control=[&](A a,wchar_t icon,View name,float cx,float cy,float diameter,float size){
             auto buttonBox=Rect{cx-diameter*.5f,cy-diameter*.5f+7*(1-knobs),diameter,diameter};
             float press=0,over=0;
+            Control* target=nullptr;
             if(interactive){
-                auto& n=node(a,buttonBox,name);
+                auto& n=node(a,buttonBox,name);target=&n;
                 press=n.press.unit();over=n.hover.unit();
                 if(keyboard&&n.key==focus)focusLayer(buttonBox,diameter*.5f,foreground,1.5f);
             }
             canvas.box(buttonBox,diameter*.5f,foreground.alpha((.11f*over+.09f*press)*knobs));
-            canvas.rotatingIcon(icon,buttonBox,size*(1-.1f*press),foreground.alpha(knobs),0,true);
+            if(target)animatedIcon(*target,icon,buttonBox,size,foreground.alpha(knobs),true);
+            else canvas.icon(icon,buttonBox,size,foreground.alpha(knobs),true);
         };
         float center=r.cx(),cy=rail.cy()+47;
         float spacing=std::min(86.f,compact.w*.185f);

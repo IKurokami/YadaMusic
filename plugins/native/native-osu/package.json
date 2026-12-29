@@ -1,0 +1,4 @@
+{
+  "project": ["plugin.cpp", "plugin.json", "index.cpp", "README.md", "package.json", "CMakeLists.txt"],
+  "payload": ["plugin.dll", "YadaOsu.exe", "pulse_aria.dll", "Realm-LICENSE", "Realm-NOTICES"]
+}

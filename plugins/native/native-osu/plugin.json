@@ -1,0 +1,17 @@
+{
+  "id": "native-osu",
+  "name": "osu",
+  "version": "1.2.0",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "full",
+  "category": "Music",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "Browse local osu!stable and osu!lazer songs with a C++ reader. Drag the Island to open Pulse.",
+  "changes": "Install directly from the Plugin Store. Enable or disable the library, Island and Pulse together in Plugins.",
+  "permissions": ["native"],
+  "settings": [],
+  "effects": {},
+  "source": "plugin.cpp"
+}

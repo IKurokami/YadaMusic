@@ -135,6 +135,7 @@ bad,invalid,line
     EXPECT(osu::cachedIndex({},cache,previous).songs.empty());
     auto initial=osu::refreshIndex({},root,cache,previous);
     EXPECT(initial&&initial->songs.size()==1);
+    EXPECT(initial->songs.front().audio.title==L"First");
     auto saved=osu::cachedIndex({},cache,previous);
     EXPECT(!previous.empty()&&saved.songs.size()==1&&saved.songs.front().audio.title==L"First");
     EXPECT(!osu::refreshIndex({},root,cache,previous));

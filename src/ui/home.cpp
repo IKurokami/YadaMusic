@@ -43,14 +43,14 @@ void keylineBounds(float width,int total,int large,int step,int maxStep,int inde
 void Carousel::configure(float width,int itemCount,bool reduce){
     count=std::max(0,itemCount);
     viewWidth=std::max(1.f,width);
-    const float target=width<620?156.f:width<860?182.f:206.f;
+    const float target=width<620?138.f:width<860?154.f:174.f;
     const int baseCols=std::max(2,int((width+gap)/(target+gap)));
     expressive=count>baseCols&&count>=3;
     float next=1.f;
     if(!expressive){
         columns=baseCols;
         maxStep=0;
-        next=std::min(232.f,(width+gap)/baseCols);
+        next=std::min(202.f,(width+gap)/baseCols);
         cardWidth=std::max(1.f,next-gap);
     }else{
         int ideal=int(std::round((width+gap)/(target+gap)-(medRatio+smallRatio)));
@@ -58,7 +58,7 @@ void Carousel::configure(float width,int itemCount,bool reduce){
         auto largeW=[&](int k){
             return (width-float(k+1)*gap)/(float(k)+medRatio+smallRatio);
         };
-        while(largeW(columns)>232.f&&columns+2<count)++columns;
+        while(largeW(columns)>202.f&&columns+2<count)++columns;
         while(largeW(columns)<132.f&&columns>1)--columns;
         cardWidth=std::max(1.f,largeW(columns));
         next=cardWidth+gap;
@@ -129,7 +129,7 @@ Carousel* App::carousel(int section){
     return nullptr;
 }
 int App::carouselAt(float x,float y){
-    if(expanded||modal||shade.active||pages.active()||searchFocus||!scroller.has(x,y))return -1;
+    if(expanded||modal||shade.active||pages.active()||searchFocus||!scroller.intersect(pageContent()).has(x,y))return -1;
     if(dest.page==Page::Remix&&presetsRow.bounds.has(x,y))return -3;
     if(picks.bounds.has(x,y)&&picks.offset.maximum()>0)return -2;
     if(dest.music&&!dest.music->local)for(size_t i=0;i<dest.music->shelves.size();++i){
@@ -138,7 +138,7 @@ int App::carouselAt(float x,float y){
     }
     return -1;
 }
-void App::albumCard(Control& n,Id id,View url,Rect r,float radius,float drift,bool online){
+void App::albumCard(Control& n,Id id,View url,Rect r,float radius,float drift,bool online,bool clipped){
     followPointer(n,r);
     // The mask and foreground buttons stay under the pointer. Artwork travels
     // at a different speed inside the crop, without distorting its aspect.
@@ -148,17 +148,21 @@ void App::albumCard(Control& n,Id id,View url,Rect r,float radius,float drift,bo
     float dy=std::clamp(pose.artY-.68f*n.tiltY.get(),-1.f,1.f);
     float depth=reduce?0:clamp01(std::max(std::abs(dx),std::abs(dy))+.68f*hover+press);
     float margin=std::min(28.f,std::min(r.w,r.h)*.105f);
-    Rect photo=r.inset(-margin*depth);
+    // Allow the filter to sample beyond the fixed outline, even at rest or
+    // at fractional DPI. The shelf owns the mask for overlaid captions.
+    const float bleed=canvas.bigSur&&(radius>0||clipped)?1.5f/std::max(.5f,scale*pose.scale):0;
+    Rect photo=r.inset(-margin*depth-bleed);
     if(!reduce)photo=photo.move(margin*.92f*dx,margin*.92f*dy);
     if(n.key==peek.key){
         peek.image=screen(photo);
         peek.imageRadius=radius*pose.scale;
     }
     // Shelves already own a moving crop, including the partly visible ends.
-    bool maskPhoto=depth>.002f&&radius>0;
+    bool maskPhoto=!clipped&&(canvas.bigSur||depth>.002f)&&radius>0;
     if(maskPhoto)canvas.mask(r,radius);
-    if(online)musicCover(id,url,photo,depth>.002f?0:radius,false,true);
-    else cover(id,photo,depth>.002f?0:radius);
+    float imageRadius=clipped||maskPhoto?0.f:radius;
+    if(online)musicCover(id,url,photo,imageRadius,false,true);
+    else cover(id,photo,imageRadius);
     if(maskPhoto)canvas.unmask();
 }
 float App::shelf(float x,float y,float w,View titleText,int section){
@@ -201,7 +205,7 @@ float App::shelf(float x,float y,float w,View titleText,int section){
         Rect view{x,y,w,height};
         strip.bounds=screen(view).intersect(scroller);
         if(strip.bounds.h<=0)return bottom;
-        auto clip=hitClip;hitClip=strip.bounds;
+        auto clip=hitClip;hitClip=hitClip.intersect(strip.bounds);
         canvas.clip(view);
         float offset=strip.offset.get();
         int first=std::max(0,int(offset/step)-1);
@@ -224,11 +228,12 @@ float App::shelf(float x,float y,float w,View titleText,int section){
             float radius=trackRows?6.f:10.f;
             if(trackRows)state(n,card,9,theme.ink);
             else if(keyboard&&focus==n.key)focusLayer(photo,radius,theme.accent,2,2);
-            albumCard(n,id,e?View(e->image):View{},photo,radius,0,e!=nullptr);
+            // Composite art and shading together before applying coverage.
+            if(feature)canvas.mask(photo,radius);
+            albumCard(n,id,e?View(e->image):View{},photo,radius,0,e!=nullptr,feature);
             if(feature){
-                canvas.mask(photo,radius);
                 auto black=Color::rgb(0x08080c);
-                canvas.gradient({photo.x,photo.y+height*.38f,photo.w,height*.62f},0,black.alpha(0),black.alpha(.91f),true);
+                canvas.gradient({photo.x-2,photo.y+photo.h*.38f,photo.w+4,photo.h*.62f+2},0,black.alpha(0),black.alpha(.91f),true);
                 float pad=width<185?10.f:14.f;
                 Rect line{photo.x+pad,photo.b()-60,photo.w-pad*2,28};
                 titleLine(n,songName,line,width<185?15.f:18.f,Color::rgb(0xffffff),670);
@@ -263,37 +268,26 @@ float App::shelf(float x,float y,float w,View titleText,int section){
         heroW=strip.cardWidth;
     }
     auto category=remote&&dest.music->result->rows[remote->first].kind==yt::Kind::Category;
-    const float side=std::min(232.f,heroW);
+    const float side=std::min(202.f,heroW);
     const float height=category?std::clamp(side*.65f,99.f,136.f):side;
     const float cardH=category?height:side+46;
-    float bottom=y+cardH+72;
+    float bottom=y+cardH+61;
     if(screen({x,y,w,bottom-y}).b()<=scroller.y||y-scroll.get()>=scroller.b())return bottom;
     bool scrolling=strip.offset.maximum()>.5;
     {
         auto titleMotion=motion({x,y,w,39});
         float right=x+w;
-        if(scrolling){
-            auto left=remote?Action{A::MusicScroll,Id(section),-std::max(1,strip.columns-1)}:Action{A::Rotate,0};
-            auto next=remote?Action{A::MusicScroll,Id(section),std::max(1,strip.columns-1)}:Action{A::Rotate,1};
-            right-=93;
-            Str previousLabel=remote?L"Previous in "+Str(titleText):L"Previous picks";
-            Str following=remote?L"Next in "+Str(titleText):L"Next picks";
-            connected({right,y,93,38},{
-                {left,ic::chevron_left,previousLabel,false,Tone::Surface,false,1,strip.offset.goal()<=.01},
-                {next,ic::chevron_right,following,false,Tone::Surface,false,1,strip.offset.goal()>=strip.offset.maximum()-.01}
-            });
-        }
         if(remote&&remote->more.valid()){
-            right-=49;
-            button({A::MusicShelf,Id(section)},{right,y,42,38},ic::arrow_forward,L"Explore "+Str(titleText),theme.tint,theme.onTint,20);
+            right-=84;
+            pill({A::MusicShelf,Id(section)},{right,y,84,36},0,L"View all",theme.high,theme.ink,false,13);
         }
-        canvas.text(titleText,{x+1,y,right-x-13,39},w<620?22.f:25.f,theme.ink,710,Left,0,false,-.36f);
+        canvas.text(titleText,{x+1,y,right-x-13,39},w<620?19.f:21.f,theme.ink,710,Left,0,false,-.36f);
     }
-    y+=50;
+    y+=44;
     Rect local{x,y,w,cardH+2};
     strip.bounds=screen(local).intersect(scroller);
     if(strip.bounds.h<=0)return bottom;
-    auto saved=hitClip;hitClip=strip.bounds;
+    auto saved=hitClip;hitClip=hitClip.intersect(strip.bounds);
     canvas.clip(local);
     bool fadePicks=section==-2&&loading.home&&loading.progress<1;
     if(fadePicks)canvas.mask(local,0,clamp01((loading.progress-.06f)/.61f));
@@ -429,9 +423,7 @@ float App::homeTop(float x,float y,float w){
     bool night=local.wHour<6||local.wHour>=18;
     View greeting=local.wHour<5?L"Good night":local.wHour<12?L"Good morning":local.wHour<18?L"Good afternoon":L"Good evening";
     const bool signedIn=account.signedIn();
-    const bool signIn=!signedIn&&!accountBusy;
-    const float tools=signIn?259.f:141.f;
-    float size=std::clamp((w-tools-69)/7.6f,21.f,40.f);
+    float size=std::clamp((w-69)/7.6f,20.f,32.f);
     auto drop=reduce?0.f:1-arrival.get();
     if(signedIn){
         const auto& channel=account.channels[account.active];
@@ -442,7 +434,7 @@ float App::homeTop(float x,float y,float w){
     }
     {
         auto greetingMotion=motion({x,y,w,52});
-        float len=canvas.text(greeting,{x-50*drop,y-29*drop,w-tools-62,52},size,theme.ink,765,Left,0,false,-.8f);
+        float len=canvas.text(greeting,{x-50*drop,y-29*drop,w-62,52},size,theme.ink,765,Left,0,false,-.8f);
         Rect emblem{x+len+12-50*drop,y+5-29*drop,43,43};
         auto& stats=node({A::Nav,Id(Page::Stats)},emblem,L"Listening stats");
         float f=stats.hover.get()-stats.press.get();
@@ -451,11 +443,8 @@ float App::homeTop(float x,float y,float w){
         canvas.form(emblem,theme.alt,night?shape::Form::Cookie:shape::Form::Sunny,u,-85*(1-u)+29*f);
         canvas.rotatingIcon(night?ic::nights_stay:ic::wb_sunny,emblem,22,theme.onAlt,-14+f*19,true);
         if(keyboard&&focus==stats.key)canvas.box(emblem.inset(-2),24,theme.accent,2);
-        Rect group{x+w-141+51*drop,y+5-29*drop,141,42};
-        if(signIn)pill(A::MusicWebSignIn,{group.x-118,group.y,108,42},ic::login,L"Sign in",theme.accent,theme.onAccent);
-        musicTools(group,Tone::Surface,dest.music->busy||dest.music->local);
     }
-    return y+69;
+    return y+56;
 }
 flow::Pose App::rankedCard(Rect r,Id id,int slot,bool dial){
     if(previewScope||reduce||r.w<=0||r.h<=0)return pose;
@@ -510,17 +499,17 @@ float App::localHome(float x,float y,float w){
         for(int i=0;i<2;++i){
             Rect box{x+i*(width+15),y,width,104};
             if(screen(box).intersect(scroller).h<=0)continue;
-            auto label=quick.empty()?(i?L"Search for music":L"Add music"):(i?L"Daily Mix":L"Your Mix");
+            auto label=quick.empty()?(i?L"Search for music":L"Open library"):(i?L"Daily Mix":L"Your Mix");
             auto& n=node(quick.empty()?(i?A::Search:A::Import):(i?A::Daily:A::Mix),box,label);
-            canvas.box(box,12,theme.low);
+            canvas.box(box,9,theme.low);
             const auto& mixSongs=i?daily:quick;
             auto art=Rect{box.x+10,y+10,84,84};
-            if(!mixSongs.empty())cover(mixSongs.front(),art,8);
-            else canvas.icon(i?ic::search:ic::add,art,29,theme.accent);
+            if(!mixSongs.empty())albumCard(n,mixSongs.front(),{},art,8,0);
+            else animatedIcon(n,i?ic::search:ic::add,art,29,theme.accent);
             n.artwork=screen(art);
             canvas.text(label,{art.r()+13,y+25,width-116,30},17,theme.ink,680);
             canvas.text(quick.empty()?(i?L"YouTube Music":L"On this device"):i?L"Picked for you":L"Play on shuffle",{art.r()+13,y+52,width-116,24},13,theme.sub);
-            state(n,box,12,theme.ink);
+            state(n,box,9,theme.ink);
         }
         return y+124;
     }
@@ -535,15 +524,15 @@ float App::localHome(float x,float y,float w){
 float App::mixTiles(float x,float y,float w){
     bool any=!quick.empty(),stack=w<home::mixStackWidth;
     float gapX=3,tile=stack?w:(w-gapX)*.5f;
-    float h=stack?146.f:std::clamp(tile*.39f,148.f,202.f);
+    float h=stack?124.f:std::clamp(tile*.33f,126.f,168.f);
     for(int i=0;i<2;i++){
         Rect r{x+(stack?0:i*(tile+gapX)),y+(stack?i*(h+3):0),tile,h};
         float enter=reduce?0.f:scatter(arrival.get(),1.8f+.65f*i);
         r=r.move((i?1:-1)*tile*.17f*enter,enter*101);
         if(screen(r).b()<scroller.y||screen(r).y>scroller.b())continue;
         auto flow=motion(r);
-        auto action=any?(i?A::Daily:A::Mix):(i?A::Search:A::Import);
-        auto& n=node(action,r,any?(i?L"Daily mix":L"Play your mix"):(i?L"Search for music":L"Add music"));
+        Action action=any?Action(i?A::Daily:A::Mix):i?Action(A::Search):Action(A::Nav,Id(Page::Library));
+        auto& n=node(action,r,any?(i?L"Daily mix":L"Play your mix"):(i?L"Search for music":L"Open library"));
         LiftOrigin origin(*this,n);
         followPointer(n,r);
         float hover=n.hover.unit(),p=n.press.unit(),dx=n.tiltX.get(),dy=n.tiltY.get();
@@ -554,7 +543,7 @@ float App::mixTiles(float x,float y,float w){
         if(stack)corners=i==0?groups::Corners{{32,32},{seam,seam}}:groups::Corners{{seam,seam},{32,32}};
         auto bg=i?theme.tint:theme.alt;
         auto ink=i?theme.onTint:theme.onAlt;
-        float size=std::clamp(tile*.093f,30.f,51.f);
+        float size=std::clamp(tile*.083f,25.f,41.f);
         float pad=std::clamp(tile*.065f,19.f,32.f);
         float width=tile*.53f;
         groupClip(b,corners,[&]{
@@ -570,13 +559,13 @@ float App::mixTiles(float x,float y,float w){
                     canvas.unmask();
                 }else{
                     canvas.form(disc,ink.alpha(.14f),shape::Form::Clover,1,16+hover*38);
-                    canvas.icon(ic::headphones,disc,d*.42f,ink,true);
+                    animatedIcon(n,ic::headphones,disc,d*.42f,ink,true);
                 }
                 float badge=std::min(69.f,h*.39f);
                 auto fab=Rect{b.r()-badge-19,b.b()-badge*.87f-11,badge,badge}.move(-dx*6,-dy*5-5*hover);
                 if(!season::festive())canvas.form(fab.inset(-4),bg,shape::Form::SoftSquare,hover,-17+hover*24+151*enter);
                 canvas.form(fab,ink,shape::Form::SoftSquare,hover,-17+hover*24+151*enter);
-                canvas.rotatingIcon(any?ic::shuffle:ic::add,fab,28+hover*3,bg,hover*15-p*34,true);
+                canvas.rotatingIcon(any?ic::shuffle:ic::library_music,fab,28+hover*3,bg,hover*15-p*34,true);
             }else{
                 float side=std::min(h*.67f,tile*.255f);
                 Rect top{b.r()-side-pad,b.cy()-.5f*side,side,side};
@@ -591,7 +580,7 @@ float App::mixTiles(float x,float y,float w){
                     canvas.unmask();
                 }else{
                     canvas.form(top.inset(-8),theme.accent,shape::Form::Sunny,1-p,-16+hover*33);
-                    canvas.icon(ic::search,top,side*.45f,theme.onAccent);
+                    animatedIcon(n,ic::search,top,side*.45f,theme.onAccent);
                 }
             }
         },&n);
@@ -599,9 +588,9 @@ float App::mixTiles(float x,float y,float w){
         auto titleX=b.x+pad-3*dx;
         canvas.text(any?(i?L"Daily":L"Your"):(i?L"Find":L"Your"),{titleX,titleY,width,size+3},size,ink,820,Left,0,false,-.9f);
         canvas.text(any?L"Mix":L"music",{titleX,titleY+size*.91f,width,size+3},size,ink,820,Left,0,false,-.9f);
-        auto note=any?(i?L"Picked for today":L"Play on shuffle"):(i?L"Search songs and artists":L"Add files or a folder");
+        auto note=any?(i?L"Picked for today":L"Play on shuffle"):(i?L"Search songs and artists":L"Open library");
         canvas.text(note,{titleX+2,titleY+size*1.99f+4,width,24},tile<330?13.f:14.5f,ink.alpha(.84f),550);
-        if(i)canvas.icon(ic::arrow_forward,{b.r()-46+4*hover,b.b()-38,34,30},22,ink,true);
+        if(i)animatedIcon(n,ic::arrow_forward,{b.r()-46+4*hover,b.b()-38,34,30},22,ink,true);
         groupTile(b,corners,{},n,ink);
     }
     return y+(stack?2*h+3:h)+25+(reduce?0.f:scatter(arrival.get(),2.5f)*106);

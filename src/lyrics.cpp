@@ -1,5 +1,6 @@
 #include "lyric_sources.h"
 #include "audio/ffmpeg_reader.h"
+#include <mutex>
 #include <sstream>
 #include <shlwapi.h>
 #include <xmllite.h>
@@ -665,21 +666,65 @@ Lyrics readLyrics(const Track& t,const fs::path& dir,LyricSource source,std::sto
     cached.refreshTiming=source==LyricSource::Auto&&t.music()&&lyricRank(cached)>=6;
     return cached;
 }
-void trimCache(const fs::path& dir,size_t limitMb){
+namespace {
+// Only the lyric worker writes this folder. Serialize with explicit clears
+// and limit changes on the file worker. Never retain a list of song paths.
+struct LyricBudget {
+    std::mutex mutex;
+    fs::path folder;
+    uintmax_t bytes{};
+    unsigned writes{};
+};
+LyricBudget budget;
+constexpr uintmax_t MiB=1024*1024;
+void sweepLyrics(const fs::path& dir,uintmax_t limit){
+    budget.folder.clear();
     std::error_code ec;
     if(!fs::is_directory(dir,ec))return;
-    size_t bytes=0;
+    uintmax_t bytes=0;
     struct Entry {fs::path file;fs::file_time_type age;uintmax_t size;};
     std::vector<Entry> files;
-    for(auto& e:fs::directory_iterator(dir,ec)){
-        if(!e.is_regular_file(ec)||e.is_symlink(ec))continue;
-        auto n=e.file_size(ec);if(ec)continue;bytes+=n;
-        files.push_back({e.path(),e.last_write_time(ec),n});
+    for(fs::directory_iterator it(dir,ec),end;!ec&&it!=end;it.increment(ec)){
+        auto& e=*it;
+        if(!fs::is_regular_file(e.symlink_status(ec)))continue;
+        if(!limit){fs::remove(e.path(),ec);continue;}
+        auto n=e.file_size(ec);if(ec)return;
+        auto age=e.last_write_time(ec);if(ec)return;
+        bytes+=n;
+        files.push_back({e.path(),age,n});
     }
-    std::sort(files.begin(),files.end(),[](auto& a,auto& b){return a.age<b.age;});
-    for(auto& e:files){
-        if(bytes<=limitMb*1024*1024)break;
-        if(fs::remove(e.file,ec))bytes-=e.size;
+    if(ec||!limit)return;
+    if(bytes>limit){
+        std::sort(files.begin(),files.end(),[](auto& a,auto& b){return a.age<b.age;});
+        for(auto& e:files){
+            if(bytes<=limit)break;
+            if(fs::remove(e.file,ec))bytes-=e.size;
+        }
     }
+    budget.folder=dir;
+    budget.bytes=bytes;
+    budget.writes=0;
+}
+}
+void trimCache(const fs::path& dir,size_t limitMb){
+    std::scoped_lock guard(budget.mutex);
+    sweepLyrics(dir,limitMb*MiB);
+}
+void cacheLyrics(const fs::path& file,View text,size_t limitMb){
+    if(!limitMb)return;
+    const auto dir=file.parent_path();
+    std::scoped_lock guard(budget.mutex);
+    std::error_code ec;
+    fs::create_directories(dir,ec);
+    if(ec||!writeText(file,text)){budget.folder.clear();return;}
+    // Count a replacement as a new file. This overestimates until the
+    // next sweep, so we always recheck actual sizes before evicting.
+    auto size=fs::file_size(file,ec);
+    const auto limit=limitMb*MiB;
+    if(!ec&&budget.folder==dir&&++budget.writes<25&&budget.bytes<=limit&&size<=limit-budget.bytes){
+        budget.bytes+=size;
+        return;
+    }
+    sweepLyrics(dir,limit);
 }
 }

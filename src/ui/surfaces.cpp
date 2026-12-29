@@ -205,6 +205,7 @@ void App::pageLayer(){
     if(square)canvas.unclip();else canvas.unmask();
 }
 void App::toggleControls(bool show){
+    if(show&&!canvas.bigSur)return;
     if(show){
         if(shade.entering){back();return;}
         if(pages.menu)toggleDrawer(false);

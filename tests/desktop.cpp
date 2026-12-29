@@ -1,6 +1,7 @@
 // Drive the shipped UI through the public Windows accessibility surface.
 // This test uses its own profile and a muted session.
 #include "stream_origin.h"
+#include "plugins/market.h"
 #include "lyric_source.h"
 #include "ui/native_edit.h"
 #include "ui/queue_slice.h"
@@ -60,11 +61,12 @@ int wmain(int argc,wchar_t** argv)try{
     bool lyricList=argc==3&&View(argv[2])==L"--lyrics-list";
     bool pulseRepair=argc==3&&View(argv[2])==L"--pulse-repair";
     bool pulse=pulseRepair||(argc==3&&View(argv[2])==L"--pulse");
+    bool folderExit=argc==3&&View(argv[2])==L"--folder-exit";
     bool previewLayers=argc==3&&View(argv[2])==L"--preview-layers";
     bool previewLive=argc==3&&View(argv[2])==L"--preview-live";
     bool preview=previewLayers||previewLive||(argc==3&&(View(argv[2])==L"--preview"||View(argv[2])==L"--preview-compact"));
     bool compactGestures=argc==3&&(View(argv[2])==L"--gestures-compact"||View(argv[2])==L"--preview-compact");
-    bool gestures=preview||compactGestures||(argc==3&&View(argv[2])==L"--gestures");
+    bool gestures=folderExit||preview||compactGestures||(argc==3&&View(argv[2])==L"--gestures");
     bool recording=argc==3&&View(argv[2])==L"--recording";
     bool recovery=argc==3&&View(argv[2])==L"--recovery";
     bool likedRadio=argc==3&&View(argv[2])==L"--liked-radio";
@@ -73,17 +75,18 @@ int wmain(int argc,wchar_t** argv)try{
     check(CoInitializeEx(nullptr,COINIT_MULTITHREADED));
     auto profile=exeDir()/std::format(L"interaction-state-{}-{}",GetCurrentProcessId(),GetTickCount64());
     fs::path application=argv[1];
-    const auto components=application.parent_path();
-    const auto portable=profile/L"portable";
-    if(pulseRepair){
-        // Simulate extracting only part of a portable release. Never remove
-        // components from the user's installation or the shared build tree.
-        fs::create_directories(portable);
-        for(auto name:{L"YadaMusic.exe",L"avcodec-63.dll",L"avformat-63.dll",L"avutil-61.dll",L"swresample-7.dll"})
-            fs::copy_file(components/name,portable/name);
-        fs::copy(components/L"assets",portable/L"assets",fs::copy_options::recursive);
-        application=portable/application.filename();
+    if(settingsPage){
+        HMODULE binary=LoadLibraryExW(application.c_str(),nullptr,LOAD_LIBRARY_AS_DATAFILE);
+        if(!binary)throw std::runtime_error("Cannot inspect theme captures");
+        bool complete=true;
+        for(int id=215;id<=218;++id){
+            auto png=FindResourceW(binary,MAKEINTRESOURCEW(id),RT_RCDATA);
+            complete&=png&&SizeofResource(binary,png)>0;
+        }
+        FreeLibrary(binary);
+        if(!complete)throw std::runtime_error("Missing Home captures in Themes");
     }
+    const auto components=application.parent_path();
     Str command=std::format(L"\"{}\" --mute --test-hidden --seconds 55 --profile \"{}\" --report \"{}\"",
         application.wstring(),profile.wstring(),(exeDir()/(startup?L"startup-metrics.json":mixed?L"mixed-metrics.json":
         roomCollections?L"room-collection-metrics.json":collections?L"collection-metrics.json":responsiveness?L"response-metrics.json":
@@ -233,9 +236,31 @@ int wmain(int argc,wchar_t** argv)try{
                 <<"osu file format v14\n[General]\nAudioFilename: test.wav\n[Metadata]\nTitle:Local test map\nArtist:Test\nVersion:"
                 <<name<<"\n[Difficulty]\nApproachRate:5\n[HitObjects]\n64,192,1500,1,0\n320,100,2500,1,0\n";
         }
+        auto apply=[&](plugins::Operation op){
+            plugins::Store state;
+            state.load(profile,false);
+            state.market=components/L"PluginStore";
+            state.refreshMarket();
+            auto item=state.find("native-osu");
+            if(!item||!state.mutate(op,size_t(item-state.entries.data())))
+                throw std::runtime_error("Build the signed osu test feed first");
+            state.commit(profile);
+            plugins::collectPackages(profile,state);
+            return item->module?item->module->directory:fs::path{};
+        };
+        auto installed=apply(plugins::Install);
+        if(pulseRepair){
+            for(auto file:{L"YadaOsu.exe",L"pulse_aria.dll"}){
+                fs::remove(installed/file);
+                plugins::Store check;check.load(profile,false);
+                if(check.active("native-osu"))throw std::runtime_error("Missing payload accepted");
+                apply(plugins::Remove);
+                installed=apply(plugins::Install);
+            }
+        }
         command+=L" --osu-fixture \""+profile.wstring()+L"\"";
         store.playlist(L"",{t.id},false,{t});
-        store.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"},{L"repeat",L"2"}});
+        store.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"},{L"repeat",L"2"},{L"interfaceStyle",L"0"}});
         command+=L" --page library --size 1248x784 --dpi 96 --at 1.5 --seconds 85";
     }else if(recovery||likedRadio){
         Store store;store.open(profile);
@@ -318,6 +343,7 @@ int wmain(int argc,wchar_t** argv)try{
             }
         }
         store.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"}});
+        if(folderExit)store.save({{L"interfaceStyle",L"0"}});
         if(lyricList){
             origin=std::make_unique<StreamOrigin>();
             store.save({{L"syncSources",L"1"},{L"lyricSource",L"embedded"},
@@ -568,7 +594,7 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Current song options");expectHidden(L"Pulse");
         PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);Sleep(250);
         expectHidden(L"Search storyboards");expectHidden(L"Choose osu! difficulty");
-        find(L"osu! Library");
+        expectHidden(L"osu! Library");expectHidden(L"osu");
     }else if(discovery){
         auto polling=gate(L"polling"),closing=gate(L"closing"),resume=gate(L"resume");
         auto probe=[&](HANDLE event,const char* phase){probeUI(event,resume,phase);};
@@ -2267,7 +2293,7 @@ int wmain(int argc,wchar_t** argv)try{
         if(help.left<bounds(L"Expand player").right)throw std::runtime_error("Help overlaps Expand player");
         expectHidden(L"Dark theme");expectHidden(L"Light theme");
         click(L"Keyboard shortcuts");
-        find(L"Search shortcuts");find(L"Choose difficulty in osu! Library");expectHidden(L"Turn equalizer on");
+        find(L"Search shortcuts");expectHidden(L"Choose difficulty in osu! Library");expectHidden(L"Turn equalizer on");
         type(L"Ctrl+Shift+O");
         find(L"Clear shortcut search");Sleep(140);
         auto result=find(L"Add a folder");
@@ -2294,7 +2320,7 @@ int wmain(int argc,wchar_t** argv)try{
         PostMessageW(hwnd,WM_KEYDOWN,VK_F1,1);
         auto backRow=find(L"Back 5 seconds"),forwardRow=find(L"Forward 5 seconds");
         auto first=bounds(L"Back 5 seconds"),next=bounds(L"Forward 5 seconds");
-        find(L"Choose difficulty in osu! Library");expectHidden(L"Clear shortcut search");
+        expectHidden(L"Choose difficulty in osu! Library");expectHidden(L"Clear shortcut search");
         if(animate){
             // Follow two adjacent rows through the wave, before moving the
             // pointer. Their centres and vertical positions must stay put.
@@ -2725,12 +2751,13 @@ int wmain(int argc,wchar_t** argv)try{
         for(wchar_t ch:View(L"song 17"))PostMessageW(hwnd,WM_CHAR,ch,0);
         invoke(L"Load A · Song 17");find(L"Deck A play");
     }else if(pulse){
-        invoke(L"osu! Library");find(L"Search osu! Library");
-        if(pulseRepair){
-            find(L"Missing OsuIndex.exe. Extract the Full ZIP, then refresh.");
-            fs::copy_file(components/L"OsuIndex.exe",portable/L"OsuIndex.exe");
-            invoke(L"Refresh osu! Library");
-        }
+        invoke(L"osu");find(L"Search osu! Library");
+        Sleep(450);
+        RECT back{},search{};
+        check(find(L"Back")->get_CurrentBoundingRectangle(&back));
+        check(find(L"Search music")->get_CurrentBoundingRectangle(&search));
+        if(back.right>search.left||std::abs((back.top+back.bottom)-(search.top+search.bottom))>4)
+            throw std::runtime_error("osu! Back must share the search toolbar");
         find(L"Local test map");
         if(!pulseRepair){
             invoke(L"Sort by Title");invoke(L"Artist");find(L"Sort by Artist");
@@ -2746,11 +2773,6 @@ int wmain(int argc,wchar_t** argv)try{
         }
         invoke(L"Local test map");find(L"Easy");find(L"Hard");
         find(L"Search osu! Library");expectHidden(L"Close Pulse chooser");expectHidden(L"Search storyboards");
-        if(pulseRepair){
-            invoke(L"Hard");
-            find(L"Missing pulse_aria.dll. Extract the Full ZIP.");
-            fs::copy_file(components/L"pulse_aria.dll",portable/L"pulse_aria.dll");
-        }
         if(!pulseRepair){
             // A short pull from another section navigates to osu! and
             // prepares the chart, but releasing early must not enter it.
@@ -2940,7 +2962,32 @@ int wmain(int argc,wchar_t** argv)try{
             printf("%s to %s: %d changes in preview bounds.\n",utf8(source).c_str(),utf8(target).c_str(),steps);
             return end;
         };
-        if(previewLive){
+        if(folderExit){
+            auto path=(exeDir()/L"test-signals").wstring();
+            click(L"Folders");Sleep(480);
+            const auto anchor=bounds(path.c_str());
+            for(bool closingButton:{false,true}){
+                auto pt=point(path.c_str());
+                mouse(WM_MOUSEMOVE,pt);
+                mouse(WM_RBUTTONUP,pt);
+                find(L"Preview, test-signals");find(L"Close preview");Sleep(830);
+                POINT grid{400,360};ClientToScreen(hwnd,&grid);
+                auto wheel=[&](int delta){
+                    PostMessageW(hwnd,WM_MOUSEWHEEL,MAKEWPARAM(0,delta),MAKELPARAM(grid.x,grid.y));
+                };
+                auto before=bounds(L"Song 02");
+                wheel(-120);Sleep(120);
+                if(bounds(L"Song 02").top>=before.top)
+                    throw std::runtime_error("Folder preview did not scroll");
+                if(closingButton)check(invokePattern(L"Close preview")->Invoke());
+                else PostMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,1);
+                Sleep(32);wheel(-12);Sleep(800);
+                expectHidden(L"Close preview");
+                auto restored=bounds(path.c_str());
+                if(!EqualRect(&anchor,&restored))throw std::runtime_error("Folder moved during dismissal");
+            }
+            puts("Scrolled folder returned to its original bounds after Escape and Close.");
+        }else if(previewLive){
             auto matching=[&](View prefix,View alternative={}){
                 ComPtr<IUIAutomationCondition> any;check(uia->CreateTrueCondition(&any));
                 auto until=GetTickCount64()+18000;

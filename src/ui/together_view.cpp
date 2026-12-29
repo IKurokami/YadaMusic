@@ -560,13 +560,15 @@ void App::roomPlayer(Rect area,float s,float open){
     auto seek=line(y,30).center(w,29*a);
     double pos=scrub>=0?scrub:position;
     double duration=m.duration;
-    if(entry&&duration>0&&(!t.guest()||room.can(lan::SkipSongs))){
+    float progress=duration>0?float(std::clamp(pos/duration,0.,1.)):0;
+    bool seekable=entry&&duration>0&&(!t.guest()||room.can(lan::SkipSongs));
+    if(seekable){
         auto& control=node(A::Seek,seek,L"Seek");
         control.range=true;control.lo=0;control.hi=duration;control.value=pos;
+        if(liquidSliders())glassTrack(control,seek,progress);
         if(keyboard&&control.key==focus)focusLayer(seek,10*a,theme.accent,1.5f);
     }
-    float progress=duration>0?float(std::clamp(pos/duration,0.,1.)):0;
-    canvas.wave(seek,progress,reduce?0:3*a*playingShape,float(std::fmod(clock*32,32.)),theme.accent,theme.ink.alpha(.23f));
+    if(!seekable||!liquidSliders())canvas.wave(seek,progress,reduce?0:3*a*playingShape,float(std::fmod(clock*32,32.)),theme.accent,theme.ink.alpha(.23f));
     auto timings=Rect{seek.x,seek.b()-3*a,seek.w,19*a};
     canvas.text(timeText(pos),timings,12*a,theme.ink,510);
     canvas.text(duration>0?timeText(duration):L"–:––",timings,12*a,theme.ink,510,Right);

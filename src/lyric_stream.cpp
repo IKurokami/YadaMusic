@@ -198,7 +198,6 @@ Lyrics betterLyrics(const Track& track,std::stop_token stop,const fs::path& prof
     if(!validVideoKey(id))return {};
     auto file=streamFile(profile,track);
     const bool cache=cacheMb&&!file.empty();
-    std::error_code ec;
     if(cache){
         auto result=cachedStream(file,track,source);
         if(result.wordTimed()||(source!=LyricSource::Auto&&!result.lines.empty()))return result;
@@ -214,13 +213,14 @@ Lyrics betterLyrics(const Track& track,std::stop_token stop,const fs::path& prof
     }
     auto reply=request(endpoint,L"POST",L"Content-Type: application/x-www-form-urlencoded\r\nAccept: text/event-stream\r\n",
         utf8(fields),maxStream,stop);
-    if(useDirect&&(reply.status==401||reply.status==403)&&!stop.stop_requested())
+    if(useDirect&&(reply.status==401||reply.status==403)&&!stop.stop_requested()){
+        std::error_code ec;
         fs::remove(profile/L"lyrics-session.dat",ec);
+    }
     if(reply.status!=200||stop.stop_requested())return {};
     auto result=parseLyricStream(reply.data,track,source);
     if(cache&&result.wordTimed()&&!stop.stop_requested()&&reply.data.find("event: error")==std::string::npos){
-        fs::create_directories(file.parent_path(),ec);
-        if(!ec&&writeText(file,wide(reply.data)))trimCache(file.parent_path(),cacheMb);
+        cacheLyrics(file,wide(reply.data),cacheMb);
     }
     return result;
 }
@@ -245,8 +245,7 @@ Lyrics publicBetterLyrics(const Track& track,std::stop_token stop,const fs::path
     auto result=parseLyricResponse(reply.data,track,LyricSource::Better);
     if(!fitsLyrics(result,track))return {};
     if(cache&&lyricRank(result)==0&&!stop.stop_requested()){
-        fs::create_directories(file.parent_path(),ec);
-        if(!ec&&writeText(file,wide(reply.data)))trimCache(file.parent_path(),cacheMb);
+        cacheLyrics(file,wide(reply.data),cacheMb);
     }
     return result;
 }
@@ -267,9 +266,7 @@ Lyrics syncedLyrics(const Track& track,std::stop_token stop,const fs::path& prof
             if(!fitsLyrics(best,track)||stop.stop_requested())return {};
             best.source=L"LRCLIB";
             if(cacheMb&&!profile.empty()){
-                auto path=lyricPath(profile,track.id);
-                std::error_code ec;fs::create_directories(path.parent_path(),ec);
-                if(!ec&&writeText(path,text))trimCache(path.parent_path(),cacheMb);
+                cacheLyrics(lyricPath(profile,track.id),text,cacheMb);
             }
         }else if(source==LyricSource::Unison)best=unisonLyrics(track,stop);
         else if(source==LyricSource::Custom||source==LyricSource::Ovh){

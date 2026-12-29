@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "plugins/views.h"
 #include "ui/glass_ink.h"
 #include "models/room_picker.h"
 #include <numbers>
@@ -170,11 +171,32 @@ void App::islandMotion(){
     TitleBar toolbar{w,canvas.bigSur};
     roomNoticeMotion();
     auto& notice=together.notices;
+    if(!canvas.bigSur){
+        auto pane=pageBounds(panel.unit());
+        // Size the centre lane before painting the page and its floating actions.
+        float tools=0;
+        switch(dest.page){
+        case Page::Lyrics:tools=current?4:1;break;
+        case Page::Queue:tools=2;break;
+        case Page::Remix:tools=fullEdition?3:1;break;
+        case Page::Tuner:tools=3;break;
+        case Page::Library:case Page::Liked:case Page::Playlists:case Page::History:
+        case Page::Settings:case Page::Bookmarks:case Page::Search:tools=1;break;
+        default:if(dest.playlist)tools=3;break;
+        }
+        toolbar.paneLeft=pane.x+(dest.page==Page::Home||dest.page==Page::Plugins?14.f:52.f);
+        toolbar.paneRight=std::min(pane.r()-12,toolbar.right())-(updateVersion.empty()?0.f:44.f)-tools*38-6;
+    }
     i.home=toolbar.home();
     if(canvas.bigSur){
         rail::MusicBar slots(w);
         i.home.w=slots.width;
         i.home.x=slots.centre-slots.width*.5f;
+    }
+    if(nativeUI&&!expanded&&!pages.visible()&&!roomInFlight()){
+        float left=canvas.bigSur?rail::MusicBar(w).left+108:toolbar.paneLeft;
+        float right=canvas.bigSur?w-16-168:toolbar.laneEnd();
+        i.home=nativeUI->fitSearch(i.home,left,right,200);
     }
     bool wasOpen=i.presenting();
     auto before=i.mode;
@@ -237,7 +259,11 @@ void App::islandMotion(){
     i.lighting.to(searchFocus?.98:compact?.28:.085);
     tick(i.pointerX,spatial,.025);tick(i.pointerY,spatial,.025);tick(i.open,spatial);
     tick(i.depth,slow);tick(i.emphasis,spatial);tick(i.lighting,slowEffect);
-    tick(i.compact,spatial);tick(i.change,spatial);
+    tick(i.compact,spatial);
+    // A hidden Island never draws the line transition. For the visible
+    // nine-DIP slide settle within a tenth of a physical pixel.
+    if(appleLyrics()||coverLyrics||immersive)i.change.jump(i.change.goal);
+    else tick(i.change,spatial,i.mode==IslandMode::Lyric?.01/scale:.00015);
     tick(i.yPull,spatial,.02);
     float strength=i.emphasis.unit();
     if(!reduce&&i.presenting()&&i.energyUntil>clock){i.phase+=dt*.96;moving=true;}
@@ -279,8 +305,8 @@ void App::islandMotion(){
     // Preserve the island's position and velocity across expansion and dismissal.
     moving|=i.geometry.follow(wanted,dt,{940,notice.reveal.goal>0?.74:.86},reduce);
     i.shell=i.geometry.get();
-    i.shell.x=std::clamp(i.shell.x,toolbar.minimum(),std::max(toolbar.minimum(),i.home.x+5));
-    i.shell.w=std::clamp(i.shell.w,100.f,toolbar.right()-i.shell.x);
+    i.shell.x=std::clamp(i.shell.x,toolbar.minimum(),std::max(toolbar.minimum(),std::min(i.home.x+5,toolbar.laneEnd()-100)));
+    i.shell.w=std::clamp(i.shell.w,100.f,toolbar.laneEnd()-i.shell.x);
     i.bar.x=i.shell.x;i.bar.y=i.shell.y;i.bar.w=i.shell.w;
     i.bar.h=std::min(i.shell.h,i.bar.h);
     if(pages.landing()&&!reduce){
@@ -307,6 +333,8 @@ void App::islandMotion(){
     }
 }
 void App::drawIsland(){
+    if(canvas.bigSur&&dest.page==Page::Plugins&&extensions.section!=plugins::Panel&&
+       !expanded&&!island.presenting()&&!searchFocus&&!guide.active)return;
     auto& i=island;
     auto r=i.shell,top=i.bar;
     // There is one shell throughout the pull. Its search/now-playing ink
@@ -387,7 +415,11 @@ void App::drawIsland(){
             // Preserve the search contrast over scrolling covers and artist art.
             canvas.box(r,corner,mix(theme.surface,theme.ink,.073f).alpha(canvas.solidMaterials?1.f:.89f));
         }
-        else if(!open)islandGlass(r,corner);
+        else if(!open){
+            islandGlass(r,corner);
+            if(!canvas.bigSur&&!canvas.solidMaterials&&scroll.get()>0)
+                canvas.box(r,corner,theme.surface.alpha(.58f*std::min(1.f,float(scroll.get())/36.f)));
+        }
         else canvas.glass(r,tint.alpha(std::lerp(.26f,.57f,reveal)),lens);
         if(season::festive()){
             // Let the glass contour take over as the user pulls the island.
@@ -402,7 +434,7 @@ void App::drawIsland(){
     canvas.mask(stretching?islandPanel:r,corner,1-IslandMotion::ease(pull/.32f));
     Rect icon{top.x+9+emphasis*4,top.y,32,top.h};
     float volumeHint=islandPull.meter.unit();
-    canvas.icon(ic::search,icon,23+2*emphasis,(open?theme.accent:theme.sub).alpha(1-volumeHint));
+    animatedIcon(search,ic::search,icon,23+2*emphasis,(open?theme.accent:theme.sub).alpha(1-volumeHint));
     if(volumeHint>0)canvas.icon(muted?ic::volume_off:ic::volume_up,icon,22,theme.ink.alpha(volumeHint),true);
     Rect area{top.x+48+emphasis*5,top.y,top.w-100-emphasis*8,top.h};
     bool context=!open&&i.mode!=IslandMode::Rest;
@@ -425,11 +457,33 @@ void App::drawIsland(){
             if(busy&&!reduce)moving=true;
         }else if(track){
             if(top.w>335){
-                Rect transport{right-84,top.cy()-19,84,38};
-                connected(transport,{
-                    {A::IslandPlay,playing?ic::pause:ic::play_arrow,playing?L"Pause playback":L"Resume playback",false,Tone::Glass,false,1,false,true},
-                    {A::IslandNext,ic::skip_next,L"Skip song",false,Tone::Glass,false,1,false,true}});
-                right=transport.x-9;
+                auto playLabel=playing?L"Pause playback":L"Resume playback";
+                if(canvas.bigSur){
+                    Rect transport{right-84,top.cy()-19,84,38};
+                    connected(transport,{
+                        {A::IslandPlay,playing?ic::pause:ic::play_arrow,playLabel,false,Tone::Glass,false,1,false,true},
+                        {A::IslandNext,ic::skip_next,L"Skip song",false,Tone::Glass,false,1,false,true}});
+                    right=transport.x-9;
+                }else{
+                    // Keep the two circles concentric with the end of the
+                    // capsule. Hover and press animate only the glyphs.
+                    constexpr float inset=4, gap=3;
+                    float d=std::max(1.f,top.h-2*inset);
+                    Rect skip{top.r()-inset-d,top.y+inset,d,d};
+                    auto playBox=skip.move(-d-gap,0);
+                    auto face=[&](Control& control,Rect box){
+                        canvas.circle(box.cx(),box.cy(),d*.5f,theme.ink.alpha(.065f));
+                        state(control,box,d*.5f,theme.ink);
+                    };
+                    auto& toggle=node(A::IslandPlay,playBox,playLabel,playing);
+                    face(toggle,playBox);
+                    float size=d*(.68f+.07f*toggle.hover.unit()-.09f*toggle.press.unit());
+                    canvas.play(playBox.center(size,size),toggle.select.unit(),theme.ink);
+                    auto& next=node(A::IslandNext,skip,L"Skip song");
+                    face(next,skip);
+                    animatedIcon(next,ic::skip_next,skip,d*.56f,theme.ink,true);
+                    right=playBox.x-9;
+                }
             }
             if(lyric&&i.index>=0){
                 i.activeLyric={left+21,top.y+(1-amount)*9,right-left-21,top.h};
@@ -506,7 +560,8 @@ void App::drawIsland(){
         canvas.arc(r.x+25,y,7,0,6.2832f,2,theme.ink.alpha(.15f*amount));
         float phase=reduce?0.f:float(std::fmod(clock*6.5,6.2831853));
         canvas.arc(r.x+25,y,7,phase,2.6f,2.4f,theme.accent.alpha(amount));
-        canvas.text(message,label,13,theme.ink.alpha(amount),605,Left,0,true);
+        if(!nativeUI||!nativeIslandLabel("pulse-load",message,label,amount,605))
+            canvas.text(message,label,13,theme.ink.alpha(amount),605,Left,0,true);
         if(amount>.65f)node({A::Text,0,213},label,message);
     }
 #endif
@@ -544,6 +599,7 @@ void App::drawIsland(){
                 if(u<1)canvas.unmask();
                 continue;
             }
+            Control* suggestion=nullptr;
             float hover=0;
             auto ink=selected?theme.onTint:theme.ink;
             auto secondary=selected?theme.onTint:theme.sub;
@@ -553,6 +609,7 @@ void App::drawIsland(){
             if(open&&u>.32f){
                 auto label=direct?L"Search for "+item.label:remote?item.label+L" · "+item.sub:item.label;
                 auto& n=node(direct?Action(A::SubmitSearch,1):Action(A::Suggestion,item.track,int(index)),hit,label,selected);
+                suggestion=&n;
                 hover=n.hover.unit();
                 state(n,hit,radius,ink);
                 if(n.key==focus||selected)i.anchor=screen(hit);
@@ -572,7 +629,9 @@ void App::drawIsland(){
                     shape::Form::SoftSquare;
                 canvas.form(thumb,(releases?theme.alt:theme.tint).alpha(u),form,shortcut?1.f:.18f,
                     (shortcut?-18.f:0.f)*(1-hover)+30*(1-u));
-                canvas.icon(mark,thumb,20,(releases?theme.onAlt:theme.onTint).alpha(u),true);
+                auto markColor=(releases?theme.onAlt:theme.onTint).alpha(u);
+                if(suggestion)animatedIcon(*suggestion,mark,thumb,20,markColor,true);
+                else canvas.icon(mark,thumb,20,markColor,true);
             }
             float tx=thumb.r()+12+2*hover;
             float tw=hit.r()-tx-42;

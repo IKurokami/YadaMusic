@@ -165,7 +165,7 @@ void App::stagePlayer(Rect r,Rect photo,float radius,size_t firstControl,Control
         else options.x+=(1-q)*72;
         stage.options=options;
         auto old=visible.size();
-        canvas.mask(options,27,q);
+        canvas.mask(options,canvas.bigSur?12:27,q);
         stageOptions(options);
         canvas.unmask();
         if(!stage.tools)visible.resize(old);
@@ -176,7 +176,7 @@ void App::stagePlayer(Rect r,Rect photo,float radius,size_t firstControl,Control
     }else upNext.travel=std::max(1.f,r.h-61);
 }
 void App::stageDock(Rect dock){
-    canvas.box(dock,31,mix(theme.panel,theme.player,.64f).alpha(.954f));
+    canvas.box(dock,canvas.bigSur?12:31,mix(theme.panel,theme.player,.64f).alpha(.954f));
 }
 void App::stageTransport(Rect dock){
     auto track=active();
@@ -262,7 +262,7 @@ void App::stageText(Rect photo,Control& artwork){
     if(lyrics.lines.empty()){
         bool waiting=textWaiting||lookup;
         auto area=photo.center(std::min(278.f,photo.w-18),90);
-        canvas.box(area.inset(-10),22,black.alpha(.68f));
+        canvas.box(area.inset(-10),canvas.bigSur?9:22,black.alpha(.68f));
         View label=waiting?L"Finding lyrics…":lyricStatus.empty()?View(L"No lyrics yet"):View(lyricStatus);
         canvas.text(label,area.move(0,-23),label.size()>18?15.f:22.f,white,730,Mid);
         if(!waiting){
@@ -330,9 +330,7 @@ void App::stageText(Rect photo,Control& artwork){
             float size=std::clamp(row.h*.36f,11.f,27.f);
             auto face=canvas.lyricFace(tail.text,lyrics.language,0,lyrics.japanese(tail.text));
             while(size>11){
-                DWRITE_TEXT_METRICS m{};
-                canvas.typeset(tail.text,row.w,row.h,size,620,Mid,face,true)->GetMetrics(&m);
-                if(m.height<=row.h-4)break;
+                if(canvas.wrappedHeight(tail.text,row.w,row.h,size,620,Mid,face)<=row.h-4)break;
                 --size;
             }
             textShadow(tail.text,row,size,620,face);
@@ -371,10 +369,8 @@ void App::stageText(Rect photo,Control& artwork){
         auto area=captionArea;
         auto face=canvas.lyricFace(caption,locale,0,false);
         auto size=std::clamp(photo.h*.044f,12.f,30.f);
-        DWRITE_TEXT_METRICS m{};
         while(size>11){
-            canvas.typeset(caption,area.w-22,area.h,size,600,Mid,face,true)->GetMetrics(&m);
-            if(m.height<=area.h-10)break;
+            if(canvas.wrappedHeight(caption,area.w-22,area.h,size,600,Mid,face)<=area.h-10)break;
             size-=1;
         }
         textShadow(caption,area.inset(4),size,600,face);
@@ -431,7 +427,7 @@ void App::stageOptions(Rect box){
     auto track=active();
     if(!track)return;
     scope=33;
-    canvas.box(box,27,theme.surface.alpha(.985f));
+    canvas.box(box,canvas.bigSur?12:27,theme.surface.alpha(.985f));
     float x=box.x+14,y=box.y+12,w=box.w-28;
     auto ink=theme.ink;
     const bool compact=box.h<430&&lyrics.timed;
@@ -480,8 +476,8 @@ void App::stageOptions(Rect box){
         auto& n=node({A::MotionStyle,Id(j)},cell,label,j==stage.style);
         float u=n.select.unit();
         auto c=mix(ink,theme.onAccent,u);
-        canvas.box(cell,10+7*u,mix(theme.high,theme.accent,u));
-        state(n,cell,10+7*u,c);
+        canvas.box(cell,canvas.bigSur?7:10+7*u,mix(theme.high,theme.accent,u));
+        state(n,cell,canvas.bigSur?7:10+7*u,c);
         canvas.text(label,cell,13,c,630,Mid);
     }
     y+=compact?71:82;

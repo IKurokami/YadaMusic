@@ -50,9 +50,13 @@ void App::lyricColumn(Rect area,float center,float font,bool side){
     if(lyrics.timed&&!manual&&!list.held()){
         float goal=std::max(0,head.anchor)*step;
         if(first||scrub>=0||std::abs(goal-list.get())>area.h*1.5f)list.jump(goal);
-        else if(list.goal()!=goal)list.to(goal);
+        else if(list.goal()!=goal){
+            list.to(goal);
+            // advanceTo() in render handles ongoing springs. A newly
+            // targeted line needs display cadence starting this frame.
+            moving|=list.active();
+        }
     }
-    moving|=list.active();
     float offset=list.get()/step;
     int anchor=std::clamp(int(std::floor(offset)),0,count-1);
     const int weight=side?710:690;
@@ -63,22 +67,31 @@ void App::lyricColumn(Rect area,float center,float font,bool side){
         auto& text=lyrics.lines[i].text;
         int face=canvas.lyricFace(text,lyrics.language,0,lyrics.japanese(text));
         float size=font;
-        DWRITE_TEXT_METRICS m{};
+        float lineHeight{};
         for(;;){
-            canvas.typeset(text,width,area.h,size,weight,Left,face,true,-size*.018f)->GetMetrics(&m);
-            if(m.height<area.h*.78f||size<=14)break;
+            lineHeight=canvas.wrappedHeight(text,width,area.h,size,weight,Left,face,-size*.018f);
+            if(lineHeight<area.h*.78f||size<=14)break;
             size=std::max(14.f,std::floor(size*.85f));
         }
-        return Row{std::max(size,std::ceil(m.height)),size,face};
+        return Row{std::max(size,std::ceil(lineHeight)),size,face};
     };
-    auto row=measure(anchor);
-    auto next=anchor+1<count?measure(anchor+1):row;
+    // Reuse rows measured while walking up to the top of the viewport.
+    // No references into the lyrics or DirectWrite cache survive a frame.
+    std::array<Row,24> around{};
+    const auto at=[&](int i){
+        int slot=anchor+1-i;
+        if(slot<0||slot>=int(around.size()))return measure(i);
+        if(around[slot].height==0)around[slot]=measure(i);
+        return around[slot];
+    };
+    auto row=at(anchor);
+    auto next=anchor+1<count?at(anchor+1):row;
     float stride=(row.height+next.height)*.5f+gap;
     if(!lyrics.timed)center=area.y+std::min(area.h*.45f,font*2.35f);
     float y=center-(offset-anchor)*stride-row.height*.5f;
     int firstRow=anchor;
     while(firstRow>0&&y>area.y){
-        row=measure(--firstRow);
+        row=at(--firstRow);
         y-=row.height+gap;
     }
     auto prior=hitClip;hitClip=area.intersect(prior);
@@ -86,7 +99,7 @@ void App::lyricColumn(Rect area,float center,float font,bool side){
     float fade=area.h*(side?.12f:.22f);
     if(!lyrics.timed)fade=std::min(fade,font*1.35f);
     for(int i=firstRow;i<count&&y<area.b();++i){
-        if(i!=firstRow)row=measure(i);
+        if(i!=firstRow)row=at(i);
         Rect box{area.x+inset,y,width,row.height};
         Rect target{area.x,y-gap*.38f,area.w,row.height+gap*.76f};
         float opacity=.87f;
@@ -115,8 +128,8 @@ void App::lyricColumn(Rect area,float center,float font,bool side){
         canvas.text(line.text,box,row.font,ink.alpha(sweep?opacity*.42f:opacity),weight,Left,row.face,true,spacing);
         if(sweep){
             auto layout=canvas.typeset(line.text,width,box.h,row.font,weight,Left,row.face,true,spacing);
+            // The playback clock in render() already advances the sweep.
             paintKaraoke(canvas.context(),layout,box,ink.alpha(opacity),line.karaoke(head.seconds));
-            moving|=playing&&scrub<0;
         }
         if(top||bottom)canvas.unmask();
         y+=row.height+gap;
@@ -183,13 +196,17 @@ void App::appleLyricView(float reveal){
     auto timeSize=std::max(11.f,meta*.65f);
     canvas.text(timeText(pos),timeBox,timeSize,white.alpha(.64f),620);
     if(length>0)canvas.text(L"−"+timeText(std::max(0.,length-pos)),timeBox,timeSize,white.alpha(.64f),620,Right);
-    float emphasis=std::max(timeline.hover.unit()*stage.controls.unit(),timeline.press.unit());
-    float height=std::clamp(d*.0075f,3.f,5.f)+emphasis*2;
-    auto progress=rail.center(rail.w-8,height);
-    canvas.box(progress,height*.5f,white.alpha(.22f));
-    progress.w*=float(std::clamp(pos/timeline.hi,0.,1.));
-    canvas.box(progress,height*.5f,white.alpha(.85f));
-    if(emphasis>0)canvas.circle(progress.r(),railY,5*emphasis,white);
+    float ratio=float(std::clamp(pos/timeline.hi,0.,1.));
+    if(liquidSliders())glassTrack(timeline,rail,ratio);
+    else{
+        float emphasis=std::max(timeline.hover.unit()*stage.controls.unit(),timeline.press.unit());
+        float height=std::clamp(d*.0075f,3.f,5.f)+emphasis*2;
+        auto progress=rail.center(rail.w-8,height);
+        canvas.box(progress,height*.5f,white.alpha(.22f));
+        progress.w*=ratio;
+        canvas.box(progress,height*.5f,white.alpha(.85f));
+        if(emphasis>0)canvas.circle(progress.r(),railY,5*emphasis,white);
+    }
     if(keyboard&&focus==timeline.key)focusLayer(rail,10,white,1.5f);
     Rect titleBox{rail.x,railY+meta*.38f,rail.w,meta*1.16f};
     auto byline=t->artist;

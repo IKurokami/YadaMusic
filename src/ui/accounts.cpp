@@ -31,22 +31,6 @@ void App::profileAvatar(Rect b,View picture,View name){
     }
     drawArt(id,b,d*.5f);
 }
-void App::musicTools(Rect group,Tone tone,bool busy){
-    bool identified=account.signedIn();
-    connected(group,{
-        {A::MusicRefresh,ic::refresh,L"Refresh music page",false,tone,false,1,busy},
-        {A::Service,ic::link,L"Open a YouTube Music link",false,tone},
-        {{A::Nav,Id(Page::Accounts)},ic::account_circle,L"Music accounts and quality",identified,tone}
-    });
-    if(!identified||visible.empty())return;
-    auto& button=*visible.back();
-    if(button.action!=Action{A::Nav,Id(Page::Accounts)}||button.bounds.h<group.h-1)return;
-    float d=std::min(button.bounds.w-6,32.f)+1.6f*button.hover.get()-2*button.press.unit();
-    if(d<20)return;
-    auto b=button.bounds.center(d,d).move(-offsetX,-offsetY);
-    auto& p=account.channels[account.active];
-    profileAvatar(b,p.picture,p.name);
-}
 void App::accounts(){
     using P=yt::Page;using Op=yt::Action;
     heading(L"Accounts",ic::arrow_back);
@@ -82,11 +66,11 @@ void App::accounts(){
             bool alt=icon==ic::file_open||icon==ic::playlist_play||icon==ic::history;
             canvas.form(mark,alt?theme.alt:theme.surface,alt?shape::Form::SoftSquare:shape::Form::Cookie,
                 u*(1-.55f*p),-10+27*over-57*(1-u));
-            canvas.rotatingIcon(icon,mark,21,alt?theme.onAlt:theme.accent,-9*p,true);
+            animatedIcon(n,icon,mark,21,alt?theme.onAlt:theme.accent,true);
         }
         titleLine(n,label,{b.x+67,b.cy()-(sub.empty()?13.f:23.f),b.w-127,26},15.5f,theme.ink,650);
         if(!sub.empty())canvas.text(sub,{b.x+67,b.cy()+2,b.w-121,22},13.5f,theme.sub,510);
-        canvas.icon(selected?ic::check:ic::chevron_right,{b.r()-51+over*3,b.y,40,b.h},21,
+        animatedIcon(n,selected?ic::check:ic::chevron_right,{b.r()-51+over*3,b.y,40,b.h},21,
             selected?theme.accent:theme.sub,true);
     };
     // Keep the primary action in the first viewport even with a mini-player.
@@ -114,7 +98,7 @@ void App::accounts(){
         sur::button(canvas,primaryBox,blue,theme.onAccent,primary.press.unit(),primary.hover.unit(),true);
         state(primary,primaryBox,sur::controlRadius(primaryBox),theme.onAccent,false);
         bool plus=who&&!starting&&!opened&&primaryBox.w>=112;
-        if(plus)canvas.icon(ic::add,{primaryBox.x+9,primaryBox.y,18,32},16,theme.onAccent,true);
+        if(plus)animatedIcon(primary,ic::add,{primaryBox.x+9,primaryBox.y,18,32},16,theme.onAccent,true);
         float pad=plus?18.f:0.f;
         canvas.text(primaryLabel,{primaryBox.x+pad,primaryBox.y,primaryBox.w-pad,32},13.5f,theme.onAccent,590,Mid);
         Rect secondary{primaryBox.r()+8,primaryBox.y,std::min(room-primaryBox.w-8,who?96.f:142.f),32};
@@ -190,11 +174,11 @@ void App::accounts(){
         {P::Albums,ic::album,L"Albums",shape::Form::Clover},
         {P::History,ic::history,L"History",shape::Form::Sunny}
     };
-    float slot=(w+3)/4;
+    float gap=canvas.bigSur?10.f:3.f,slot=(w+gap)/4;
     for(int i=0;i<4;++i){
         auto& item=links[i];
         float u=entryProgress(order++);
-        Rect b{x+i*slot,y+16*(1-u),slot-3,compact?95.f:108.f};
+        Rect b{x+i*slot,y+16*(1-u),slot-gap,compact?95.f:108.f};
         if(screen(b).intersect(scroller).h<=0)continue;
         auto linkMotion=motion(b,u);
         auto& n=node({account.webSignedIn()?A::Catalog:A::MusicWeb,Id(item.page)},b,Str(item.name)+L" on YouTube Music");
@@ -202,8 +186,11 @@ void App::accounts(){
         auto alt=i==1||i==2;
         groupCell(b,groups::ends(i,4,25,7+2*over-2*p),mix(theme.low,alt?theme.alt:theme.tint,.21f*over),&n,theme.ink,false);
         auto emblem=b.center(46,46).move(0,-13-3*over);
-        canvas.form(emblem,alt?theme.alt:theme.tint,item.form,u*(1-.66f*p),-15+32*over-73*(1-u));
-        canvas.rotatingIcon(item.icon,emblem,23,alt?theme.onAlt:theme.onTint,11*p,true);
+        if(canvas.bigSur)canvas.icon(item.icon,emblem,26-2*p,theme.accent,true);
+        else{
+            canvas.form(emblem,alt?theme.alt:theme.tint,item.form,u*(1-.66f*p),-15+32*over-73*(1-u));
+            canvas.rotatingIcon(item.icon,emblem,23,alt?theme.onAlt:theme.onTint,11*p,true);
+        }
         canvas.text(item.name,{b.x+3,b.cy()+13,b.w-6,28},compact?14.f:16.f,theme.ink,660,Mid);
     }
     y+=compact?105:118;

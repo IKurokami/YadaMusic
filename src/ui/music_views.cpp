@@ -64,7 +64,7 @@ void App::musicView(){
     auto& page=*dest.music;
     auto p=page.query.page;
     auto& result=*page.result;
-    float x=mainRect.x+24,w=mainRect.w-48,y=pageContent().y+23;
+    float x=mainRect.x+24,w=mainRect.w-48,y=pageContent().y+(canvas.bigSur?23.f:14.f);
     bool search=dest.page==Page::Search,home=dest.page==Page::Home;
     bool guestHome=home&&account.active<0&&!accountBusy;
     bool accountHome=home&&account.signedIn();
@@ -80,7 +80,7 @@ void App::musicView(){
         y=homeTop(x,y-3,w);
         if(guestHome){
             y=localHome(x,y,w);
-            canvas.text(L"YouTube Music",{x+1,y,w,40},25,theme.ink,720,Left,0,false,-.36f);
+            canvas.text(L"YouTube Music",{x+1,y,w,40},canvas.bigSur?25.f:21.f,theme.ink,720,Left,0,false,-.36f);
             y+=48;
         }else if(!accountHome&&!accountBusy){
             loading={};
@@ -91,12 +91,8 @@ void App::musicView(){
     else if(artistDetail)y=mainRect.y;
     else{
         heading(caption,p==P::Discover||accountSection(dest.page)?0:ic::arrow_back);
-        if(p!=P::Details||page.query.source.valid()){
-            if(canvas.bigSur)barTools=Tools::Catalog;
-            else musicTools({x+w-136,y,136,42},Tone::Soft,page.busy);
-        }
     }
-    if(!home&&!search&&!artistDetail)y=librarySources(x,canvas.bigSur?pageContent().y+10:y+57,w);
+    if(!home&&!search&&!artistDetail)y=librarySources(x,canvas.bigSur?pageContent().y+10:y+50,w);
     if(browse&&p!=P::Explore&&(!home||guestHome||accountHome)){
         constexpr P sections[]={P::Explore,P::Trending,P::Releases,P::Moods};
         constexpr View titles[]={L"Explore",L"Charts",L"Releases",L"Moods"};
@@ -114,7 +110,7 @@ void App::musicView(){
             connected({x,y,std::min(w,count*106.f),36},tabs,false,w<510?13.f:14.f);
             y+=48;
         }else{
-            connected({x,y,w,40},tabs,false,w<555?13.f:14.f);y+=53;
+            connected({x,y,w,36},tabs,false,w<555?12.5f:13.5f);y+=45;
         }
     }
     // Device rankings and mixes have their own tab. The default signed-in
@@ -122,7 +118,7 @@ void App::musicView(){
     if(accountHome&&page.local){
         endScroll(localHome(x,y,w)+5);return;
     }
-    if(!home)beginScroll(y,0,artistDetail?0.f:10.f);
+    if(!home)beginScroll(y);
     scope=7;
     if(artistDetail)y=artistPage(caption);
     if(p==P::Explore)y=discoveryLinks(x,y,w);
@@ -137,7 +133,7 @@ void App::musicView(){
     }
     if(active()&&active()->music()&&!playbackProblem.empty()){
         if(visibleLine(y,72)){
-            canvas.box({x,y,w,71},20,theme.alt);
+            canvas.box({x,y,w,71},canvas.bigSur?9:20,theme.alt);
             canvas.text(playbackProblem,{x+17,y+6,w-168,58},14,theme.onAlt,580,Left,0,true);
             pill({A::MusicCopyLink,current},{x+w-140,y+15,126,41},ic::content_copy,L"Copy link",theme.surface,theme.ink,false,14);
         }
@@ -209,9 +205,12 @@ void App::musicView(){
             if(!group.title.empty()&&group.title!=caption){
                 if(visibleLine(y,46)){
                     auto headerMotion=motion({x,y,w,41});
-                    canvas.text(group.title,{x+2,y,w-55,41},21,theme.ink,715);
-                    if(group.more.valid())button({A::MusicShelf,section},
+                    canvas.text(group.title,{x+2,y,w-(canvas.bigSur?55:96),41},21,theme.ink,715);
+                    if(group.more.valid()){
+                        if(canvas.bigSur)button({A::MusicShelf,section},
                         {x+w-45,y+2,42,36},ic::arrow_forward,L"Explore "+group.title,theme.low,theme.ink,19);
+                        else pill({A::MusicShelf,section},{x+w-84,y+2,84,36},0,L"View all",theme.high,theme.ink,false,13);
+                    }
                 }
                 y+=48;
             }
@@ -237,8 +236,11 @@ void App::musicView(){
             auto rowMotion=motion({x,offset,w,i->header?41.f:63.f});
             if(i->header){
                 auto& h=result.shelves[i->index];
-                canvas.text(h.title,{x+2,offset,w-55,41},19,theme.ink,700);
-                if(h.more.valid())button({A::MusicShelf,i->index},{x+w-45,offset+2,42,36},ic::arrow_forward,L"Explore "+h.title,theme.low,theme.ink,19);
+                canvas.text(h.title,{x+2,offset,w-(canvas.bigSur?55:96),41},19,theme.ink,700);
+                if(h.more.valid()){
+                    if(canvas.bigSur)button({A::MusicShelf,i->index},{x+w-45,offset+2,42,36},ic::arrow_forward,L"Explore "+h.title,theme.low,theme.ink,19);
+                    else pill({A::MusicShelf,i->index},{x+w-84,offset+2,84,36},0,L"View all",theme.high,theme.ink,false,13);
+                }
                 continue;
             }
             auto& e=result.rows[i->index];
@@ -269,8 +271,8 @@ void App::musicView(){
             groupCell(box,outline,mix(theme.low.alpha(.65f),theme.tint,n.color.unit()),&n,theme.ink);
             Rect thumb{box.x+9,offset+9,44,44};
             n.artwork=screen(thumb).intersect(hitClip);
-            if(!e.image.empty())albumCard(n,id,e.image,thumb,11.f,0,true);
-            else{canvas.box(thumb,12,theme.tint);canvas.icon(e.track()?ic::music_note:ic::explore,thumb,22,theme.onTint);}
+            if(!e.image.empty())albumCard(n,id,e.image,thumb,canvas.bigSur?6.f:11.f,0,true);
+            else{canvas.box(thumb,canvas.bigSur?6:12,theme.tint);animatedIcon(n,e.track()?ic::music_note:ic::explore,thumb,22,theme.onTint);}
             float right=box.r()-10;
             if(e.track()){
                 bool removable=result.editable&&account.canEdit()&&!e.item.empty();
@@ -287,7 +289,7 @@ void App::musicView(){
                     canvas.text(timeText(e.seconds),{right,offset,51,63},13,theme.sub,550,Right);
                 }
             }else{
-                right-=42;canvas.icon(ic::chevron_right,{right,offset,42,63},22,theme.sub);
+                right-=42;animatedIcon(n,ic::chevron_right,{right,offset,42,63},22,theme.sub);
             }
             titleLine(n,e.title,{box.x+66,offset+8,right-box.x-75,24},15.5f,selected?theme.onTint:theme.ink,660);
             Str sub(catalogKind(e.kind));

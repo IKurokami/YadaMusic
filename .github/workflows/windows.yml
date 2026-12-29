@@ -1,0 +1,86 @@
+name: Windows and plugin SDK
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install cryptography
+      - run: python3 tests/plugin_review.py
+      - run: python3 tests/store_release.py
+      # Community PRs are reviewed against the trusted base in plugins.yml.
+      # Their source is intentionally ahead of the published Lua catalog.
+      - if: github.event_name != 'pull_request'
+        run: |
+          python3 tools/plugin_review.py check
+          python3 tests/store_release.py --online
+
+  sdk:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch pinned JSON header
+        shell: pwsh
+        run: |
+          New-Item -Type Directory -Force out/include/nlohmann
+          $header = "out/include/nlohmann/json.hpp"
+          Invoke-WebRequest https://raw.githubusercontent.com/nlohmann/json/v3.12.0/single_include/nlohmann/json.hpp -OutFile $header
+          if ((Get-FileHash $header).Hash -ne 'aaf127c04cb31c406e5b04a63f1ae89369fccde6d8fa7cdda1ed4f32dfc5de63') { throw 'Header checksum mismatch' }
+      - name: Compile SDK clients and exercise private Discord IPC
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          call plugins\native\build-social.cmd out\include out\modules || exit /b 1
+          cl /nologo /EHsc /std:c++20 /utf-8 /MT /DNOMINMAX /DWIN32_LEAN_AND_MEAN /Iout\include /Iplugins\native\native-discord tests\discord_presence.cpp /Fe:out\ipc.exe || exit /b 1
+          out\ipc.exe || exit /b 1
+      - name: Test update staging with a temporary identity
+        shell: powershell
+        run: .\installer\test.ps1
+
+  player:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-2022
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [Full, Lite]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build player and test components
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set FULL=OFF
+          set EXTRA=
+          if "${{ matrix.edition }}"=="Full" set FULL=ON
+          if "${{ matrix.edition }}"=="Full" set EXTRA=osu_plugin osu_library_test
+          cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DYADA_LYRIC_EFFECTS=%FULL% -DYADA_BUILD_OSU_PLUGIN=%FULL% || exit /b 1
+          cmake --build out --parallel 4 --target YadaMusic geometry_test physics_test plugin_views_test plugin_test plugin_market_test %EXTRA% || exit /b 1
+          ctest --test-dir out -R "^(plugins|plugin_views|geometry|interactions|osu_library)$" --output-on-failure || exit /b 1
+          cpack --config out/CPackConfig.cmake -C Release -B artifacts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-${{ matrix.edition }}
+          path: artifacts/YadaMusic-*.zip
+          if-no-files-found: error
+          retention-days: 7

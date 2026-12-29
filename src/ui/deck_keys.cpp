@@ -156,18 +156,19 @@ void App::deckKeyAction(Action a){
 void App::deckKeyPanel(float x,float y,float w){
     auto& k=deckKeys;
     bool narrowPanel=w<680;
-    if(canvas.bigSur){barTitle=L"DJ keys";barBack=true;}
-    else button(A::DeckKeys,{x,y,42,42},ic::arrow_back,L"Back to Remix",theme.low,theme.ink);
-    if(!canvas.bigSur)canvas.text(L"DJ keys",{x+52,y,130,42},narrowPanel?22.f:29.f,theme.ink,750);
-    pill({A::DeckKeys,1},{x+w-224,y,108,42},ic::keyboard,k.enabled?L"Keys on":L"Keys off",
-         k.enabled?theme.accent:theme.high,k.enabled?theme.onAccent:theme.ink,k.enabled);
-    pill({A::DeckKeys,2},{x+w-110,y,110,42},ic::refresh,L"Defaults",theme.tint,theme.onTint);
+    heading(L"DJ keys",ic::arrow_back);
+    if(!canvas.bigSur)barTools=Tools::Deck;
+    else{
+        pill({A::DeckKeys,1},{x+w-224,y,108,42},ic::keyboard,k.enabled?L"Keys on":L"Keys off",
+             k.enabled?theme.accent:theme.high,k.enabled?theme.onAccent:theme.ink,k.enabled);
+        pill({A::DeckKeys,2},{x+w-110,y,110,42},ic::refresh,L"Defaults",theme.tint,theme.onTint);
+    }
     y+=52;
     Str hint=k.notice;
     if(hint.empty()&&k.capture>=0)hint=bindingTitle(k.capture)+L" · Press a key or Ctrl + key. Backspace clears. Esc cancels.";
     if(hint.empty())hint=L"Select a control to change its key. Hold Shift for secondary actions. Ctrl + / returns to Remix.";
     float info=narrowPanel?62.f:46.f;
-    canvas.box({x,y,w,info},19,k.capture>=0?theme.tint:theme.low);
+    canvas.box({x,y,w,info},canvas.bigSur?9:19,k.capture>=0?theme.tint:theme.low);
     canvas.text(hint,{x+12,y,w-24,info},narrowPanel?13.f:14.f,k.capture>=0?theme.onTint:theme.sub,600,Left,0,true);
     y+=info+8;
     beginScroll(y);
@@ -204,7 +205,8 @@ void App::deckKeyPanel(float x,float y,float w){
         n.status=active?L"Waiting for key":keyName(k.bindings[i]);
         auto bg=active?theme.accent:theme.high;
         auto fg=active?theme.onAccent:theme.ink;
-        canvas.box(box,14,bg);state(n,box,14,fg);
+        auto corner=canvas.bigSur?7.f:14.f;
+        canvas.box(box,corner,bg);state(n,box,corner,fg);
         bool longKey=(k.bindings[i]&ctrlBit)||!k.bindings[i];
         float width=longKey?(narrowPanel?63.f:86.f):44.f;
         Rect cap{box.r()-width-6,y+6,width,31};

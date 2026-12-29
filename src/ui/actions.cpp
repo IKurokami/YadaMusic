@@ -159,6 +159,8 @@ void App::context(Action a){
     }
 }
 void App::action(Action a){
+    if(a.type==A::NativeAccessory){if(nativeEnabled)nativeActivate(a.arg);return;}
+    if(nativeEnabled&&nativeAction(a))return;
     if(cfg.report.empty())return performAction(a);
     // Time commands separately from delivery, layout and presentation.
     // Only record enum values, never a track ID, label or search text.
@@ -174,6 +176,7 @@ void App::action(Action a){
 }
 void App::applyInterfaceStyle(bool music){
     canvas.bigSur=music;
+    if(!music){shade={};dest.viaPanel=false;}
     // A thumbnail is already painted in the old style. Keep its
     // destination, but never replay those pixels after a switch.
     for(auto& entry:backstack){
@@ -209,7 +212,7 @@ void App::performAction(Action a){
 #if YADA_FULL
     if(a.type==A::Pulse&&modal)hide();
 #endif
-    if(!modal&&!searchFocus&&(dest.page==Page::Settings||dest.page==Page::Osu)&&typing&&a.type!=A::Field&&a.type!=A::ClearSearch){
+    if(!modal&&!searchFocus&&(dest.page==Page::Settings||dest.page==Page::Plugins||dest.page==Page::Osu)&&typing&&a.type!=A::Field&&a.type!=A::ClearSearch){
         typing=false;editor.release();KillTimer(hwnd,10);
     }
 #if YADA_FULL
@@ -299,6 +302,11 @@ void App::performAction(Action a){
         if(immersive)fullscreen(false);
         if(upNext.open)toggleUpNext(false);
         hide();expanded=false;
+        if(Page(id)==Page::Plugins){
+            compareMix(false);
+            extensions.selected.clear();extensions.section=plugins::Overview;extensions.confirm=plugins::Cancel;
+            settingsQuery.clear();
+        }
         if(Page(id)==Page::Settings&&dest.page==Page::Settings){
             // Toggling the Settings button closes the whole surface, including
             // a Control Center that may have launched it before a style change.
@@ -312,7 +320,7 @@ void App::performAction(Action a){
         }else if(Page(id)==Page::Queue&&dest.page==Page::Queue)back();
         else go(Page(id));
         if(Page(id)==Page::Remix&&a.slot==1)remixJump={1,false};
-        if(Page(id)==Page::Queue){scroll.bounds(double(playback.queue.size())*68,mainRect.h,reduce);scroll.jump(std::max(0.,double(playback.cursor)*68-70));}
+        if(Page(id)==Page::Queue){scroll.bounds(double(playback.queue.size())*songStride(),mainRect.h,reduce);scroll.jump(std::max(0.,double(playback.cursor)*songStride()-songStride()));}
         break;
     case A::ManageFolders:
         if(loaded&&!guide.active){
@@ -405,7 +413,7 @@ void App::performAction(Action a){
     case A::IslandNext:skip(1);break;
     case A::IslandPrevious:skip(-1);break;
     case A::ClearSearch:
-        if(!modal&&dest.page==Page::Settings){
+        if(!modal&&(dest.page==Page::Settings||dest.page==Page::Plugins)){
             settingsQuery.clear();scroll.jump(0);
             if(typing){focusField();editor.replace(L"");}
             break;
@@ -436,6 +444,7 @@ void App::performAction(Action a){
             if(together.temporary.contains(id)){findRoomRecording(id);break;}
             if(modal&&dialog()==Dialog::More)hide();
             t->liked=!t->liked;
+            if(pluginHost||nativeEnabled)pluginEvent("liked");
             bool changed=t->music()&&libraryOrder.updateMusic(*t);
             invalidateOrder(changed?-1:likesChanged);
             saveTrack(id);
@@ -805,6 +814,15 @@ void App::performAction(Action a){
     }break;
     case A::Edit:show(Dialog::Edit);break;
     case A::Field:
+        if(!modal&&id==99&&dest.page==Page::Plugins){
+            extensions.selected.clear();extensions.section=plugins::Overview;extensions.confirm=plugins::Cancel;scroll.jump(0);
+        }
+        if(!modal&&id>=200&&dest.page==Page::Plugins){
+            auto entry=extensions.find(extensions.selected);
+            if(!entry||id-200>=entry->installed.options.size())break;
+            editor.release();
+            extensions.draft=wide(entry->option(entry->installed.options[id-200]));
+        }
         if(dialog()==Dialog::Shortcuts&&(touching||keyboard||!textBox.w))menuScroll().to(0);
         typing=true;editIndex=int(id);focusField();break;
     case A::SaveEdit:if(selected&&!trim(title).empty()){
@@ -891,6 +909,7 @@ void App::performAction(Action a){
         }break;
     case A::Service:show(Dialog::Source);typing=true;break;
     case A::StreamPlay:streamLink();break;
+    case A::Plugin:pluginAction(a);break;
     case A::SettingsSection:
         if(dest.page==Page::Settings&&id<=Id(SettingsTab::About)){
             settingsQuery.clear();

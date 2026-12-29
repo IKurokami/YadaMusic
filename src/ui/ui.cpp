@@ -1,11 +1,13 @@
 #include "ui/sur.h"
 #include "ui/sur_commands.h"
+#include "plugins/views.h"
 
 #include "ui/decks.h"
 #include "groups.h"
 namespace pm {
 void UI::exchangeControls(UI& other)noexcept{
     using std::swap;
+    swap(nativeUI,other.nativeUI);
     swap(frame,other.frame);swap(nodes,other.nodes);swap(serial,other.serial);
     swap(visible,other.visible);swap(accessible,other.accessible);
     swap(mx,other.mx);swap(my,other.my);swap(scale,other.scale);
@@ -15,9 +17,9 @@ void UI::exchangeControls(UI& other)noexcept{
     swap(invoking,other.invoking);swap(previewScope,other.previewScope);
     swap(previewControls,other.previewControls);swap(fader,other.fader);
     swap(dt,other.dt);swap(clock,other.clock);swap(lastFrame,other.lastFrame);
-    swap(hoverStart,other.hoverStart);swap(hitClip,other.hitClip);
+    swap(hoverStart,other.hoverStart);swap(hitClip,other.hitClip);swap(motionTop,other.motionTop);
     swap(offsetX,other.offsetX);swap(offsetY,other.offsetY);swap(pose,other.pose);
-    swap(recordArea,other.recordArea);swap(dimming,other.dimming);
+    swap(recordArea,other.recordArea);swap(dimming,other.dimming);swap(sliderMotions,other.sliderMotions);
 }
 void UI::paintStart(){
     clock=now();dt=lastFrame?std::clamp(clock-lastFrame,0.,.25):0;
@@ -38,9 +40,9 @@ Control& UI::node(Action act,Rect r,View name,bool selected){
     if(!n.key){n.key=++serial;n.select.jump(selected);n.color.jump(selected);n.shape.jump(selected);}
     // Read-only rows never become hot. Their renderer can animate hover
     // without registering an action, and a filtered-out row loses its hover.
-    if(act.type!=A::Text){n.hover.to(n.key==hot);tick(n.hover,fastEffect);}
+    if(act.type!=A::Text){n.hover.to(n.key==hot||(!canvas.bigSur&&keyboard&&focus==n.key));tick(n.hover,fastEffect);}
     else if(n.frame+1!=frame)n.hover.jump(0);
-    n.action=act;n.unclipped=screen(r);n.zoom=pose.scale;n.bounds=n.unclipped.intersect(hitClip);n.frame=frame;
+    n.action=act;n.unclipped=screen(r);n.zoom=pose.scale;n.sliderScale=0;n.bounds=n.unclipped.intersect(hitClip);n.frame=frame;
     if(n.label!=name)n.label.assign(name);
     n.status.clear();n.captionWeight=0;
     n.selected=selected;n.disabled=n.connected=false;n.range=n.edit=n.dial=n.compactCaption=false;n.artwork=n.track=n.caption={};
@@ -49,11 +51,21 @@ Control& UI::node(Action act,Rect r,View name,bool selected){
     bool held=n.key==pressed;
     n.press.to(held||n.pulseEnd>clock);n.select.to(selected);n.color.to(selected);
     n.shape.to(held?!selected:selected);
-    tick(n.press,fast);tick(n.select,spatial);tick(n.color,effect);
-    tick(n.shape,{440,.74});
+    tick(n.press,fast);tick(n.color,effect);
+    if(act.type==A::SeekLyric){
+        // Lyric rows paint colour, hover and press, never the button
+        // shape or selection spring. Keep their accessibility state.
+        n.select.jump(selected);n.shape.jump(n.shape.goal);
+    }else{
+        tick(n.select,spatial);
+        tick(n.shape,{440,.74});
+    }
     if(n.pulseEnd>clock&&!reduce)moving=true;
     if(n.rippleAge<.46f&&!reduce){n.rippleAge+=float(dt);moving=true;}
-    if(!previewScope&&n.bounds.w>0&&n.bounds.h>0&&act)visible.push_back(&n);
+    if(!previewScope&&n.bounds.w>0&&n.bounds.h>0&&act){
+        visible.push_back(&n);
+        if(nativeUI)nativeNode(n);
+    }
     return n;
 }
 void UI::followPointer(Control& n,Rect r){
@@ -84,6 +96,10 @@ void UI::titleLine(Control& n,View text,Rect box,float font,Color ink,int weight
     canvas.text(text,box,font,ink,weight);
 }
 void UI::toggle(Rect r,Control& n){
+    if(nativeUI&&!previewScope)if(auto el=nativeUI->find(n.key)){
+        el->tag="toggle";
+        if(nativeFace(n,r,0,theme.muted,theme.accent))return;
+    }
     float t=n.select.unit(),p=n.press.unit();
     if(canvas.bigSur)return sur::toggle(canvas,r,theme,t,p);
     auto track=mix(theme.muted,theme.accent,n.color.unit());
@@ -116,15 +132,97 @@ void UI::state(Control& n,Rect r,float radius,Color c,bool overlay){
         else focusLayer(r,radius,season::festive()?c:theme.accent,2,-2);
     }
 }
+void UI::animatedIcon(const Control& n,wchar_t glyph,Rect b,float size,Color ink,bool filled){
+    if(!glyph)return;
+    if(glyph==ic::skip_previous||glyph==ic::skip_next||glyph==ic::fast_forward||glyph==ic::fast_rewind){
+        // The trailing arrow advances one place while its replacement grows
+        // in behind it. Both endpoints land on the same pair of outlines.
+        bool forward=glyph==ic::skip_next||glyph==ic::fast_forward;
+        auto tip=forward?ic::skip_tip_right:ic::skip_tip_left;
+        float age=n.key==hot?float(clock-hoverStart):1.f;
+        // A press during the hover cycle finishes that cycle without a jump.
+        if(age>=.32f&&(n.key!=hot||age-n.rippleAge>=.32f))age=n.rippleAge;
+        float u=reduce||n.disabled?1.f:std::clamp(age/.32f,0.f,1.f);
+        float phase=u*u*(3-2*u);
+        if(u<1)moving=true;
+        float d=size*(forward?.375f:-.375f);
+        auto arrow=[&](float shift,float scale){
+            if(scale<=.001f)return;
+            canvas.icon(tip,b.move(shift*d,0),size*scale,ink,true);
+        };
+        arrow(-.5f-.34f*(1-phase),phase);
+        arrow(phase-.5f,1+.32f*phase*(1-phase));
+        arrow(.5f+.34f*phase,1-phase);
+        return;
+    }
+    if(reduce||n.disabled)return canvas.icon(glyph,b,size,ink,filled);
+    float h=n.hover.unit(),p=n.press.unit(),t=n.select.unit();
+    bool drawn=glyph==ic::search||glyph==ic::close||glyph==ic::add||glyph==ic::graphic_eq||glyph==ic::more_horiz||glyph==ic::more_vert;
+    if(!drawn&&h==0&&p==0&&(t==0||t==1))return canvas.icon(glyph,b,size,ink,filled);
+    // Drive the glyph with the control springs. Reversals stay continuous,
+    // and resting icons never schedule their own frames.
+    float pulse=4*h*(1-h),change=4*t*(1-t);
+    float dx=0,dy=0,angle=0,grow=.06f*h+.085f*pulse-.11f*p;
+    switch(glyph){
+    case ic::arrow_back:case ic::chevron_left:dx=-2*h-pulse;break;
+    case ic::arrow_forward:case ic::chevron_right:dx=2*h+pulse;break;
+    case ic::keyboard_arrow_up:case ic::arrow_upward:dy=-2*h-pulse;break;
+    case ic::keyboard_arrow_down:case ic::arrow_downward:dy=2*h+pulse;break;
+    case ic::settings:case ic::refresh:case ic::album:case ic::explore:angle=55*h+55*p;break;
+    case ic::history:angle=-45*h-35*p;break;
+    case ic::favorite:grow+=.16f*pulse+.21f*change;angle=-10*change;break;
+    case ic::search:{
+        float diameter=size*(.51f+.11f*h+.05f*pulse-.08f*p);
+        auto lens=b.center(diameter,diameter).move(-size*.08f,-size*.08f);
+        canvas.box(lens,diameter*.5f,ink,size*.087f);
+        float start=diameter*.35f,end=size*(.44f-.05f*h+.08f*pulse);
+        canvas.line(lens.cx()+start,lens.cy()+start,lens.cx()+end,lens.cy()+end,size*.10f,ink);
+        return;
+    }
+    case ic::close:case ic::add:{
+        float a=size*(.31f+.07f*pulse-.05f*p),c=size*(.31f-.14f*pulse+.06f*h-.05f*p);
+        float x=b.cx(),y=b.cy();
+        if(glyph==ic::add){
+            canvas.line(x-a,y,x+a,y,.095f*size,ink);
+            canvas.line(x,y-c,x,y+c,.095f*size,ink);
+        }else{
+            canvas.line(x-a*.83f,y-a*.83f,x+a*.83f,y+a*.83f,.095f*size,ink);
+            canvas.line(x-c*.83f,y+c*.83f,x+c*.83f,y-c*.83f,.095f*size,ink);
+        }
+        return;
+    }
+    case ic::repeat:case ic::repeat_one:case ic::shuffle:angle=16*pulse-27*p;break;
+    case ic::more_horiz:case ic::more_vert:{
+        for(int i=-1;i<=1;++i){
+            float step=i*size*(.255f+.045f*h-.03f*p);
+            float rise=-size*.14f*pulse*std::sin(3.14159f*h-i*.95f);
+            bool across=glyph==ic::more_horiz;
+            canvas.circle(b.cx()+(across?step:rise),b.cy()+(across?rise:step),size*.085f*(1+grow),ink);
+        }
+        return;
+    }
+    case ic::graphic_eq:{
+        for(int i=-2;i<=2;++i){
+            float x=b.cx()+i*size*.164f;
+            float length=size*((.4f-.12f*std::abs(i))+.13f*pulse*std::sin(6.28f*h+i*1.8f))*(1-.16f*p);
+            canvas.line(x,b.cy()-length,x,b.cy()+length,size*.092f,ink);
+        }
+        return;
+    }
+    default:dy=-1.6f*pulse;angle=10*pulse*(1-2*h)-8*p;break;
+    }
+    canvas.rotatingIcon(glyph,b.move(dx,dy),std::round(size*(1+grow)*2)*.5f,ink,angle,filled);
+}
 Control& UI::button(Action a,Rect r,wchar_t glyph,View name,Color bg,Color ink,float size,float radius,bool filled,bool selected){
     auto& n=node(a,r,name,selected);
+    if(nativeUI&&nativeFace(n,r,glyph,bg,ink,false,size))return n;
     float p=n.press.unit(),h=n.hover.unit();
     if(canvas.bigSur){
         auto box=r.center(std::min(r.w,36.f),std::min(r.h,34.f));
         sur::button(canvas,box,previewControls?previewFill(bg):bg,ink,p,h,selected);
         state(n,box,sur::controlRadius(box),ink,false);
         bool command=sur::command(a,glyph);
-        canvas.icon(glyph,box,size*.92f,command?sur::commandInk(ink,theme):ink,filled||selected||command);
+        animatedIcon(n,glyph,box,size*.92f,command?sur::commandInk(ink,theme):ink,filled||selected||command);
         return n;
     }
     auto b=r.inset(1.9f*p-.55f*h);float rad=std::min(radius,b.h*.5f)*(1-.38f*p-.12f*h);
@@ -136,18 +234,12 @@ Control& UI::button(Action a,Rect r,wchar_t glyph,View name,Color bg,Color ink,f
     }
     canvas.box(b,rad,bg);
     state(n,b,rad,ink);
-    float turn=0,dx=0,dy=0;
-    if(glyph==ic::settings||glyph==ic::refresh)turn=h*43+67*p;
-    if(glyph==ic::close||glyph==ic::add)turn=p*34;
-    if(glyph==ic::arrow_back||glyph==ic::chevron_left)dx=-h*2;
-    if(glyph==ic::arrow_forward||glyph==ic::chevron_right)dx=h*2;
-    if(glyph==ic::keyboard_arrow_down||glyph==ic::keyboard_arrow_up)dy=(glyph==ic::keyboard_arrow_up?-2.f:2.f)*h;
-    if(glyph==ic::light_mode||glyph==ic::dark_mode)turn=h*22+45*p;
-    canvas.rotatingIcon(glyph,b.move(dx,dy),size*(1-.095f*p+.045f*h),ink,turn,filled);
+    animatedIcon(n,glyph,b,size,ink,filled);
     return n;
 }
 void UI::pill(Action a,Rect r,wchar_t icon,View name,Color bg,Color ink,bool selected,float font){
     auto& n=node(a,r,name,selected);float press=n.press.unit();
+    if(nativeUI&&nativeFace(n,r,icon,bg,ink,true,font))return;
     if(canvas.bigSur){
         Rect box=r.center(r.w,std::min(32.f,r.h));
         if(selected){bg=theme.accent;ink=theme.onAccent;}
@@ -155,7 +247,7 @@ void UI::pill(Action a,Rect r,wchar_t icon,View name,Color bg,Color ink,bool sel
         state(n,box,sur::controlRadius(box),ink,false);
         if(icon){
             bool command=sur::command(a,icon);
-            canvas.icon(icon,{box.x+7,box.y,20,box.h},17,command?sur::commandInk(ink,theme):ink,selected||command);
+            animatedIcon(n,icon,{box.x+7,box.y,20,box.h},17,command?sur::commandInk(ink,theme):ink,selected||command);
         }
         float pad=icon?30.f:5.f;
         canvas.text(name,{box.x+pad,box.y,box.w-pad-6,box.h},font*.95f,ink,550,Mid);
@@ -164,38 +256,88 @@ void UI::pill(Action a,Rect r,wchar_t icon,View name,Color bg,Color ink,bool sel
     Rect b=r.inset(press*1.5f-.6f*n.hover.unit());auto rad=b.h*(.5f-.23f*press-.06f*n.hover.unit());
     canvas.box(b,rad,previewControls?previewFill(bg):bg);
     state(n,b,rad,ink);
-    if(icon)canvas.rotatingIcon(icon,{b.x+11,b.y,22,b.h},20,ink,
-        (icon==ic::add||icon==ic::refresh)?n.hover.unit()*15+press*32:0,selected);
+    if(icon)animatedIcon(n,icon,{b.x+11,b.y,22,b.h},19,ink,selected);
     float indent=icon?37.f:6.f;
     canvas.text(name,{b.x+indent,b.y,b.w-indent-(icon?13:6),b.h},font,ink,650,Mid);
+}
+// Material and Apple share the dimming lens. Give each live range its
+// own springs, including the two ranges in the compact playback dock.
+void UI::glassTrack(Control& n,Rect r,float fraction){
+    n.track=screen(r);
+    bool dim=n.action.type==A::GlassDim,vertical=n.vertical;
+    float extent=vertical?r.h:r.w,depth=vertical?r.w:r.h;
+    if(extent<1||depth<1||n.bounds.h<=0||n.bounds.w<=0)return;
+    float ratio=dim?1.f:std::clamp(std::min(depth/32.f,extent/152.f),.42f,1.f);
+    if(vertical)ratio=std::min(ratio,.72f);
+    const float lensScale=n.sliderScale=n.zoom*ratio;
+    auto& motion=sliderMotion(n);
+    float start=vertical?-n.track.b():n.track.x;
+    // The playback clock already interpolates position. Let the spring
+    // take over only for user scrubbing and its release.
+    if(n.action.type==A::Seek&&n.key!=pressed&&!motion.lift.active())motion.position.jump(fraction);
+    moving|=motion.update(frame,clock,dt,reduce,start,extent*n.zoom,lensScale,fraction,n.key==pressed);
+    float pull=motion.extension/n.zoom,head=std::min(pull,0.f);
+    float thick=std::max(3.f,6*ratio-.13f*std::abs(pull));
+    float length=extent+std::abs(pull);
+    float fill=std::clamp((motion.center-start)/n.zoom-head,0.f,length);
+    auto segment=[&](float size,Color ink){
+        if(size<=0)return;
+        Rect line=vertical?Rect{r.cx()-thick*.5f,r.b()-head-size,thick,size}:
+                           Rect{r.x+head,r.cy()-thick*.5f,size,thick};
+        canvas.box(line,thick*.5f,ink);
+    };
+    bool night=theme.low.g<.5f;
+    segment(length,night?Color::rgb(0x787880).alpha(.36f):Color::rgb(0x787878).alpha(.20f));
+    segment(fill,Color::rgb(night?0x0a84ff:0x007aff));
+    // At rest the shader returns a white capsule. Draw that directly
+    // in the page texture so idle EQ bands need no GPU backdrop copies.
+    if(!dim&&motion.lift.unit()<=.0001f){
+        float d=motion.height/n.zoom,w=motion.width/n.zoom;
+        auto thumb=vertical?r.center(d,w).move(0,r.b()-head-fill-r.cy()):
+                            r.center(w,d).move(r.x+head+fill-r.cx(),0);
+        if(!season::festive()){
+            canvas.box(thumb.inset(-2).move(0,1),d*.5f+2,Color::rgb(0).alpha(.035f));
+            canvas.box(thumb.inset(-1).move(0,1),d*.5f+1,Color::rgb(0).alpha(.075f));
+        }
+        canvas.box(thumb,d*.5f,Color::rgb(0xffffff));
+    }
+}
+void UI::sliderThumb(const Control& n,const DimmingMotion& motion){
+    if(n.action.type!=A::GlassDim&&motion.lift.unit()<=.0001f)return;
+    // The optical pass must run outside all Direct2D clips and masks.
+    Rect thumb=n.vertical?n.track.center(motion.height,motion.width).move(0,-motion.center-n.track.cy()):
+                         n.track.center(motion.width,motion.height).move(motion.center-n.track.cx(),0);
+    if(!n.bounds.has(thumb.cx(),thumb.cy())&&n.key!=pressed)return;
+    float visibleHeight=thumb.intersect(n.bounds).h;
+    float lift=motion.lift.unit();
+    Lens lens{std::min(thumb.w,thumb.h)*.5f,lift};
+    lens.material=Lens::Material::Slider;
+    if(n.key!=pressed)lens.opacity=std::clamp(visibleHeight/std::min(thumb.h,n.bounds.h),0.f,1.f);
+    canvas.glass(thumb,theme.high.alpha(0),lens);
+    if(n.action.type!=A::GlassDim&&n.action.type!=A::Volume)return;
+    if(n.vertical||n.status.empty()||n.sliderScale<.55f*n.zoom||n.status.size()>6)return;
+    bool lightFace=theme.low.g>.5f&&canvas.glassDim<=78;
+    auto ink=canvas.solidMaterials?theme.ink:Color::rgb(!lightFace&&lift>.63f?0xffffff:0x11121a);
+    Canvas::GlassItems items(canvas,lift);
+    auto label=thumb.move(0,-1.3f*lift*n.sliderScale);
+    ink=ink.alpha(lens.opacity);
+    canvas.text(n.status,label,(12.f+2.35f*lift)*n.sliderScale,ink,720,Mid);
 }
 void UI::slider(Action a,Rect r,View name,float value,float low,float high,Color c,Color rest,bool vertical){
     auto& n=node(a,r,name);n.range=true;n.vertical=vertical;n.value=value;n.lo=low;n.hi=high;
     n.track=screen(r);
+    if(nativeUI&&nativeFace(n,r,0,rest,c))return;
     float f=std::clamp((value-low)/(high-low),0.f,1.f);
     if(a.type==A::DeckValue&&a.arg==Decks::Tempo)f=1-f;
-    if(canvas.bigSur&&a.type!=A::GlassDim){
+    if(liquidSliders()||a.type==A::GlassDim){
+        glassTrack(n,r,f);
+    }else if(canvas.bigSur){
         sur::slider(canvas,r,f,c,rest,vertical,n.press.unit());
     }else if(vertical){
         auto y=std::lerp(r.b()-4,r.y+4,f);
         canvas.box({r.cx()-6,r.y,12,r.h},6,rest);
         canvas.box({r.cx()-6,y,12,r.b()-y},6,c);
         canvas.box({r.cx()-13,y-4,26,8},4,c);
-    }else if(a.type==A::GlassDim){
-        // This track belongs to the scrolled settings pane. Its clear
-        // thumb samples the completed pane after all D2D clips are closed.
-        moving|=dimming.update(frame,clock,dt,reduce,n.track.x,n.track.w,n.zoom,
-                               f,n.key==pressed);
-        float pull=dimming.extension/n.zoom;
-        float x=r.x+std::min(pull,0.f),w=r.w+std::abs(pull);
-        float thick=6-.13f*std::abs(pull);
-        Rect line{x,r.cy()-thick*.5f,w,thick};
-        bool night=theme.low.g<.5f;
-        auto guide=night?Color::rgb(0x787880).alpha(.36f):Color::rgb(0x787878).alpha(.20f);
-        auto blue=Color::rgb(night?0x0a84ff:0x007aff);
-        canvas.box(line,thick*.5f,guide);
-        line.w=std::clamp((dimming.center-n.track.x)/n.zoom-std::min(pull,0.f),0.f,w);
-        canvas.box(line,thick*.5f,blue);
     }else{
         auto x=std::lerp(r.x+4,r.r()-4,f);
         canvas.box({r.x,r.cy()-3,r.w,6},3,rest);
@@ -247,30 +389,11 @@ void UI::paintEnd(){
     if(focus&&!byKey(focus))focus=0;
     if(pressed&&!byKey(pressed))pressed=0;
     if((frame%30)==0||nodes.size()>1024)std::erase_if(nodes,[&](const auto& kv){return frame-kv.second.frame>2;});
-    if(dimming.lastFrame==frame){
-        auto found=std::ranges::find_if(accessible,[](Control* n){return n->action.type==A::GlassDim;});
-        if(found!=accessible.end()){
-            auto* levelControl=*found;
-            Rect thumb{dimming.center-dimming.width*.5f,levelControl->track.cy()-dimming.height*.5f,
-                       dimming.width,dimming.height};
-            float opacity=std::clamp(thumb.intersect(levelControl->bounds).h/std::max(1.f,thumb.h),0.f,1.f);
-            if(opacity>.01f){
-                Lens lens{thumb.h*.5f,dimming.lift.unit()};
-                lens.material=Lens::Material::Slider;
-                lens.opacity=opacity;
-                canvas.glass(thumb,theme.high.alpha(0),lens);
-                // The number is drawn once, after the optics. It travels
-                // with the thumb without acquiring any lens distortion.
-                float lift=dimming.lift.unit();
-                bool lightFace=theme.low.g>.5f&&canvas.glassDim<=78;
-                bool lightText=!canvas.solidMaterials&&!lightFace&&lift>.63f;
-                auto ink=canvas.solidMaterials?theme.ink:Color::rgb(lightText?0xffffff:0x11121a);
-                Canvas::GlassItems items(canvas,lift);
-                auto label=thumb.move(0,-1.3f*lift*levelControl->zoom);
-                canvas.text(levelControl->status,label,(12.f+2.35f*lift)*levelControl->zoom,ink.alpha(opacity),720,Mid);
-            }
-        }
+    for(auto* n:accessible)if(n->sliderScale>0){
+        auto& motion=sliderMotion(*n);
+        if(motion.lastFrame==frame)sliderThumb(*n,motion);
     }
+    if(frame%30==0)std::erase_if(sliderMotions,[&](const auto& item){return frame-item.second.lastFrame>2;});
     if(h&&!h->hideTooltip&&!h->range&&!h->edit&&pressed==0&&clock-hoverStart>.65&&(h->bounds.w<=98||h->compactCaption)&&h->bounds.h<100&&h->label.size()){
         float w=std::min(300.f,canvas.text(h->label,{0,0,350,30},13,{},550)+24);
         auto r=h->bounds;
@@ -319,10 +442,15 @@ void UI::pointer(int msg,float x,float y){
             pressBounds=target->bounds;target->rippleAge=0;
             pressTrack=target->track.w>0?target->track:target->bounds;
             pressInset=4*target->zoom;
-            if(cmd==A::GlassDim){
-                pressInset=DimmingMotion::inset(pressTrack.w,target->zoom);
-                float valueX=std::lerp(pressTrack.x+pressInset,pressTrack.r()-pressInset,canvas.glassDim*.01f);
-                dimming.begin(x,valueX,target->zoom,now());
+            if(target->sliderScale>0){
+                bool vertical=target->vertical;
+                float length=vertical?pressTrack.h:pressTrack.w;
+                float start=vertical?-pressTrack.b():pressTrack.x;
+                pressInset=DimmingMotion::inset(length,target->sliderScale);
+                float f=float((target->value-target->lo)/std::max(1.e-9,target->hi-target->lo));
+                if(cmd==A::DeckValue&&target->action.arg==Decks::Tempo)f=1-f;
+                float valueX=std::lerp(start+pressInset,start+length-pressInset,f);
+                sliderMotion(*target).begin(vertical?-y:x,valueX,target->sliderScale,now());
             }
             target->rippleX=(x-target->unclipped.x)/target->zoom;target->rippleY=(y-target->unclipped.y)/target->zoom;
         }
@@ -336,8 +464,11 @@ void UI::pointer(int msg,float x,float y){
         auto b=pressTrack;
         auto inset=pressInset;
         double t=drag->vertical?(b.b()-inset-y)/std::max(1.f,b.h-2*inset):(x-b.x-inset)/std::max(1.f,b.w-2*inset);
-        if(drag->action.type==A::GlassDim)
-            t=dimming.map(x,b.x+inset,b.w-2*inset,drag->zoom,msg==WM_LBUTTONUP);
+        if(drag->sliderScale>0){
+            bool v=drag->vertical;
+            t=sliderMotion(*drag).map(v?-y:x,(v?-b.b():b.x)+inset,(v?b.h:b.w)-2*inset,
+                                      drag->sliderScale,msg==WM_LBUTTONUP);
+        }
         if(drag->dial){
             // 270 degrees, with the gap at the bottom. Ignore the centre
             // when clicking the readout so the value cannot jump by accident.
@@ -356,7 +487,12 @@ void UI::pointer(int msg,float x,float y){
         if(fire&&!reduce&&drag->press.get()<.32f)drag->pulseEnd=now()+.038;
         pressed=0;
         if(GetCapture()==hwnd)ReleaseCapture();
-        if(fire)action(drag->action);
+        if(fire){
+            auto prior=invoking;
+            if(nativeUI)invoking=drag->key;
+            action(drag->action);
+            invoking=prior;
+        }
         request();
     }
 }

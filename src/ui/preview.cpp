@@ -168,6 +168,11 @@ void App::closePreview(bool immediate){
     // button-up must never choose a closing preview action.
     if(peek.held&&drag.hold.cover)drag={};
     if(std::exchange(peek.held,false)&&GetCapture()==hwnd)ReleaseCapture();
+    if(peek.shown()&&peek.browsing()&&peek.stack.back().kind==PreviewKind::Folder){
+        auto& list=peek.stack.back().list;
+        // Discard pending impulses on reversal without snapping overscroll.
+        if(list.get()>=0&&list.get()<=list.maximum())list.stop();
+    }
     peek.open.to(0);
     if(immediate||reduce)replacePreview({});
     request();

@@ -157,6 +157,17 @@ void Starship::silhouette(ID2D1DeviceContext* dc,float x,float y,float scale,flo
     dc->DrawGeometry(path.Get(),brush.Get(),scale);
 }
 
+ID2D1Bitmap1* Starship::view(ID2D1DeviceContext* dc){
+    if(!surface&&image){
+        ComPtr<ID3D11Resource> resource;
+        ComPtr<IDXGISurface> dxgi;
+        image->GetResource(&resource);
+        auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(DXGI_FORMAT_R8G8B8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if(SUCCEEDED(resource.As(&dxgi)))dc->CreateBitmapFromDxgiSurface(dxgi.Get(),&props,&surface);
+    }
+    return surface.Get();
+}
 bool Starship::init(ID3D11Device* d,bool software){
     FlyingWing hull;hull.build();
     count=UINT(hull.data.size());
@@ -194,8 +205,8 @@ bool Starship::init(ID3D11Device* d,bool software){
     return SUCCEEDED(d->CreateRasterizerState(&rs,&raster));
 }
 
-ID3D11ShaderResourceView* Starship::render(ID3D11DeviceContext* g,float time,float phase,float open){
-    const float constants[]={time,phase,open,0};
+ID3D11ShaderResourceView* Starship::render(ID3D11DeviceContext* g,float time,float phase,float open,float bank){
+    const float constants[]={time,phase,open,bank};
     const float clear[]={0,0,0,0};
     g->UpdateSubresource(pose.Get(),0,nullptr,constants,0,0);
     D3D11_VIEWPORT viewport{0,0,float(resolution),resolution*.5f,0,1};

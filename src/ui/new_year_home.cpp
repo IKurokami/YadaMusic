@@ -233,8 +233,7 @@ float App::newYearHome(float x,float y,float w){
     float shift=(1-enter)*19;
     float left=banner.x+(compact?18:28);
     float top=banner.y+14;
-    bool signIn=!account.signedIn()&&!accountBusy;
-    float tools=signIn?309.f:191.f;
+    constexpr float tools=42.f;
     canvas.mask(banner,27);
     float sky=fullEdition&&!reduce?flow::smooth(pullRefresh.drop.unit()*1.6f):0.f;
     midnightSky(canvas,banner,enter,1-sky);
@@ -247,11 +246,8 @@ float App::newYearHome(float x,float y,float w){
                 12.5f,gold,760,Left,0,false,1.45f);
     if(account.signedIn()&&tagRoom>340)
         canvas.text(account.channels[account.active].name,{left+183,top+shift,tagRoom-189,36},13,cream.alpha(.85f),610);
-    Rect group{banner.r()-157,top,141,42};
-    if(signIn)pill(A::MusicWebSignIn,{group.x-118,top,108,42},ic::login,L"Sign in",blue,cream);
     button({A::Nav,Id(Page::Stats)},{banner.r()-tools-16,top,42,42},ic::bar_chart,
            L"Listening stats",blue,gold,21);
-    musicTools(group,Tone::Surface,dest.music->busy||dest.music->local);
     float textWidth=w*(compact?.56f:.51f);
     float size=std::min({textWidth/7.9f,(h-126)*(compact?.345f:.426f),55.f});
     float lineY=banner.y+(compact?51.f:39.f)+(h-220)*.28f;

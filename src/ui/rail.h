@@ -1,15 +1,15 @@
 #pragma once
+#include "motion.h"
 #include <algorithm>
 #include <cmath>
 
 namespace pm::rail {
-#if YADA_FULL
-inline constexpr int count=8;
-#else
 inline constexpr int count=7;
-#endif
-inline constexpr float top=88;
-inline float width(float w,bool bigSur=false){return bigSur&&w>=820?std::clamp(w*.17f,170.f,226.f):w<740?76.f:98.f;}
+inline constexpr float top=60;
+inline float width(float w,bool bigSur=false){
+    if(bigSur)return w>=820?std::clamp(w*.17f,170.f,226.f):76.f;
+    return w<740?64.f:72.f;
+}
 // Reserve independent lanes for the page title and page-specific commands.
 // Both search and playback stay inside the centre lane until editing starts.
 struct MusicBar {
@@ -55,25 +55,37 @@ struct Splash {
         return age(now)<.72f||(!inside&&now<leave+release);
     }
 };
+// One continuous strip. Reversing Back retains both position and velocity.
+struct StoreSlide {
+    Spring position;
+    bool seen=false;
+    bool advance(bool store,double dt,bool reduce){
+        if(!seen||reduce)position.jump(store);
+        seen=true;
+        position.to(store);
+        return position.step(std::min(dt,1./30.),{555,1},reduce,.0006);
+    }
+    float offset(bool store,float width)const{return ((store?1.f:0.f)-position.unit())*width;}
+};
 struct Track {
-    float w,pitch;
-    Track(float windowWidth,float height,bool bigSur=false):
-        w(width(windowWidth,bigSur)),pitch(bigSur&&w<150?
-            std::clamp((height-160)/count,36.f,76.f):
-            std::clamp((height-173)/count,count==8?48.f:54.f,bigSur&&windowWidth>=1160?54.f:82.f)){}
-    float row(int slot)const{return top+pitch*slot;}
+    float w,pitch,start;
+    Track(float windowWidth,float height,bool bigSur=false,int extra=0):
+        w(width(windowWidth,bigSur)),pitch(bigSur?
+            std::clamp((height-160)/(count+1+extra),extra?23.f:40.f,76.f):
+            std::clamp((height-top-80)/(count+1+extra),extra?23.f:36.f,62.f)),start(bigSur?88.f:top){}
+    float row(int slot)const{return start+pitch*slot;}
     float center(int slot)const{return row(slot)+(pitch-4)*.5f;}
     int hit(float x,float y)const{
-        if(x<0||x>=w||y<top||y>=row(count))return -1;
-        return std::min(count-1,int((y-top)/pitch));
+        if(x<0||x>=w||y<start||y>=row(count))return -1;
+        return std::min(count-1,int((y-start)/pitch));
     }
     bool within(float x)const{return x>=-40&&x<=w+48;}
     // Keep the initial grab point, including a grab on a label. Phase out
     // that offset over one row so the pointer can always reach both ends.
-    float position(int start,float downY,float y)const{
+    float position(int slot,float downY,float y)const{
         float delta=(y-downY)/pitch;
-        float bias=std::clamp((downY-center(start))/pitch,-.5f,.55f);
-        float value=start+delta+bias*std::min(1.f,std::abs(delta));
+        float bias=std::clamp((downY-center(slot))/pitch,-.5f,.55f);
+        float value=slot+delta+bias*std::min(1.f,std::abs(delta));
         float edge=std::clamp(value,0.f,float(count-1));
         float extra=value-edge;
         return edge+extra/(1.f+8.f*std::abs(extra));

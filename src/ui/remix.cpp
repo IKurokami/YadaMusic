@@ -324,21 +324,22 @@ void App::remixPanel(){
     float x=mainRect.x+inset,w=mainRect.w-2*inset,y=pageContent().y+12;
     if(deckKeys.open&&!previewScope){deckKeyPanel(x,y,w);return;}
     bool compact=w<665;
-    if(canvas.bigSur)heading(L"Remix",ic::arrow_back);
-    else button(A::Back,{x,y,42,42},ic::arrow_back,L"Back",theme.low,theme.ink);
+    heading(L"Remix",ic::arrow_back);
     const bool track=active()!=nullptr;
-    bool wideKeys=w>965||(!track&&w>700);
-    if(!canvas.bigSur)canvas.text(L"Remix",{x+52,y,112,42},wideKeys?32.f:27.f,theme.ink,765,Left,0,false,-.6f);
-    float commands=x-(canvas.bigSur?145.f:0.f);
-    if(wideKeys)
-        pill(A::Listen,{commands+158,y+1,174,40},ic::mic,L"Karaoke room",theme.tint,theme.onTint);
-    else
-        button(A::Listen,{commands+145,y+1,40,40},ic::mic,L"Karaoke room",theme.tint,theme.onTint);
-    if(wideKeys)
-        pill(A::DeckKeys,{commands+338,y+1,114,40},ic::keyboard,L"DJ keys",theme.high,theme.ink);
-    else
-        button(A::DeckKeys,{commands+189,y+1,40,40},ic::keyboard,L"DJ keys",theme.high,theme.ink);
-    button(A::Devices,{commands+(wideKeys?458.f:233.f),y+1,40,40},ic::headphones,L"Audio devices",theme.tint,theme.onTint);
+    if(!canvas.bigSur)barTools=Tools::Studio;
+    else{
+        bool wideKeys=w>965||(!track&&w>700);
+        float commands=x-145;
+        if(wideKeys)
+            pill(A::Listen,{commands+158,y+1,174,40},ic::mic,L"Karaoke room",theme.tint,theme.onTint);
+        else
+            button(A::Listen,{commands+145,y+1,40,40},ic::mic,L"Karaoke room",theme.tint,theme.onTint);
+        if(wideKeys)
+            pill(A::DeckKeys,{commands+338,y+1,114,40},ic::keyboard,L"DJ keys",theme.high,theme.ink);
+        else
+            button(A::DeckKeys,{commands+189,y+1,40,40},ic::keyboard,L"DJ keys",theme.high,theme.ink);
+        button(A::Devices,{commands+(wideKeys?458.f:233.f),y+1,40,40},ic::headphones,L"Audio devices",theme.tint,theme.onTint);
+    }
     const float header=y+52;
     if(!track){
         if(!previewScope)remixJump={};
@@ -359,7 +360,7 @@ void App::remixPanel(){
     if(scroll.get()>0&&(scroll.get()+1>=maxScroll||
         (decks.sections[2]>0&&scroll.get()+18>=decks.sections[2])))section=2;
     if(!previewScope&&remixJump.section>=0)section=remixJump.section;
-    auto menuW=std::min(402.f,w-279);
+    auto menuW=std::min(402.f,w-(canvas.bigSur?279:132));
     connected({x+w-menuW,y,menuW,42},{
         {{A::MixSection,0},compact?L'\0':ic::graphic_eq,L"Decks",section==0,Tone::Soft,true},
         {{A::MixSection,1},compact?L'\0':ic::auto_awesome,L"Studio",section==1,Tone::Soft,true},
@@ -370,7 +371,7 @@ void App::remixPanel(){
     // below the section tabs in this layout, outside the scrolling rack.
     const float toolsY=canvas.bigSur?y:mainRect.b()-52;
     if(canvas.bigSur)y+=52;
-    const float rackTop=canvas.bigSur?pageContent().y+12:y;
+    const float rackTop=pageContent().y+12;
     beginScroll(y,canvas.bigSur?0.f:58.f);
     if(!previewScope)syncDecks();
     deckSurface(x,y,w);
@@ -457,7 +458,7 @@ void App::studioPresets(float x,float& y,float w,const RemixParams& p){
         needed+=widths[i];
     }
     const bool overflow=needed>w;
-    Rect strip=overflow?Rect{x+39,y,w-78,h}:Rect{x,y,w,h};
+    Rect strip=overflow&&canvas.bigSur?Rect{x+39,y,w-78,h}:Rect{x,y,w,h};
     int slots=overflow?std::max(1,int((strip.w+gap)/(*std::ranges::max_element(widths)+gap))):count;
     auto stride=(strip.w+gap)/slots;
     bool resized=std::abs(stride-row.stride)>.5f;
@@ -474,7 +475,7 @@ void App::studioPresets(float x,float& y,float w,const RemixParams& p){
     auto prior=hitClip;hitClip=screen(strip).intersect(prior);
     row.bounds=overflow?hitClip:Rect{};
     if(hitClip.h>0){
-        canvas.mask(strip,22);
+        canvas.mask(strip,canvas.bigSur?7:22);
         float left=strip.x-row.offset.get();
         for(int i=1;i<=count;i++){
             float chipWidth=overflow?stride-gap:widths[i-1]+(w-needed)/count;
@@ -499,7 +500,7 @@ void App::studioPresets(float x,float& y,float w,const RemixParams& p){
         canvas.unmask();
     }
     hitClip=prior;
-    if(overflow){
+    if(overflow&&canvas.bigSur){
         button({A::MixEdit,Studio::ScrollPresets,-1},{x,strip.cy()-20,36,40},ic::arrow_back,L"Previous presets",theme.low,theme.ink);
         button({A::MixEdit,Studio::ScrollPresets,1},{x+w-36,strip.cy()-20,36,40},ic::arrow_forward,L"Next presets",theme.low,theme.ink);
     }

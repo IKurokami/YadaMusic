@@ -32,6 +32,7 @@ PageLabel captionFor(const Destination& d){
     case Page::Playlists:return {ic::queue_music,L"Playlists"};
     case Page::Settings:return {ic::settings,L"Settings"};
     case Page::Remix:return {ic::graphic_eq,soundTitle};
+    case Page::Plugins:return {ic::grid_view,L"Plugins"};
     case Page::Osu:return {ic::album,L"osu! Library"};
     case Page::Queue:return {ic::queue_music,L"Play queue"};
     case Page::Lyrics:return {ic::lyrics,L"Lyrics"};
@@ -60,6 +61,9 @@ void App::rememberDestination(const Destination& next,bool restoring){
             std::erase_if(pages.order,[&](const auto& card){return card.index==i;});
             for(auto& card:pages.order)if(card.index>i)--card.index;
         }
+        // During overview a retiring card may still be sampling this texture.
+        if(previewReady&&pages.order.empty()&&backstack[i].preview)
+            canvas.recyclePreview(std::move(backstack[i].preview));
         auto& old=backstack[i].music;
         if(old&&old.use_count()==1)retireMusic(std::move(old->result));
         backstack.erase(backstack.begin()+i);
@@ -75,7 +79,10 @@ void App::rememberDestination(const Destination& next,bool restoring){
     }
     if(backstack.size()>=limit)remove(0);
     if(!pages.inOverview())captureItems();
-    backstack.push_back(dest);
+    // open() replaces dest immediately. Transfer large collection ID
+    // lists and captured item rectangles instead of cloning the page.
+    backstack.push_back(std::move(dest));
+    scheduleTrim();
 }
 void App::arriveHome(){
     if(dest.page!=Page::Home||modal||shade.active||expanded||pages.active()||searchFocus)return;
@@ -455,14 +462,14 @@ void App::drawDrawer(){
     float travel=1-(1-t)*(1-t);
     float height=std::min(full.h-88,688.f);
     float radius=std::lerp(18.f,32.f,t);
-    auto brand=brandRect();
+    auto brand=drawerButtonRect();
     Rect surface=pages.sheet={12,76,std::lerp(brand.w,width,travel),std::lerp(3.f,height,travel)};
     if(peek.key)canvas.previewGlass(surface,radius,theme,mx,my);
     else{
         canvas.box({0,71,full.w,full.h-71},0,Color::rgb(0x070812).alpha((dark?.24f:.16f)*t));
         canvas.panelGlass(surface,radius,theme,mx,my);
     }
-    drawBrand();
+    drawerButton();
     auto size=visible.size();
     scope=26;
     Canvas::GlassItems lit(canvas,t);
@@ -474,9 +481,9 @@ void App::drawDrawer(){
     Rect timer{x+drift(0),y,w-54,43};
     Str timerLabel=stopAt?L"Sleep in "+timeText(std::max(0.,stopAt-now())):L"Sleep timer";
     auto& sleep=node(A::Timer,timer,timerLabel,stopAt>0);
-    canvas.box(timer,22,mix(theme.low,theme.tint,sleep.color.unit()));
-    state(sleep,timer,22,theme.ink);
-    canvas.icon(stopAt?ic::bedtime:ic::timer,{timer.x+9,y,35,43},22,theme.onTint,true);
+    canvas.box(timer,canvas.bigSur?7:22,mix(theme.low,theme.tint,sleep.color.unit()));
+    state(sleep,timer,canvas.bigSur?7:22,theme.ink);
+    animatedIcon(sleep,stopAt?ic::bedtime:ic::timer,{timer.x+9,y,35,43},22,theme.onTint,true);
     canvas.text(timerLabel,{timer.x+50,y,timer.w-58,43},17,theme.ink,720);
     button(A::Drawer,{x+w-44+drift(1),y,44,43},ic::close,L"Close drawer",theme.high,theme.ink,22);
     y+=tiny?52:57;
@@ -552,9 +559,9 @@ void App::drawDrawer(){
         auto ink=(selected?theme.onAccent:theme.ink).alpha(a);
         auto fill=mix(theme.high,theme.accent,n.color.unit()).alpha(a*(selected?1.f:.66f));
         groupCell(r,groups::ends(j,count,20,6+2*n.hover.unit()-2*n.press.unit()),fill,&n,ink);
-        canvas.rotatingIcon(icon,{r.x+10,r.y,36,r.h},21,selected?ink:theme.accent.alpha(a),-14*n.press.unit()-25*(1-a),selected);
+        animatedIcon(n,icon,{r.x+10,r.y,36,r.h},21,selected?ink:theme.accent.alpha(a),selected);
         canvas.text(label,{r.x+55+5*n.hover.unit(),r.y,r.w-107,r.h},15,ink,640);
-        canvas.icon(ic::chevron_right,{r.r()-43+3*n.hover.unit(),r.y,35,r.h},20,ink.alpha(.7f));
+        animatedIcon(n,ic::chevron_right,{r.r()-43,r.y,35,r.h},20,ink.alpha(.7f));
     }
     auto footer=phase(13.5f);
     if(footer>.001f){
@@ -923,7 +930,7 @@ void App::drawOverview(){
                     canvas.text(titleText,label.inset(5),14,ink,620,Mid);
                 }
                 canvas.box(closeBox,canvas.bigSur?7:16,shadeColor.alpha(.78f+.2f*closeNode.hover.unit()));
-                canvas.icon(ic::close,closeBox,16,ink);
+                animatedIcon(closeNode,ic::close,closeBox,16,ink);
                 canvas.unmask();
             }
         }else if(header>0){

@@ -9,8 +9,8 @@
 
 namespace pm::osu {
 namespace {
-std::string indexJson(std::stop_token stop,const fs::path& fixture){
-    auto exe=exeDir()/L"OsuIndex.exe";
+std::string indexJson(std::stop_token stop,const fs::path& fixture,const fs::path& provider){
+    auto exe=provider/L"YadaOsu.exe";
     Str cmd=L"\""+exe.wstring()+L"\"";
     if(!fixture.empty()&&!fixture.wstring().contains('"'))cmd+=L" \""+fixture.wstring()+L"\"";
     SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
@@ -37,8 +37,8 @@ std::string indexJson(std::stop_token stop,const fs::path& fixture){
     DeleteProcThreadAttributeList(info.lpAttributeList);
     if(!started){
         if(error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND)
-            throw ComponentError("Missing OsuIndex.exe. Extract the Full ZIP, then refresh.");
-        throw ComponentError(std::format("Cannot start OsuIndex.exe (Windows {}).",error));
+            throw ComponentError("Missing YadaOsu.exe. Reinstall the osu plugin, then refresh.");
+        throw ComponentError(std::format("Cannot start YadaOsu.exe (Windows {}).",error));
     }
     Handle process(child.hProcess),thread(child.hThread);write.reset();
     std::string result;
@@ -58,9 +58,7 @@ std::string indexJson(std::stop_token stop,const fs::path& fixture){
     DWORD code{};
     if(WaitForSingleObject(process,5000)!=WAIT_OBJECT_0||!GetExitCodeProcess(process,&code))
         throw std::runtime_error("Index failed");
-    if(code==0x80008096u||code==0x80008083u)
-        throw ComponentError("OsuIndex needs .NET Runtime x64 8 or later.");
-    if(code)throw ComponentError(std::format("OsuIndex.exe exited with code 0x{:08X}.",code));
+    if(code)throw ComponentError(std::format("YadaOsu.exe exited with code 0x{:08X}.",code));
     return result;
 }
 }
@@ -100,7 +98,7 @@ static Library parseIndex(std::stop_token stop,const std::string& bytes){
 }
 
 Library discover(std::stop_token stop,const fs::path& fixture){
-    return parseIndex(stop,indexJson(stop,fixture));
+    return parseIndex(stop,indexJson(stop,fixture,exeDir()/L"plugins/native-osu"));
 }
 Library cachedIndex(std::stop_token stop,const fs::path& cache,std::string& previous){
     previous.clear();
@@ -119,8 +117,8 @@ Library cachedIndex(std::stop_token stop,const fs::path& cache,std::string& prev
     }catch(const std::exception&){return {};}
 }
 std::optional<Library> refreshIndex(std::stop_token stop,const fs::path& fixture,
-                                    const fs::path& cache,const std::string& previous){
-    auto bytes=indexJson(stop,fixture);
+                                    const fs::path& cache,const std::string& previous,const fs::path& provider){
+    auto bytes=indexJson(stop,fixture,provider);
     if(stop.stop_requested()||(!previous.empty()&&bytes==previous))return std::nullopt;
     auto result=parseIndex(stop,bytes);
     if(!cache.empty()&&!result.failures&&!stop.stop_requested()){

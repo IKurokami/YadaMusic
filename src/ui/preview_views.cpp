@@ -91,11 +91,10 @@ void App::folderPreview(Control& card,Rect window,Rect original){
     auto shadeColor=Color::rgb(0x0c111f);
     auto& list=page.list;
     list.bounds(grid.overflow,grid.rows.h,reduce);
-    // During a scroll the backdrop is stationary. Cache the composited
-    // glass and wash only for this gesture, never the controls or grid.
+    // Only the backdrop is cached. The live grid reverses from the exact
+    // position drawn on the last frame, including partial rows.
     auto& backdrop=previewSlide.folderBackdrop;
-    bool scrolling=t>=1&&(list.active()||list.held())&&grid.overflow>0;
-    if(backdrop.bitmap)canvas.drawPreviewPane(backdrop,window);
+    if(backdrop.bitmap)canvas.drawPreviewPane(backdrop,window,blur);
     else{
         if(blur>0){
             Lens lens{};
@@ -123,6 +122,7 @@ void App::folderPreview(Control& card,Rect window,Rect original){
                 if(SUCCEEDED(dc->CreateBitmap(size,nullptr,0,&props,&snapshot))&&
                    SUCCEEDED(snapshot->CopyFromRenderTarget(nullptr,dc,nullptr))){
                     backdrop.bitmap=std::move(snapshot);
+                    p.origin.tiltY=card.tiltY;
                 }
             }
         }
@@ -160,6 +160,13 @@ void App::folderPreview(Control& card,Rect window,Rect original){
         return folder::project(grid,start,i,count,offset,amount);
     };
     ComPtr<ID2D1BitmapBrush> scrollBrush;
+    auto paintCover=[&](Id id,Rect bounds,float radius){
+        // Keep the same brush and crop on both sides of the first closing
+        // frame. Avoid allocating a layer and resampling each moving cover.
+        if(!canvas.scrollImage(id,bounds,radius,scrollBrush)&&
+           !canvas.scrollImage(id|0x8000000000000000ull,bounds,radius,scrollBrush))
+            cover(id,bounds,radius,false,true);
+    };
     auto drawTile=[&](const folder::Flight& tilePose,bool seated){
         int i=tilePose.index;
         auto songInfo=song(page.ids[i]);
@@ -195,15 +202,13 @@ void App::folderPreview(Control& card,Rect window,Rect original){
             dc->SetTransform(basis*previous);
             Rect face{0,0,grid.side,grid.side};
             float corner=round*grid.side/std::min(image.w,image.h);
-            cover(page.ids[i],face,corner,false,true);
+            paintCover(page.ids[i],face,corner);
             auto shadow=Color::rgb(0x07091a);
             float dim=std::max(0.f,-tilePose.depth)*.43f;
             canvas.gradient(face,corner,shadow.alpha(dim),
                             shadow.alpha(dim+.085f*tilePose.bend),true);
             dc->SetTransform(previous);
-        }else if(!scrolling||(!canvas.scrollImage(page.ids[i],image,round,scrollBrush)&&
-                         !canvas.scrollImage(page.ids[i]|0x8000000000000000ull,image,round,scrollBrush)))
-            cover(page.ids[i],image,round,false,true);
+        }else paintCover(page.ids[i],image,round);
         if(opacity<1)canvas.unmask();
         float labels=flow::smooth((u-.62f)/.32f);
         if(labels>0){
@@ -223,10 +228,14 @@ void App::folderPreview(Control& card,Rect window,Rect original){
         }
     };
     if(opening<1)for(int i=std::min(count,3)-1;i>=0;--i)
-        if(i<first||grid.tile(i,offset).b()+30<=window.y)drawTile(project(i,0),true);
+        if(i<first)drawTile(project(i,0),true);
     std::vector<folder::Flight> flyingTiles;
     if(t<1)flyingTiles.reserve(std::max(0,end-first));
     for(int i=end-1;i>=first;--i){
+        if(grid.tile(i,offset).b()+30<=window.y){
+            if(i<3&&opening<1)drawTile(project(i,0),true);
+            continue;
+        }
         if(t>=1)drawTile({i,grid.tile(i,offset),0,1,0,0,0},false);
         else flyingTiles.push_back(project(i,t));
     }

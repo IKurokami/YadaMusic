@@ -22,6 +22,7 @@ void App::body(){
 #endif
     case Page::Remix:remixPanel();break;
     case Page::Settings:preferences();break;
+    case Page::Plugins:pluginStore();break;
     case Page::Lyrics:lyricView();break;
     case Page::Stats:stats();break;
     case Page::Bookmarks:bookmarks();break;
@@ -44,10 +45,14 @@ void App::empty(wchar_t icon,View label,View sub,Action act,View command){
     float enter=reduce?1:std::min(canvas.bigSur?1.f:nav.unit(),tabArrival.unit());
     enter=std::min(enter,entryProgress(3));
     auto r=b.center(d,d).move(0,(compact?-59.f:-68.f)+28*(1-enter));
+    if(canvas.bigSur){
+        canvas.icon(icon,r,d*.62f,theme.accent.alpha(enter),true);
+    }else{
     canvas.form(r.inset(-4).move(-d*.44f,7),theme.alt.alpha(.57f),shape::Form::SoftSquare,.12f,-35-48*(1-enter));
     canvas.form(r.inset(-3).move(d*.42f,-4),theme.high,shape::Form::Clover,enter,18+77*enter);
     canvas.form(r,theme.tint,shape::Form::Cookie,enter,-28+enter*48);
     canvas.rotatingIcon(icon,r,d*.44f,theme.onTint,-32*(1-enter),true);
+    }
     canvas.text(label,b.center(b.w,38).move(0,compact?-2.f:16.f),compact?21.f:25.f,theme.ink,710,Mid);
     canvas.text(sub,b.center(b.w,43).move(0,compact?30.f:58.f),14.5f,theme.sub,470,Mid,0,true);
     const auto actionBox=b.center(168,42).move(0,compact?79.f:115.f);
@@ -56,15 +61,14 @@ void App::empty(wchar_t icon,View label,View sub,Action act,View command){
     dest.previewBottom=std::min(mainRect.h,bottom-mainRect.y+32);
 }
 void App::heading(View name,wchar_t icon){
+    barBack=icon||(!backstack.empty()&&dest.page!=Page::Home);
     if(canvas.bigSur){
         barTitle=name;
-        barBack=icon||(!backstack.empty()&&dest.page!=Page::Home);
         return;
     }
-    float x=mainRect.x+27,y=pageContent().y+22;
-    if(icon){button(A::Back,{x,y+2,40,40},icon,L"Back",theme.low,theme.ink,22);x+=52;}
+    float x=mainRect.x+24,y=pageContent().y+13;
     auto t=entryProgress(0);
-    canvas.text(name,{x,y+17*(1-t),mainRect.r()-x-154,44},mainRect.w>570?33.f:27.f,theme.ink.alpha(.38f+.62f*t),730);
+    canvas.text(name,{x,y+17*(1-t),mainRect.r()-x-24,44},mainRect.w>570?28.f:24.f,theme.ink.alpha(.38f+.62f*t),730);
 }
 void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress){
     auto ptr=song(id);if(!ptr)return;auto& t=*ptr;
@@ -101,7 +105,8 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     auto outline=groups::clipEnds(groups::ends(slot-first,count,22,6,lift),sr.y,sr.b(),scroller.y,scroller.b(),22);
     groupCell(r,outline,fill,&n,theme.ink);
     float x=r.x+9;
-    Rect thumb{x,r.cy()-22,44,44};
+    float size=canvas.bigSur?44.f:38.f;
+    Rect thumb{x,r.cy()-size*.5f,size,size};
     auto thumbRadius=canvas.bigSur?6.f:11+8*n.select.unit()+3*n.hover.unit();
     albumCard(n,id,{},thumb,thumbRadius,0);
     if(selected&&playing){
@@ -117,7 +122,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
         canvas.box(thumb,thumbRadius,Color::rgb(0x0a0811).alpha(.39f*a));
         canvas.rotatingIcon(roomSearch()?ic::add:ic::play_arrow,thumb,21+4*a,Color::rgb(0xffffff).alpha(a),-22*(1-a),true);
     }
-    x+=57;
+    x+=size+13;
     float right=r.r()-9;
     // Retire the trailing tools as the card narrows. The title and cover
     // stay together and invisible buttons cannot intercept the next press.
@@ -173,20 +178,20 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
 }
 void App::list(float y,const Ids& data,bool isQueue,bool history){
     bool artistDetail=dest.page==Page::Collection&&dest.tab==Tab::Artists&&!dest.playlist;
-    beginScroll(y,0,artistDetail?0.f:10.f);scope=4;
+    beginScroll(y);scope=4;
     if(artistDetail)y=artistPage(dest.title);
-    constexpr float stride=68;
+    const float stride=songStride(),rowH=stride-3;
     auto sections=isQueue&&dest.page==Page::Queue?queueSections(false):QueueSections{};
     int top=std::max(0,int((scroll.get()+scroller.y-y)/stride)-1);
     int end=std::min(int(data.size()),top+int(scroller.h/stride)+4);
     bool sorting=sortable()&&reorder.from>=0&&reorder.from<int(data.size());
     if(sections.split>=top&&sections.split<end)
         queueDivider({mainRect.x+24,y+(sections.split+pageRows.divider.get())*stride,mainRect.w-48,QueueSections::gap});
-    if(sorting)groupCell({mainRect.x+24,y+sections.top(reorder.to,stride),mainRect.w-48,65},
+    if(sorting)groupCell({mainRect.x+24,y+sections.top(reorder.to,stride),mainRect.w-48,rowH},
         groups::ends(reorder.to,int(data.size()),22,6),theme.tint.alpha(.42f));
     if(!previewScope){pageRows.first=std::min(top,end);pageRows.end=end;}
     auto draw=[&](int i){
-        Rect r{mainRect.x+24,y+sections.top(i,stride)+pageRows.offset(i)*stride,mainRect.w-48,65};
+        Rect r{mainRect.x+24,y+sections.top(i,stride)+pageRows.offset(i)*stride,mainRect.w-48,rowH};
         if(!sorting&&pageEntry<1){
             float lag=1-entryProgress(float(i-top)+2);
             r=r.move(0,23*lag).inset(3*lag);
@@ -211,16 +216,17 @@ void App::list(float y,const Ids& data,bool isQueue,bool history){
     if(pageRows.raised>=0&&pageRows.raised<int(data.size())&&pageRows.raised!=reorder.from)
         draw(pageRows.raised);
     if(sorting){
-        float cy=std::clamp(reorder.y-reorder.grab,scroller.y+31.5f,scroller.b()-31.5f);
+        auto area=scroller.intersect(pageContent());
+        float cy=std::clamp(reorder.y-reorder.grab,area.y+rowH*.5f,area.b()-rowH*.5f);
         float pad=24-4*reorder.lift.unit();
-        row({mainRect.x+pad,cy+scroll.get()-32.5f,mainRect.w-2*pad,65},data[reorder.from],reorder.from,isQueue,history);
+        row({mainRect.x+pad,cy+scroll.get()-rowH*.5f,mainRect.w-2*pad,rowH},data[reorder.from],reorder.from,isQueue,history);
     }
     endScroll(y+sections.top(int(data.size()),stride));
 }
 void App::collections(float y){
     beginScroll(y);scope=4;
     bool sleeves=canvas.bigSur&&(dest.tab==Tab::Albums||dest.page==Page::Playlists);
-    int col=std::max(2,int((mainRect.w-30)/(sleeves?162:170)));
+    int col=std::max(2,int((mainRect.w-30)/(sleeves?162:canvas.bigSur?170:145)));
     bool artists=dest.page==Page::Library&&dest.tab==Tab::Artists;
     float gap=sleeves?18.f:artists?groups::gap:3.f,pad=sleeves?0.f:8.f,d=(mainRect.w-48-(col-1)*gap)/col,artSide=std::max(16.f,d-2*pad),cardH=artSide+53+2*pad,stride=cardH+gap;
     int total=int(groups.size());
@@ -303,7 +309,7 @@ void App::collections(float y){
             }
             canvas.unmask();
         }else if(!ids.empty())albumCard(n,ids.front(),{},art,rad,0);else{
-            canvas.box(art,rad,theme.tint);canvas.icon(dest.tab==Tab::Folders?ic::folder:ic::queue_music,art,54,theme.onTint);
+            canvas.box(art,rad,theme.tint);animatedIcon(n,dest.tab==Tab::Folders?ic::folder:ic::queue_music,art,54,theme.onTint);
         }
         if(sleeves){
             auto albumArtist=dest.tab==Tab::Albums&&!ids.empty()?song(ids.front()):nullptr;

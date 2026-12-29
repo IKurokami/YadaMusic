@@ -1,0 +1,17 @@
+{
+  "id": "native-titlebar",
+  "name": "Titlebar Volume",
+  "version": "1.0.0",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "both",
+  "category": "Utilities",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "Show the current volume next to Search. Click the speaker to mute or restore sound.",
+  "changes": "C++ example with a responsive titlebar view and a custom Home button.",
+  "permissions": ["native"],
+  "settings": [{"key":"side","label":"Position","choices":["Right","Left"]}],
+  "effects": {},
+  "source": "built-in"
+}

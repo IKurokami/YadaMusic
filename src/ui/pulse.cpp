@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
 #include "osu/aria.h"
+#include "plugins/market.h"
 #include <fstream>
 #include <cwctype>
 
@@ -19,18 +20,48 @@ Pixels osuImage(const Str& path,int size){
 }
 }
 
+void App::disableOsu(){
+    auto& p=pulse;
+    p.enabled=false;
+    p.indexRequest.request_stop();
+    leavePulse(false);
+    KillTimer(hwnd,osuAmbientTimer);
+    p.refreshing=p.scanning=p.indexed=p.restoringQueue=p.revealSong=false;
+    p.track=p.resumeSong=p.shown=0;
+    p.choice=p.menu=p.menuStart=p.collection=0;
+    p.expandedIndex=-1;
+    p.motion.reset();p.flight={};p.frame=0;
+    p.collections={L"All collections"};p.query.clear();
+    p.order.clear();p.maps.clear();p.filtered.clear();p.matches.clear();
+    p.tops.clear();p.headings.clear();
+    // Keep already queued audio playable without making plugin tracks
+    // persistent members of the regular music library.
+    if(std::erase_if(backstack,[](const auto& d){return d.page==Page::Osu;})&&!pages.order.empty()){
+        // A pending toggle can finish while Recent is already animating.
+        // Its cards refer to positions, not stable page ids.
+        if(pages.visible())recentOrder();
+        else pages.order.clear();
+    }
+    if(dest.page==Page::Osu)open({Page::Home},true);
+    island.dirty=true;
+    request();
+}
 void App::scanOsu(bool force){
     auto& p=pulse;
-    if(!loaded||p.refreshing||p.preparing()||p.warming||p.open)return;
+    if(!p.enabled||!loaded||p.refreshing||p.preparing()||p.warming||p.open)return;
+    p.indexRequest=std::stop_source{};
     p.refreshing=true;p.scanning=p.order.empty();p.status.clear();
-    auto cache=cfg.osuFixture.empty()?cfg.root/L"cache"/L"osu-library-v1.json":fs::path{};
+    constexpr auto name=L"native-osu-library-v1.json";
+    auto cache=cfg.osuFixture.empty()?cfg.root/L"cache"/name:fs::path{};
     const bool tryCache=!force&&p.order.empty();
     const bool restoreOnly=tryCache&&dest.page!=Page::Osu;
     const bool compareCache=!force&&!p.indexed&&!p.order.empty();
     const Id expected=p.resumeSong?p.resumeSong:p.track;
     // Indexing and launching a chart have independent cancellation and
     // workers. A cached row can start immediately while the live scan runs.
-    p.indexer.enqueue([this,token=operations.get_token(),fixture=cfg.osuFixture,cache,tryCache,restoreOnly,compareCache,expected]{
+    p.indexer.enqueue([this,provider=extensions.module("native-osu"),token=p.indexRequest.get_token(),fixture=cfg.osuFixture,
+                       cache,tryCache,restoreOnly,compareCache,expected]{
+        if(token.stop_requested())return;
         std::string previous;
         if(tryCache){
             auto saved=osu::cachedIndex(token,cache,previous);
@@ -43,10 +74,11 @@ void App::scanOsu(bool force){
                 }
             }
             if(!saved.songs.empty()){
-                post([this,restoreOnly,saved=std::move(saved)]()mutable{
+                post([this,token,restoreOnly,saved=std::move(saved)]()mutable{
+                    if(token.stop_requested())return;
                     installOsu(std::move(saved),false);
                     if(restoreOnly){
-                        // A warm player needs no .NET process at startup.
+                        // A warm player needs no index worker at startup.
                         // Ask for a fresh index on the first visit instead.
                         pulse.refreshing=pulse.indexed=false;
                         if(dest.page==Page::Osu)scanOsu();
@@ -62,11 +94,15 @@ void App::scanOsu(bool force){
         if(token.stop_requested())return;
         std::optional<osu::Library> found;
         Str error;
-        try{found=osu::refreshIndex(token,fixture,cache,previous);}
+        try{
+            if(!provider)throw osu::ComponentError("Enable the osu plugin first.");
+            found=osu::refreshIndex(token,fixture,cache,previous,provider->directory);
+        }
         catch(const osu::ComponentError& e){error=wide(e.what());}
         catch(...){error=L"Could not read osu! Library. Refresh to retry.";}
         if(token.stop_requested())return;
-        post([this,found=std::move(found),error=std::move(error)]()mutable{
+        post([this,token,found=std::move(found),error=std::move(error)]()mutable{
+            if(token.stop_requested())return;
             auto& p=pulse;
             p.refreshing=p.scanning=false;
             if(!error.empty()){
@@ -96,7 +132,7 @@ void App::installOsu(osu::Library found,bool updating){
     for(auto& entry:found.songs){
         auto id=entry.audio.id;
         if(state.maps.contains(id))continue;
-        state.order.push_back(id);
+        state.order.push_back(id);state.session.insert(id);
         for(auto& map:entry.maps)for(auto& name:map.collections)
             if(names.insert(name).second)state.collections.push_back(name);
         state.maps.emplace(id,std::move(entry.maps));
@@ -117,6 +153,7 @@ void App::installOsu(osu::Library found,bool updating){
     if(found.failures)state.status=L"Some beatmaps could not be read. Refresh to try again.";
     else if(state.order.empty())state.status=L"No playable beatmaps found in osu! or osu!lazer.";
     if(!state.maps.contains(state.track))state.track=0;
+    if(!together.guest()&&state.maps.contains(current))state.track=current;
     if(current&&current==state.track&&mediaRequested)mediaUpdate();
     filterOsu();
     if(updating&&dest.page==Page::Osu&&state.matches.contains(shown)&&!state.matches.at(shown).empty()){
@@ -263,7 +300,7 @@ void App::osuCover(Id id,Rect r,float radius){
     canvas.icon(ic::music_note,r,23,theme.sub);
 }
 bool App::canPulse()const{
-    return current&&pulse.track==current&&pulse.maps.contains(current)&&!together.guest();
+    return pulse.enabled&&current&&pulse.track==current&&pulse.maps.contains(current)&&!together.guest();
 }
 void App::openPulse(bool launch){
     if(!canPulse()||pulse.open||pulse.preparing())return;
@@ -348,6 +385,7 @@ void App::queueOsuNext(Id id){
     syncNext();showToast(L"Playing next");
 }
 void App::pulseAction(Action a){
+    if(!pulse.enabled)return;
     auto& p=pulse;
     switch(a.type){
     case A::OsuLibrary:
@@ -423,7 +461,7 @@ void App::preparePulse(bool warm){
     auto map=p.maps.at(current)[p.matches.at(current)[p.choice]];
     auto w=UINT(std::lround(canvas.w()*scale)),h=UINT(std::lround(canvas.h()*scale));
     double ms=(cfg.preview?cfg.startPosition:position)*1000;
-    p.worker.enqueue([this,map=std::move(map),id=current,token=p.request.get_token(),w,h,ms]{
+    p.worker.enqueue([this,provider=extensions.module("native-osu"),map=std::move(map),id=current,token=p.request.get_token(),w,h,ms]{
         osu::Chart chart;Pixels image;
         Str error;
         std::shared_ptr<osu::Aria> aria;
@@ -431,7 +469,9 @@ void App::preparePulse(bool warm){
         try{
             if(map.mode==L"osu"){
                 auto renderer=std::make_shared<osu::Aria>();
-                if(renderer->init(map,w,h)&&!token.stop_requested()&&renderer->frame(ms,renderer->pixels)){
+                if(!provider)throw osu::ComponentError("Enable the osu plugin first.");
+                renderer->lease=provider;
+                if(renderer->init(map,w,h,provider->directory)&&!token.stop_requested()&&renderer->frame(ms,renderer->pixels)){
                     renderer->presented=ms;
                     renderer->fresh=true;
                     aria=std::move(renderer);

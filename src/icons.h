@@ -192,5 +192,8 @@ inline constexpr wchar_t person_add = 0xf8e1;
 inline constexpr wchar_t person_remove = 0xf8e2;
 inline constexpr wchar_t person_next = 0xf8e3;
 inline constexpr wchar_t mic_add = 0xf8e4;
+// Single rounded transport arrows for the three-phase skip animation.
+inline constexpr wchar_t skip_tip_left = 0xf8e5;
+inline constexpr wchar_t skip_tip_right = 0xf8e6;
 }
 

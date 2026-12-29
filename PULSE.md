@@ -1,6 +1,6 @@
 # Pulse in YadaMusic Full
 
-Open **osu!** in the sidebar. Full scans the local osu!lazer and osu!stable libraries on first visit or when resuming an osu! song at startup. Use Refresh after adding or removing beatmaps. No sign-in or online search is needed.
+Install the [external osu package](plugins/native/native-osu/README.md), enable it in Plugins and open **osu** in the sidebar. The plugin scans the local osu!lazer and osu!stable libraries on first visit or when resuming an osu! song at startup. Use Refresh after adding or removing beatmaps. No sign-in or online search is needed.
 
 1. Select a song to play it. The same scrolling list expands to show its difficulties. Click a difficulty to launch Pulse through the Island.
 2. Search by song, artist, difficulty or mapper. The star range and mode and collection selectors filter individual difficulties. Sort and group act on the remaining songs. Selecting the last star value removes the upper bound. Stable charts without ratings appear when the lower bound is zero.
@@ -13,13 +13,13 @@ The single list adapts osu!lazer’s [beatmap panel](https://github.com/ppy/osu/
 
 Pulse draws the local background and timed notes over the existing audio clock. It has no player judgement, score display, hit sounds, video or storyboard layers. For osu!standard, Full uses the [same renderer](https://github.com/Ohdmire/osu-replay-render/tree/a5bbe038e0659420c067765c205cb5320dff6436) as [Aria](https://github.com/Ohdmire/Aria/blob/72c8f0cdb1294f8db5d76e45b168e4b662c11a49/src/wall/mod.rs#L3332-L3353). Pulse uses the bundled skin, beatmap colours, normal speed, 70% background brightness and no HUD or cursor. The library generates autoplay data internally. The app does not collect player input for scoring or save results. Taiko, catch and mania retain simplified visuals.
 
-Keep pulse_aria.dll next to YadaMusic.exe. The player loads the DLL when it first prepares a standard difficulty. A compatible GPU backend is required. Leaving Pulse releases the active scene and rendering resources. Missing render support leaves the library open with an error. After extracting a missing component, refresh the library or click the difficulty again.
+The Store verifies and installs the worker and renderer into a versioned profile directory. Standard difficulties require a compatible GPU. Leaving Pulse releases the scene. The Aria library stays loaded until process exit because it uses global worker threads. If a package fails verification, remove it and reinstall from the signed local feed.
 
 ## Local discovery
 
-Keep OsuIndex.exe next to YadaMusic.exe. The indexer uses the x64 .NET runtime 8 or newer. It checks common installation directories, file associations, configured stable beatmap folders and lazer storage. An installation in an unregistered custom directory may be missed. It uses a temporary copy of client.realm, removes that copy after scanning, and resolves the existing files by hash. Music is grouped by local audio file and each distinct chart is retained. The index lives in memory. Original game files remain untouched.
+The C++ worker detects standard installations, registered file associations and configured song folders. It reads an in-memory snapshot of client.realm and resolves files by hash. It leaves the original library untouched. Unregistered custom folders may be missed. The profile cache is `cache/native-osu-library-v1.json`.
 
-The Windows Full build uses the .NET SDK and restores Realm 20.1.0 from NuGet. Tests cover grouping, cancellation, mode timing, the Island and viewer navigation. Run osu_library_test.exe --installed from the build's bin directory for an optional local scan. It prints aggregate counts only.
+Build the [signed local Store](plugins/MARKET.md) including the plugin_market_test target. Run osu_library_test.exe --installed from the build's bin directory for an optional local scan. It prints aggregate counts only.
 
 ## Pixel comparison on Windows
 

@@ -3,6 +3,7 @@
 #include "ui/music_site.h"
 #include "lyric_sources.h"
 #include "ui/portato.h"
+#include "background_work.h"
 
 
 namespace pm {
@@ -346,6 +347,7 @@ void App::updateDuration(Track& track,double duration){
 void App::flushRetiredMusic(){
     if(retiredMusic.empty())return;
     files.enqueue([this,ids=std::exchange(retiredMusic,{}),cleanup=pendingMusicCleanup]{
+        BackgroundWork priority(BackgroundWork::Kind::Maintenance);
         for(auto id:ids)stagedMusic.erase(id);
         if(cleanup)store.pruneMusic(ids);
     });
@@ -684,7 +686,7 @@ void App::extendRadio(int chip,bool fresh){
                         *radio=std::move(query);
                         for(size_t i=0;i<radioChips.size();++i)radioChips[i].selected=int(i)==chip;
                         upNext.recenter=true;
-                        if(dest.page==Page::Queue)scroll.to(std::max(0.,double(playback.cursor)*68-70));
+                        if(dest.page==Page::Queue)scroll.to(std::max(0.,double(playback.cursor)*songStride()-songStride()));
                     }else if(seedId==current&&radioChips.empty()&&!chips.empty()){
                         filterSeed=current;radioChips=std::move(chips);
                     }

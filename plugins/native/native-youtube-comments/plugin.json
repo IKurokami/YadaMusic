@@ -1,0 +1,41 @@
+{
+  "id": "native-youtube-comments",
+  "name": "YouTube Comments",
+  "version": "1.0.0",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "both",
+  "category": "Community",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "Read public comments and replies for the YouTube Music song playing now.",
+  "changes": "Switch between Top and Newest, read threads and follow the current track without leaving YadaMusic.",
+  "permissions": [
+    "native"
+  ],
+  "settings": [
+    {
+      "key": "sort",
+      "label": "Default order",
+      "type": "choice",
+      "choices": [
+        "Top",
+        "Newest"
+      ],
+      "group": "Conversation"
+    },
+    {
+      "key": "replies",
+      "label": "Show replies",
+      "type": "toggle",
+      "choices": [
+        "Off",
+        "On"
+      ],
+      "default": "On",
+      "hint": "Open a thread to read its public replies."
+    }
+  ],
+  "effects": {},
+  "source": "plugin.cpp"
+}

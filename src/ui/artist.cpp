@@ -346,7 +346,7 @@ void App::artistTile(Control& n,Rect bounds,View name,View info,ArtistPhoto phot
     auto b=outline?bounds:bounds.inset(1.7f*p);
     if(b.w<4||b.h<4)return;
     float radius=std::min({b.w*.5f,b.h*.5f,topResult?26.f:20.f+3*h-5*p});
-    if(canvas.bigSur)canvas.mask(b,sur::tileRadius(b));
+    if(canvas.bigSur){radius=sur::tileRadius(b);canvas.mask(b,radius);}
     else if(outline)canvas.mask(b,*outline);
     else canvas.mask(b,radius);
     bool shortTile=b.h<102;
@@ -366,7 +366,7 @@ void App::artistTile(Control& n,Rect bounds,View name,View info,ArtistPhoto phot
         Rect line{x,b.cy()-(meta?22.f:12.f),b.r()-x-44,24};
         titleLine(n,name,line,16,ink,710);
         if(meta)canvas.text(info,line.move(0,21),13,ink.alpha(.8f),520);
-        canvas.icon(ic::chevron_right,{b.r()-42+2*h,b.y,38,b.h},21,previewControls?theme.sub:colors.accent);
+        animatedIcon(n,ic::chevron_right,{b.r()-42+2*h,b.y,38,b.h},21,previewControls?theme.sub:colors.accent);
         canvas.unmask();
         if(on>0&&!previewControls&&!outline)focusLayer(b,radius,colors.accent.alpha(on),3,1.5f);
         if(outline)groupTile(b,*outline,{},n,ink);
@@ -394,7 +394,7 @@ void App::artistTile(Control& n,Rect bounds,View name,View info,ArtistPhoto phot
     if(shown>.01f&&!shortTile&&b.w>80){
         auto check=Rect{b.r()-45,b.y+11,34,34}.move(0,5*(1-shown));
         canvas.box(check,17,mix(colors.shade,colors.accent,on).alpha(.90f*shown));
-        canvas.icon(n.selected?ic::check:ic::arrow_forward,check,19,mix(white,colors.shade,on).alpha(shown),true);
+        animatedIcon(n,n.selected?ic::check:ic::arrow_forward,check,19,mix(white,colors.shade,on).alpha(shown),true);
     }
     canvas.unmask();
     if(on>0&&!previewControls&&!outline)focusLayer(b,radius,colors.accent.alpha(on),3,1.5f);
@@ -456,10 +456,7 @@ float App::artistPage(View name){
     bool section=!online||(!catalog->result->rows.empty()&&
                  (catalog->lines.empty()||!catalog->lines.front().header));
     float bottom=hero.b()+12+(section?42.f:0.f);
-    if(canvas.bigSur){
-        barBack=true;
-        if(online)barTools=Tools::Catalog;
-    }
+    barBack=true;
     if(screen({hero.x,hero.y,hero.w,bottom-hero.y}).b()<=scroller.y)return bottom;
     auto photo=online?artistPhoto(catalog->query.source,catalog->result->image):artistPhoto(items);
     Str info;
@@ -483,12 +480,10 @@ float App::artistPage(View name){
         canvas.clip(hero);
         colors=artistImage(hero,name,photo,ArtistLayout::Hero);
         artistCaption(hero,name,info,colors);
-        if(online)canvas.icon(ic::content_copy,{hero.r()-62,hit.b()-46,42,42},21,theme.ink.alpha(.83f));
+        if(online)animatedIcon(n,ic::content_copy,{hero.r()-62,hit.b()-46,42,42},21,theme.ink.alpha(.83f));
         if(keyboard&&focus==n.key)focusLayer(hit,25,theme.ink,2,4);
         canvas.unclip();
     }
-    if(!canvas.bigSur)button(A::Back,{hero.x+18,pageContent().y+16,44,44},ic::arrow_back,L"Back",colors.shade.alpha(.73f),theme.ink,22);
-    if(online&&!canvas.bigSur)musicTools({hero.r()-158,pageContent().y+17,136,42},Tone::Soft,catalog->busy);
     if(hasSongs){
         Part parts[]={
             {online?A::MusicPlay:A::PlayAll,ic::play_arrow,online?L"Play":L"Play all"},

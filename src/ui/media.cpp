@@ -139,6 +139,7 @@ void App::publishTaskbar(){
     taskbar::Song snapshot;
     if(t){
         snapshot.title=t->title;snapshot.artist=t->artist;
+        if(!snapshot.artist.empty()&&extensions.artistFirst())snapshot.title.swap(snapshot.artist);
         if(t->id==mediaArtId)snapshot.cover=mediaCover;
         snapshot.playing=playing||playPending;
     }
@@ -148,7 +149,8 @@ void App::publishTaskbar(){
     taskbarPlayer.publish(std::move(snapshot));
 }
 void App::mediaUpdate()try{
-    if(playing&&reduce)SetTimer(hwnd,3,300,nullptr);
+    if(pluginHost||nativeEnabled)pluginEvent("playback");
+    updateProgressTimer(!IsIconic(hwnd)&&(cfg.hidden||IsWindowVisible(hwnd)));
     mediaRate=together.guest()?together.status.music.rate:playing?audio->playbackRate.load():resolveSpeed(fx,mixState).ratio();
     if(cfg.hidden)return;
     auto t=active();

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <fstream>
 #include <cassert>
+#include <vector>
 using namespace pm::taskbar;
 namespace wire=::yada::wire;
 
@@ -254,10 +255,53 @@ void checkTransport(Graphics& g){
     puts("Taskbar palette, interrupted play/pause, reduced motion and button pixels passed");
 }
 
+void checkLabels(Graphics& g){
+    auto dc=g.dc.Get();
+    auto size=D2D1::SizeU(340,48);
+    auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+    ComPtr<ID2D1Bitmap1> frame,read;
+    require(dc->CreateBitmap(size,nullptr,0,&props,&frame));
+    props.bitmapOptions=D2D1_BITMAP_OPTIONS_CPU_READ|D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+    require(dc->CreateBitmap(size,nullptr,0,&props,&read));
+    Song song{L"Short",L"Artist"};
+    wire::Message box(wire::Op::Layout);
+    box.flags=wire::Visible|wire::Dark;box.dpi=96;box.height=48;box.width=340;
+    auto pixels=[&]{
+        dc->SetTarget(frame.Get());
+        g.draw(box,song,{},{},{});
+        dc->SetTarget(nullptr);
+        require(read->CopyFromBitmap(nullptr,frame.Get(),nullptr));
+        D2D1_MAPPED_RECT map{};
+        require(read->Map(D2D1_MAP_OPTIONS_READ,&map));
+        std::vector<unsigned char> result;
+        for(unsigned i=0;i<size.height;++i){
+            auto row=map.bits+i*map.pitch;
+            result.insert(result.end(),row,row+size.width*4);
+        }
+        require(read->Unmap());
+        return result;
+    };
+    const auto first=pixels();
+    assert(first==pixels());
+    song.title=L"Long title with Vietnamese accents • Thư viện nhạc • A long final section";
+    assert(pixels()!=first);
+    for(auto width:{200u,340u,228u}){
+        box.width=width;
+        auto reused=pixels();
+        g.titleLabel={};g.artistLabel={};
+        assert(reused==pixels());
+    }
+    song.title=L"Short";box.width=340;
+    assert(pixels()==first);
+    puts("Cached labels match fresh layouts after text, fade and width changes");
+}
+
 void checkRendering(){
     using namespace wire;
     Graphics g;
     checkTransport(g);
+    checkLabels(g);
     HANDLE h{};
     require(DCompositionCreateSurfaceHandle(COMPOSITIONOBJECT_ALL_ACCESS,nullptr,&h));
     Handle owner(h);
@@ -272,11 +316,13 @@ void checkRendering(){
     assert(stream);
     song.cover=std::make_shared<const std::string>(std::istreambuf_iterator<char>(stream),std::istreambuf_iterator<char>());
     slot.paint(g,song);
-    assert(g.cover);
+    assert(g.cover&&slot.target);
+    auto initialTarget=slot.target.Get();
     for(auto command:{Open,Previous,Toggle,Next,Status}){
         slot.hover.select(command,Highlight::Clock::now(),false);
         slot.paint(g,song);
     }
+    assert(slot.target.Get()==initialTarget);
     box.width=560;box.height=96;box.dpi=192;box.flags=Visible;
     slot.layout(g,GetCurrentProcess(),box,song);
     std::swap(box.width,box.height);box.flags=Visible|Vertical|HighContrast;

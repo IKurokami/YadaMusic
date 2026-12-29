@@ -32,48 +32,65 @@ inline IDWriteFontCollection* labelCollection(IDWriteFactory* fonts){
     }();
     return collection.Get();
 }
-// The slot and popup draw opposite sides of the same glyph at the seam.
-inline void drawLabel(IDWriteFactory* fonts,ID2D1DeviceContext* dc,const std::wstring& value,D2D1_RECT_F rect,float size,bool strong,bool icon,
-      ID2D1SolidColorBrush* brush,DWRITE_TEXT_ALIGNMENT align=DWRITE_TEXT_ALIGNMENT_LEADING,
-      bool fade=false){
-    using Microsoft::WRL::ComPtr;
-    auto require=[](HRESULT hr){if(FAILED(hr))throw hr;};
-    if(rect.right<=rect.left)return;
-    ComPtr<IDWriteTextFormat> format;
-    auto collection=icon?nullptr:labelCollection(fonts);
-    require(fonts->CreateTextFormat(icon?L"Segoe MDL2 Assets":collection?L"Google Sans Flex":L"Segoe UI",collection,
-        strong?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,
-        DWRITE_FONT_STRETCH_NORMAL,size,L"",&format));
-    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    format->SetTextAlignment(icon?DWRITE_TEXT_ALIGNMENT_CENTER:align);
-    ComPtr<IDWriteInlineObject> ellipsis;
-    DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
-    if(!icon&&!fade&&SUCCEEDED(fonts->CreateEllipsisTrimmingSign(format.Get(),&ellipsis)))
-        format->SetTrimming(&trimming,ellipsis.Get());
-    if(fade&&!icon){
-        ComPtr<IDWriteTextLayout> layout;
-        require(fonts->CreateTextLayout(value.data(),UINT32(std::min<size_t>(value.size(),512)),
-            format.Get(),rect.right-rect.left,rect.bottom-rect.top,&layout));
-        DWRITE_TEXT_METRICS metrics{};
-        require(layout->GetMetrics(&metrics));
-        if(metrics.width>rect.right-rect.left){
-            using namespace D2D1;
-            D2D1_GRADIENT_STOP edge[]={{0,ColorF(0xffffff)},{1,ColorF(0xffffff,0.f)}};
-            ComPtr<ID2D1GradientStopCollection> stops;
-            ComPtr<ID2D1LinearGradientBrush> mask;
-            require(dc->CreateGradientStopCollection(edge,2,&stops));
-            require(dc->CreateLinearGradientBrush(LinearGradientBrushProperties(
-                Point2F(rect.right-size,0),Point2F(rect.right,0)),stops.Get(),&mask));
+// One shaped run per label and renderer. Moving across the taskbar seam
+// changes the layout bounds and ink, not the text or font. Device brushes
+// stay local to the D2D context that created them.
+class Label {
+    Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+    Microsoft::WRL::ComPtr<ID2D1LinearGradientBrush> mask;
+    std::wstring text;
+    float size{},width{},height{};
+    bool overflow{};
+public:
+    // Each instance has a fixed role (title, artist, or fallback icon).
+    void draw(IDWriteFactory* fonts,ID2D1DeviceContext* dc,const std::wstring& value,
+              D2D1_RECT_F rect,float em,bool strong,bool icon,ID2D1SolidColorBrush* brush){
+        using namespace D2D1;
+        using Microsoft::WRL::ComPtr;
+        auto check=[](HRESULT hr){if(FAILED(hr))throw hr;};
+        const float w=rect.right-rect.left,h=rect.bottom-rect.top;
+        if(w<=0||h<=0||value.empty())return;
+        const auto count=UINT32(std::min<size_t>(value.size(),512));
+        if(!layout||em!=size||text.compare(0,text.size(),value,0,count)!=0){
+            ComPtr<IDWriteTextFormat> format;
+            auto collection=icon?nullptr:labelCollection(fonts);
+            check(fonts->CreateTextFormat(icon?L"Segoe MDL2 Assets":collection?L"Google Sans Flex":L"Segoe UI",collection,
+                strong?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,em,L"",&format));
+            check(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+            check(format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
+            check(format->SetTextAlignment(icon?DWRITE_TEXT_ALIGNMENT_CENTER:DWRITE_TEXT_ALIGNMENT_LEADING));
+            check(fonts->CreateTextLayout(value.data(),count,format.Get(),w,h,layout.ReleaseAndGetAddressOf()));
+            text.assign(value.data(),count);
+            size=em;width=w;height=h;
+            DWRITE_TEXT_METRICS metrics{};
+            check(layout->GetMetrics(&metrics));
+            overflow=!icon&&metrics.width>w;
+        }else{
+            if(height!=h){check(layout->SetMaxHeight(h));height=h;}
+            if(width!=w){
+                check(layout->SetMaxWidth(w));width=w;
+                DWRITE_TEXT_METRICS metrics{};
+                check(layout->GetMetrics(&metrics));
+                overflow=!icon&&metrics.width>w;
+            }
+        }
+        if(overflow){
+            if(!mask){
+                D2D1_GRADIENT_STOP edge[]={{0,ColorF(0xffffff)},{1,ColorF(0xffffff,0.f)}};
+                ComPtr<ID2D1GradientStopCollection> stops;
+                check(dc->CreateGradientStopCollection(edge,2,&stops));
+                check(dc->CreateLinearGradientBrush(LinearGradientBrushProperties(
+                    Point2F(0,0),Point2F(1,0)),stops.Get(),&mask));
+            }
+            mask->SetStartPoint(Point2F(rect.right-size,0));
+            mask->SetEndPoint(Point2F(rect.right,0));
             auto layer=LayerParameters1(rect);
             layer.opacityBrush=mask.Get();
             dc->PushLayer(layer,nullptr);
-            dc->DrawTextLayout(Point2F(rect.left,rect.top),layout.Get(),brush,D2D1_DRAW_TEXT_OPTIONS_CLIP);
-            dc->PopLayer();
-            return;
         }
+        dc->DrawTextLayout(Point2F(rect.left,rect.top),layout.Get(),brush,D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        if(overflow)dc->PopLayer();
     }
-    dc->DrawTextW(value.data(),UINT32(std::min<size_t>(value.size(),512)),format.Get(),rect,
-                  brush,D2D1_DRAW_TEXT_OPTIONS_CLIP);
-}
+};
 }

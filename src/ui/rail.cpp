@@ -1,7 +1,8 @@
+#include "ui/app.h"
+#include "ui/plugin_tree.h"
 #if YADA_NEW_YEAR
 #include "ui/new_year.h"
 #endif
-#include "ui/app.h"
 
 namespace pm {
 namespace {
@@ -22,9 +23,6 @@ constexpr RailLink links[]={
     {Page::Home,ic::home,L"Home",0xb59aff,0x683aca},
     {Page::Music,ic::explore,L"Explore",0x42c5ff,0x006ca3},
     {Page::Library,ic::library_music,L"Library",0x59dfba,0x00745b},
-#if YADA_FULL
-    {Page::Osu,ic::album,L"osu! Library",0xff82b4,0xc0266e},
-#endif
     {Page::Liked,ic::favorite,L"Liked",0xff7189,0xc12650},
     {Page::Playlists,ic::queue_music,L"Playlists",0xffc441,0x916000},
     {Page::History,ic::history,L"History",0xff9972,0xb14417},
@@ -97,7 +95,7 @@ void App::beginRail(int slot){
     if(canScroll)scroll.jump(scroll.get());
 }
 void App::moveRail(float y){
-    const rail::Track track(canvas.w(),canvas.h(),canvas.bigSur);
+    const rail::Track track(canvas.w(),canvas.h(),canvas.bigSur,nativeSidebarCount());
     float pos=track.position(drag.slot,drag.y,y);
     float residual=drag.initial*std::max(0.f,1-std::abs(y-drag.y)/track.pitch);
     sidebar.position.jump(pos+residual);
@@ -255,13 +253,50 @@ void App::railLayer(){
 }
 
 void App::navigation(){
+    const rail::Track track(canvas.w(),canvas.h(),canvas.bigSur,nativeSidebarCount());
+    const bool showStore=dest.page==Page::Plugins&&extensions.section!=plugins::Panel;
+    const auto prior=pose;
+    const auto clip=hitClip.intersect({0,0,track.w,canvas.h()});
+    auto layer=[&](bool pluginsPane){
+        float dx=storeRail.offset(pluginsPane,track.w);
+        if(std::abs(dx)>=track.w)return;
+        auto first=visible.size();
+        scope=pluginsPane?93:1;
+        // The two panels share one clip. Offset hit rectangles exactly once
+        // after drawing, since some controls paint from their own bounds.
+        if(dx)canvas.translate(prior.dx+dx,prior.dy,prior.scale);
+        if(pluginsPane)pluginRail(track.w);else musicRail(track);
+        if(dx)canvas.translate(prior.dx,prior.dy,prior.scale);
+        if(pluginsPane!=showStore)visible.resize(first);
+        else if(dx){
+            for(size_t i=first;i<visible.size();++i){
+                auto& control=*visible[i];
+                control.unclipped=control.unclipped.move(dx,0);
+                control.bounds=control.unclipped.intersect(clip);
+            }
+            auto last=std::remove_if(visible.begin()+first,visible.end(),[](auto n){
+                return n->bounds.w<=0||n->bounds.h<=0;
+            });
+            visible.erase(last,visible.end());
+        }
+    };
+    if(storeRail.position.active()){
+        canvas.clip({0,0,track.w,canvas.h()});
+        layer(!showStore);layer(showStore);
+        canvas.unclip();
+    }else layer(showStore);
     scope=1;
-    const rail::Track track(canvas.w(),canvas.h(),canvas.bigSur);
+}
+void App::pluginRail(float w){
+    #include "plugin_sidebar.inl"
+}
+void App::musicRail(const rail::Track& track){
     float w=track.w;
     if(canvas.bigSur&&w>=150){
         // Direct library destinations share the existing library tab actions.
         // Derive pitch from available height so the account stays pinned.
-        float pitch=std::clamp((canvas.h()-88)/(17.f+YADA_FULL),21.f,36.f);
+        const int extra=nativeSidebarCount();
+        float pitch=std::clamp((canvas.h()-88)/(18.f+extra),extra?17.f:21.f,36.f);
         float y=64;
         float slide=0;
 #if YADA_FULL
@@ -274,6 +309,9 @@ void App::navigation(){
         auto item=[&](Action action,wchar_t icon,View name,bool on){
             Rect box{slide+10,y,w-20,pitch-2};
             auto& n=node(action,box,name,on);
+            if(nativeUI&&nativeFace(n,box,icon,on?theme.accent:Color{},on?theme.onAccent:theme.ink,true,13.5f)){
+                y+=pitch;return;
+            }
             n.hideTooltip=true;
             float selected=n.color.unit();
             // Retarget from the live highlight, including rapid reversals.
@@ -282,7 +320,7 @@ void App::navigation(){
             float inset=reduce?0.f:3.f*selected*(1-selected);
             canvas.box(box.inset(inset),8,fill);
             if(keyboard&&focus==n.key)focusLayer(box,8,theme.accent,1.6f);
-            canvas.icon(icon,{box.x+8,box.y,24,box.h},18,mix(theme.accent,theme.onAccent,selected),on);
+            animatedIcon(n,icon,{box.x+8,box.y,24,box.h},18,mix(theme.accent,theme.onAccent,selected),on);
             canvas.text(name,{box.x+39,box.y,box.w-44,box.h},13.5f,mix(theme.ink,theme.onAccent,selected),on?625:515);
             y+=pitch;
         };
@@ -300,15 +338,17 @@ void App::navigation(){
         tab(Tab::Songs,ic::music_note,L"Songs");
         tab(Tab::Folders,ic::folder,L"Folders");
         tab(Tab::Genres,ic::piano,L"Genres");
-#if YADA_FULL
-        link(Page::Osu,ic::album,L"osu! Library");
-#endif
+        for(int j=0;j<extra;++j){
+            nativeSidebar(j,{slide+10,y,w-20,pitch-2},false);
+            y+=pitch;
+        }
         section(L"Playlists");
         link(Page::Playlists,ic::queue_music,L"All playlists");
         link(Page::Liked,ic::star,L"Favourite songs");
         section(L"Tools");
         link(Page::Remix,ic::graphic_eq,soundTitle);
         item(A::Listen,ic::headphones,L"Listen together",together.status.live);
+        item({A::Nav,Id(Page::Plugins)},ic::grid_view,L"Plugins",false);
         y=canvas.h()-pitch-11;
         Rect profile{slide+10,y,w-62,pitch};
         auto& user=node({A::Nav,Id(Page::Accounts)},profile,L"Music accounts",dest.page==Page::Accounts);
@@ -346,7 +386,7 @@ void App::navigation(){
     }
     tick(marker,spatial);
     tick(markerMorph,{205,.72});tick(markerAngle,{220,.64},.05);
-    auto offset=[&](int index){
+    auto offset=[&]([[maybe_unused]] int index){
 #if YADA_FULL
         if(dest.page==Page::Osu)return -(w+10)*pulse.flight.at(index+2);
 #endif
@@ -375,15 +415,15 @@ void App::navigation(){
         }
     }else if(selected>=0){
         auto tint=mix(theme.bg,links[selected].color(dark),dark?.20f:.13f);
-        float d=60-15*markerMorph.unit();
-        float cy=rail::top+marker.get()*track.pitch+18;
+        float d=48-10*markerMorph.unit();
+        float cy=track.start+marker.get()*track.pitch+14;
         Rect mark{w*.5f-d/2+offset(selected),cy-d/2,d,d};
         if(lift>0){
             // Raise the resting icon pill to include the label. The same
             // centre and outline interpolate back when the pointer lifts.
             float stretch=std::abs(marker.get()-selected)*10;
-            float width=std::lerp(60.f,std::min(w-6,84.f),lift);
-            float height=std::lerp(36.f,std::min(65.f,track.pitch-1)+stretch,lift);
+            float width=std::lerp(48.f,std::min(w-6,66.f),lift);
+            float height=std::lerp(28.f,std::min(55.f,track.pitch-1)+stretch,lift);
             cy+=std::min(13.f,track.pitch*.5f-19)*lift;
             Rect pill{w*.5f-width/2,cy-height/2,width,height};
             float radius=std::lerp(18.f,std::min(height/2,26.f),lift);
@@ -399,21 +439,23 @@ void App::navigation(){
         const auto& link=links[i];
         auto accent=link.color(dark);
         bool highlighted=selected==i;
+        if(nativeUI&&nativeFace(n,{6+offset(i),track.row(i),w-12,track.pitch-4},link.glyph,
+            highlighted?theme.accent:Color{},theme.ink,false,20))continue;
         if(canvas.bigSur){
             auto b=Rect{9+offset(i),track.row(i)+2,w-18,track.pitch-8};
             state(n,b,8,theme.ink,!highlighted);
             auto icon=b.center(30,24).move(0,-9);
-            canvas.icon(link.glyph,icon,21,highlighted?theme.onAccent:theme.accent,highlighted);
+            animatedIcon(n,link.glyph,icon,21,highlighted?theme.onAccent:theme.accent,highlighted);
             auto label=Rect{b.x,b.cy()+3,b.w,18};
-            canvas.text(link.page==Page::Osu?View(L"osu!"):link.label,label,11.5f,
+            canvas.text(link.label,label,11.5f,
                         highlighted?theme.onAccent:theme.ink,highlighted?620:470,Mid);
             continue;
         }
         float distance=std::abs(marker.get()-i);
         float proximity=overview::smooth(std::clamp(1-distance,0.f,1.f));
         float influence=lift*proximity;
-        Rect stateRect{w*.5f-30+offset(i),track.row(i),60,36};
-        if(!following)state(n,stateRect,20,accent,reduce);
+        Rect stateRect{w*.5f-24+offset(i),track.row(i),48,28};
+        if(!following)state(n,stateRect,14,accent,reduce);
         float selection=following?proximity:dest.page==Page::Home?float(highlighted):n.select.get();
         float tone=following?proximity:float(highlighted);
         auto ink=mix(theme.sub,mix(accent,theme.onTint,influence),tone);
@@ -429,12 +471,12 @@ void App::navigation(){
             if(wave>0)ink=mix(ink,links[j].color(dark),wave*.64f);
         }
         Canvas::GlassItems lit(canvas,pages.drawer.unit()==0?influence*.85f:0);
-        float room=std::clamp((track.pitch-54)/12,0.f,1.f);
+        float room=std::clamp((track.pitch-46)/12,0.f,1.f);
         float bounce=0,angle=0;
         if(age>=0&&age<.38f){
             float t=age/.38f;
             bounce=std::sin(t*9-1)*(1-overview::smooth(t));
-            if(link.page==Page::Music||link.page==Page::History||link.page==Page::Osu)
+            if(link.page==Page::Music||link.page==Page::History)
                 angle=(link.page==Page::Music?1:-1)*95*(1-overview::smooth(t));
             else if(link.page!=Page::Liked)angle=std::sin(t*14)*10*(1-t);
         }
@@ -447,7 +489,7 @@ void App::navigation(){
             if(!reduce)dotField(canvas,stateRect,accent,age,fill);
         }
         auto face=stateRect.move(0,(room*2-1)*influence-2*bounce);
-        float size=24+selection*2+3*influence-n.press.get()*1.4f+4*fill+4*bounce;
+        float size=21+selection+2*influence-n.press.get()*1.4f+2*fill+3*bounce;
         if(!highlighted&&fill<1)canvas.rotatingIcon(link.glyph,face,size,ink,angle);
         if(highlighted||fill>0){
             if(!highlighted&&fill<1)canvas.clip({face.x,face.y,face.w,face.h*fill});
@@ -458,10 +500,20 @@ void App::navigation(){
             if(out<1&&!reduce)droplets(canvas,stateRect,accent,age,out,room);
         }
         auto caption=mix(mix(theme.sub,theme.ink,tone),accent,fill);
-        float labelY=std::min(36.f,track.pitch-19);
-        auto captionText=link.page==Page::Osu?View(L"osu!"):link.label;
-        canvas.text(captionText,{offset(i),stateRect.y+labelY+(room*5-3)*influence,w,19},12,caption,int(550+180*tone),Mid);
+        float labelY=std::min(28.f,track.pitch-17);
+        auto captionText=link.label;
+        canvas.text(captionText,{offset(i),stateRect.y+labelY,w,17},10.8f,caption,int(550+180*tone),Mid);
     }
+    const int extra=nativeSidebarCount();
+    for(int j=0;j<extra;++j)
+        nativeSidebar(j,{6+offset(rail::count),track.row(rail::count+j),w-12,track.pitch-4},true);
+    Rect storeBox{6+offset(rail::count),track.row(rail::count+extra),w-12,track.pitch-4};
+    auto& pluginsButton=node({A::Nav,Id(Page::Plugins)},storeBox,L"Plugins");
+    float cy=storeBox.cy();
+    auto icon=storeBox.center(48,30).move(0,-8);
+    state(pluginsButton,icon,12,theme.accent);
+    animatedIcon(pluginsButton,ic::grid_view,icon,20,theme.accent);
+    canvas.text(L"Plugins",{storeBox.x,cy+3,storeBox.w,17},11.5f,theme.ink,560,Mid);
     Rect listen{w*.5f-23+offset(rail::count),canvas.h()-66,46,46};
     if(canvas.bigSur){
         float left=offset(rail::count)+(w-72)*.5f;

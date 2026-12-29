@@ -1,5 +1,6 @@
 #pragma once
 #include "ui/ui.h"
+#include "plugins/store.h"
 #include "taskbar/client.h"
 #include "audio/vocals.h"
 #include "audio/devices.h"
@@ -7,6 +8,7 @@
 #include "ui/identity.h"
 #include "ui/decks.h"
 #include "ui/gesture.h"
+#include "ui/display_activity.h"
 #include "ui/island_motion.h"
 #include "ui/refresh.h"
 #include "ui/rail.h"
@@ -46,8 +48,8 @@
 namespace pm {
 inline constexpr bool fullEdition=YADA_FULL!=0;
 inline constexpr auto soundTitle=fullEdition?L"Remix":L"Equalizer";
-enum class Page { Home,Library,Liked,Playlists,History,Settings,Lyrics,Queue,Search,Collection,Daily,Stats,Bookmarks,Tuner,Duplicates,Music,Accounts,Remix,Osu };
-constexpr bool bottomPlayer(Page page){return page==Page::Remix||page==Page::Osu;}
+enum class Page { Home,Library,Liked,Playlists,History,Settings,Lyrics,Queue,Search,Collection,Daily,Stats,Bookmarks,Tuner,Duplicates,Music,Accounts,Remix,Osu,Plugins };
+constexpr bool bottomPlayer(Page page){return page==Page::Remix||page==Page::Osu||page==Page::Plugins;}
 constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Liked)return yt::Page::Likes;
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
@@ -115,6 +117,7 @@ struct Destination {
     bool redrawPreview{};
 };
 struct Config {
+    bool pluginPage{},safePlugins{};
     Paths paths;
 #if YADA_FULL
     bool osuLibrary{};
@@ -134,6 +137,7 @@ struct Config {
     bool preview=false,fullPlayer=false,showQueue=false,coverLyrics=false,listen=false,audioDevices=false;
     int motionStyle=-1,motionGroup=-1;
     float previewScroll{};
+    bool previewThemes=false;
     int setupStep=-1;
     float setupProgress=-1;
     std::vector<Str> previewItems;
@@ -200,7 +204,7 @@ struct PageContent {
     Rect thumbRect{},scrollTrack{},scroller{};
     float maxScroll=0,contentBottom=0,rowsTop=0;
     // Keep toolbar metadata with its page, including rail previews.
-    enum class Tools { None, Home, Catalog, Library, Radio, Bookmarks, Lyrics, Equalizer };
+    enum class Tools { None, Home, Library, Radio, Bookmarks, Lyrics, Equalizer, Shortcuts, Sort, Studio, Deck };
     Str barTitle;
     Tools barTools=Tools::None;
     bool barBack=false;
@@ -224,6 +228,60 @@ class App final:public UI,private PageContent {
     static constexpr UINT dispatchMessage=WM_APP+1;
     static constexpr UINT mediaMessage=WM_APP+2;
     Config cfg;
+    plugins::Store extensions;
+    void pluginAction(Action);
+    void pluginStore();
+    void pluginPage(float x,float& y,float w,View search);
+    void pluginsChanged();
+    template<class Tag> friend struct plugins::Native;
+    struct PluginHost;
+    std::shared_ptr<PluginHost> pluginHost;
+    void pluginEvent(std::string_view event,std::string_view target={},unsigned command=0);
+    void nativeSource(const Track&,Source&);
+    void nativeTheme(Theme&);
+    void nativeLayout(Rect&);
+    void nativeMessage(UINT,WPARAM,LPARAM);
+    void pluginStop();
+    void pluginTick();
+    void overlayFrame();
+    void paintPlugins();
+    bool pluginImage(const plugins::Package&,const std::string&,Rect,float);
+    void pluginStudio(float x,float& y,float w,plugins::Entry&);
+    void pluginCode(plugins::Entry&);
+    ScrollMotion pluginTreeScroll;
+    Rect pluginTreeBounds{};
+    unsigned pluginButtons{},pluginClicks{};
+    float pluginClickX{},pluginClickY{},pluginX{-1},pluginY{-1};
+    bool pluginPointerKnown{};
+    int pluginWheel{};
+    double pluginMotionAt{};
+    bool overlays{};
+    Rect pluginStage{};
+#if YADA_FULL
+    struct CompanionWing {
+        struct Pose {float x{},y{},scale{},turn{},bank{};};
+        Pose current{},start{},target{};
+        double joined{},departed{};
+        bool refreshing{},present{};
+        void dock(Pose destination,double now);
+        Pose fly(Pose desired,double now,float phase,float open);
+    } wing;
+#endif
+    void pluginCommand(size_t);
+    void pluginPanel(float x,float& y,float w);
+    bool nativeAction(Action&);
+    void nativeEvent(std::string_view);
+    std::vector<plugins::PanelItem> nativePanel(const std::string& owner,int slot=-1);
+    void nativePaint();
+    void nativePrepare();
+    void nativeAccessories(float& left,float right,Rect search,float center);
+    bool nativeTitle(Rect bounds,View text,float size);
+    void nativeActivate(Id key);
+    int nativeSidebarCount()const;
+    void nativeSidebar(int index,Rect r,bool compact);
+    bool nativeIslandLabel(std::string_view id,Str& text,Rect r,float opacity,int weight);
+    void nativeVolume(float&);
+    bool nativeEnabled{},nativeBusy{};
     bool resetRequested{};
     Str updateVersion;
     bool restartRequested{};
@@ -375,7 +433,6 @@ class App final:public UI,private PageContent {
     void musicView();
     void accounts();
     void profileAvatar(Rect,View picture,View name);
-    void musicTools(Rect,Tone,bool busy);
     void accountAction(yt::Command);
     void suggestMusic();
     void musicAction(Action);
@@ -425,6 +482,7 @@ class App final:public UI,private PageContent {
     template<class F> struct Deferred {
         F run;
         DuringClose onClose=DuringClose::Discard;
+        bool invalidates=true;
     };
     std::mutex mailbox;
     std::deque<Deferred<Call>> ready;
@@ -1129,6 +1187,9 @@ class App final:public UI,private PageContent {
         bool active()const{return open;}
         bool live()const{return open;}
         Worker worker,indexer;
+        std::stop_source indexRequest;
+        bool enabled{};
+        std::unordered_set<Id> session;
         std::stop_source request;
         bool refreshing{},restoringQueue{};
         Id track{};
@@ -1168,6 +1229,7 @@ class App final:public UI,private PageContent {
         Id background{};
     } pulse;
     void scanOsu(bool force=false);
+    void disableOsu();
     void installOsu(osu::Library found,bool updating);
     void startOsu(Id,Call);
     void queueOsuNext(Id);
@@ -1307,6 +1369,7 @@ class App final:public UI,private PageContent {
     yada::Motion recordMotion;
     Spring palette{1},morph,panel{1},expand,flight{1},lyricFocus,amplitude,nowArt{1},marker;
     Spring backDrag,markerMorph,markerAngle;
+    rail::StoreSlide storeRail;
     bool returningPage=false,backPreview=false,previewReady=false;
     // An interrupted Apple Music transition starts from the last displayed
     // blend, even when several destinations arrive before the next frame.
@@ -1392,6 +1455,10 @@ class App final:public UI,private PageContent {
         bool visible()const{return active()||drawer.unit()>.001f||overview.unit()>.001f;}
     } pages;
     bool resumePending=false,watchUnlock=false;
+    DisplayActivity displayActivity;
+    HPOWERNOTIFY displayNotifications{};
+    void displayChanged(bool lockEvent,bool suspended);
+    void updateProgressTimer(bool visible);
     float entryProgress(float order)const;
     void arriveHome();
     void toggleDrawer(bool);
@@ -1561,7 +1628,6 @@ class App final:public UI,private PageContent {
             bool cover{};
         } hold;
     } drag;
-    std::array<rail::Splash,rail::count> railSplashes{};
     struct RailMotion {
         struct Card { int slot=-1; Canvas::Pane pane; std::shared_ptr<Ordering> ordering; };
         std::array<Card,2> cards{};
@@ -1581,7 +1647,9 @@ class App final:public UI,private PageContent {
     void releaseCandidates(Drag::Type keep);
     struct TabNeighbors {Action previous,next;};
     TabNeighbors tabGestures(Action target)const;
+    std::array<rail::Splash,rail::count> railSplashes{};
     gesture::WheelTabs wheelTabs;
+    gesture::WheelStream wheelStream;
     void finishGesture(float dx,float dy,DWORD elapsed);
     struct SortDrag {
         int from=-1,to=-1,settling=-1;
@@ -1639,10 +1707,8 @@ class App final:public UI,private PageContent {
     bool cachedFrame=false,recordFrame=false,playbackOnly=false;
     int cachedSecond=-1;
     Rect waveBounds{},meterBounds{},meterClip{};
-    yada::Badge brandDisc;
-    float brandTurn{};
     void animatedLayer();
-    void post(Call,DuringClose=DuringClose::Discard);
+    void post(Call,DuringClose=DuringClose::Discard,bool invalidates=true);
     void drain(bool firstFrame=false);
     void load();
     struct Hydration;
@@ -1716,7 +1782,7 @@ class App final:public UI,private PageContent {
     Carousel* carousel(int);
     int carouselAt(float x,float y);
     float shelf(float x,float y,float w,View title,int section=-2);
-    void albumCard(Control&,Id,View url,Rect,float radius,float drift,bool online=false);
+    void albumCard(Control&,Id,View url,Rect,float radius,float drift,bool online=false,bool clipped=false);
     float homeTop(float x,float y,float w);
 #if YADA_NEW_YEAR
     static constexpr UINT_PTR yearTimer=83,seasonTimer=84;
@@ -1754,7 +1820,7 @@ class App final:public UI,private PageContent {
     float homeSection(float x,float y,float w,size_t section);
     float mixTiles(float x,float y,float w);
     Rect presentedPage()const;
-    static constexpr float paneRadius=34.f,paneGap=4.f;
+    static constexpr float paneRadius=24.f,paneGap=4.f,framePad=6.f;
     groups::Corners paneCorners(Rect page,int index=0,float outer=paneRadius)const;
     void pageLayer();
     void controlMotion();
@@ -1764,24 +1830,28 @@ class App final:public UI,private PageContent {
     void settingsLayer();
     void toggleControls(bool open);
     void openPanelSettings();
-    bool sidePlayer(Page page)const{return !canvas.bigSur&&current&&!mini&&canvas.w()>=1030&&!bottomPlayer(page);}
+    bool sidePlayer(Page page)const{return !canvas.bigSur&&current&&!mini&&canvas.w()>=1030&&!bottomPlayer(page)&&!extensions.dockBottom();}
     Rect pageBounds(float split)const;
     Rect pageContent()const{
-        return canvas.bigSur?TitleBar::content(mainRect,canvas.h(),current!=0):mainRect;
+        if(canvas.bigSur)return TitleBar::content(mainRect,canvas.h(),current!=0);
+        float inset=std::min(mainRect.h,TitleBar::materialTop);
+        return {mainRect.x,mainRect.y+inset,mainRect.w,mainRect.h-inset};
     }
     Rect dockOrigin{};
     void pageMotion(bool back,Page next);
     void render();
     void layout();
-    Rect brandRect()const;
-    void drawBrand();
+    Rect drawerButtonRect()const;
+    void drawerButton();
     void chrome();
     void musicBar();
     bool continuousPage()const{
-        return canvas.bigSur&&dest.page!=Page::Settings&&dest.page!=Page::Osu;
+        return dest.page!=Page::Osu;
     }
     void windowButtons(Rect first,float progress,Color playerInk);
     void navigation();
+    void musicRail(const rail::Track& track);
+    void pluginRail(float w);
     void body();
     void tuner();
     void heading(View title,wchar_t icon=0);
@@ -1805,6 +1875,7 @@ class App final:public UI,private PageContent {
     void queueCover(Id,int size,bool full);
     bool drawArt(size_t,Rect,float,float focusY=.5f);
     void substituteArt(Id,Rect,float,bool folderTile=false);
+    void pruneArtworkHints();
     void uploadArt(size_t,Pixels&,int requested);
     void overlay(DialogLayer&,size_t level);
     void devicePanel(DialogLayer&,Rect);
@@ -1814,7 +1885,8 @@ class App final:public UI,private PageContent {
     View deviceTitle(const DialogLayer&)const;
     void shortcutPanel(DialogLayer&,bool active);
     void shortcutHeader(DialogLayer&,float scale,float margin,float top,bool active);
-    void shortcutButton(Rect);
+    void cornerButton(Rect);
+    float songStride()const{return canvas.bigSur?68.f:58.f;}
     void streamLink();
     void openMusicInBrowser(Str url);
     std::stop_source operations;
@@ -1822,7 +1894,7 @@ class App final:public UI,private PageContent {
     void editText(Rect,View,Color ink,Color accent);
     void addBookmark();
     void validateScenario();
-    void beginScroll(float y,float bottomInset=0,float sideInset=10);
+    void beginScroll(float y,float bottomInset=0);
     void endScroll(float bottom);
     void guideScroll(ScrollMotion&,Rect track,View name,float opacity);
     static LRESULT CALLBACK proc(HWND,UINT,WPARAM,LPARAM);

@@ -42,6 +42,9 @@ static Config parse(){
             cfg.deckProject=fs::absolute(next());cfg.deckAudio=flag==L"--deck-audio";
             cfg.preview=cfg.hidden=cfg.muted=true;
         }
+        else if(flag==L"--plugin"){cfg.pluginPage=true;cfg.page=Page::Plugins;cfg.searchText=next();}
+        else if(flag==L"--plugins"){cfg.pluginPage=true;cfg.page=Page::Plugins;}
+        else if(flag==L"--safe-mode")cfg.safePlugins=true;
         else if(flag==L"--snapshot"){cfg.snapshot=fs::absolute(next());cfg.preview=cfg.hidden=true;}
         else if(flag==L"--peek")cfg.previewItems.push_back(next());
         else if(flag==L"--expanded")cfg.fullPlayer=true;
@@ -91,6 +94,7 @@ static Config parse(){
                 {L"explore",Page::Music},{L"charts",Page::Music},{L"moods",Page::Music},{L"releases",Page::Music},
                 {L"music",Page::Home},{L"accounts",Page::Accounts}};
             if(auto it=pages.find(name);it!=pages.end())cfg.page=it->second;
+            if(name==L"themes"){cfg.page=Page::Settings;cfg.previewThemes=true;}
             if(name==L"charts")cfg.section=yt::Page::Trending;
             if(name==L"moods")cfg.section=yt::Page::Moods;
             if(name==L"releases")cfg.section=yt::Page::Releases;

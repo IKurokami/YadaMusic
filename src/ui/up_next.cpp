@@ -113,7 +113,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
     canvas.maskEdge(lip,true);canvas.box(lip,0,bg);canvas.unmask();
     canvas.box({body.cx()-16,body.y+1,32,3},2,keyboard&&focus==grip.key?theme.accent:theme.sub.alpha(.64f));
     Rect caption{body.x+13,body.y+12,body.w-26-helpSlot,39};
-    canvas.icon(ic::queue_music,{caption.x,caption.y,32,39},21,theme.accent,true);
+    animatedIcon(grip,ic::queue_music,{caption.x,caption.y,32,39},21,theme.accent,true);
     canvas.text(L"Up next",{caption.x+35,caption.y,90,39},15.5f,theme.ink,710);
     auto next=playback.next();
     auto upcoming=next?song(playback.queue[*next]):nullptr;
@@ -122,7 +122,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
         upcoming?upcoming->title:extendingRadio?Str(L"Finding songs…"):Str(L"End of queue");
     canvas.text(subtitle,{caption.x+113,caption.y,caption.w-148,39},13,theme.sub,540,tray.open?Right:Left);
     canvas.rotatingIcon(ic::keyboard_arrow_up,{caption.r()-31,caption.y,31,39},22,theme.accent,180*u);
-    shortcutButton({body.r()-helpSlot,body.y+8,40,40});
+    cornerButton({body.r()-helpSlot,body.y+8,40,40});
     if(u>.001f){
         float x=body.x+13,y=body.y+57,w=body.w-26;
         if(!pinnedPlayer){
@@ -201,7 +201,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer){
                 albumCard(n,id,{},art,canvas.bigSur?6:12,0);
                 if(earlier){
                     canvas.box(art,canvas.bigSur?6:12,Color::rgb(0x000000).alpha(.46f));
-                    canvas.icon(ic::history,art,21,Color::rgb(0xffffff));
+                    animatedIcon(n,ic::history,art,21,Color::rgb(0xffffff));
                 }
                 float timeSpace=flow::smooth((row.w-210)/52);
                 float captionWidth=row.w-73-51*timeSpace;

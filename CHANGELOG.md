@@ -1,5 +1,33 @@
 # YadaMusic changelog
 
+## Windows v2.7.0 · December 29, 2026
+
+[Full Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/YadaMusic-Full-2.7.0-Setup.exe) · [Lite Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/YadaMusic-Lite-2.7.0-Setup.exe) · [Full ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/YadaMusic-Full.zip) · [Lite ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/YadaMusic-Lite.zip) · [SHA-256](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/SHA256SUMS-Windows.txt)
+
+**Upgrading from 2.6.0?** On Full, open **Plugins → osu → Get** and confirm installation to bring back the osu! sidebar, library scanning and Pulse. The new C++ reader works without the former .NET scanner. Your local beatmaps stay in place.
+
+### Plugin Store
+
+- Browse **Plugins** from the sidebar or press **Ctrl + Shift + P**. Review permissions, documentation, source files and settings before you install. The Store follows the Apple Music and Material 3 Expressive layouts.
+- Refresh to check GitHub for new plugins. Install only the ones you choose. In **Installed**, disable, update, roll back or remove them. Use `YadaMusic.exe --safe-mode --plugins` to recover if startup fails.
+- [YouTube Comments](plugins/native/native-youtube-comments) follows the current YouTube Music video ID. Read public replies, switch between Top and Newest and load more comments. Some recordings have no public discussion.
+- [Discord Rich Presence](plugins/native/native-discord) can show the current song, artwork, time and a listening link on Discord Desktop. Sharing and inclusion of local music both start off. Enable **Share activity** in the plugin settings.
+- Full adds [osu](plugins/native/native-osu) for local stable and lazer collections and [B-2 Spirit](plugins/entries/b2-spirit) for pointer flight, scroll rolls, click effects and a connected refresh animation. Both social plugins work in Full and Lite.
+- [Individual offline kits](https://github.com/IKurokami/YadaMusic/tree/plugin-store) are available separately. The manifest and gzip assets on the Windows release serve the automatic updater.
+
+### Player changes since 2.6.0
+
+- Apple Music now uses consistent shapes for Explore, Radio, artists, library, statistics, settings, Remix, dialogs and loading states. A shared crop for Home covers and captions closes gaps at fractional display scaling.
+- Playback-only redraws on high-refresh displays follow the display cadence. Active gestures and live visuals retain their own timing. The renderer can sleep while the display is off or the session is locked.
+- Taskbar Now Playing reuses text layouts and stops scheduling unnecessary redraws when paused. Navigation and artwork handling release stale resources during long sessions.
+
+### For developers
+
+- [Start with a plugin](plugins/DESIGN.md). API 3 supports multi-file Lua, settings, artwork, commands, overlays and music sources. The signed Windows x64 C++ SDK exposes a versioned ABI, UI selectors, title bar slots, panels and background work.
+- Community Lua submissions use pull requests, validation and manual maintainer review. Native packages require separate review and signing. Windows checks cover the plugin SDK and updater. Full and Lite player builds are available from Actions.
+
+This release combines the 2.6.1 through 2.6.5 development builds. The last public Windows release was 2.6.0.
+
 ## Windows v2.6.0 · December 29, 2026
 
 [Download Full or Lite](https://github.com/IKurokami/YadaMusic/releases/tag/v2.6.0) · [Player guide](https://yadamusic.pages.dev/guide) · [Apple Music layout](media/v260-home.png) · [Setup](media/v260-layout.png)

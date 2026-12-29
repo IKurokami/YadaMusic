@@ -135,7 +135,7 @@ struct Background {
 };
 
 inline Rect windowButton(int i,float width,Rect destination,float progress){
-    Rect normal{width-139+44*i,13,42,44};
+    Rect normal{width-138+40*i,14,38,38};
     return mix(normal,destination.move((i+1)*(destination.w+destination.h*.05f),0),progress);
 }
 }

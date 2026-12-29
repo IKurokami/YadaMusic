@@ -390,8 +390,8 @@ void Canvas::releaseDevice(){
     if(dc&&!compatible)dc->SetTarget(nullptr);
     if(occlusionCookie)factory->UnregisterOcclusionStatus(occlusionCookie);
     occlusionCookie=0;occluded=false;
-    page={};prior={};dust={};liquid={};onboarding={};pageX=pageY=0;
-    images.clear();videoSurface={};scene.Reset();gradients.clear();glows.clear();optics={};brush.Reset();target.Reset();
+    recycledPreview.Reset();page={};prior={};dust={};liquid={};onboarding={};pageX=pageY=0;
+    images.clear();sprites.clear();videoSurface={};scene.Reset();gradients.clear();glows.clear();optics={};brush.Reset();target.Reset();
     dc.Reset();compatible.Reset();
 #if defined(YADA_BOOTSTRAP_EXPERIMENTS)
     dib.reset();
@@ -639,8 +639,16 @@ ComPtr<ID2D1Bitmap1> Canvas::previewPage(){
     auto size=SizeU(UINT(std::ceil(prior.source.w*scale)),UINT(std::ceil(prior.source.h*scale)));
     auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET,
         PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),dpi,dpi);
-    ComPtr<ID2D1Bitmap1> bitmap;
-    if(FAILED(dc->CreateBitmap(size,nullptr,0,&prop,&bitmap)))return {};
+    // A duplicate or evicted history entry can lend its allocation for
+    // this frame only. Never resample from the old thumbnail.
+    auto bitmap=std::move(recycledPreview);
+    if(bitmap){
+        const auto old=bitmap->GetPixelSize();
+        float dx{},dy{};
+        bitmap->GetDpi(&dx,&dy);
+        if(old.width!=size.width||old.height!=size.height||dx!=dpi||dy!=dpi)bitmap.Reset();
+    }
+    if(!bitmap&&FAILED(dc->CreateBitmap(size,nullptr,0,&prop,&bitmap)))return {};
     dc->SetTarget(bitmap.Get());
     auto dest=bitmap->GetSize();
     dc->DrawBitmap(prior.bitmap.Get(),RectF(0,0,dest.width,dest.height),1,
@@ -661,6 +669,7 @@ void Canvas::drawPreview(Rect r,ID2D1Bitmap1* bitmap){
     dc->DrawBitmap(bitmap,r.raw(),1,D2D1_INTERPOLATION_MODE_CUBIC,source.raw());
 }
 HRESULT Canvas::end(double* presentStart){
+    recycledPreview.Reset();
     if(framebuffer()){
         startup::once(startup::log.raster);
         if(presentStart)*presentStart=now();

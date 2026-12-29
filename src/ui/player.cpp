@@ -16,6 +16,7 @@ Source App::playSource(const Track& track){
         }
         source.resolve=locations.at(track.id);
     }
+    if(nativeEnabled)nativeSource(track,source);
     return source;
 }
 Source App::nextSong(){
@@ -197,6 +198,9 @@ void App::markPlayed(){
     request();
 }
 void App::switched(bool count){
+    // A lyrics-only session can rotate hundreds of layouts without any
+    // cover uploads (the usual trigger for deferred cache maintenance).
+    if(canvas.crowded())scheduleTrim();
 #if YADA_NEW_YEAR
     if(previousCover==midnight::clipId&&current!=midnight::clipId)
         playback.eraseTrack(midnight::clipId);
@@ -228,6 +232,7 @@ void App::switched(bool count){
         mediaUpdate();
     }
     syncNext();
+    if(pluginHost||nativeEnabled)pluginEvent("track");
 }
 void App::cancelRecovery(){
     if(recovery.step!=PlaybackRecovery::Step::Idle)KillTimer(hwnd,recoveryTimer);
@@ -415,12 +420,14 @@ void App::seek(double at){
     cancelRecovery();
     lyricClock={};
     position=std::clamp(at,0.,std::max(0.,length-.02));scrub=-1;
+    if(pluginHost||nativeEnabled)pluginEvent("seek");
     playbackProblem.clear();
     audio->load(playSource(*active()),nextSong(),position,playing);readyToPlay=true;freeScrollUntil=0;
     mediaUpdate();request();
 }
 void App::setLyrics(Lyrics lines){
     lyrics=std::move(lines);++lyricRevision;
+    if((pluginHost||nativeEnabled)&&!lyrics.lines.empty())pluginEvent("lyrics");
     lyricIndex=-1;plainLine=0;freeScrollUntil=0;
     panelLyrics.scroll.reset();panelLyrics.manualUntil=0;
     if(dest.page==Page::Lyrics)scroll.reset();
@@ -520,12 +527,15 @@ void App::applyFx(){
     }
     if(primedGeneration)releasePrime(); // Discard pre-rendered PCM with old effects.
     audio->update(fx);request();
+    if(pluginHost||nativeEnabled)pluginEvent("audio");
 }
 void App::setVolume(float v){
+    if(nativeEnabled)nativeVolume(v);
     float next=std::clamp(v,0.f,1.f);
     bool muteChanged=muted!=(next==0);
     if(next==volume&&!muteChanged)return;
     volume=next;muted=volume==0;audio->volume=cfg.hidden?0:volume;
+    if(pluginHost||nativeEnabled)pluginEvent("volume");
     if(guide.test)guide.test->volume=cfg.hidden?0:volume;
     if(muteChanged||guide.active)request();else requestLevel();
     if(together.room)together.room->volume(cfg.hidden?0:volume);

@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "ui/app.h"
+#include "http.h"
+#include "plugins/market.h"
+
+namespace pm {
+namespace {
+constexpr View projectURL=L"https://github.com/IKurokami/YadaMusic";
+constexpr View catalogURL=L"https://raw.githubusercontent.com/IKurokami/YadaMusic/main/plugins/catalog.json";
+}
+void App::pluginAction(Action a){
+    using namespace plugins;
+    auto& s=extensions;
+    auto op=Operation(a.arg);
+    if(!s.ready){
+        if(s.busy||!loaded)return;
+        s.busy=true;
+        files.enqueue([this]{
+            plugins::Store state;state.load(cfg.root,cfg.safePlugins);
+            post([this,state=std::move(state)]()mutable{extensions=std::move(state);pluginsChanged();});
+        });
+        return;
+    }
+    if(s.busy){showToast(L"Please wait for the current change");return;}
+    auto open=[&](Str url){openExternal(std::move(url),L"Could not open GitHub");};
+    if(op==plugins::Command){if(a.slot>=0)pluginCommand(size_t(a.slot));return;}
+    if(op==Submit)return open(Str(projectURL)+L"/tree/main/plugins");
+    if(op==plugins::Refresh){
+        s.busy=true;s.status=L"Checking the community catalog…";
+        network.enqueue([this,copy=s,stop=operations.get_token()]()mutable{
+            try{
+                if(!copy.market.empty()){
+                    copy.refreshMarket();
+                    post([this,copy=std::move(copy)]()mutable{
+                        pluginStop();extensions=std::move(copy);extensions.busy=false;
+                        pluginsChanged();
+                    });
+                    return;
+                }
+                auto response=pm::request(catalogURL,L"GET",{},{},catalogLimit,stop);
+                if(response.status!=200)throw std::runtime_error("Unavailable");
+                plugins::Store latest;latest.merge(response.data);
+                if(latest.revision>copy.revision){
+                    copy.merge(response.data);
+                    save(cfg.root/L"plugin-catalog.json",response.data);
+                }
+                bool nativeOK=true;
+                if(!bundledMarket().empty())try{
+                    auto native=pm::request(L"https://raw.githubusercontent.com/IKurokami/YadaMusic/main/plugins/market.json",
+                                            L"GET",{},{},8*catalogLimit,stop);
+                    if(native.status!=200)throw std::runtime_error("Unavailable");
+                    copy.mergeMarket(native.data);
+                    save(cfg.root/L"plugin-market.json",native.data);
+                }catch(...){nativeOK=false;}
+                if(stop.stop_requested())return;
+                copy.status=nativeOK?L"Catalog updated · review updates before installing":L"Native catalog unavailable · using saved offers";
+                post([this,copy=std::move(copy)]()mutable{
+                    pluginStop();extensions=std::move(copy);extensions.busy=false;
+                    pluginsChanged();
+                });
+            }catch(...){post([this]{
+                extensions.busy=false;extensions.status=L"Could not refresh · using last saved catalog";
+            });}
+        });
+        request();return;
+    }
+    if(s.selected.empty()&&(op==Install||op==Preferences||op==Toggle)){
+        if(a.slot<0||size_t(a.slot)>=s.entries.size()||s.safe)return;
+        auto& target=s.entries[a.slot];
+        if(target.blocked||!target.display().compatible())return;
+        if(op==Toggle&&(!target.installed||target.enabled))return;
+        s.selected=target.display().id;s.confirm=Cancel;s.section=Overview;
+        s.file=s.sheet=s.gallery=0;s.collapsed=0;
+        scroll.jump(0);
+    }
+    if(op==Code||op==Details)pluginTreeScroll.reset();
+    if(op==Tree){
+        if(a.slot>=0&&a.slot<4)s.collapsed^=1u<<a.slot;
+        request();return;
+    }
+    if(op==Category){
+        if(a.slot<0||size_t(a.slot)>=s.entries.size())return;
+        auto key=s.entries[a.slot].display().category;
+        s.category=s.category==key?"":key;scroll.jump(0);request();return;
+    }
+    if(op==Browse||op==Updates||op==Installed||op==Categories){
+        if(s.filter!=op||op==Browse)s.category.clear();
+        settingsQuery.clear();
+        s.filter=op;s.selected.clear();s.section=Overview;s.confirm=Cancel;
+    }else if(op==Cancel)s.confirm=Cancel;
+    else if(op==Details){
+        if(a.slot<0||size_t(a.slot)>=s.entries.size())return;
+        s.selected=s.entries[a.slot].display().id;s.confirm=Cancel;
+        s.section=Overview;s.file=s.sheet=s.gallery=0;s.collapsed=0;
+    }else{
+        auto e=s.find(s.selected);
+        if(!e&&op!=AllOff)return;
+        if(op==Overview||op==Preferences||op==Docs||op==Code||op==plugins::File||op==PreviousFile||op==NextFile||op==Gallery){
+            if(op==plugins::File){s.file=a.slot;s.sheet=0;}
+            else if(op==Gallery)s.gallery=a.slot;
+            else if(op==PreviousFile||op==NextFile)s.sheet=std::max(0,s.sheet+(op==NextFile?1:-1));
+            else {s.section=op;s.file=s.sheet=0;}
+            s.confirm=Cancel;
+            if(op!=Gallery)scroll.jump(0);
+            request();return;
+        }
+        if(op==PanelAction){
+            if(e->active()&&e->module&&!s.safe&&s.section==Panel&&a.slot>0){
+                nativePanel(e->installed.id,a.slot);
+                request();
+            }
+            return;
+        }
+        if(op==RunCommand){
+            if(a.slot>=1&&a.slot<=8&&!s.safe&&e->active()&&!e->commands[a.slot-1].empty()&&!modal&&!guide.active)
+                pluginEvent("command",e->installed.id,unsigned(a.slot));
+            return;
+        }
+        if(op==StationPlay){
+            if(!e->active()||s.safe||!e->installed.bundle||!e->installed.allows("music.source")||
+                together.guest()||pulse.active()||a.slot<0||size_t(a.slot)>=e->installed.bundle->stations.size())return;
+            auto& row=e->installed.bundle->stations[a.slot];
+            auto path=wide(row.url);auto id=stableId(path);
+            auto [it,fresh]=tracks.try_emplace(id);
+            auto& t=it->second;
+            if(!fresh&&t.path!=path)return;
+            if(fresh){
+                t.path=path;t.id=id;t.title=wide(row.title);t.artist=wide(e->installed.name);t.format=L"Stream";
+                t.prepare();marks.available(id,true);saveTrack(id);
+            }
+            start({id});return;
+        }
+        if(op==Report)return open(Str(projectURL)+L"/issues/new?title=Plugin%20"+wide(s.selected));
+        if(op==plugins::Source){
+            auto& p=s.confirm==Rollback?e->prior:e->display();
+            if(p.allows("native"))return open(Str(projectURL)+L"/tree/main/plugins/native/"+wide(p.id));
+            if(p.review<0)return;
+            if(p.review)return open(Str(projectURL)+L"/pull/"+std::to_wstring(p.review)+L"/files");
+            return open(Str(projectURL)+L"/tree/main/plugins/entries/"+wide(p.id));
+        }
+        if(op==Install||op==Rollback||op==Remove){s.confirm=op;}
+        else{
+            if(op==Confirm){op=s.confirm;s.confirm=Cancel;}
+            if(op==Cancel||!s.ready||cfg.preview)return;
+            auto copy=s;
+            if(!copy.mutate(op,e?size_t(e-s.entries.data()):0,a.slot)){
+                messageError(op==SaveField?L"Use a single line of up to 512 UTF-8 bytes.":L"Check compatibility, safe mode and the 32-plugin limit.");return;
+            }
+            if(op==Install||op==Rollback){copy.section=e&&e->display().allows("native")?Overview:Preferences;copy.file=copy.sheet=0;scroll.jump(0);}
+            if(op==Remove)scroll.jump(0);
+            s.busy=true;
+            auto& worker=op==Install?network:files;
+            if(op==Install)s.status=L"Installing and verifying plugin…";
+            worker.enqueue([this,copy=std::move(copy),stop=operations.get_token()]()mutable{
+                try{
+                    copy.commit(cfg.root,stop);
+                    post([this,copy=std::move(copy)]()mutable{
+                        pluginStop();extensions=std::move(copy);extensions.busy=false;pluginsChanged();
+                        files.enqueue([root=cfg.root,state=extensions]{collectPackages(root,state);});
+                    });
+                }catch(...){post([this]{extensions.busy=false;extensions.status=L"Plugin change failed";messageError(L"Check the connection, package files, signature and profile permissions.");});}
+            });
+            request();return;
+        }
+    }
+    scroll.jump(0);request();
+}
+}

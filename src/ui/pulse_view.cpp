@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
+#include "plugins/market.h"
 #include "ui/osu_motion.h"
 #include "osu/aria.h"
 #include <cmath>
@@ -53,7 +54,9 @@ void App::pulsePull(float open){
     Rect hint{area.x,area.y+spring,27,25};
     canvas.icon(progress>=1?ic::check:ic::keyboard_arrow_down,hint,size,
                 mix(theme.ink,Color::rgb(0xff76ac),grip.catchPoint.unit()).alpha(open),true);
-    canvas.text(label,{area.x+32,area.y+spring*.4f,area.w-32,25},13,theme.ink.alpha(open),640,Left,0,true);
+    Rect caption{area.x+32,area.y+spring*.4f,area.w-32,25};
+    if(!nativeUI||!nativeIslandLabel("pulse-pull",label,caption,open,640))
+        canvas.text(label,caption,13,theme.ink.alpha(open),640,Left,0,true);
     if(f.pinned)node(A::IslandFull,area,L"Open Pulse");
 }
 
@@ -144,17 +147,18 @@ void App::osuFilters(Rect r,bool popupOnly){
     auto fieldBg=Color::rgb(0x15161d);
     if(!previewScope)for(int k=0;k<4;++k)cells[k].x+=90*(escape.at(4+k)-travel);
     float searchMove=previewScope?0:110*(escape.at(1)-travel);
-    Rect search{x+5+searchMove,y,w-43,39};
+    const bool retry=!p.status.empty();
+    Rect search{x+5+searchMove,y,w-(retry?43:10),39};
     sheared(search,10,mix(fieldBg,base,focusAmount*.45f).alpha(.58f));
     if(focusAmount>0)canvas.line(search.x,search.b()-1,search.x+(search.w-4)*focusAmount,search.b()-1,2,pink.alpha(focusAmount));
-    canvas.icon(ic::search,{x+8+searchMove,y,32,39},19+2*focusAmount,mix(white.alpha(.81f),pink,focusAmount));
     auto& edit=node(A::Field,search,L"Search osu! Library");edit.edit=true;
+    animatedIcon(edit,ic::search,{x+8+searchMove,y,32,39},19+2*focusAmount,mix(white.alpha(.81f),pink,focusAmount));
     Rect inputRect{x+40+searchMove,y+4,search.w-130,30};
     if(typing&&!modal&&!searchFocus){focus=edit.key;editText(inputRect,p.query,white,pink);}
     else canvas.text(p.query.empty()?L"Search":p.query,inputRect,15,p.query.empty()?white.alpha(.71f):white,560);
     canvas.text(std::to_wstring(p.filtered.size())+(p.filtered.size()==1?L" song":L" songs"),{search.r()-113,y,81,39},12,white.alpha(.71f),590,Right);
     if(!p.query.empty())button(A::PulseClear,{search.r()-31,y+5,29,29},ic::close,L"Clear search",{},white,16);
-    button(A::OsuRefresh,{r.r()-46,y+2,33,34},ic::refresh,L"Refresh osu! Library",{},white,19).disabled=p.refreshing||p.busy;
+    if(retry)button(A::OsuRefresh,{r.r()-46,y+2,33,34},ic::refresh,L"Refresh osu! Library",{},white,19).disabled=p.refreshing||p.busy;
     Rect railArea{x+24+(previewScope?0:80*(escape.at(2)-travel)),y+43,w-171,29};
     float a=railArea.x+railArea.w*p.low/100,b=railArea.x+railArea.w*p.high/100;
     for(int i=0;i<20;i++){
@@ -278,10 +282,9 @@ void App::osuView(){
     r=pageContent();
     float width=std::min(r.w-18,std::clamp(r.w*.70f,556.f,780.f));
     Rect column{r.r()-width,r.y,width,r.h};
-    if(canvas.bigSur)heading(L"osu! Library",ic::arrow_back);
-    else button(A::Back,{r.x+12-(previewScope?0:85*p.flight.at(1)),r.y+12,36,36},ic::arrow_back,L"Back",scrim.alpha(.72f),ink,21);
-    float filterLeft=std::max(r.x+(canvas.bigSur?10.f:54.f),column.x);
-    Rect filters{filterLeft,r.y+6,r.r()-filterLeft-7,119};
+    barTitle=L"osu! Library";
+    barBack=true;
+    Rect filters{column.x,r.y+6,column.w-7,119};
     if(osuGlassReady())p.filters=filters;
     float top=filters.b()+5;
     if(!p.status.empty()||p.scanning||p.filtered.empty()){
@@ -300,7 +303,7 @@ void App::osuView(){
         if(cfg.preview||reduce)scroll.jump(destination);else scroll.to(destination);
         p.revealSong=false;
     }
-    beginScroll(top,0,0);scope=51;
+    beginScroll(top);scope=51;
     float offset=scroll.get();
     auto start=std::lower_bound(p.tops.begin(),p.tops.end(),offset+scroller.y-top-extra-Pulse::songStride);
     int first=std::max(0,int(start-p.tops.begin()));
@@ -536,7 +539,8 @@ void App::ariaFrame(Rect r,double ms){
         auto target=resize?std::make_shared<osu::Aria>():renderer;
         bool ok=false;
         try{
-            ok=(!resize||target->init(renderer->map,w,h))&&!token.stop_requested()&&target->frame(ms,next);
+            if(resize)target->lease=renderer->lease;
+            ok=(!resize||target->init(renderer->map,w,h,std::static_pointer_cast<plugins::Module>(renderer->lease)->directory))&&!token.stop_requested()&&target->frame(ms,next);
         }catch(...){}
         if(token.stop_requested())return;
         post([this,token,renderer,target,next=std::move(next),ms,ok]()mutable{

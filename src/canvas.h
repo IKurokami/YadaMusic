@@ -168,6 +168,7 @@ public:
         ComPtr<ID3D11ShaderResourceView> sample;
         Color base;
     };
+    void aircraft(float cx,float cy,float scale,float turn,float bank,float time,float open,float phase,float alpha);
     struct Stardust {
         Rect view,orbit;
         float age,time,offset;
@@ -203,6 +204,7 @@ private:
     void selectScene();
     void swapLayer(Layer&);
     Pane page,prior;
+    ComPtr<ID2D1Bitmap1> recycledPreview;
     float pageX=0,pageY=0;
     float letterTime=1;
     bool recording=false;
@@ -216,7 +218,21 @@ private:
     std::array<ComPtr<IDWriteFontCollection1>,lyricFontCount> lyricCollections;
     std::array<bool,lyricFontCount> lyricChecked{};
     std::array<ComPtr<IDWriteFont>,lyricFontCount> lyricCoverage;
-    Cache<ComPtr<IDWriteTextLayout>> layouts{540};
+    // The layout and its metrics have identical keys and eviction lifetime.
+    struct TextRun {
+        ComPtr<IDWriteTextLayout> layout;
+        float width{},height{};
+        bool measured{};
+        void measure(){
+            if(measured)return;
+            DWRITE_TEXT_METRICS m{};
+            if(SUCCEEDED(layout->GetMetrics(&m))){
+                width=m.widthIncludingTrailingWhitespace;height=m.height;measured=true;
+            }
+        }
+    };
+    Cache<TextRun> layouts{540};
+    TextRun& textRun(View,float,float,float,int,Align,int,bool,float);
     Cache<ComPtr<IDWriteTextFormat>> formats{90};
     Cache<ComPtr<ID2D1Geometry>> paths{190};
     struct Cover {ComPtr<ID2D1Bitmap1> bitmap;int requested=0;float subjectY=-1;uint64_t seen{};};
@@ -225,6 +241,9 @@ private:
     void replayTransfers();
     // Allow two full 2048px sleeves during a track change plus thumbnails.
     Cache<Cover> images{168,residency::covers};
+    // Separate from album art, including the four-entry player history.
+    struct SpriteSheet { ComPtr<ID2D1Bitmap1> bitmap; Pixels pixels; };
+    Cache<SpriteSheet> sprites{16,32*residency::MiB};
     struct VideoSurface {
         ComPtr<ID2D1Bitmap1> bitmap;
         UINT width{},height{};
@@ -334,6 +353,7 @@ public:
     bool hasPage(Rect r)const{return page.bitmap&&page.source.w==r.w&&page.source.h==r.h;}
     bool hasPrevious()const{return prior.bitmap!=nullptr;}
     void drawPage(Rect r,bool previous=false,float alpha=1);
+    void recyclePreview(ComPtr<ID2D1Bitmap1> bitmap){recycledPreview=std::move(bitmap);}
     ComPtr<ID2D1Bitmap1> previewPage();
     void drawPreview(Rect r,ID2D1Bitmap1* bitmap);
     void clip(Rect r);
@@ -354,7 +374,13 @@ public:
     void caption(View,Rect,Color,float age,float exit);
     void sungText(View,Rect,float size,int weight,Color base,Color sung,double progress,bool wrap,Align align=Left,int face=0);
     void sungText(View,Rect,float size,int weight,Color base,Color sung,Karaoke timing,bool wrap,Align align=Left,int face=0);
-    IDWriteTextLayout* typeset(View,float width,float height,float size,int weight,Align,int symbol=0,bool wrap=false,float spacing=0);
+    IDWriteTextLayout* typeset(View text,float wDip,float hDip,float size,int weight,Align align,int symbol=0,bool wrap=false,float spacing=0){
+        return textRun(text,wDip,hDip,size,weight,align,symbol,wrap,spacing).layout.Get();
+    }
+    float wrappedHeight(View text,float wDip,float hDip,float size,int weight,Align align,int symbol,float spacing=0){
+        auto& run=textRun(text,wDip,hDip,size,weight,align,symbol,true,spacing);
+        run.measure();return run.height;
+    }
     float edit(View,Rect,Color ink,Color selection,Color accent,size_t lo,size_t hi,size_t caret,bool composition,bool blink,float& offset);
     size_t hitText(View,Rect,float x,float offset);
     void icon(wchar_t code,Rect r,float size,Color c,bool filled=false);
@@ -374,6 +400,10 @@ public:
     void upload(size_t key,const Pixels& pixels,int requested=0){uploadPixels(key,pixels,requested,nullptr);}
     void upload(size_t key,Pixels&& pixels,int requested=0){uploadPixels(key,pixels,requested,&pixels);}
     void freeIdle(bool minimized,bool pressure,bool discardPage,size_t current,UINT retention,bool quiet);
+    // The panel shares covers with the main window. When the main scene
+    // stops advancing, count panel frames instead, never both surfaces.
+    void advancePanelFrame(){++imageFrame;}
+    bool crowded()const{return images.cost()>6*residency::MiB||layouts.size()>360;}
     bool needsTrim(){
         if(std::exchange(optics.usedThisFrame,false))return std::exchange(optics.grown,false);
         if(optics.capture.state!=residency::State::Active)return false;
@@ -390,6 +420,10 @@ public:
         auto size=p->bitmap->GetPixelSize();return float(size.width)/std::max(1u,size.height);
     }
     bool image(size_t key,Rect r,float radius=0,float opacity=1,float focusY=.5f);
+    void clearSprites(){sprites.clear();}
+    bool hasSprite(size_t key){return sprites.find(key)!=nullptr;}
+    void uploadSprite(size_t key,Pixels pixels);
+    bool sprite(size_t key,Rect r,int cols,int rows,int index,float opacity);
     bool scrollImage(size_t key,Rect r,float radius,ComPtr<ID2D1BitmapBrush>& brush);
     void uploadVideo(UINT width,UINT height,const uint8_t* bgra,UINT stride,uint64_t serial);
     bool drawVideo(Rect r,float radius=0,float opacity=1);

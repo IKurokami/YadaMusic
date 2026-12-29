@@ -339,8 +339,8 @@ void App::roomDestination(Page page){
     else{
         go(page);
         if(page==Page::Queue){
-            scroll.bounds(double(playback.queue.size())*68,mainRect.h,reduce);
-            scroll.jump(std::max(0.,double(playback.cursor)*68-70));
+            scroll.bounds(double(playback.queue.size())*songStride(),mainRect.h,reduce);
+            scroll.jump(std::max(0.,double(playback.cursor)*songStride()-songStride()));
         }
     }
 }

@@ -1,0 +1,77 @@
+{
+  "id": "b2-spirit",
+  "name": "B-2 Spirit",
+  "author": "IKurokami",
+  "version": "1.1.0",
+  "description": "Pilot a flying wing across YadaMusic. Scroll to roll, drag to boost and click to fire a pulse of light.",
+  "category": "Companions",
+  "edition": "full",
+  "license": "GPL-3.0-only",
+  "api": 3,
+  "permissions": [
+    "ui",
+    "overlay"
+  ],
+  "changes": "A lit underside, smoother idle flight and a fast orbit that brakes for a single charged pulse at the pointer.",
+  "settings": [
+    {
+      "group": "Flight",
+      "key": "size",
+      "label": "Size (%)",
+      "type": "range",
+      "choices": [
+        "30",
+        "40",
+        "50",
+        "60",
+        "70",
+        "80",
+        "90",
+        "100",
+        "120",
+        "140",
+        "160",
+        "180",
+        "200"
+      ],
+      "default": "60"
+    },
+    {
+      "group": "Flight",
+      "key": "pace",
+      "label": "Chase speed",
+      "type": "choice",
+      "choices": [
+        "Natural",
+        "Slow",
+        "Quick"
+      ]
+    },
+    {
+      "group": "Flight",
+      "key": "trail",
+      "label": "Wing trails",
+      "type": "toggle",
+      "choices": [
+        "On",
+        "Off"
+      ]
+    },
+    {
+      "group": "Flight",
+      "key": "rest",
+      "label": "Stop circling after",
+      "type": "choice",
+      "choices": [
+        "5 s",
+        "10 s",
+        "20 s",
+        "Never"
+      ]
+    }
+  ],
+  "events": [
+    "page"
+  ],
+  "effects": {}
+}

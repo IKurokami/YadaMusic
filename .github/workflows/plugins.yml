@@ -1,0 +1,73 @@
+name: Community plugins
+on:
+  pull_request:
+    branches: [main]
+    paths: ['plugins/entries/**']
+  push:
+    branches: [main]
+    paths: ['plugins/entries/**']
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Merged community plugin PR number
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Only execute the validator from the trusted base. Read head blobs as data.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            plugins
+      - name: Check submission (manual review required)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: python3 -I tools/plugin_review.py review "$PR"
+
+  publish:
+    if: github.repository == 'IKurokami/YadaMusic' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.actor == 'IKurokami'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: |
+            tools
+            plugins
+      - name: Publish only after a manual maintainer merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PR" ]]; then
+            PR=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" | jq -r --arg sha "$GITHUB_SHA" '.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha) | .number')
+            if [[ -z "$PR" ]]; then
+              echo "No merged plugin PR for this push. Catalog unchanged."
+              exit 0
+            fi
+          fi
+          [[ "$PR" =~ ^[1-9][0-9]*$ ]]
+          python3 -I tools/plugin_review.py publish "$PR"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- plugins/catalog.json
+          git commit -m "Publish reviewed plugin from #$PR" -- plugins/catalog.json
+          git push origin HEAD:main

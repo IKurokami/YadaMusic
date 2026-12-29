@@ -3,6 +3,8 @@
 #include "overview.h"
 #include "mission_layout.h"
 #include "ui/flow.h"
+#include "ui/playback_motion.h"
+#include "ui/display_activity.h"
 #include "ui/dock_motion.h"
 #include "ui/gesture.h"
 #include "ui/island_motion.h"
@@ -421,6 +423,17 @@ void viewportMotion(){
 #if YADA_FULL
 void interruptedFlight(){
     auto saved=season::active.exchange(false);
+    RefreshMotion handoff;
+    handoff.wheel(1,1);
+    VERIFY(!handoff.companionFlight(1.05));
+    handoff.launch(10);
+    handoff.landing=10+RefreshMotion::scatterTime();
+    VERIFY(handoff.companionFlight(12.4));
+    VERIFY(!handoff.companionFlight(12.46));
+    VERIFY(12.46+RefreshMotion::recallSeconds<10+RefreshMotion::closeAt());
+    handoff.launch(20);
+    handoff.interrupt(20.7,.5f);
+    VERIFY(handoff.companionFlight(21.09)&&!handoff.companionFlight(21.14));
     for(int hz:{30,60,120,165}){
         for(double age:{.001,.17,.7,1.68,1.94,1.949999,1.95,1.96,2.12,2.23,2.75,3.54}){
             RefreshMotion f;
@@ -530,6 +543,16 @@ void inputSurfaces(){
     VERIFY(direction(-8,-19,true,false)==Axis::Vertical);
     VERIFY(!commit(15,2400,380)&&!commit(64,0,620)&&commit(58,1500,1200));
     VERIFY(commit(160,0,1900)&&!commit(174,-1600,965));
+    WheelStream stream;
+    VERIFY(stream.filter(0,2,true,true)==0);
+    VERIFY(stream.filter(.01,-6,false,true)==-6&&stream.axis==Axis::Vertical);
+    VERIFY(stream.filter(.02,18,true,true)==0);
+    VERIFY(stream.filter(.03,-120,false,false)==-120&&stream.precision);
+    VERIFY(stream.filter(.3,3,true,true)==0);
+    VERIFY(stream.filter(.31,3,true,true)==6&&stream.axis==Axis::Horizontal);
+    VERIFY(stream.filter(.32,-2,true,true)==-2);
+    VERIFY(stream.filter(.34,15,false,true)==0);
+    VERIFY(stream.filter(.6,120,false,false)==120&&!stream.precision);
     WheelTabs tabs;
     VERIFY(tabs.step(1,.7,true,true)==0&&tabs.step(1.06,.52,true,true)==1);
     for(int i=1;i<=8;++i)VERIFY(tabs.step(1.06+.04*i,.7,true,true)==0);
@@ -770,6 +793,7 @@ void liftPaths(){
     printf("Lift, layout change and return geometry guaranteed for %u combinations.\n",tested);
 }
 void railMotion(){
+    VERIFY(rail::top==60&&rail::width(730)==64&&rail::width(1400)==72);
     rail::Splash splash;
     VERIFY(!splash.animating(0)&&splash.retreat(0)==1);
     splash.update(1,true,false);
@@ -789,9 +813,33 @@ void railMotion(){
     splash.update(4,false,true); // Activation without mouse hover.
     splash.update(4.01,false,false);
     VERIFY(splash.retreat(4.2)==0&&splash.retreat(4.5)==1);
+    rail::StoreSlide interrupted;
+    VERIFY(!interrupted.advance(true,0,false));
+    VERIFY(interrupted.offset(true,200)==0);
+    VERIFY(interrupted.advance(false,.25,false));
+    VERIFY(interrupted.position.unit()>.6f);
+    for(int i=0;i<12;++i){
+        float before=interrupted.position.unit();
+        interrupted.advance((i&1)==0,.005,false);
+        VERIFY(std::abs(before-interrupted.position.unit())<.09f);
+    }
     unsigned samples=0;
     for(float w:{620.f,739.f,740.f,1330.f})for(float h:{565.f,647.f,760.f,1440.f}){
         rail::Track track(w,h);
+        VERIFY(track.row(rail::count+1)<=h-80);
+        rail::StoreSlide slide;
+        slide.advance(false,0,false);
+        for(int i=0;i<18;i++){
+            VERIFY(slide.advance(true,.005,false));
+            VERIFY(std::abs(slide.offset(true,track.w)-slide.offset(false,track.w)-track.w)<.001f);
+        }
+        auto mid=slide.position.get();
+        VERIFY(mid>0&&mid<1);
+        slide.advance(false,0,false);
+        VERIFY(slide.position.get()==mid);
+        for(int i=0;i<140;i++)slide.advance(false,.005,false);
+        VERIFY(!slide.position.active()&&slide.offset(false,track.w)==0);
+        VERIFY(!slide.advance(true,.005,true)&&slide.offset(true,track.w)==0);
         VERIFY(track.hit(-1,90)==-1&&track.hit(track.w,91)==-1);
         VERIFY(track.hit(1,rail::top-.01f)==-1&&track.hit(3,track.row(rail::count))==-1);
         VERIFY(track.within(track.w+15)&&!track.within(track.w+77)&&!track.within(-46));
@@ -965,6 +1013,39 @@ void shortcutWave(){
     }
 }
 int main(){
+    {
+        DisplayActivity screen;
+        VERIFY(screen.progressTimer(true,true,true));
+        VERIFY(!screen.progressTimer(false,true,true)&&!screen.progressTimer(true,false,true));
+        VERIFY(!screen.progressTimer(true,true,false));
+        VERIFY(screen.change(true,true)&&!screen.change(true,true));
+        VERIFY(!screen.change(false,true)&&!screen.change(false,false));
+        VERIFY(!screen.progressTimer(true,true,true));
+        VERIFY(screen.change(true,false)&&!screen.asleep());
+        VERIFY(screen.change(false,true)&&!screen.change(true,true));
+        VERIFY(!screen.change(true,false)&&screen.asleep());
+        VERIFY(screen.change(false,false)&&screen.progressTimer(true,true,true));
+    }
+    for(int hz:{60,90,120,144,165,200,240,360}){
+        using playbackMotion::period;
+        VERIFY(period(hz,false,true,false)==0);
+        VERIFY(period(hz,true,false,false)==0);
+        VERIFY(period(hz,true,true,true)==0);
+        auto seconds=period(hz,true,true,false);
+        VERIFY(seconds<=1./60.);
+        VERIFY(std::abs(seconds*hz-(hz>=120?hz/60:0))<1e-6);
+    }
+    {
+        ScrollMotion list;
+        list.bounds(1000,300,false);
+        list.to(100);
+        VERIFY(!playbackMotion::settling(list,1));
+        list.jump(99.6);
+        list.to(100);
+        VERIFY(playbackMotion::settling(list,1)&&!playbackMotion::settling(list,2));
+        list.wheel(20,false);
+        VERIFY(!playbackMotion::settling(list,1));
+    }
     season::active=bool(YADA_NEW_YEAR);
     shortcutWave();
     for(int hz:{30,60,120}){

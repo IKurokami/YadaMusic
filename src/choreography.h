@@ -45,7 +45,13 @@ enum class IslandMode { Rest,Playback,Lyric,Upcoming,Track,Loading,Notice,Editin
 struct TitleBar {
     float width;
     bool bigSur=false;
-    static constexpr float left=72;
+    static constexpr float left=72,materialTop=56;
+    float paneRight=0,paneLeft=left;
+    float laneEnd()const{return paneRight>0?paneRight:right();}
+    Rect materialSearch(float limit)const{
+        float size=std::min(limit,laneEnd()-paneLeft);
+        return {paneLeft+(laneEnd()-paneLeft-size)*.5f,14,size,40};
+    }
     float minimum()const{return bigSur?142.f:left;}
     static constexpr float musicCenter=34.f;
     static constexpr float musicTop=musicCenter+32.f;
@@ -67,17 +73,14 @@ struct TitleBar {
     bool addLabel()const{return width>=880;}
     float right()const{return width-(bigSur?16:148);}
     Rect home()const{
-        float start=wordmark()?236.f:76.f;
-        if(bigSur){
-            start=wordmark()?231.f:minimum();
-            return {start,musicCenter-19,std::min(526.f,right()-(addLabel()?226.f:124.f)-start),38};
-        }
-        float end=width-(addLabel()?368.f:310.f);
-        return {start,15,std::min(556.f,end-start),46};
+        if(!bigSur)return materialSearch(464);
+        float start=wordmark()?231.f:minimum();
+        return {start,musicCenter-19,std::min(526.f,right()-(addLabel()?226.f:124.f)-start),38};
     }
     Rect expanded(bool editing)const{
+        if(!bigSur)return materialSearch(editing?640.f:548.f);
         auto base=home();
-        float end=editing?right()-6:bigSur?right()-112:width-262;
+        float end=editing?right()-6:right()-112;
         float limit=editing?640.f:592.f;
         float x=std::clamp(end-limit,minimum(),base.x);
         return {x,base.y,std::min(limit,end-x),base.h};

@@ -3,7 +3,7 @@
 #include "platform.h"
 #include <d3d11.h>
 
-struct ID2D1DeviceContext;
+#include <d2d1_1.h>
 
 namespace pm {
 // A persistent mesh, rendered into a small supersampled surface. The main
@@ -17,10 +17,12 @@ class Starship {
     ComPtr<ID3D11DepthStencilView> depth;
     ComPtr<ID3D11RasterizerState> raster;
     ComPtr<ID3D11ShaderResourceView> image;
+    ComPtr<ID2D1Bitmap1> surface;
     UINT count{},resolution{};
 public:
     static void silhouette(ID2D1DeviceContext*,float x,float y,float scale,float turn);
     bool init(ID3D11Device*,bool software);
-    ID3D11ShaderResourceView* render(ID3D11DeviceContext*,float time,float phase,float open);
+    ID3D11ShaderResourceView* render(ID3D11DeviceContext*,float time,float phase,float open,float bank=0);
+    ID2D1Bitmap1* view(ID2D1DeviceContext*);
 };
 }

@@ -11,10 +11,10 @@ inline float previewRadius(float progress){
     return std::lerp(8.f,15.f,progress);
 }
 inline float tileRadius(Rect b){
-    return std::min({15.f,.25f*b.w,.25f*b.h});
+    return std::min({10.f,.18f*b.w,.18f*b.h});
 }
 inline float controlRadius(Rect b){
-    return std::min({10.f,.3f*b.w,.3f*b.h});
+    return std::min({7.f,.22f*b.w,.22f*b.h});
 }
 // Preserve neutral content surfaces. Album colour is confined to the
 // translucent sidebar and player so the action blue remains recognizable.

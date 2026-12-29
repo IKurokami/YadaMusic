@@ -23,6 +23,14 @@ struct RefreshMotion {
     double interruptedAt{};
     float interruptedPhase{},side{},exitHeight{};
     bool interrupted()const{return interruptedAt!=0;}
+    // Give the mesh back while the page is still settling, before the
+    // offscreen trajectory loses its last valid position.
+    static constexpr double recallSeconds=.17;
+    bool companionFlight(double now)const{
+        if(interrupted())return exitProgress(now)<.69f;
+        if(running())return phase(now)<WingFlight::burst+.75f*WingFlight::duration;
+        return distance>0&&(!wheelEnd||armed());
+    }
     float exitProgress(double time)const{
         if(!interrupted())return 0;
         return std::clamp(float((time-interruptedAt)/.62),0.f,1.f);

@@ -84,7 +84,7 @@ void App::commitQueueSwipe(int direction,double velocity){
             if(before.split!=after.split)
                 rows.moveDivider(before,after,from,rows.raised,stride);
         };
-        if(dest.page==Page::Queue)sync(pageRows,false,68);
+        if(dest.page==Page::Queue)sync(pageRows,false,songStride());
         if(upNext.open&&size_t(s.row.slot)!=s.cursor)sync(trayRows,true,62);
     }
     request();

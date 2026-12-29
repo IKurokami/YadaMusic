@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "ui/app.h"
+#include "ui/plugin_tree.h"
+#include "plugins/views.h"
+#include "ui/sur.h"
+#include "plugins/runtime.h"
+
+namespace pm {
+static void pluginBadge(Canvas& canvas,const plugins::Package& package,Rect r){
+    if(package.category=="Social"||package.category=="Community"){
+        bool social=package.category=="Social";
+        canvas.gradient(r,r.w*.2f,Color::rgb(social?0x8090ff:0xff7464),Color::rgb(social?0x493dd3:0xde0631));
+        canvas.icon(social?ic::headphones:ic::subtitles,r,r.w*.60f,Color::rgb(0xffffff),true);
+        return;
+    }
+    if(package.category=="Music"){
+        canvas.gradient(r,r.w*.2f,Color::rgb(0xfe82ac),Color::rgb(0xc0286e));
+        canvas.icon(ic::album,r,r.w*.66f,Color::rgb(0xffffff),true);
+        return;
+    }
+    canvas.gradient(r,r.w*.20f,Color::rgb(0x3994ff),Color::rgb(0x174dc0));
+    canvas.icon(ic::grid_view,r,r.w*.53f,Color::rgb(0xffffff),true);
+}
+#include "plugin_code.inl"
+#include "plugin_studio.inl"
+void App::pluginStore(){
+    if(extensions.section==plugins::Code&&extensions.confirm==plugins::Cancel){
+        auto entry=extensions.find(extensions.selected);
+        if(entry&&entry->display().bundle){pluginCode(*entry);return;}
+    }
+    const bool sidebarSearch=mainRect.x>=150;
+    const bool detail=extensions.find(extensions.selected)!=nullptr;
+    float w=std::min(mainRect.w-36,extensions.section==plugins::Code?1480.f:1090.f);
+    float x=mainRect.cx()-w*.5f,y=(sidebarSearch&&canvas.bigSur&&extensions.section!=plugins::Panel?mainRect.y:pageContent().y)+14;
+    beginScroll(y);
+    if(!sidebarSearch&&!detail){
+        const float height=canvas.bigSur?38.f:52.f;
+        Rect field{x,y,w,height};
+        auto& n=node({A::Field,99},field,L"Search plugins");
+        n.edit=true;
+        canvas.box(field,height*.5f,canvas.bigSur?theme.low:theme.high);
+        animatedIcon(n,ic::search,{x+10,y,32,height},21,theme.sub);
+        Rect text{x+49,y,w-95,height};
+        if(settingsQuery.empty())canvas.text(L"Search plugins",text,15,theme.sub);
+        if(!modal&&!searchFocus&&typing){
+            focus=n.key;
+            editText(text,settingsQuery,theme.ink,theme.accent);
+        }else canvas.text(settingsQuery,text,14,theme.ink);
+        if(!settingsQuery.empty())button(A::ClearSearch,{field.r()-41,field.cy()-16,32,32},ic::close,L"Clear plugin search",{},theme.sub,18);
+        y+=height+10;
+    }
+    pluginPage(x,y,w,detail?Str{}:searchKey(trim(settingsQuery)));
+    endScroll(y+38);
+}
+
+void App::pluginPage(float x,float& y,float w,View search){
+    namespace ext=plugins;
+    auto& s=extensions;
+
+    auto action=[](ext::Operation op,int slot=0){return Action{A::Plugin,Id(op),slot};};
+    auto item=[&](ext::Operation op,View text,bool primary=false,int slot=0,bool danger=false){
+        auto r=Rect{x,y,w,canvas.bigSur?36.f:43.f};
+        y=r.b()+5;
+        if(screen(r).intersect(scroller).h<=0)return;
+        pill(action(op,slot),r,0,text,primary?theme.accent:theme.low,
+             primary?theme.onAccent:danger?theme.red:theme.ink,primary,14);
+    };
+    auto line=[&](View text,float h=25,bool heading=false){
+        canvas.text(text,{x+3,y,w-6,h},heading?16.f:13.f,heading?theme.ink:theme.sub,heading?700:490);
+        y+=h;
+    };
+    auto paragraph=[&](View text){
+        // Text in a permissions prompt must remain readable at narrow widths.
+        while(!text.empty()){
+            size_t n=std::min(text.size(),size_t(std::max(12.f,w/6)));
+            while(n>1&&canvas.text(text.substr(0,n),{0,0,4096,24},13,{},490)>w-8)--n;
+            if(n<text.size()){
+                auto split=text.substr(0,n).rfind(L' ');
+                if(split!=View::npos&&split)n=split;
+                if(text[n-1]>=0xd800&&text[n-1]<0xdc00&&n>1)--n;
+            }
+            line(text.substr(0,n),20);
+            text.remove_prefix(n);while(!text.empty()&&text.front()==' ')text.remove_prefix(1);
+        }
+        y+=9;
+    };
+    auto access=[&](const ext::Package& p,const ext::Package* previous=nullptr){
+        if(p.permissions.empty())line(L"No additional access");
+        for(auto& key:p.permissions){
+            View explanation;
+            if(key=="ui")explanation=L"Show cards, buttons and notifications";
+            else if(key=="theme")explanation=L"Read appearance and change accent colors";
+            else if(key=="player.layout")explanation=L"Change Now Playing and taskbar layout";
+            else if(key=="track.read")explanation=L"Read song metadata and playback progress";
+            else if(key=="queue.read")explanation=L"Read the queue and current position";
+            else if(key=="library.read")explanation=L"Read library metadata";
+            else if(key=="lyrics.read")explanation=L"Read lyrics and the current line";
+            else if(key=="storage")explanation=L"Save private plugin settings on this device";
+            else if(key=="playback.control")explanation=L"Read progress and control playback";
+            else if(key=="queue.control")explanation=L"Jump in the queue, shuffle and repeat";
+            else if(key=="audio")explanation=L"Read and change volume and normalization";
+            else if(key=="navigation")explanation=L"Open pages in YadaMusic";
+            else if(key=="overlay")explanation=L"Draw over the player and read pointer gestures inside YadaMusic";
+            else if(key=="local.textures")explanation=L"Load local PNG sheets in this plugin’s graphics folder";
+            else if(key=="window.read")explanation=L"Read window size and foreground state";
+            else if(key=="playlists.read")explanation=L"Read playlist names and song counts";
+            else if(key=="library.control")explanation=L"Change likes and save bookmarks when you click a command";
+            else if(key=="room.read")explanation=L"Read whether you are in a listening room";
+            else if(key=="music.source")explanation=L"Offer HTTPS audio streams for you to open";
+            else if(key=="native")explanation=L"Full access through native C++ code";
+            else explanation=L"Unknown permission";
+            auto prefix=previous&&!previous->allows(key)?L"New   ·   ":L"•  ";
+            paragraph(Str(prefix)+Str(explanation));
+        }
+    };
+    if(!s.ready){line(L"Loading Plugin Store…");return;}
+    auto selected=s.find(s.selected);
+    if(selected){
+        auto& e=*selected;
+        if(s.confirm==ext::Cancel){pluginStudio(x,y,w,e);return;}
+        auto& p=s.confirm==ext::Rollback?e.prior:s.confirm==ext::Remove?e.installed:e.display();
+        canvas.text(wide(p.name),{x,y,w,35},21,theme.ink,740);y+=40;
+        line(wide(p.author+"   ·   v"+p.version+"   ·   "+p.license+"   ·   API "+std::to_string(p.api)));
+        if(s.confirm!=ext::Cancel){
+            const bool removing=s.confirm==ext::Remove;
+            line(removing?L"Remove plugin and its settings?":L"Review access",33,true);
+            if(!removing){
+                if(p.allows("native"))paragraph(L"Native C++ runs with full access to the player and your Windows account. Enable only trusted packages.");
+                paragraph(wide(p.description));
+                access(p,e.installed?&e.installed:nullptr);
+                paragraph(L"Only install plugins you trust. You can disable a plugin at any time.");
+                if(p.allows("native"))item(ext::Code,L"View plugin source");
+                else if(p.review>=0)item(ext::Source,L"View source on GitHub");
+            }
+            item(ext::Confirm,removing?L"Remove plugin":s.confirm==ext::Rollback?L"Restore previous version":
+                 e.installed?L"Install update":L"Install and enable",!removing,0,removing);
+            item(ext::Cancel,L"Cancel");
+            return;
+        }
+    }
+    #include "plugin_play.inl"
+    const auto blue=Color::rgb(dark?0x489eff:0x087cff);
+    const bool categories=s.filter==ext::Categories;
+    auto categoryTitle=categories?L"Categories":s.filter==ext::Updates?L"Updates":s.filter==ext::Installed?L"Installed":L"Discover";
+    canvas.text(categoryTitle,{x,y,w-42,36},24,theme.ink,740);
+    button(action(ext::Refresh),{x+w-34,y,34,34},ic::refresh,L"Refresh catalog",{},blue,19);
+    y+=47;
+    if(categories){
+        int columns=w<460?1:w<720?2:3;
+        std::set<std::string> seen;
+        int n=0;
+        for(int i=0;i<int(s.entries.size());i++){
+            auto& p=s.entries[i].display();
+            if(s.entries[i].blocked||!seen.insert(p.category).second)continue;
+            Rect r{x+(n%columns)*w/columns,y+(n/columns)*48.f,w/columns-18,46};
+            auto& c=node(action(ext::Category,i),r,wide(p.category),s.category==p.category);
+            canvas.box(r,5,blue.alpha(s.category==p.category?.105f:c.hover.unit()*.055f));
+            canvas.icon(p.allows("overlay")?ic::star:p.allows("theme")?ic::palette:ic::music_note,{r.x+4,r.y,34,46},23,
+                Color::rgb(p.allows("overlay")?0xf78b26:0x169aff),true);
+            canvas.text(wide(p.category),{r.x+46,r.y,r.w-48,46},14,theme.ink,550);
+            canvas.line(r.x+45,r.b(),r.r(),r.b(),1,theme.ink.alpha(.1f));++n;
+        }
+        y+=48*((n+columns-1)/columns)+25;
+        line(s.category.empty()?L"All plugins":wide(s.category),37,true);y+=6;
+    }
+    if(search.empty()&&s.filter==ext::Installed)pluginPanel(x,y,w);
+    // Keep a lone entry full width. Larger catalogs use two compact lists.
+    int columns=w>=790&&s.entries.size()>1?2:1;
+    float tile=(w-(columns-1)*26)/columns;
+    int shown=0;
+    for(int i=0;i<int(s.entries.size());++i){
+        auto& e=s.entries[i];auto& p=s.filter==ext::Installed&&e.installed?e.installed:e.display();
+        if(s.filter==ext::Installed&&!e.installed)continue;
+        if(s.filter==ext::Updates&&(!e.update()||e.blocked))continue;
+        if((categories||s.filter==ext::Browse)&&(!e.offered||e.blocked))continue;
+        if(categories&&!s.category.empty()&&p.category!=s.category)continue;
+        if(!search.empty()&&!searchKey(wide(p.name+" "+p.author+" "+p.category+" "+p.description+" "+p.id)).contains(search))continue;
+        if(!shown&&s.filter==ext::Browse&&search.empty()&&p.bundle&&p.bundle->images.contains("cover.png")){
+            float height=std::min(285.f,w*.315f);
+            Rect card{x,y,w,height};
+            node(action(ext::Details,i),card,wide(p.name));
+            pluginImage(p,"cover.png",card,9);y+=height+22;
+            line(L"Featured plugins",36,true);
+        }
+        Rect r{x+(shown%columns)*(tile+26),y,tile,88};
+        if(++shown%columns==0)y+=89;
+        if(screen(r).intersect(scroller).h<=0)continue;
+        auto& c=node(action(ext::Details,i),r,wide(p.name));
+        canvas.box(r,7,theme.ink.alpha(c.hover.unit()*.04f));
+        Rect badge{r.x+3,r.y+13,62,62};
+        if(!pluginImage(p,"icon.png",badge,12))pluginBadge(canvas,p,badge);
+        canvas.text(wide(p.name),{r.x+80,r.y+9,tile-180,26},16,theme.ink,670);
+        canvas.text(wide(p.description),{r.x+80,r.y+34,tile-180,20},13,theme.sub);
+        auto version=e.update()?"Installed "+e.installed.version+"  →  "+e.offered.version:p.version;
+        canvas.text(wide(p.author+"   ·   "+version),{r.x+80,r.y+55,tile-175,19},12,theme.sub,540);
+        auto label=e.blocked?L"Blocked":!p.compatible()?(p.edition=="full"?L"Full only":p.edition=="lite"?L"Lite only":L"Unavailable"):
+            e.update()?L"Update":e.installed?L"Open":L"Get";
+        Rect tag{r.r()-86,r.cy()-14,82,28};
+        canvas.box(tag,12,blue.alpha(.09f));canvas.text(label,tag,13,blue,700,Mid);
+        canvas.line(r.x+80,r.b(),r.r(),r.b(),1,theme.ink.alpha(.10f));
+    }
+    if(shown%columns)y+=89;
+    if(!shown)line(!search.empty()?L"No matching plugins":s.filter==ext::Updates?L"All plugins are up to date":L"No plugins here yet",55);
+    y+=18;
+    if(s.filter==ext::Installed&&shown)item(ext::AllOff,L"Disable all plugins");
+    line(s.status);
+
+}
+}

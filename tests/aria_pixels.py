@@ -2,6 +2,7 @@
 Usage: py tests/aria_pixels.py APP.EXE REFERENCE.EXE OUTPUT_DIR [--references-only]
 The synthetic fixture needs no osu! installation, account or network access.
 """
+import tempfile
 import json
 from pathlib import Path
 import shutil
@@ -64,6 +65,10 @@ Combo2 : 89,195,255
 """, encoding='utf-8')
 samples = [('approach',1810),('hit',2025),('snake',3100),('bezier',4625),
            ('repeat',5100),('tail',5810),('arc',7800),('spinner',10500)]
+if '--references-only' not in sys.argv:
+    profile = Path(tempfile.mkdtemp(dir=out))
+    test = next(p/'plugin_market_test.exe' for p in [app.parent,app.parent.parent] if (p/'plugin_market_test.exe').exists())
+    subprocess.run([test,profile,app.parent/'PluginStore','native-osu'], check=True)
 report=[]
 for name,ms in samples:
     w,h = (1280,720) if name in ('bezier','spinner') else (980,660)
@@ -74,7 +79,7 @@ for name,ms in samples:
         continue
     dest=out/(name+'.png')
     dest.unlink(missing_ok=True)
-    subprocess.run([app,'--profile',out/'profile','--mute','--page','library',
+    subprocess.run([app,'--profile',profile,'--mute','--page','library',
                     '--osu-fixture',fixture,'--osu-song','1','--osu-difficulty','1',
                     '--at',str(ms/1000),'--snapshot',dest,'--size',f'{w}x{h}','--dpi','96'],
                     cwd=app.parent,timeout=35,check=True)

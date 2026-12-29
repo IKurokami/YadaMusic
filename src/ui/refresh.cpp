@@ -89,6 +89,38 @@ void App::advanceRefresh(){
 }
 
 #if YADA_FULL
+void App::CompanionWing::dock(Pose destination,double now){
+    if(!joined){start=current;joined=now;}
+    refreshing=true;target=destination;departed=0;
+}
+
+App::CompanionWing::Pose App::CompanionWing::fly(Pose desired,double now,float phase,float open){
+    auto arc=[](Pose a,Pose b,float t){
+        float u=flow::smooth(t);
+        float bend=4*u*(1-u);
+        return Pose{std::lerp(a.x,b.x,u)+.17f*(b.y-a.y)*bend,
+                    std::lerp(a.y,b.y,u)-.17f*(b.x-a.x)*bend,
+                    std::lerp(a.scale,b.scale,u),a.turn+std::remainder(b.turn-a.turn,6.2831853f)*u,
+                    std::lerp(a.bank,b.bank,u)+.36f*bend};
+    };
+    if(refreshing){
+        float progress=phase<0?std::min(.85f,open)*std::min(1.f,float(now-joined)/.34f):
+            std::max(std::min(.85f,open),flow::smooth(phase/.48f))*std::min(1.f,float(now-joined)/.34f);
+        current=arc(start,target,progress);
+        if(phase>=.48f){
+            current=target;
+            if(phase>=WingFlight::burst+WingFlight::duration)current.scale=0;
+            return {}; // The refresh shader now owns the same mesh.
+        }
+    }else{
+        if(joined){start=current;joined=0;departed=now;}
+        if(departed&&now-departed<RefreshMotion::recallSeconds)
+            current=arc(start,desired,float((now-departed)/RefreshMotion::recallSeconds));
+        else{departed=0;current=desired;}
+    }
+    return current;
+}
+
 void App::drawRefresh(){
 #if YADA_NEW_YEAR
     if(season::festive()){drawNewYearRefresh();return;}
@@ -132,6 +164,15 @@ void App::drawRefresh(){
     float glance=f.exitProgress(clock);
     auto corners=paneCorners(view);
     if(canvas.bigSur)corners.top={0,0};
+    if(wing.present&&overlays){
+        if(f.companionFlight(clock)){
+            auto route=WingFlight::at(t,view.w,offset,glance,f.side);
+            wing.dock({cx+route.x,cy+route.y,wingScale*route.zoom,route.turn,0},clock);
+        }
+        // Only one renderer may own the aircraft. A wheel nudge below
+        // the launch threshold stays with the interactive overlay.
+        if(!wing.refreshing||t<.48f)wingScale=0;
+    }
     bool drawn=canvas.stardust({view,field,age,t,offset,cy,wingScale,open,
                                motion,mainRect,f.origin,theme.bg,
                                f.photos,f.targets,glance,f.side},f.before,corners);

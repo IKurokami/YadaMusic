@@ -38,6 +38,11 @@ target/
 
 # Non-essential docs and auxiliary dev scripts (keep only build/test essentials)
 /docs/*
+!/docs/benchmarks/
+/docs/benchmarks/**
+!/docs/benchmarks/v*/
+!/docs/benchmarks/v*/README.md
+!/docs/benchmarks/v*/*.csv
 !/docs/DDJ-FLX4.md
 !/docs/deck-export.md
 !/docs/Vocals.md
@@ -52,6 +57,8 @@ target/
 !/tools/build.cmd
 !/tools/compile.cmd
 !/tools/render_decks.py
+!/tools/plugin_review.py
+!/tools/plugin_market.py
 !/tools/build-ffmpeg.sh
 
 # Logs, profiling, and temporary files

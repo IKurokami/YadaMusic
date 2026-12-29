@@ -1,0 +1,21 @@
+#include "plugins/store.h"
+namespace pm::plugins {
+unsigned apiLevel(){return @YADA_COMMUNITY_API@;}
+std::string_view bundledMarket(){
+    static const unsigned char data[]={@YADA_MARKET@};
+    return {reinterpret_cast<const char*>(data),data[0]?sizeof(data):0};
+}
+std::string_view bundled(){
+    static const unsigned char data[]={@YADA_CATALOG@};
+    return {reinterpret_cast<const char*>(data),sizeof(data)};
+}
+std::shared_ptr<const Bundle> nativeSources(std::string_view id){
+    auto result=std::make_shared<Bundle>();
+    @YADA_NATIVE_SOURCES@
+    return result;
+}
+std::string_view nativeManifest(){
+    static const unsigned char data[]={@YADA_NATIVE@};
+    return {reinterpret_cast<const char*>(data),sizeof(data)};
+}
+}

@@ -165,6 +165,7 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         else if(vertical&&modal&&p.tone!=Tone::Glass&&p.tone!=Tone::Soft)bg=bg.alpha(.69f);
         // Assigned roles are read-only but still need to identify the singer.
         if(p.disabled&&!(p.tone==Tone::Role&&p.checked)){bg=bg.alpha(.50f);ink=ink.alpha(.36f);}
+        if(nativeUI&&nativeFace(n,b,p.icon,bg,ink,p.caption||!p.icon,font))continue;
         if(canvas.bigSur){
             float h=n.hover.unit(),down=n.press.unit(),sel=n.color.unit();
             auto face=b.center(b.w,std::min(32.f,b.h));
@@ -201,42 +202,22 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         bool filled=p.checked||p.filled||command;
         if(p.tone==Tone::Play){
             float d=std::min(canvas.bigSur?34.f:45.f,.79f*std::min(b.w,b.h))*(1-.055f*press);
+            if(!reduce)d*=1+.09f*hover+.32f*hover*(1-hover);
             canvas.play(center.center(d,d),n.select.unit(),glyphInk);
         }else if(vertical){
             float left=p.icon?51.f:18.f;
-            if(p.icon)canvas.icon(p.icon,{center.x+12,center.y,30,center.h},canvas.bigSur?18:21, canvas.bigSur||p.tone==Tone::Danger?glyphInk:theme.accent,filled);
+            if(p.icon)animatedIcon(n,p.icon,{center.x+12,center.y,30,center.h},canvas.bigSur?18:21, canvas.bigSur||p.tone==Tone::Danger?glyphInk:theme.accent,filled);
             titleLine(n,p.name,{center.x+left,center.y,b.w-left-(p.checked?40:14),b.h},font,ink,620);
             if(p.checked)canvas.icon(ic::check,{b.r()-39,center.y,30,b.h},20,ink,true);
         }else if(p.caption||!p.icon){
             float prefix=p.icon?24.f:0.f;
             float width=std::min(b.w-8,textWidth[i]+prefix+2);
             float x=center.cx()-width*.5f;
-            if(p.icon)canvas.icon(p.icon,{x,center.y,19,b.h},19,glyphInk,filled);
+            if(p.icon)animatedIcon(n,p.icon,{x,center.y,19,b.h},19,glyphInk,filled);
             canvas.text(labels[i],{x+prefix,center.y,width-prefix,b.h},font,ink,620,Mid);
         }else{
             float iconSize=p.tone==Tone::Transport?std::min(32.f,b.h*.56f):std::min(22.f,b.h*.56f);
-            if(canvas.bigSur){
-                canvas.icon(p.icon,center,iconSize*(.93f-.06f*press),glyphInk,filled);
-                continue;
-            }
-            float size=iconSize*(1+.045f*hover-.065f*press+.025f*n.select.get());
-            float angle=0;
-            if(p.icon==ic::favorite){
-                float pop=4*n.select.unit()*(1-n.select.unit());
-                size*=1+.29f*pop;angle=-16*pop;
-                if(n.selected&&pop>.01f){
-                    for(int k=0;k<6;k++){
-                        float phi=k*1.0472f-.42f,dist=iconSize*(.49f+.31f*n.select.unit());
-                        canvas.circle(center.cx()+dist*std::cos(phi),center.cy()+dist*std::sin(phi),1.7f*pop,ink.alpha(pop));
-                    }
-                }
-            }
-            if(p.icon==ic::shuffle||p.icon==ic::repeat||p.icon==ic::repeat_one)
-                angle=-34*press+11*hover;
-            if(p.icon==ic::refresh)angle=press*90+hover*45;
-            if(p.icon==ic::skip_next||p.icon==ic::chevron_right)center.x+=2*hover+2*press;
-            if(p.icon==ic::skip_previous||p.icon==ic::chevron_left)center.x-=2*hover+2*press;
-            canvas.rotatingIcon(p.icon,center,std::round(size*2)*.5f,ink,angle,p.filled||p.checked);
+            animatedIcon(n,p.icon,center,canvas.bigSur?iconSize*.93f:iconSize,glyphInk,filled);
         }
     }
 }

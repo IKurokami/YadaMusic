@@ -17,7 +17,11 @@ void App::breakFollow(bool side){
 ScrollMotion* App::gestureSurface(Drag::Type type){
     using T=Drag::Type;
     switch(type){
-    case T::PageScroll:return &scroll;
+    case T::PageScroll:
+        if(dest.page==Page::Plugins&&extensions.section==plugins::Code&&
+           extensions.confirm==plugins::Cancel&&!extensions.selected.empty()&&pluginTreeBounds.has(drag.x,drag.y))
+            return &pluginTreeScroll;
+        return &scroll;
     case T::PanelLyrics:return &panelLyrics.scroll;
     case T::PreviewList:return peek.browsing()?&peek.stack.back().list:nullptr;
     case T::MenuScroll:return modal?&menuScroll():nullptr;
@@ -66,7 +70,7 @@ App::TabNeighbors App::tabGestures(Action target)const{
 }
 bool App::gestureStart(float x,float y){
     using T=Drag::Type;
-    wheelTabs={};
+    wheelTabs={};wheelStream={};
     if(drag.type!=T::None)cancelGesture();
     if(!loaded)return false;
     if(pullRefresh.wheelEnd)pullRefresh.cancel();
@@ -112,7 +116,7 @@ bool App::gestureStart(float x,float y){
         }
     }
     const float edge=touching?42.f:32.f;
-    const rail::Track track(canvas.w(),canvas.h(),canvas.bigSur);
+    const rail::Track track(canvas.w(),canvas.h(),canvas.bigSur,nativeSidebarCount());
     const bool inPlayer=current&&playerRect.has(x,y);
     if(islandStart(n,x,y))return true;
     if(islandPull.pinned)return false;
@@ -129,7 +133,7 @@ bool App::gestureStart(float x,float y){
         if(!armQueueHold(x,y,true)&&menuScroll().maximum()<=0)return false;
         vertical=T::MenuScroll;
     }else if(pages.menu){
-        if(!pages.sheet.has(x,y)&&!brandRect().has(x,y)){toggleDrawer(false);return true;}
+        if(!pages.sheet.has(x,y)&&!drawerButtonRect().has(x,y)){toggleDrawer(false);return true;}
         horizontal=T::Drawer;
     }else if(pages.recent){
         if(!pages.count())return true;
@@ -168,7 +172,11 @@ bool App::gestureStart(float x,float y){
     }else if(appleLyrics()){
         if(canScroll&&scroller.has(x,y))vertical=T::PageScroll;
         if(x<edge)horizontal=T::Back;
-    }else if(!expanded&&(!canvas.bigSur||track.w<150)&&(type==A::Nav||!n)&&track.hit(x,y)>=0){
+    }else if(!expanded&&dest.page==Page::Plugins&&extensions.section==plugins::Code&&
+             extensions.confirm==plugins::Cancel&&!extensions.selected.empty()&&pluginTreeBounds.has(x,y)){
+        vertical=pluginTreeScroll.maximum()>0?T::PageScroll:T::Ignore;
+    }else if(!expanded&&(!canvas.bigSur||track.w<150)&&!storeRail.position.active()&&
+             !(dest.page==Page::Plugins)&&(type==A::Nav||!n)&&track.hit(x,y)>=0){
         drag.slot=track.hit(x,y);
         vertical=T::Rail;
         if(x<edge)horizontal=T::Drawer;
@@ -422,7 +430,8 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
             reorder={};reorder.from=reorder.to=drag.slot;reorder.id=items[drag.slot];
             reorder.grab=drag.initial;reorder.lift.to(1);break;
         case T::Back:
-            backPreview=!expanded&&!upNext.open&&!reduce&&!dest.viaPanel&&!backstack.empty()&&
+            backPreview=!(dest.page==Page::Plugins&&!extensions.selected.empty())&&
+                !expanded&&!upNext.open&&!reduce&&!dest.viaPanel&&!backstack.empty()&&
                 ((previewReady&&canvas.hasPrevious())||backstack.back().preview);
             backDrag.jump(0);break;
         case T::Drawer:drag.initial=pages.drawer.unit();toggleDrawer(true);break;
@@ -693,7 +702,15 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
     }
 #endif
     if(decks.contact.active||mixDrag.held||!delta||touchId||drag.type!=Drag::Type::None||pressed||textDragging)return;
+    delta=wheelStream.filter(now(),delta,horizontalAxis,fine);
+    if(!delta)return;
+    fine=wheelStream.precision;
+    horizontalAxis=wheelStream.axis==gesture::Axis::Horizontal||(horizontalAxis&&!fine);
     if(queueSwipe.motion.open()){queueSwipe.motion.close();request();}
+    // Precision touchpads keep emitting wheel packets after the fingers
+    // lift. Never let that tail move the destination of a closing folder.
+    if(!modal&&peek.key&&!peek.shown()&&peek.action.type==A::Collection&&
+       peek.browsing()&&peek.stack.back().kind==PreviewKind::Folder)return;
     // Only an explicitly held preview can own the wheel.
     if(peek.held)return;
     if(!modal&&peek.shown()&&(peek.pinned||(peek.browsing()&&peek.contains(mx,my)))){
@@ -710,6 +727,7 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
     if(pages.recent){
         if(!pages.count())return;
         if(pages.wide){focus=0;keyboard=true;}
+        if(horizontalAxis)delta=-delta;
         if(!fine)stepRecent(delta<0?1:-1);
         else{
             pages.offset.to(std::clamp(pages.offset.goal-delta/260.,0.,double(pages.count()-1)));
@@ -718,9 +736,18 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
         }
         return;
     }
-    if(!modal&&(pages.menu||searchFocus||(!coverLyrics&&!immersive&&!appleLyrics()&&island.shell.has(mx,my))))return;
+    if(!modal&&(pages.menu||searchFocus||(!coverLyrics&&!immersive&&!appleLyrics()&&(canvas.bigSur||island.presenting())&&island.shell.has(mx,my))))return;
+    if(!modal&&dest.page==Page::Plugins&&extensions.section==plugins::Code&&
+       extensions.confirm==plugins::Cancel&&extensions.find(extensions.selected)&&pluginTreeBounds.has(mx,my)){
+        if(!horizontalAxis&&wheelLines&&pluginTreeScroll.maximum()>0){
+            const auto amount=wheelLines==WHEEL_PAGESCROLL?pluginTreeScroll.page()*.9:28.*wheelLines;
+            pluginTreeScroll.advanceTo(now());pluginTreeScroll.wheel(-double(delta)/WHEEL_DELTA*amount,fine);
+            request();
+        }
+        return;
+    }
     if(!modal||dialog()==Dialog::Together){
-        if(auto n=at(mx,my);!horizontalAxis&&n&&n->action.type==A::Volume){
+        if(auto n=at(mx,my);n&&n->action.type==A::Volume&&(!horizontalAxis||(fine&&!n->vertical))){
             setVolume((muted?0:volume)+delta/120.f*.04f);return;
         }
         if(auto n=at(mx,my);n&&n->range&&!horizontalAxis&&(n->dial||n->action.type==A::Band)){
@@ -793,7 +820,7 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
         if(pullRefresh.active()&&delta<0)return;
     }
     if(!owner||owner->maximum()<=0)return;
-    double unit=horizontalAxis?24.:32.;
+    double unit=horizontalAxis&&!fine?24.:32.;
     double distance=units==WHEEL_PAGESCROLL?owner->page()*.9:std::min(.92*owner->page(),unit*units);
     owner->advanceTo(now());
     if(owner==&scroll&&dest.page==Page::Queue)startup::once(startup::log.wheel);

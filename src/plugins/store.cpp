@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "plugins/market.h"
+#include <nlohmann/json.hpp>
+#include <charconv>
+#include <fstream>
+#include <ranges>
+
+namespace pm::plugins {
+std::shared_ptr<const Bundle> nativeSources(std::string_view id);
+namespace {
+using Json=nlohmann::json;
+void require(bool b){if(!b)throw std::runtime_error("Invalid plugin data");}
+Json decode(std::string_view text){
+    return Json::parse(text,[](int depth,auto,auto&){require(depth<18);return true;});
+}
+std::string field(const Json& j,const char* key,size_t max=80){
+    auto s=j.at(key).get<std::string>();
+    require(!s.empty()&&s.size()<=max&&s.find_first_of("\r\n\t")==s.npos&&s.find('\0')==s.npos);
+    return s;
+}
+bool validId(std::string_view id){
+    return !id.empty()&&id.size()<=48&&id.front()>='a'&&id.front()<='z'&&
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-")==id.npos;
+}
+std::array<unsigned,3> version(std::string_view text){
+    std::array<unsigned,3> v{};
+    for(size_t i=0;i<3;++i){
+        auto end=text.find('.');
+        require((i==2)==(end==text.npos));
+        auto part=text.substr(0,end);
+        require(part.size()&&part.size()<=6&&(part.size()==1||part[0]!='0'));
+        auto r=std::from_chars(part.data(),part.data()+part.size(),v[i]);
+        require(r.ec==std::errc{}&&r.ptr==part.data()+part.size());
+        if(i<2)text.remove_prefix(end+1);
+    }
+    return v;
+}
+uint32_t rgb(std::string_view hex){
+    require(hex.size()==7&&hex.front()=='#');
+    uint32_t value{};
+    auto r=std::from_chars(hex.data()+1,hex.data()+7,value,16);
+    require(r.ec==std::errc{}&&r.ptr==hex.data()+7);
+    return value;
+}
+std::string png(std::string_view s){
+    constexpr std::string_view chars="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    require(!s.empty()&&s.size()%4==0&&s.size()<=131072);
+    std::string raw;
+    unsigned word=0,bits=0;
+    for(auto c:s){
+        if(c=='=')break;
+        auto index=chars.find(c);require(index!=chars.npos);
+        word=(word<<6)|unsigned(index);bits+=6;
+        if(bits>=8){bits-=8;raw.push_back(char(word>>bits));}
+    }
+    require(raw.size()>24&&raw.starts_with("\x89PNG\r\n\x1a\n")&&raw.substr(12,4)=="IHDR");
+    for(auto i:{16,20})require(!raw[i]&&!raw[i+1]&&((uint8_t(raw[i+2])<<8)|uint8_t(raw[i+3]))<=1024);
+    return raw;
+}
+void unpack(Package& p,const Json& j){
+    auto& files=j.at("files");
+    require(files.is_object()&&files.size()<=24&&!j.contains("source"));
+    auto b=std::make_shared<Bundle>();
+    for(auto& [name,data]:files.items()){
+        auto dot=name.find('.');
+        require(dot!=name.npos&&validId(name.substr(0,dot))&&name.size()<=52);
+        auto value=data.get<std::string>();
+        if(name.substr(dot)==".png"){
+            require(b->images.size()<8);b->images.emplace(name,png(value));
+        }else{
+            require((name.substr(dot)==".lua"||name.substr(dot)==".md")&&!value.empty()&&
+                value.size()<=32768&&value.find('\0')==value.npos&&value.find('\x1b')==value.npos);
+            b->files.emplace(name,std::move(value));
+        }
+    }
+    p.source=b->files.at("main.lua");
+    if(j.contains("events")){
+        require(j.at("events").is_array()&&j.at("events").size()<=32);
+        for(auto& token:j.at("events")){
+            auto name=token.get<std::string>();
+            require(validId(name)&&b->events.insert(name).second);
+        }
+    }
+    if(j.contains("sources")){
+        auto& rows=j.at("sources");
+        require(p.allows("music.source")&&rows.is_array()&&rows.size()<=64);
+        for(auto& row:rows){
+            auto url=field(row,"url",512);
+            require(url.starts_with("https://")&&url.find_first_of("\\ @#")==url.npos);
+            auto slash=url.find('/',8);auto host=url.substr(8,slash-8);
+            require(slash!=url.npos&&host.contains('.')&&host.back()>='a'&&host.back()<='z'&&
+                host.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789.-")==host.npos&&
+                !host.ends_with(".local")&&!host.ends_with(".localhost"));
+            b->stations.push_back({field(row,"title"),url});
+        }
+    }
+    if(j.contains("panels")){
+        auto& blocks=j.at("panels");
+        require(p.allows("ui")&&blocks.is_array()&&blocks.size()<=12);
+        for(auto& block:blocks){
+            auto& row=b->panels.emplace_back();
+            row.heading=field(block,"heading",64);
+            if(block.contains("text"))row.text=field(block,"text",512);
+            if(block.contains("image")){
+                row.image=field(block,"image",52);
+                require(b->images.contains(row.image));
+            }
+        }
+    }
+    Json info=j;info.erase("files");info.erase("review");
+    b->files.emplace("plugin.json",info.dump(2));p.bundle=std::move(b);
+}
+Package parse(const Json& j,bool local=false){
+    Package p;
+    p.id=field(j,"id",48);require(validId(p.id));
+    p.name=field(j,"name",72);p.author=field(j,"author",39);
+    require(p.author.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")==p.author.npos);
+    p.version=field(j,"version",20);version(p.version);
+    p.description=field(j,"description",360);p.license=field(j,"license",40);
+    p.changes=field(j,"changes",480);p.category=field(j,"category",24);
+    require(j.at("review").is_number_integer()&&j.at("review")>=-1&&j.at("review")<=INT32_MAX);
+    p.review=j.at("review").get<int>();require(p.review>0||(p.review==0&&p.author=="IKurokami")||(local&&p.review==-1));
+    require(j.at("api").is_number_unsigned()&&(j.at("api")==1||j.at("api")==2||j.at("api")==3));
+    p.api=j.at("api").get<unsigned>();
+    p.edition=field(j,"edition");require(p.edition=="both"||p.edition=="full"||p.edition=="lite");
+    p.permissions=j.at("permissions").get<std::vector<std::string>>();
+    static const std::set<std::string> allowed={"theme","player.layout","track.read","playback.control",
+        "queue.read","queue.control","lyrics.read","library.read","ui","navigation","audio","storage","native","overlay","music.source","playlists.read","library.control","window.read","room.read","local.textures"};
+    require(p.permissions.size()<=allowed.size());
+    for(auto& k:p.permissions)require(allowed.contains(k));
+    const auto& settings=j.at("settings");require(settings.is_array()&&settings.size()<=48);
+    std::set<std::string> keys;
+    for(auto& item:settings){
+        Option o{field(item,"key",32),field(item,"label",56),item.at("choices").get<std::vector<std::string>>()};
+        require(validId(o.key)&&keys.insert(o.key).second&&!o.choices.empty()&&o.choices.size()<=64);
+        if(p.api==3||p.allows("native")){
+            if(item.contains("type"))o.kind=field(item,"type",12);
+            if(item.contains("when")){
+                o.when=field(item,"when",97);
+                auto split=o.when.find('=');
+                auto dep=std::ranges::find(p.options,o.when.substr(0,split),&Option::key);
+                require(split!=o.when.npos&&dep!=p.options.end()&&
+                    std::ranges::find(dep->choices,o.when.substr(split+1))!=dep->choices.end());
+            }
+            if(item.contains("fullOnly")){
+                auto full=field(item,"fullOnly",64);
+                require(o.kind=="choice"&&o.choices.size()>2&&o.choices.back()==full);
+                if(!YADA_FULL)o.choices.pop_back();
+            }
+            if(item.contains("default")){
+                o.initial=field(item,"default",64);
+                require(std::ranges::find(o.choices,o.initial)!=o.choices.end());
+            }
+            if(item.contains("group"))o.group=field(item,"group",48);
+            if(item.contains("hint"))o.hint=field(item,"hint",160);
+            require(o.kind=="text"||o.kind=="choice"||o.kind=="range"||o.kind=="color"||o.kind=="toggle");
+            if(o.kind=="toggle")require(o.choices.size()==2);
+            if(o.kind=="color")for(auto& v:o.choices)rgb(v);
+        }
+        require(o.kind=="text"?o.choices.size()==1:o.choices.size()>=2);
+        for(auto& v:o.choices)require(!v.empty()&&v.size()<=64&&v.find('\0')==v.npos);
+        p.options.push_back(std::move(o));
+    }
+    p.effects=j.at("effects").get<Values>();
+    for(auto& [k,v]:p.effects){
+        if(k=="dock")require(p.allows("player.layout")&&v=="bottom");
+        else if(k=="order")require(p.allows("player.layout")&&v=="artist");
+        else{
+            require(k=="accent"&&p.allows("theme"));
+            if(v.starts_with('$')){
+                auto o=std::ranges::find(p.options,v.substr(1),&Option::key);
+                require(o!=p.options.end()&&o->kind!="text");
+                for(auto& value:o->choices)rgb(value);
+            }else rgb(v);
+        }
+    }
+    if(p.api==3)unpack(p,j);
+    else if(p.api==2){
+        p.source=j.at("source").get<std::string>();
+        require(!p.source.empty()&&p.source.size()<=32768&&p.source.find('\0')==p.source.npos);
+    }else require(!p.effects.empty()&&!j.contains("source"));
+    p.manifest=j.dump();
+    if(p.id.starts_with("native-")&&j.contains("signature")){
+        require(local&&p.allows("native")&&p.api==2&&p.manifest.size()<=262144);
+        authenticate(p);
+        auto project=std::make_shared<Bundle>();
+        project->files=j.at("project").get<Values>();
+        require(!project->files.empty()&&project->files.size()<=64&&project->files.contains(p.source));
+        if(j.contains("images")){
+            require(j.at("images").is_object()&&j.at("images").size()<=8);
+            for(auto& [name,data]:j.at("images").items()){
+                require(name.ends_with(".png")&&validId(name.substr(0,name.size()-4)));
+                project->images.emplace(name,png(data.get<std::string>()));
+            }
+        }
+        p.bundle=std::move(project);
+        return p;
+    }
+    require(p.manifest.size()<=(p.api==3?262144:49152));
+    // A remote document can never register a native handler. Restored
+    // native packages must match the manifest compiled into this binary.
+    if(p.allows("native")||p.id.starts_with("native-")){
+        require(p.allows("native")&&p.id.starts_with("native-")&&
+            std::ranges::any_of(decode(nativeManifest()),[&](const auto& manifest){return j==manifest;}));
+        p.bundle=nativeSources(p.id);
+    }
+    return p;
+}
+}
+bool Package::allows(std::string_view permission)const{return std::ranges::find(permissions,permission)!=permissions.end();}
+bool Package::compatible()const{return api<=apiLevel()&&(edition=="both"||edition==(YADA_FULL?"full":"lite"));}
+bool Entry::update()const{return installed&&offered&&version(offered.version)>version(installed.version);}
+bool Entry::active()const{return enabled&&!blocked&&installed&&installed.compatible()&&error.empty();}
+std::string Entry::option(const Option& o)const{
+    auto it=options.find(o.key);
+    return it!=options.end()&&(o.kind=="text"||std::ranges::find(o.choices,it->second)!=o.choices.end())?it->second:(o.initial.empty()?o.choices.front():o.initial);
+}
+Entry* Store::find(std::string_view id){
+    for(auto& e:entries)if(e.display().id==id)return &e;
+    return nullptr;
+}
+void Store::merge(std::string_view catalog){
+    require(catalog.size()<=catalogLimit);
+    auto data=decode(catalog);
+    const auto& list=data.at("plugins");
+    require(data.at("schema")==1&&list.is_array()&&list.size()<=256);
+    require(data.at("revision").is_number_unsigned()&&data.at("revision")<=UINT32_MAX);
+    auto seq=data.at("revision").get<unsigned>();
+    require(seq>revision);
+    auto denied=data.at("blocked").get<std::set<std::string>>();
+    for(auto& id:denied)require(validId(id));
+    std::vector<Entry> next;
+    std::set<std::string> ids;
+    for(auto& item:list){
+        auto p=parse(item);require(!p.allows("native")&&ids.insert(p.id).second);
+        Entry e;
+        if(auto old=find(p.id)){
+            if(old->installed)require(p.author==old->installed.author);
+            if(old->offered){
+                require(old->offered.author==p.author&&version(p.version)>=version(old->offered.version));
+                if(p.version==old->offered.version)require(p.manifest==old->offered.manifest);
+            }
+            e=*old;
+        }
+        e.offered=std::move(p);next.push_back(std::move(e));
+    }
+    for(auto& manifest:decode(nativeManifest())){
+        auto native=parse(manifest);
+        require(native.allows("native")&&ids.insert(native.id).second);
+        Entry builtin;
+        if(auto old=find(native.id))builtin=*old;
+        builtin.offered=std::move(native);next.push_back(std::move(builtin));
+    }
+    for(auto& old:entries)if(!old.offered.digest.empty()&&ids.insert(old.offered.id).second)
+        next.push_back(old);
+    for(auto& old:entries)if(old.installed&&!ids.contains(old.installed.id)){
+        next.push_back(old);next.back().offered={};
+    }
+    for(auto& e:next){
+        e.blocked=denied.contains(e.display().id);
+        if(e.blocked)e.enabled=false;
+    }
+    entries=std::move(next);revision=seq;blocked=std::move(denied);confirm=Cancel;
+    if(!find(selected))selected.clear();
+}
+std::string Store::snapshot()const{
+    auto items=Json::array();
+    for(auto& e:entries)if(e.installed){
+        Json item={{"package",decode(e.installed.manifest)},{"enabled",e.enabled},{"options",e.options},{"data",e.data}};
+        if(e.prior)item["prior"]=decode(e.prior.manifest);
+        items.push_back(std::move(item));
+    }
+    return Json{{"schema",1},{"installed",items}}.dump();
+}
+void Store::restore(std::string_view serialized){
+    auto state=decode(serialized);
+    auto& list=state.at("installed");
+    require(state.at("schema")==1&&list.is_array()&&list.size()<=32);
+    std::set<std::string> ids;
+    for(auto& item:list){
+        auto& record=item.at("package");
+        auto id=field(record,"id",48);
+        require(ids.insert(id).second);
+        if(blocked.contains(id)&&record.value("review",-1)==0&&!find(id))continue;
+        if(id.starts_with("native-")&&!record.contains("signature")){
+            // Never activate changed native code on behalf of a previous install.
+            auto available=find(id);
+            if(!available||record!=decode(available->offered.manifest))continue;
+        }
+        Package p;
+        try{p=parse(record,true);}
+        catch(...){if(id.starts_with("native-"))continue;throw;}
+        auto e=find(p.id);
+        if(!e){entries.emplace_back();e=&entries.back();}
+        if(e->offered)require(e->offered.author==p.author);
+        e->blocked=blocked.contains(p.id);
+        e->installed=std::move(p);
+        e->options=item.at("options").get<Values>();
+        e->data=item.value("data",std::string{});
+        require(e->data.size()<=2048&&e->options.size()<=48);
+        for(auto& [k,v]:e->options)require(validId(k)&&v.size()<=512&&v.find_first_of("\r\n")==v.npos);
+        e->enabled=!e->blocked&&item.at("enabled").get<bool>();
+        if(item.contains("prior")){
+            e->prior=parse(item.at("prior"),true);
+            require(e->prior.id==e->installed.id&&e->prior.author==e->installed.author);
+        }
+    }
+}
+bool Store::mutate(Operation op,size_t index,int choice){
+    if(op==AllOff){for(auto& e:entries)e.enabled=false;return true;}
+    if(index>=entries.size())return false;
+    auto& e=entries[index];
+    if(op==Remove&&e.installed){
+        e.module.reset();e.installed={};e.prior={};e.options.clear();e.enabled=false;e.error.clear();e.data.clear();
+        if(!e.offered)entries.erase(entries.begin()+index);
+        selected.clear();return true;
+    }
+    if(e.blocked||safe)return false;
+    if(op==Install&&e.offered&&e.offered.compatible()&&(!e.installed||e.update())){
+        if(!e.installed&&std::ranges::count_if(entries,[](auto& row){return bool(row.installed);})>=32)return false;
+        if(!e.installed)e.enabled=true;
+        e.prior=std::move(e.installed);e.installed=e.offered;
+        std::erase_if(e.options,[&](auto& v){return std::ranges::find(e.installed.options,v.first,&Option::key)==e.installed.options.end();});
+    }else if(op==Rollback&&e.prior&&e.prior.compatible()){
+        e.installed=std::exchange(e.prior,{});e.options.clear();
+    }else if(op==Toggle&&e.installed&&e.installed.compatible())e.enabled=!e.enabled;
+    else if(op==ResetOptions&&e.installed)e.options.clear();
+    else if(op==SaveField&&e.installed&&choice>=0&&size_t(choice)<e.installed.options.size()){
+        auto& o=e.installed.options[choice];
+        if(o.kind!="text"||draft.size()>512)return false;
+        auto value=utf8(draft);
+        if(value.size()>512||value.find_first_of("\r\n")!=value.npos)return false;
+        e.options[o.key]=std::move(value);draft.clear();
+    }
+    else if(op==Choose&&e.installed&&choice>=0&&size_t(choice/64)<e.installed.options.size()){
+        auto& o=e.installed.options[choice/64];
+        if(size_t(choice%64)>=o.choices.size())return false;
+        e.options[o.key]=o.choices[choice%64];
+    }else if(op==Configure&&e.installed&&choice>=0&&size_t(choice)<e.installed.options.size()){
+        auto& o=e.installed.options[choice];
+        auto i=std::ranges::find(o.choices,e.option(o))-o.choices.begin();
+        e.options[o.key]=o.choices[(i+1)%o.choices.size()];
+    }else return false;
+    if(!e.enabled||op==Install||op==Rollback)e.module.reset();
+    e.error.clear();return true;
+}
+void Store::style(Theme& t)const{
+    if(safe)return;
+    for(auto& e:entries)if(e.active()){
+        if(e.accent){
+            t.accent=Color::rgb(*e.accent);
+            t.onAccent=Color::rgb(t.accent.g*.72f+t.accent.r*.21f+t.accent.b*.07f>.55f?0:0xffffff);
+            t.tint=mix(t.surface,t.accent,.22f);t.onTint=t.ink;
+        }
+        for(auto& [k,v]:e.installed.effects)if(k=="accent"){
+            auto value=v;
+            if(v.starts_with('$'))for(auto& o:e.installed.options)if(o.key==v.substr(1))value=e.option(o);
+            t.accent=Color::rgb(rgb(value));
+            t.onAccent=Color::rgb(t.accent.g*.72f+t.accent.r*.21f+t.accent.b*.07f>.55f?0:0xffffff);
+            t.tint=mix(t.surface,t.accent,.22f);t.onTint=t.ink;
+        }
+    }
+}
+bool Store::hasOverlay()const{
+    return !safe&&std::ranges::any_of(entries,[](auto& e){return e.active()&&e.installed.allows("overlay");});
+}
+bool Store::dockBottom()const{
+    return !safe&&std::ranges::any_of(entries,[](auto& e){return e.active()&&e.installed.effects.contains("dock");});
+}
+bool Store::artistFirst()const{
+    return !safe&&std::ranges::any_of(entries,[](auto& e){return e.active()&&e.installed.effects.contains("order");});
+}
+std::string read(const fs::path& path,size_t limit){
+    std::ifstream in(path,std::ios::binary|std::ios::ate);
+    if(!in){if(!fs::exists(path))return {};throw std::runtime_error("Plugin file unavailable");}
+    const auto n=in.tellg();require(n>0&&size_t(n)<=limit);
+    std::string result(size_t(n),'\0');
+    in.seekg(0);require(bool(in.read(result.data(),n)));return result;
+}
+void save(const fs::path& path,const std::string& data){
+    auto tmp=path;tmp+=L".tmp";
+    std::ofstream out(tmp,std::ios::binary|std::ios::trunc);
+    out.write(data.data(),data.size());out.close();
+    if(!out||!MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+        throw std::runtime_error("Could not save plugins");
+}
+void Store::refreshMarket(){
+    const auto lua=read(market/L"lua.json",catalogLimit);
+    if(!lua.empty()&&decode(lua).at("revision").get<unsigned>()>revision)merge(lua);
+    const auto raw=read(market/L"catalog.json",8*catalogLimit);
+    if(raw.empty()&&!lua.empty()){status=L"Local Lua catalog";return;}
+    if(raw.empty())throw std::runtime_error("Local store unavailable");
+    mergeMarket(raw);
+    status=L"Local Store · signed C++ packages";
+}
+void Store::mergeMarket(std::string_view raw){
+    require(!raw.empty()&&raw.size()<=8*catalogLimit);
+    auto feed=decode(raw);
+    const auto& packages=feed.at("packages");
+    require(feed.at("schema")==1&&packages.is_array()&&packages.size()<=128);
+    auto next=entries;
+    std::set<std::string> seen;
+    for(auto& item:packages){
+        auto p=parse(item,true);
+        require(!p.digest.empty()&&seen.insert(p.id).second);
+        auto row=std::ranges::find_if(next,[&](auto& e){return e.display().id==p.id;});
+        if(row==next.end())row=next.insert(row,Entry{});
+        for(auto existing:{&row->offered,&row->installed})if(*existing){
+            require(!existing->digest.empty()&&existing->author==p.author);
+            if(version(p.version)<version(existing->version))throw std::runtime_error("Outdated package");
+            if(p.version==existing->version)require(p.digest==existing->digest);
+        }
+        row->blocked=blocked.contains(p.id);
+        row->offered=std::move(p);
+    }
+    for(auto& e:next)if(!e.offered.digest.empty()&&!seen.contains(e.offered.id))e.offered={};
+    std::erase_if(next,[](auto& e){return !e.installed&&!e.offered;});
+    entries=std::move(next);
+    if(!find(selected))selected.clear();
+    confirm=Cancel;
+}
+void Store::load(const fs::path& root,bool safeMode){
+    safe=safeMode;
+    market=exeDir()/L"PluginStore";
+    try{
+        merge(bundled());
+        auto cache=read(root/L"plugin-catalog.json",catalogLimit);
+        if(!cache.empty()&&decode(cache).at("revision").get<unsigned>()>revision)merge(cache);
+        auto saved=read(root/L"plugins.json",10*catalogLimit);
+        if(!saved.empty())restore(saved);
+        status=L"Offline catalog · refresh to check GitHub";
+        try{
+            if(fs::exists(market))refreshMarket();
+            else{
+                market.clear();
+                if(!bundledMarket().empty())mergeMarket(bundledMarket());
+                auto savedMarket=read(root/L"plugin-market.json",8*catalogLimit);
+                if(!savedMarket.empty())mergeMarket(savedMarket);
+                status=L"Plugin Store · refresh to check GitHub";
+            }
+        }catch(...){status=L"Using available plugins · check package signatures and versions";}
+        if(safe)status=L"Safe mode · plugins are disabled";
+        else {prepareModules(root,false);collectPackages(root,*this);}
+    }catch(...){
+        safe=true;status=L"Invalid plugin data · safe mode";
+    }
+    ready=true;
+}
+}

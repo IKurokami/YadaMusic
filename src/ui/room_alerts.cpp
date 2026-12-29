@@ -182,9 +182,9 @@ void App::drawRoomPreview(){
     auto& card=node(A::Listen,b,Str(L"Preview, ")+caption);
     card.status=count+L" · "+detail;
     card.disabled=!n.preview;card.hideTooltip=true;
-    if(!season::festive())canvas.box(b.move(0,5),26,Color::rgb(0x060812).alpha(.22f*alpha));
-    canvas.box(b,26,theme.high.alpha(alpha));
-    canvas.mask(b,26,alpha);
+    if(!season::festive())canvas.box(b.move(0,5),canvas.bigSur?11:26,Color::rgb(0x060812).alpha(.22f*alpha));
+    canvas.box(b,canvas.bigSur?11:26,theme.high.alpha(alpha));
+    canvas.mask(b,canvas.bigSur?11:26,alpha);
     canvas.icon(t.karaoke()?ic::mic:ic::headphones,{b.x+15,b.y+12,26,25},21,theme.accent,true);
     canvas.text(caption,{b.x+46,b.y+10,139,30},15,theme.ink,680);
     canvas.text(count,{b.r()-104,b.y+12,88,26},13,theme.accent,640,Right);
@@ -203,7 +203,7 @@ void App::drawRoomNotice(Rect r){
     auto& t=together;auto& n=t.notices;auto& room=t.status;
     if(r.w<80||r.h<1||modal)return;
     auto u=n.reveal.unit();
-    auto radius=std::min(r.h*.5f,23+9*u);
+    auto radius=canvas.bigSur?sur::tileRadius(r):std::min(r.h*.5f,23+9*u);
     scope=118;
     // Reuse the search island's live spring rectangle. The shell leads,
     // followed by identity, decision buttons and finally the role chooser.
@@ -238,7 +238,7 @@ void App::drawRoomNotice(Rect r){
     bg.status=subtitle;bg.hideTooltip=true;
     canvas.mask(r,radius,u);
     Rect face{r.x+15,r.y+14-(1-u)*10,43,43};
-    canvas.box(face,22,theme.tint);
+    canvas.box(face,canvas.bigSur?9:22,theme.tint);
     canvas.icon(key.join?ic::person_add:ic::music_note,face,23,theme.onTint,true);
     float tail=n.pending.size()>1?92.f:51.f;
     canvas.text(headingText,{face.r()+11,face.y-2,r.w-tail-69,26},16,theme.ink,710);

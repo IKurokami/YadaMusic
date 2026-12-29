@@ -406,7 +406,7 @@ void App::deckSurface(float x,float& y,float w){
                 displayed,plan.minimum,plan.maximum,
                 std::format(L"{} BPM",displayed),groups::grid(0,0,1,2,22,7),true);
         }else{
-            canvas.box({x,y,half,70},22,theme.tint);
+            canvas.box({x,y,half,70},canvas.bigSur?9:22,theme.tint);
             canvas.text(L"Auto tempo",{x,y,half,70},14,theme.onTint,670,Mid);
         }
         studioFader({x+half+6,y,half,70},{A::DeckValue,D::AutoDepth},L"Intensity",automatic.depth,0,100,
@@ -513,8 +513,8 @@ void App::drawDeck(Rect r,int i){
     canvas.text(i?L"B":L"A",badge,18,on,780,Mid);
     if(!track){
         canvas.text(L"Load a local track",{b.x+49,b.y,b.w-50,38},17,text,680);
-        canvas.form(b.center(146,146),theme.tint,shape::Form::Cookie,.88f,-12);
-        canvas.icon(ic::library_music,b.center(84,84),58,theme.onTint);
+        if(!canvas.bigSur)canvas.form(b.center(146,146),theme.tint,shape::Form::Cookie,.88f,-12);
+        canvas.icon(ic::library_music,b.center(84,84),58,canvas.bigSur?theme.accent:theme.onTint);
         pill(A::Import,{b.x+12,b.b()-60,b.w-24,44},ic::add,L"Add music",theme.surface,text);
         return;
     }
@@ -604,7 +604,7 @@ void App::drawDeck(Rect r,int i){
     else jogArt(art);
     float stampW=std::min(100.f,diameter*.65f);
     Rect stamp{cx-stampW*.5f,cy+diameter*.16f,stampW,24};
-    canvas.box(stamp,12,theme.surface.alpha(.93f));
+    canvas.box(stamp,canvas.bigSur?7:12,theme.surface.alpha(.93f));
     canvas.text(timeText(time),stamp,12.5f,text,740,Mid);
     key(D::Quantize,{b.x,b.y+124,36,32},L"Q",L"quantize cues",d.quantize,16);
     key(D::Pitch,{b.r()-45,b.y+124,45,32},L"Key",L"key lock",i?d.keep:mixState.songSettings(fx.studio).keep,16);
@@ -807,7 +807,8 @@ void App::drawMixer(Rect r){
     f.range=true;f.lo=0;f.hi=100;f.value=m.cross;f.track=screen(rail);
     float xpos=rail.x+4+(rail.w-8)*m.cross*.01f;
     if(canvas.bigSur){
-        sur::slider(canvas,rail,m.cross*.01f,theme.accent,theme.surface,false,f.press.unit());
+        if(liquidSliders())glassTrack(f,rail,m.cross*.01f);
+        else sur::slider(canvas,rail,m.cross*.01f,theme.accent,theme.surface,false,f.press.unit());
         state(f,rail,7,ink);
     }else{
         canvas.box({rail.x,rail.cy()-5,rail.w,10},5,theme.surface);

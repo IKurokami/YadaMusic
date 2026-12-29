@@ -33,6 +33,32 @@ Row textureMap(Canvas::Pane& pane,ID3D11Device* device,Rect origin,Rect view,flo
 
 // Draw the atmosphere, the dissolving covers, then all stars in one instanced
 // call. Direct2D owns both page textures. There is no image upload or readback.
+void Canvas::aircraft(float x,float y,float scale,float turn,float bank,float time,float open,float phase,float alpha){
+    if(!dc||scale<.001f||alpha<.001f)return;
+    if(d3&&!temporary&&!dust.unavailable){
+        if(!dust.ship){
+            auto model=std::make_shared<Starship>();
+            if(model->init(d3.Get(),software))dust.ship=std::move(model);
+            else dust.unavailable=true;
+        }
+        if(dust.ship)if(auto bitmap=dust.ship->view(dc.Get())){
+            ComPtr<ID3D11DeviceContext> gpu;
+            d3->GetImmediateContext(&gpu);
+            check(dc->EndDraw());
+            dust.ship->render(gpu.Get(),time,phase,open,bank);
+            dc->BeginDraw();
+            D2D1_MATRIX_3X2_F base;
+            dc->GetTransform(&base);
+            dc->SetTransform(D2D1::Matrix3x2F::Rotation(-turn*57.29578f,{x,y})*base);
+            auto r=D2D1::RectF(x-128*scale,y-64*scale,x+128*scale,y+64*scale);
+            dc->DrawBitmap(bitmap,r,alpha,D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            dc->SetTransform(base);
+            return;
+        }
+    }
+    Starship::silhouette(dc.Get(),x,y,scale,turn);
+}
+
 bool Canvas::stardust(const Stardust& f,Pane& previous,groups::Corners corners){
     auto g=optics.gpu.Get();
     auto dst=recording?optics.cacheView.Get():optics.windowView.Get();

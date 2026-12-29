@@ -3,6 +3,8 @@
 #include "osu/library.h"
 #include "osu/component.h"
 #include "canvas.h"
+#include <mutex>
+#include <set>
 namespace pm::osu {
 // The Rust renderer is created, used and normally retired on the Pulse worker.
 // Only the UI thread owns the presentation bitmap and queue state.
@@ -21,25 +23,25 @@ struct Aria {
     ComPtr<ID2D1DeviceContext> context;
     Pixels pixels;
 
+
+    std::shared_ptr<void> lease;
     ~Aria(){if(player)destroy(player);}
     Aria()=default;
     Aria(const Aria&)=delete;
     Aria& operator=(const Aria&)=delete;
 
-    bool init(const Difficulty& choice,UINT w,UINT h){
+    bool init(const Difficulty& choice,UINT w,UINT h,const fs::path& provider){
         if(!w||!h||uint64_t(w)*h>33554432)return false;
-        // Cache only successful loads. If the user extracts the missing
-        // component while the chooser is open, the next click retries.
         struct Api { Create create; Render frame; Destroy release; };
-        static const Api api=[]{
-            auto path=exeDir()/L"pulse_aria.dll";
+        const Api api=[&]{
+            auto path=provider/L"pulse_aria.dll";
             auto dll=LoadLibraryExW(path.c_str(),nullptr,
                 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
             if(!dll){
                 auto code=GetLastError();
                 std::error_code ec;
                 if(!fs::exists(path,ec)&&!ec)
-                    throw ComponentError("Missing pulse_aria.dll. Extract the Full ZIP.");
+                    throw ComponentError("Missing pulse_aria.dll. Reinstall the osu plugin.");
                 throw ComponentError(std::format("Cannot load pulse_aria.dll (Windows {}).",code));
             }
             Api a{reinterpret_cast<Create>(GetProcAddress(dll,"pulse_create")),
@@ -47,8 +49,14 @@ struct Aria {
                   reinterpret_cast<Destroy>(GetProcAddress(dll,"pulse_destroy"))};
             if(!a.create||!a.frame||!a.release){
                 FreeLibrary(dll);
-                throw ComponentError("Incompatible pulse_aria.dll. Update Full.");
+                throw ComponentError("Incompatible pulse_aria.dll. Update the osu plugin.");
             }
+            // Aria uses process-wide graphics and Rayon worker callbacks.
+            // Keep one reference per verified package until process exit.
+            static std::mutex mutex;
+            static std::set<HMODULE> loaded;
+            std::lock_guard guard(mutex);
+            if(!loaded.insert(dll).second)FreeLibrary(dll);
             return a;
         }();
         render=api.frame;destroy=api.release;

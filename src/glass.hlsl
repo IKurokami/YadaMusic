@@ -97,10 +97,11 @@ float4 sliderLens(float2 pos,float2 p,float distance,float2 gradient){
     float aa=max(.65,abs(gradient.x)+abs(gradient.y));
     float mask=1.-smoothstep(-.64*aa,.64*aa,distance);
     float3 base=readAt(pos);
-    float radius=bounds.w;
+    float radius=min(bounds.z,bounds.w);
+    bool vertical=bounds.w>bounds.z;
     float3 outside=base;
     if(style.x<.5){
-        float2 axis=float2(max(0.,bounds.z-radius),0.);
+        float2 axis=max(0.,bounds.zw-radius);
         float2 shade=p-float2(0,(1.+2.*lift)*dp);
         float height=length(shade-clamp(shade,-axis,axis))-radius;
         float shadow=1.-smoothstep(-3.*dp,(8.+7.*lift)*dp,height);
@@ -115,8 +116,10 @@ float4 sliderLens(float2 pos,float2 p,float distance,float2 gradient){
     float2 q=pos+offset;
     // A clear band carries the value. The path bends below its baseline
     // and joins the actual fill at each end, even during a fast reversal.
-    float bend=1.-smoothstep(.37,.97,abs(p.x)/bounds.z);
-    q.y-=dp*10.25*lift*bend*(1.-smoothstep(.63,.99,abs(p.y)/radius));
+    float2 local=vertical?p.yx:p;
+    float bend=1.-smoothstep(.37,.97,abs(local.x)/max(bounds.z,bounds.w));
+    float bias=min(dp*10.25,radius*.55)*lift*bend*(1.-smoothstep(.63,.99,abs(local.y)/radius));
+    q-=vertical?float2(bias,0):float2(0,bias);
     float2 spread=offset*(.23*curve);
     float3 sampleColor=float3(readAt(q+spread).r,readAt(q).g,readAt(q-spread).b);
     // Integrate a wider footprint at grazing angles than on the flat face.

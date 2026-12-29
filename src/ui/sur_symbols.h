@@ -43,10 +43,13 @@ bool symbol(wchar_t code,bool selected,Builder build){
                 line(8,20.8f);q(5,22.6f,5,19);end(true);
             }
         },true);return true;
+    case ic::skip_tip_left:case ic::skip_tip_right:
     case ic::skip_previous:case ic::skip_next:case ic::fast_forward:case ic::fast_rewind:
         stroke([&](auto,auto,auto,auto begin,auto line,auto q,auto end){
-            float d=(code==ic::skip_next||code==ic::fast_forward)?1.f:-1.f;
-            for(float x:{12.f-9*d,12.f}){
+            float d=(code==ic::skip_next||code==ic::fast_forward||code==ic::skip_tip_right)?1.f:-1.f;
+            const bool single=code==ic::skip_tip_left||code==ic::skip_tip_right;
+            for(int i=0;i<(single?1:2);++i){
+                float x=12.f+(single?-4.5f:(i-1)*9.f)*d;
                 begin(x,6);q(x,4,x+1.7f*d,5);line(x+9*d,10.6f);
                 q(x+10.8f*d,12,x+9*d,13.4f);line(x+1.7f*d,19);q(x,20,x,18);end(true);
             }

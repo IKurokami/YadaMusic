@@ -73,27 +73,27 @@ struct SectionGrid {
     }
 };
 SectionGrid measureSection(Layout kind,int total,bool trackList,float w){
-    float gap=3,unit=std::clamp(w*.092f,65.f,80.f);
+    float gap=3,unit=std::clamp(w*.079f,56.f,66.f);
     // A short personalized collection should use the whole row. Determine
     // the number of occupied slots before sizing the art and its hit area.
-    int cols=std::min(total,std::clamp(int((w+gap)/220),2,5));
+    int cols=std::min(total,std::clamp(int((w+gap)/192),2,6));
     int limit=0;
     float height=0;
     bool narrow=w<570;
     switch(kind){
     case Layout::Chart:
-        cols=std::min(total,w>=910?3:w>=555?2:1);
+        cols=std::min(total,w>=810?3:w>=500?2:1);
         if(trackList)cols=std::min(cols,(total+3)/4);
         limit=std::min(total,cols*(cols==1&&!trackList?5:4));
         if(trackList){height=std::min(limit,4)*unit-5;break;}
         height=((limit+cols-1)/cols)*unit-5;break;
     case Layout::Folders:
         limit=cols;
-        height=std::clamp(w/cols*.97f,206.f,290.f);break;
+        height=std::clamp(w/cols*.92f,178.f,244.f);break;
     case Layout::Albums:case Layout::Portraits:
-        cols=std::min(total,std::clamp(int(w/169),2,6));
+        cols=std::min(total,std::clamp(int(w/145),2,8));
         limit=cols;
-        height=std::min(cols<=4?264.f:226.f,(w+gap)/cols-gap)+62;break;
+        height=std::min(cols<=4?220.f:196.f,(w+gap)/cols-gap)+62;break;
     case Layout::Spotlight:
         limit=std::min(total,5);
         height=(limit-1)*unit-5;
@@ -101,11 +101,11 @@ SectionGrid measureSection(Layout kind,int total,bool trackList,float w){
         break;
     case Layout::Cinema:
         limit=std::min(total,narrow?3:5);
-        height=std::clamp(w*.414f,213.f,365.f);break;
+        height=std::clamp(w*.36f,188.f,310.f);break;
     case Layout::Mosaic:
         limit=std::min(total,narrow?4:6);
         cols=(limit+1)/2;
-        height=std::clamp(w*.355f,210.f,318.f);break;
+        height=std::clamp(w*.31f,185.f,272.f);break;
     }
     return {kind,cols,limit,w,unit,height};
 }
@@ -140,19 +140,19 @@ float App::homeSection(float x,float y,float w,size_t section){
     const int cols=activeGrid.cols,limit=activeGrid.limit;
     const bool narrow=w<570;
     const float height=span.blend(wide.height,side.height);
-    float bottom=y+height+80;
+    float bottom=y+height+62;
     if(screen({x,y,w,bottom-y}).b()<scroller.y||screen({x,y,w,1}).y>scroller.b())return bottom;
     View name=local?L"Quick picks":View(group->title);
     bool more=limit<total||(group&&group->more.valid());
     {
         auto headingMotion=motion({x,y,w,40});
-        canvas.text(name,{x+1,y,w-(more?129:0),40},narrow?22.f:25.f,theme.ink,730,Left,0,false,-.42f);
+        canvas.text(name,{x+1,y,w-(more?98:0),40},narrow?19.f:21.f,theme.ink,730,Left,0,false,-.42f);
         if(more){
             Action show=local?Action{A::AllPicks}:Action{A::MusicShelf,section};
-            pill(show,{x+w-117,y+1,117,37},ic::arrow_forward,L"View all",theme.high,theme.ink,false,13.5f);
+            pill(show,{x+w-86,y+1,86,37},0,L"View all",theme.high,theme.ink,false,13.5f);
         }
     }
-    y+=50;
+    y+=44;
     for(int i=0;i<limit;++i){
         int slot=local?i:int(group->first)+i;
         auto e=local?nullptr:&result.rows[slot];

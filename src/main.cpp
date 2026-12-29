@@ -4,7 +4,10 @@
 #endif
 #include "ui/shortcut_key.h"
 #include "ui/updates.h"
+#include "plugins/runtime.h"
 #include "cadence.h"
+#include "background_work.h"
+#include "ui/playback_motion.h"
 #include "startup.h"
 #include "memory_report.h"
 #include "ui/music_site.h"
@@ -150,6 +153,7 @@ void App::trayEvent(LPARAM event){
 }
 void App::shutdown(){
     if(closing.exchange(true))return;operations.request_stop();
+    pluginStop();
     desktopLaunch.reset();taskbarPanel.reset();
     taskbarPlayer.enable(hwnd,false);
 #if YADA_NEW_YEAR
@@ -169,6 +173,7 @@ void App::shutdown(){
     if(scanningDevices||endpoints.ready||deviceError)
         deviceWorker.enqueue([this]{deviceMonitor.reset();});
     if(watchUnlock){WTSUnRegisterSessionNotification(hwnd);watchUnlock=false;}
+    if(displayNotifications)UnregisterPowerSettingNotification(std::exchange(displayNotifications,nullptr));
     pageRequest.request_stop();suggestionRequest.request_stop();lyricRequest.request_stop();accountRequest.request_stop();
     radioRequest.request_stop();primeRequest.request_stop();previewRequest.request_stop();previewArtRequest.request_stop();
 #if YADA_FULL
@@ -205,21 +210,44 @@ void App::shutdown(){
     decks.worker.finish(true);
     decks.clips.finish(true);
 #if YADA_FULL
-    pulse.indexer.finish(true);pulse.worker.finish(true);
+    pulse.indexRequest.request_stop();pulse.indexer.finish(true);pulse.worker.finish(true);
 #endif
     catalogWorker.finish(true);suggestionWorker.finish(true);lyricWorker.finish(true);accountWorker.finish(true);radioWorker.finish(true);
     previewWorker.finish(true);
     for(auto& worker:artworkWorkers)worker.finish(true);
     if(audio&&provider&&!cfg.report.empty())metrics.write(cfg.report,*audio,canvas.software,searchMs,provider->stats());
 }
+void App::updateProgressTimer(bool windowVisible){
+    if(!hwnd)return;
+    if(!closing&&displayActivity.progressTimer(playing,reduce,windowVisible))
+        SetCoalescableTimer(hwnd,3,300,nullptr,24);
+    else KillTimer(hwnd,3);
+}
+void App::displayChanged(bool lockEvent,bool suspended){
+    if(closing||!displayActivity.change(lockEvent,suspended))return;
+    updateProgressTimer(IsWindowVisible(hwnd)&&!IsIconic(hwnd));
+    if(displayActivity.asleep()){
+        taskbarHover.dismiss(taskbarPlayer.anchor());
+        scheduleTrim();
+    }else{
+        canvas.occluded=false;
+        request();
+    }
+    if(initialized&&loaded)syncVideo();
+}
 void App::scheduleTrim(){
     if(trimPending||cfg.preview||closing||!hwnd)return;
-    trimPending=SetTimer(hwnd,memoryTimer,retentionMs,nullptr)!=0;
+    trimPending=SetCoalescableTimer(hwnd,memoryTimer,retentionMs,nullptr,150)!=0;
 }
 void App::releaseIdle(bool pressure){
     if(closing||!initialized||cfg.preview)return;
-    const bool minimized=trayActive||IsIconic(hwnd)!=FALSE;
-    if(!minimized&&(pressed||touching||drag.active||scroll.active()||editor.composing()||
+    const bool minimized=trayActive||IsIconic(hwnd)!=FALSE||displayActivity.asleep();
+    if(!pressure&&taskbarPanel&&taskbarPanel->mounted&&!taskbarPanel->dead&&
+       (taskbarPanel->reveal.active()||taskbarPanel->wakePending)){
+        scheduleTrim();return;
+    }
+    if(!minimized&&(pressed||touching||drag.active||scroll.active()||nav.active()||
+            pages.overview.active()||backPreview||editor.composing()||
             HIWORD(GetQueueStatus(QS_INPUT|QS_SENDMESSAGE)))){
         scheduleTrim();return;
     }
@@ -235,25 +263,31 @@ void App::releaseIdle(bool pressure){
     const bool quiet=!minimized&&!moving&&!dirty&&!playing&&!playPending&&!importing&&
         !pulse.live()&&pending.empty()&&now()-std::max(lastInteraction,lastFrame)>.5;
     canvas.freeIdle(minimized,pressure,rebuild,current,retentionMs,quiet);
-    if(quiet&&!startupHeapReleased&&loaded){
-        // Return free heap pages after the temporary renderer and initial
-        // image decoders have finished. Run once, off the window thread.
-        startupHeapReleased=true;
-        files.enqueue([]{
+    const bool listening=playbackOnly&&playing&&!minimized&&!dirty&&!playPending&&!importing&&
+        !pulse.active()&&pending.empty()&&now()-lastInteraction>1;
+    const bool optimize=loaded&&((!startupHeapReleased&&(quiet||listening||minimized))||pressure);
+    if(optimize||((minimized||pressure)&&restored)){
+        // Release SQLite pages on their owner thread before asking the
+        // heap to return unused blocks. Never page out live audio buffers.
+        startupHeapReleased|=optimize;
+        files.enqueue([this,optimize,release=restored&&(minimized||pressure)]{
+            BackgroundWork priority(BackgroundWork::Kind::Maintenance);
+            if(release)store.releaseCache();
+            if(!optimize)return;
             HEAP_OPTIMIZE_RESOURCES_INFORMATION info{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,0};
             HeapSetInformation(GetProcessHeap(),HeapOptimizeResources,&info,sizeof(info));
         });
     }
-    if(minimized||pressure){
-        // SQLite objects stay on their owner threads. Neither operation
-        // touches user data, active streams or the compressed disk cache.
-        if(restored)files.enqueue([this]{store.releaseCache();});
-        if(startupCacheReady)network.enqueue([this]{provider->releaseMemory();});
+    if((minimized||pressure)&&startupCacheReady){
+        network.enqueue([this]{
+            BackgroundWork priority(BackgroundWork::Kind::Maintenance);
+            provider->releaseMemory();
+        });
     }
     if(footprint::log)canvas.recordMemory(minimized?"minimized":pressure?"pressure":"idleTrim");
 }
 bool App::canSwitchGraphics(){
-    return pendingGraphics&&!trayActive&&!closing&&!finishingQueue&&!IsIconic(hwnd)&&!inputStamp&&!pressed&&!touching&&
+    return pendingGraphics&&!trayActive&&!displayActivity.asleep()&&!closing&&!finishingQueue&&!IsIconic(hwnd)&&!inputStamp&&!pressed&&!touching&&
         !drag.active&&!sidebar.active&&scrub<0&&!textDragging&&GetCapture()!=hwnd&&!editor.composing()&&
         !pulse.live()&&!peek.key&&!pages.inOverview()&&!nav.active()&&
         (!canScroll||!scroll.active())&&(!dialogDepth||!menuScroll().active());
@@ -498,7 +532,10 @@ int App::run(HINSTANCE instance,int show){
             next=Job::Unlock;
             break;
         case Job::Unlock:
-            if(!cfg.hidden)watchUnlock=WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION)!=FALSE;
+            if(!cfg.hidden){
+                watchUnlock=WTSRegisterSessionNotification(hwnd,NOTIFY_FOR_THIS_SESSION)!=FALSE;
+                displayNotifications=RegisterPowerSettingNotification(hwnd,&GUID_SESSION_DISPLAY_STATUS,DEVICE_NOTIFY_WINDOW_HANDLE);
+            }
             next=Job::Cache;
             break;
         case Job::Cache:{
@@ -545,7 +582,7 @@ int App::run(HINSTANCE instance,int show){
     MSG msg{};
     startup::log.pump=startup::ticks();
     while(!closing){
-        bool drawable=!finishingQueue&&!IsIconic(hwnd)&&!canvas.occluded&&
+        bool drawable=!finishingQueue&&!displayActivity.asleep()&&!IsIconic(hwnd)&&!canvas.occluded&&
             ((IsWindowVisible(hwnd)||cfg.hidden)&&(moving||dirty));
         // A key ignored by a dialog, or an input while minimized, has no
         // frame to measure. Never charge the next interaction for idle time.
@@ -562,14 +599,14 @@ int App::run(HINSTANCE instance,int show){
         auto memoryEvent=underPressure?highMemory.h:lowMemory.h;
         const auto memoryIndex=n;
         if(memoryEvent)events[n++]=memoryEvent;
-        auto panelEvent=taskbarPanel?taskbarPanel->wait():nullptr;
+        auto panelEvent=taskbarPanel&&!displayActivity.asleep()?taskbarPanel->wait():nullptr;
         const auto panelIndex=n;
         if(panelEvent)events[n++]=panelEvent;
         const auto updateIndex=n;
         if(updateWatch.handle())events[n++]=updateWatch.handle();
         if(event)events[n++]=event;
         DWORD timeout=drawable&&!event?0:INFINITE;
-        if(taskbarPanel&&taskbarPanel->scheduled()&&!panelEvent)timeout=0;
+        if(taskbarPanel&&!displayActivity.asleep()&&taskbarPanel->scheduled()&&!panelEvent)timeout=0;
         // A completed gesture may leave a completely static window. Wake
         // once the input grace period expires even without another frame.
         if(timeout&&canSwitchGraphics()){
@@ -631,7 +668,7 @@ int App::run(HINSTANCE instance,int show){
             resetGraphics();
             cadence.reset(true);
         }
-        if(!closing&&!finishingQueue&&!IsIconic(hwnd)&&!canvas.occluded&&((IsWindowVisible(hwnd)||cfg.hidden)&&(dirty||moving))&&
+        if(!closing&&!finishingQueue&&!displayActivity.asleep()&&!IsIconic(hwnd)&&!canvas.occluded&&((IsWindowVisible(hwnd)||cfg.hidden)&&(dirty||moving))&&
             (handoff||!cadence.wait(canvas.waitable(),true,moving&&!dirty))){
             auto stamp=now();render();
             if(handoff){
@@ -639,9 +676,19 @@ int App::run(HINSTANCE instance,int show){
                 if(footprint::log)canvas.recordMemory("firstHardware");
                 scheduleTrim();
             }
-            bool idle=stamp-lastInteraction>.5&&!pressed&&!drag.active&&!scroll.active()&&
+            bool handsOff=stamp-lastInteraction>.5&&!pressed&&!touching&&!drag.active&&!scroll.held()&&
                 !pulse.active()&&!modal&&!pages.visible()&&!shade.visible()&&
                 !peek.key&&!sidebar.active&&!searchFocus&&scrub<0;
+            bool idle=handsOff&&!scroll.active();
+            const bool playerPage=dest.page==Page::Lyrics||dest.page==Page::Remix;
+            bool live=expanded||guide.active||upNext.open||!loaded||
+                (playerPage&&videoShowing())||(dest.page==Page::Lyrics&&lyrics.rich);
+#if YADA_FULL
+            live|=decks.engaged||decks.contact.active||!deckKeys.held.empty();
+#endif
+            // playbackOnly excludes motion except the subpixel end of
+            // lyric follow. Real input pre-empts the deadline in wait().
+            const double playerPeriod=playbackMotion::period(cadence.frequency(),handsOff,playbackOnly,live);
             bool ambient=idle&&!expanded&&(!loaded||loading.waiting||importing||!pending.empty()||
                 (playing&&dest.page!=Page::Lyrics&&dest.page!=Page::Remix));
             bool listeningIdle=dialog()==Dialog::Together&&!dialogs.front().animating()&&stamp-lastInteraction>.65&&!pressed&&
@@ -656,17 +703,19 @@ int App::run(HINSTANCE instance,int show){
             // Avoid asking WARP to animate at 144-360 Hz during startup.
             // A new input still pre-empts this animation deadline in wait().
             // The drawer gets display cadence even while Home is still loading.
-            double minimum=desktopLaunch?1./120.:
+            double minimum=overlays&&!reduce&&!canvas.starting()&&stamp-pluginMotionAt<.35?0.:
+                desktopLaunch?1./120.:
                 guide.active&&!reduce&&!canvas.software?0.:
                 canvas.starting()&&!pulse.live()?(idle?1./30.:1./60.):
                 (pullRefresh.active()||islandPull.shown()||pages.landing())&&!reduce?(canvas.software?1./30.:1./120.):
                 roomInFlight()&&dialogs.front().animating()?0.:
                 idle&&coverLyrics&&playbackOnly?1./60.:
+                playerPage&&!listeningIdle?playerPeriod:
                 idle&&playbackOnly&&cachedFrame?1./24.:
                 ambient||listeningIdle||(idle&&playbackOnly&&dest.page!=Page::Remix)?1./30.:0.;
             cadence.submitted(stamp,moving,minimum);
         }
-        if(taskbarPanel&&!closing)taskbarPanel->drawIfReady();
+        if(taskbarPanel&&!closing&&!displayActivity.asleep())taskbarPanel->drawIfReady();
         if(mail&&!closing)drain();
         if(startupWheel&&loaded&&canScroll&&!libraryDirty&&!closing){
             auto delta=std::exchange(startupWheel,0);
@@ -775,14 +824,42 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(msg==WM_SYSCOMMAND||msg==WM_TIMER||msg>=WM_APP)return 0;
         return DefWindowProcW(hwnd,msg,w,l);
     }
+    if(overlays&&msg==WM_MOUSELEAVE){pluginX=pluginY=-1;pluginPointerKnown=true;}
     if((msg>=WM_MOUSEFIRST&&msg<=WM_MOUSELAST)||(msg>=WM_KEYFIRST&&msg<=WM_KEYLAST)||
        (msg>=WM_POINTERUPDATE&&msg<=WM_POINTERUP)||msg==Accessibility::command){
+        if(overlays&&msg>=WM_MOUSEFIRST&&msg<=WM_MOUSELAST){
+            unsigned bit=(msg==WM_LBUTTONDOWN||msg==WM_LBUTTONDBLCLK)?1:
+                (msg==WM_RBUTTONDOWN||msg==WM_RBUTTONDBLCLK)?2:
+                (msg==WM_MBUTTONDOWN||msg==WM_MBUTTONDBLCLK)?4:0;
+            if(msg!=WM_MOUSEWHEEL&&msg!=WM_MOUSEHWHEEL){
+                pluginX=GET_X_LPARAM(l)/scale;pluginY=GET_Y_LPARAM(l)/scale;pluginPointerKnown=true;
+            }
+            if(msg==WM_MOUSEMOVE||msg==WM_MOUSEWHEEL||bit){
+                if(!reduce&&now()-pluginMotionAt>=1.25)request();
+                pluginMotionAt=now();
+            }
+            if(msg==WM_MOUSEWHEEL){
+                POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
+                if(ScreenToClient(hwnd,&pt)){
+                    pluginX=pt.x/scale;pluginY=pt.y/scale;pluginPointerKnown=true;
+                }
+                pluginWheel=std::clamp(pluginWheel+GET_WHEEL_DELTA_WPARAM(w),-16*WHEEL_DELTA,16*WHEEL_DELTA);
+            }
+            if(bit){
+                // Keep the button-down hotspot even if a move arrives before the next Lua frame.
+                pluginClickX=GET_X_LPARAM(l)/scale;
+                pluginClickY=GET_Y_LPARAM(l)/scale;
+                pluginClicks|=bit;
+            }
+            pluginButtons=(w&MK_LBUTTON?1:0)|(w&MK_RBUTTON?2:0)|(w&MK_MBUTTON?4:0);
+        }
         lastInteraction=now();
         // Passive pointer motion can continue indefinitely. Bound its grace
         // period while still protecting captured gestures and direct input.
         if(canvas.starting()&&(msg!=WM_MOUSEMOVE||pressed||lastInteraction-metrics.start<2.))
             graphicsIdleAt=lastInteraction+graphicsQuietPeriod;
     }
+    if(nativeEnabled&&!closing)nativeMessage(msg,w,l);
     static const UINT bridgeReady=RegisterWindowMessageW(L"YadaMusic.NowPlaying.Ready.v1");
     if(bridgeReady&&msg==bridgeReady){taskbarPlayer.reconnect();return 0;}
     if(taskbarCreated&&msg==taskbarCreated){
@@ -832,10 +909,12 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         }
         return 0;
     case WM_SHOWWINDOW:
+        if(initialized)updateProgressTimer(w&&!IsIconic(hwnd));
         if(w&&trayActive&&initialized)setTray(false);
         if(!w){closePreview(true);if(initialized)syncVideo();}request();break;
     case WM_INPUT:taskbar::ContextMenu::input(l);break;
     case WM_ACTIVATE:
+        if(pluginHost||nativeEnabled)pluginEvent(LOWORD(w)==WA_INACTIVE?"blur":"focus");
         if(LOWORD(w)==WA_INACTIVE){
             taskbar::ContextMenu::cancel();
             if(initialized)dismissIsland();
@@ -885,6 +964,16 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return HTCLIENT;
     }
     case WM_NCMOUSEMOVE:
+        // The custom drag band belongs to the window but uses screen coordinates.
+        if(overlays){
+            POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
+            RECT area{};
+            if(ScreenToClient(hwnd,&pt)&&GetClientRect(hwnd,&area)&&PtInRect(&area,pt)){
+                pluginX=pt.x/scale;pluginY=pt.y/scale;pluginPointerKnown=true;
+                if(!reduce&&now()-pluginMotionAt>=1.25)request();
+                pluginMotionAt=now();
+            }
+        }
         if(w==HTCAPTION)showStageControls();
         break;
     case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT){
@@ -898,12 +987,15 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         PAINTSTRUCT ps{};BeginPaint(hwnd,&ps);EndPaint(hwnd,&ps);canvas.occluded=false;request();return 0;
     }
     case WM_WTSSESSION_CHANGE:
+        if(w==WTS_SESSION_LOCK||w==WTS_SESSION_UNLOCK)displayChanged(true,w==WTS_SESSION_LOCK);
         if(w==WTS_SESSION_UNLOCK&&initialized&&loaded){
             if(IsIconic(hwnd))resumePending=true;
             else arriveHome();
         }
         return 0;
     case WM_SIZE:
+        if(pluginHost||nativeEnabled)pluginEvent("resize");
+        if(initialized)updateProgressTimer(w!=SIZE_MINIMIZED&&IsWindowVisible(hwnd));
         if(desktopLaunch&&(w==SIZE_MINIMIZED||desktopLaunch->window))desktopLaunch.reset();
         if(canvas.starting()&&metrics.presents){
             lastInteraction=now();
@@ -939,7 +1031,9 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             SWP_NOZORDER|SWP_NOACTIVATE);
         request();return 0;
     }
-    case WM_SETTINGCHANGE:if(initialized){scrollSettings();updateTheme();}return 0;
+    case WM_SETTINGCHANGE:if(initialized){
+        scrollSettings();updateTheme();updateProgressTimer(IsWindowVisible(hwnd)&&!IsIconic(hwnd));
+    }return 0;
     case Canvas::occlusionMessage:canvas.occluded=false;request();return 0;
     case WM_GETOBJECT:if(automation&&LONG(l)==-25){
         auto result=automation->get(w,l);automation->sync(*this,scale);return result;
@@ -1039,6 +1133,17 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(fieldPointer(msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale))return 0;
         pointer(msg==WM_LBUTTONDBLCLK?WM_LBUTTONDOWN:msg,GET_X_LPARAM(l)/scale,GET_Y_LPARAM(l)/scale);
         if(!guide.coversPlayer()&&msg==WM_LBUTTONDOWN&&pressed)previewPointer(mx,my);
+        return 0;
+    }
+    case WM_POINTERWHEEL:case WM_POINTERHWHEEL:{
+        // Handle precision pointer packets without also promoting them
+        // to legacy mouse wheel messages via DefWindowProc.
+        POINTER_INPUT_TYPE type{};
+        if(!GetPointerType(GET_POINTERID_WPARAM(w),&type)||type!=PT_TOUCHPAD||guide.coversPlayer()||pulse.active())break;
+        POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&p);
+        mx=p.x/scale;my=p.y/scale;
+        showStageControls();
+        wheel(GET_WHEEL_DELTA_WPARAM(w),true,msg==WM_POINTERHWHEEL);
         return 0;
     }
     case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:{
@@ -1157,6 +1262,15 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     case WM_TIMECHANGE:
     case WM_POWERBROADCAST:
+        if(msg==WM_POWERBROADCAST&&w==PBT_POWERSETTINGCHANGE&&l){
+            const auto& setting=*reinterpret_cast<const POWERBROADCAST_SETTING*>(l);
+            if(setting.PowerSetting==GUID_SESSION_DISPLAY_STATUS&&setting.DataLength==sizeof(DWORD)){
+                DWORD state{};
+                std::memcpy(&state,setting.Data,sizeof(state));
+                displayChanged(false,state==PowerMonitorOff);
+                return TRUE;
+            }
+        }
         if(!closing&&(msg==WM_TIMECHANGE||w==PBT_APMRESUMEAUTOMATIC)){
             if(!cfg.hidden&&!cfg.preview&&!cfg.exercise&&!cfg.seconds)updates::schedule(hwnd);
 #if YADA_NEW_YEAR
@@ -1182,6 +1296,8 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         case seasonTimer:syncSeason();break;
         case yearTimer:yearTick();break;
 #endif
+        case plugins::tickTimer:pluginTick();break;
+        case plugins::overlayTimer:overlayFrame();break;
         case memoryTimer:
             KillTimer(hwnd,w);trimPending=false;releaseIdle(underPressure);break;
         case diagnosticTimer:
@@ -1203,7 +1319,10 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         case devicesTimer:KillTimer(hwnd,w);scanDevices();break;
         case lyricControlsTimer:case panelFollowTimer:
         case 2:case 6:case 7:case 13:KillTimer(hwnd,w);request();break;
-        case 3:if(playing&&reduce&&!IsIconic(hwnd))request();else if(!playing||!reduce)KillTimer(hwnd,3);break;
+        case 3:
+            if(displayActivity.progressTimer(playing,reduce,!IsIconic(hwnd)&&(cfg.hidden||IsWindowVisible(hwnd))))request();
+            else KillTimer(hwnd,3);
+            break;
         case 4:
             KillTimer(hwnd,4);
             if(playing)play();stopAt=0;showToast(L"Sleep timer ended");break;
@@ -1233,7 +1352,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
             break;
         case deckTimer:
             if(decks.timed&&playing&&!together.guest()&&audio->current==current&&
-               (reduce||IsIconic(hwnd)||canvas.occluded||!IsWindowVisible(hwnd))){
+               (reduce||displayActivity.asleep()||IsIconic(hwnd)||canvas.occluded||!IsWindowVisible(hwnd))){
                 position=audio->position.load();
                 deckTick();
             }
@@ -1246,6 +1365,9 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         return 0;
     case dispatchMessage:drain();return 0;
 #if YADA_FULL
+    case WM_APP+173:
+        if(!closing&&dest.page==Page::Plugins&&extensions.section==plugins::Panel)request();
+        return 0;
     case WM_APP+58:if(!closing&&audio){syncVocals();request();}return 0;
     case Audio::micChanged:
         if(audio&&!closing&&audio->mic.status()==Microphone::Status{unsigned(w),Microphone::State(l)}){

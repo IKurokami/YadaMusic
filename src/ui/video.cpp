@@ -3,7 +3,7 @@
 
 namespace pm {
 bool App::videoSurfaceOpen()const{
-    if(!current||pulse.active())return false;
+    if(!current||pulse.active()||displayActivity.asleep())return false;
     auto it=tracks.find(current);
     if(it==tracks.end()||!it->second.music())return false;
     if(taskbarPanel||renderingTaskbarPanel)return true;
@@ -39,7 +39,7 @@ void App::syncVideo(){
                 if(!closing&&videoWakePending.compare_exchange_strong(expected,true)){
                     post([this]{
                         videoWakePending.store(false,std::memory_order_relaxed);
-                        if(IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd))){
+                        if(displayActivity.asleep()||IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd))){
                             syncVideo();
                             return;
                         }

@@ -1,0 +1,13 @@
+{
+  "project": [
+    "plugin.cpp",
+    "youtube.h",
+    "plugin.json",
+    "package.json",
+    "README.md"
+  ],
+  "payload": [
+    "plugin.dll",
+    "nlohmann-json-MIT.txt"
+  ]
+}

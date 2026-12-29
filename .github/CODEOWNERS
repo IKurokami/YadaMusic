@@ -1,0 +1,12 @@
+# Enable required code-owner reviews on main before opening submissions.
+/plugins/ @IKurokami
+/src/plugins/ @IKurokami
+/src/ui/plugin*.cpp @IKurokami
+/src/ui/plugin*.inl @IKurokami
+/src/ui/native_plugins.cpp @IKurokami
+/src/ui/app.h @IKurokami
+/cmake/ @IKurokami
+/CMakeLists.txt @IKurokami
+/tools/plugin_review.py @IKurokami
+/tests/plugin* @IKurokami
+/.github/ @IKurokami

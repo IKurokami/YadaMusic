@@ -27,7 +27,7 @@ try {
     if ($info.FileDescription -ne "YadaMusic $Edition" -or $info.ProductVersion -ne $Version) {
         throw 'The player version/edition does not match the installer.'
     }
-    foreach ($asset in 'pulse_aria.dll','OsuIndex.exe','YadaSing.exe','assets\lyrics','assets\FurifontSansVF.ttf') {
+    foreach ($asset in 'YadaSing.exe','assets\lyrics','assets\FurifontSansVF.ttf') {
         if ((Test-Path "$payload\$asset") -ne ($Edition -eq 'Full')) { throw "Wrong edition asset: $asset" }
     }
     $compilerArgs = @('/nologo','/deterministic','/target:winexe','/platform:x64','/optimize+',

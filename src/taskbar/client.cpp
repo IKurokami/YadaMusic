@@ -84,6 +84,8 @@ struct Graphics {
     ComPtr<IDWriteFactory> fonts;
     ComPtr<IWICImagingFactory> wic;
     ComPtr<ID2D1Bitmap> cover;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    Label titleLabel,artistLabel,iconLabel;
     std::shared_ptr<const std::string> source;
     // The compact strip owns a separate D2D device. Build the same paths
     // as the main Canvas once per device, never in Explorer or over IPC.
@@ -157,15 +159,15 @@ struct Graphics {
             return Box{b.x/scale,b.y/scale,b.w/scale,b.h/scale};
         };
         bool vertical=ui.vertical;
-        ComPtr<ID2D1SolidColorBrush> brush;
-        require(dc->CreateSolidColorBrush(ColorF(0xffffff),&brush));
+        if(!brush)require(dc->CreateSolidColorBrush(ColorF(0xffffff),&brush));
         auto fg=ColorF(dark?0xffffff:0x11131b),accent=ColorF(dark?0x9eceff:0x0066ce);
         if(box.flags&ipc::HighContrast){
             auto c=GetSysColor(COLOR_WINDOWTEXT);
             accent=fg=ColorF(GetRValue(c)/255.f,GetGValue(c)/255.f,GetBValue(c)/255.f);
         }
         auto text=[&](const std::wstring& value,D2D1_RECT_F rect,float size,bool strong,bool icon=false){
-            drawLabel(fonts.Get(),dc.Get(),value,rect,size,strong,icon,brush.Get(),DWRITE_TEXT_ALIGNMENT_LEADING,true);
+            auto& run=icon?iconLabel:strong?titleLabel:artistLabel;
+            run.draw(fonts.Get(),dc.Get(),value,rect,size,strong,icon,brush.Get());
         };
         dc->SetDpi(float(box.dpi),float(box.dpi));
         dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -291,6 +293,7 @@ struct Surface {
     TransportMotion transport;
     ipc::Handle handle;
     ComPtr<IDXGISwapChain1> swap;
+    ComPtr<ID2D1Bitmap1> target;
     void layout(Graphics& g,HANDLE explorer,const Message& next,const Song& song){
         bool create=!swap||box.serial!=next.serial;
         bool resize=box.width!=next.width||box.height!=next.height;
@@ -300,6 +303,7 @@ struct Surface {
         if(create||!(next.flags&ipc::Visible)||!(box.flags&ipc::Visible))
             transport.sync(song,Highlight::Clock::now(),false);
         box=next;
+        if(create||resize)target.Reset();
         if(create){
             swap.Reset();
             HANDLE h{};
@@ -317,14 +321,16 @@ struct Surface {
     }
     void paint(Graphics& g,const Song& song){
         if(!(box.flags&ipc::Visible))return;
-        ComPtr<IDXGISurface> buffer;require(swap->GetBuffer(0,IID_PPV_ARGS(&buffer)));
-        ComPtr<ID2D1Bitmap1> target;
-        auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
-        require(g.dc->CreateBitmapFromDxgiSurface(buffer.Get(),&props,&target));
+        // DXGI buffer zero stays bound until ResizeBuffers or slot recreation.
+        if(!target){
+            ComPtr<IDXGISurface> buffer;require(swap->GetBuffer(0,IID_PPV_ARGS(&buffer)));
+            auto props=D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+            require(g.dc->CreateBitmapFromDxgiSurface(buffer.Get(),&props,&target));
+        }
         g.dc->SetTarget(target.Get());
         try{g.draw(box,song,transport.value,hover.value,lift);}catch(...){g.dc->SetTarget(nullptr);throw;}
-        g.dc->SetTarget(nullptr);target.Reset();buffer.Reset();
+        g.dc->SetTarget(nullptr);
         require(swap->Present(1,0));
     }
 };

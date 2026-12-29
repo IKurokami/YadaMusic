@@ -19,23 +19,22 @@ Str byline(const yt::Entry& e){
 float App::searchHeading(bool local){
     float x=mainRect.x+24,y=pageContent().y+19,w=mainRect.w-48;
     bool stack=w<471,miniSource=w<576&&!stack;
-    float sources=std::min(w-49,miniSource?209.f:268.f);
-    auto target=Rect{x+2,y,stack?w-3:w-sources-69,43};
+    float sources=std::min(w-3,miniSource?209.f:268.f);
+    auto target=Rect{x+2,y,stack?w-3:w-sources-16,43};
     float size=w>636?31.f:26.f;
     auto& i=island;
-    if(canvas.bigSur)barBack=!backstack.empty();
+    barBack=!backstack.empty();
     auto queryWidth=canvas.text(i.submitted,{0,0,2048,45},size,{},725);
     if(queryWidth>target.w)size=std::max(21.f,size*target.w/queryWidth);
     if(i.title.advance(target,size,725,dt,reduce))moving=true;
     if(!i.title.flying)canvas.text(i.submitted.empty()?View(L"Search"):View(i.submitted),
         target,size,theme.ink,725,Left,0,false,-size*.015f);
     if(stack)y+=48;
-    if(dest.music)connected({stack?x:x+w-sources-50,y+2,sources,40},{
+    if(dest.music)connected({stack?x:x+w-sources,y+2,sources,40},{
         {{A::SearchSource,0},miniSource?wchar_t{}:ic::play_circle,L"YouTube Music",!local,Tone::Surface,true,1.5f},
         {{A::SearchSource,1},miniSource?wchar_t{}:ic::library_music,L"Library",local,Tone::Surface,true}
     },false,miniSource?12.5f:13.5f);
-    if(local)button(A::Sort,{x+w-40,y+2,40,40},ic::sort,L"Sort",theme.low,theme.ink,20);
-    else button(A::MusicRefresh,{x+w-40,y+2,40,40},ic::refresh,L"Refresh music results",theme.low,theme.ink,20);
+    if(local)barTools=Tools::Sort;
     y+=56;
     if(roomSearch())return roomSearchTools(x,y,w);
     if(local)return y;
@@ -64,7 +63,7 @@ float App::searchHeading(bool local){
         int cols=wrap?3:6;
         groupTile(r,groups::grid(j/cols,j%cols,6/cols,cols,17.5f,5+2*n.hover.unit()-n.press.unit()),
                   mix(theme.low,theme.accent,sel),n,ink);
-        if(!compact)canvas.icon(icons[j],{r.x+11,r.y,21,r.h},18,ink,checked);
+        if(!compact)animatedIcon(n,icons[j],{r.x+11,r.y,21,r.h},18,ink,checked);
         float pad=compact?2.f:34.f;
         canvas.text(labels[j],{r.x+pad,y,width-pad-(compact?2:11),35},font,ink,635,Mid);
         left=r.r()+3;
@@ -120,6 +119,12 @@ void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
     auto ink=theme.onTint;
     auto bg=mix(theme.tint,theme.accent,.035f+.07f*hotness);
     groupClip(r,activeCorners,[&]{
+        if(canvas.bigSur){
+            ink=theme.ink;
+            canvas.box(r,0,theme.low);
+            albumCard(n,id,local?View{}:View(entry->image),photo,9,0,!local);
+            return;
+        }
         canvas.gradient(r,0,bg,mix(theme.tint,theme.alt,.44f));
         auto offset=reduce?0.f:photo.w*(.08f*pose.artY+.04f*hotness);
         auto halo=photo.inset(-.21f*d).move(.09f*d,offset);
@@ -148,7 +153,7 @@ void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
     Rect go{r.x+pad,actionTop,std::min(tw,capw+54),h};
     auto goInk=theme.onAccent;
     canvas.box(go,canvas.bigSur?7:h*.5f-6*down,theme.accent);
-    canvas.icon(adding?ic::add:playable?(selected&&playing?ic::pause:ic::play_arrow):ic::arrow_forward,
+    animatedIcon(n,adding?ic::add:playable?(selected&&playing?ic::pause:ic::play_arrow):ic::arrow_forward,
         {go.x+11+2*hotness,go.y,23,h},21,goInk,true);
     canvas.text(caption,{go.x+38,go.y,go.w-41,h},14,goInk,680);
     if(playable){
@@ -217,12 +222,14 @@ void App::searchTile(Rect r,size_t index,groups::Corners corners){
     }
     bool video=e.kind==K::Video;
     auto ink=selected?theme.onTint:theme.ink;
-    groupTile(r,corners,mix(theme.low.alpha(.66f),theme.tint,n.color.unit()),n,ink);
+    groupTile(r,corners,mix(theme.low.alpha(canvas.bigSur?0.f:.66f),theme.tint,n.color.unit()),n,ink);
     Rect inner=r.inset(8);
     auto d=std::max(24.f,inner.h-57.f);
     auto source=Rect{inner.x,inner.y,inner.w,d};
     float radius=canvas.bigSur?8.f:std::min(d*.19f,20.f)+5*hover-4*down;
-    if(e.kind==K::Album){
+    if(canvas.bigSur){
+        if(e.kind==K::Album)source=inner.center(d,d).move(0,-28.5f);
+    }else if(e.kind==K::Album){
         // Give an album a visible vinyl edge without cutting the square art.
         source.w=d;
         auto disc=source.move(std::max(0.f,inner.w-d-6+6*hover),0).inset(3.f);
@@ -239,7 +246,7 @@ void App::searchTile(Rect r,size_t index,groups::Corners corners){
         float a=selected?1.f:hover;
         auto playBtn=source.center(42,42).move(0,8*(1-a));
         canvas.box(playBtn,21,theme.accent.alpha(a));
-        canvas.icon(e.track()?(selected&&playing?ic::pause:ic::play_arrow):ic::arrow_forward,
+        animatedIcon(n,e.track()?(selected&&playing?ic::pause:ic::play_arrow):ic::arrow_forward,
             playBtn,21,theme.onAccent.alpha(a),true);
     }
     if(video&&e.seconds>0){

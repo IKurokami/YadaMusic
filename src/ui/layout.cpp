@@ -7,6 +7,7 @@
 #include "artwork_metadata.h"
 #include "startup.h"
 #include "ui/room_motion.h"
+#include "ui/playback_motion.h"
 #include <numbers>
 namespace pm {
 void App::advanceLyricClock(){
@@ -42,7 +43,7 @@ void App::advanceLyricClock(){
     lastUnderrun=underruns;
 }
 void App::render(){
-    if(!initialized||IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd)))return;
+    if(!initialized||displayActivity.asleep()||IsIconic(hwnd)||canvas.occluded||(!cfg.hidden&&!IsWindowVisible(hwnd)))return;
     auto& trace=startup::log;
     startup::once(trace.render);
     // This experimental target only implements the startup drawing
@@ -59,6 +60,10 @@ void App::render(){
     bool wasMoving=moving,invalidated=dirty||libraryDirty;
     bool levelOnly=std::exchange(fader.onlyLevel,false);
     paintStart();
+    // A replay reuses the stage bounds of the recorded settings pane.
+#if YADA_FULL
+    wing.refreshing=false;
+#endif
     if(guide.active)advanceGuide();
     // An input dispatched during Present belongs to the next frame.
     auto firstInput=std::exchange(inputStamp,0.);
@@ -109,7 +114,11 @@ void App::render(){
     moving|=upNext.list.advanceTo(clock);
     moving|=upNext.filters.advanceTo(clock);
     if(backPreview&&drag.type!=Drag::Type::Back&&!tick(backDrag,{340,.91},.0005))backPreview=false;
-    if(canScroll)moving|=scroll.advanceTo(clock);
+    bool followTail=false;
+    if(canScroll&&scroll.advanceTo(clock)){
+        followTail=dest.page==Page::Lyrics&&playing&&freeScrollUntil<=clock&&playbackMotion::settling(scroll,scale);
+        moving|=!followTail;
+    }
     if(pullRefresh.active())advanceRefresh();
     if(panelLyrics.bounds.h>0)moving|=panelLyrics.scroll.advanceTo(clock);
     if(dest.page==Page::Home)moving|=picks.advance(clock);
@@ -127,6 +136,8 @@ void App::render(){
             pulse.open,pulse.returning,reduce);
     }
 #endif
+    auto previousUI=nativeUI;
+    if(nativeEnabled)nativePrepare();
     islandMotion();tick(nowArt,{305,.89});tick(artSwipe,spatial);
     for(auto& layer:dialogs){
         if(layer.kind==Dialog::Together){
@@ -146,7 +157,8 @@ void App::render(){
         if(closingLayer.animating()&&((closingLayer.fromPreview&&peek.shown())||(!shade.active&&!searchFocus)))break;
         dialogs.pop_back();
     }
-    const bool pageAnimating=nav.active()||pageEntry<1||panel.active()||expand.active()||
+    moving|=storeRail.advance(dest.page==Page::Plugins&&extensions.section!=plugins::Panel,dt,reduce);
+    const bool pageAnimating=storeRail.position.active()||nav.active()||pageEntry<1||panel.active()||expand.active()||
         upNext.lift.active()||tabArrival.active()||stage.reveal.active();
     const bool roomOverlay=dialogs.size()==1&&roomInFlight()&&loaded;
     const bool coveredByRoom=roomOverlay&&dialogs.front().background.covered();
@@ -181,13 +193,14 @@ void App::render(){
         if(styleReveal.pending)applyInterfaceStyle(styleReveal.toMusic);
         styleReveal={};
     }
-    bool stable=!styleReveal.active()&&!guide.active&&!roomOverlay&&(peek.key?lifting:playing)&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
+    bool stable=!styleReveal.active()&&!guide.active&&!roomOverlay&&(peek.key?lifting:(playing||overlays))&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
         &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
     if(islandPull.shown()||(dest.page==Page::Remix&&scroll.get()<decks.sections[1]&&!expanded))stable=false;
     if(auto n=byKey(hot);n&&(n->action.type==A::Seek||n->action.type==A::GlassDim||n->action.type==A::Drawer||
         (n->action.type==A::Expand&&n->artwork.w>=160)))stable=false;
     if(dest.page==Page::Settings&&dest.settings==SettingsTab::About&&!expanded)stable=false;
     const bool liveLyrics=(((dest.page==Page::Lyrics&&!expanded)||showPanelLyrics())&&lyrics.timed)||coverLyrics;
+    if(overlays&&(peek.key||pullRefresh.active()))stable=false;
     if(liveLyrics||stage.reveal.active()||videoShowing()||videoAspect.active())stable=false;
     if(together.notices.shown||together.notices.preview||together.notices.hover.active()||
        together.notices.reveal.active())stable=false;
@@ -195,7 +208,7 @@ void App::render(){
     // During a sustained drag the underlying glass, artwork, library rows
     // and Control center are identical. Refresh ambient motion independently
     // of pointer updates. A real scene change always wins over this cache.
-    bool faderLive=!styleReveal.active()&&!guide.active&&onVolume&&!modal&&!returning&&!pulse.active()&&!peek.key&&!pages.visible()&&!sidebar.active&&
+    bool faderLive=!liquidSliders()&&!styleReveal.active()&&!guide.active&&onVolume&&!modal&&!returning&&!pulse.active()&&!peek.key&&!pages.visible()&&!sidebar.active&&
         !coverLyrics&&!stage.reveal.active()&&!upNext.open&&!upNext.lift.active()&&!expand.active()&&!panel.active()&&
         (!shade.visible()||(shade.active&&!shade.open.active()&&!shade.entering&&!shade.returning))&&
         canvas.w()*canvas.h()*scale*scale<9000000;
@@ -204,25 +217,29 @@ void App::render(){
     fader.recording=faderLive&&!justLevel;
     if(!justLevel)fader.kind=Fader::None;
     if(!faderLive)fader.key=0;
-    // A pinned folder covers the whole client. While its grid is moving,
-    // replay only the background captured for this gesture. Never skip the
-    // underlying layout on a resize, navigation, dismissal or dialog frame.
+    // A scroll may still be coasting when Escape arrives. Keep the same
+    // backdrop through the return and fade it over the live destination.
     auto& background=previewSlide.folderBackdrop;
-    previewSlide.cacheFolder=peek.shown()&&peek.pinned&&!peek.removed&&!peek.parent&&
-        peek.open.unit()>=1&&peek.action.type==A::Collection&&peek.stack.size()==1&&
+    const bool folderOverlay=peek.key&&peek.pinned&&!peek.removed&&!peek.parent&&
+        peek.action.type==A::Collection&&peek.stack.size()==1&&
         peek.stack.back().kind==PreviewKind::Folder&&dest.page==Page::Library&&dest.tab==Tab::Folders&&
         peek.origin.key==peek.key&&peek.action.arg<groups.size()&&groups[peek.action.arg].title==peek.origin.label&&
         loaded&&!importing&&!reduce&&!canvas.solidMaterials&&!canvas.framebuffer()&&
         !pageAnimating&&!expanded&&!guide.active&&dialogs.empty()&&!pages.visible()&&!sidebar.active&&!shade.visible()&&
-        peek.stack.back().list.maximum()>0&&(peek.stack.back().list.active()||peek.stack.back().list.held());
-    if(!previewSlide.cacheFolder||background.source.w!=canvas.w()||background.source.h!=canvas.h())
+        peek.stack.back().list.maximum()>0;
+    const bool gridMoving=folderOverlay&&(peek.stack.back().list.active()||peek.stack.back().list.held());
+    previewSlide.cacheFolder=gridMoving&&peek.shown()&&peek.open.unit()>=1;
+    if(!folderOverlay||background.source.w!=canvas.w()||background.source.h!=canvas.h())
         background={};
     if(background.bitmap){
         float dx,dy;
         background.bitmap->GetDpi(&dx,&dy);
         if(dx!=canvas.dpi||dy!=canvas.dpi)background={};
     }
-    auto folderAnchor=background.bitmap?byKey(peek.key):nullptr;
+    // The underlying library must be laid out again before it becomes
+    // visible, including its current folder geometry and hit targets.
+    auto folderAnchor=background.bitmap&&previewSlide.cacheFolder?byKey(peek.key):nullptr;
+    if(previousUI&&(justLevel||reuse||folderAnchor||reusePlayer))nativeUI=std::move(previousUI);
     if(justLevel){
         canvas.replay(true);
         held->value=muted?0:volume;
@@ -280,8 +297,8 @@ void App::render(){
     // controls' springs. Advance those by elapsed time on the next redraw.
     if(fader.recording&&fader.key==pressed&&fader.stamp>0)
         dt=std::max(dt,std::min(.05,clock-fader.stamp));
+    pluginStage={};
     recordFrame=stable;
-    brandDisc={};
     meterBounds=waveBounds=island.indicator=island.activeLyric={};
     canvas.begin(theme.bg,recordFrame||fader.recording||capturePlayer||captureShortcuts);
     auto& revealStyle=styleReveal;
@@ -412,6 +429,7 @@ void App::render(){
         canvas.text(loadError,{card.x+27,card.y+67,426,72},15,theme.sub,520,Left,0,true);
         pill(A::Close,{card.r()-134,card.b()-68,112,44},ic::close,L"Close",theme.accent,theme.onAccent);
     }
+    if(nativeEnabled)nativePaint();
     paintEnd();
     // WM_SETCURSOR normally runs only when the pointer moves. Refresh it
     // when the controls finish fading too, including after a keyboard exit.
@@ -438,12 +456,13 @@ void App::render(){
         canvas.clearScene();
     }
     }
+    if(overlays)paintPlugins();
     moving|=peek.open.active();
     // Distinguish the media clock from a live gesture or layout animation.
     // Timed lyrics need a fresh scene even while the viewport is still.
     const bool advancePlayback=!guide.coversPlayer()&&playing&&!reduce&&dialog()!=Dialog::Together&&dialog()!=Dialog::Shortcuts;
     playbackOnly=advancePlayback&&!moving;
-    moving|=advancePlayback;
+    moving|=advancePlayback||followTail;
     if(!island.presenting()&&island.delayedNotice>0&&!modal){dismissSearch();}
     bool onlinePending=(!expanded&&dest.music&&dest.music->busy)||extendingRadio||fetchingChips||
         ((dest.page==Page::Lyrics||coverLyrics||showPanelLyrics())&&textWaiting);
@@ -512,6 +531,9 @@ void App::render(){
 #if YADA_NEW_YEAR
         if(season::festive()&&dest.page==Page::Home&&dest.music&&dest.music->season.pending)onlinePending=true;
 #endif
+        // Native panels can receive their first async results after the
+        // surrounding page settles. Give snapshot captures time to include them.
+        if(dest.page==Page::Plugins&&extensions.section==plugins::Panel&&wait<4.)scanning=true;
         bool settled=!scanning&&!importing&&!onlinePending&&pending.empty()&&!waitingRoom&&!settlingArt&&wait>.65&&(!moving||playing);
         // Give each navigation step its own deadline. The first search
         // can use most of the budget before its artist even starts loading.
@@ -543,18 +565,7 @@ void App::render(){
     auto stamp=now();
     if(!cfg.preview){
         artworkBudget.retire(unsigned(metrics.presents),current);
-        if(noArt.size()>residency::missingCovers||seeds.size()>residency::paletteKeys){
-            constexpr Id full=Id(1)<<63;
-            auto displayed=[&](Id key){
-                Id id=key&~full;
-                return id==current||pending.contains(key)||
-                    std::ranges::any_of(visible,[id](auto control){return control->action.arg==id;});
-            };
-            residency::pruneHints(noArt,residency::missingCovers,displayed);
-            residency::pruneHints(seeds,residency::paletteKeys,[&](const auto& item){
-                return displayed(item.first)||canvas.imageSize(item.first)||canvas.imageSize(item.first|full);
-            });
-        }
+        pruneArtworkHints();
         if(canvas.needsTrim()){
             // The prior timer may predate the final capture. Restart the
             // grace period on this edge, without deferring a pressure event.
@@ -595,7 +606,6 @@ void App::render(){
     }
 }
 void App::animatedLayer(){
-    brandDisc.draw(canvas,yada::recordPhase(position)+brandTurn);
     if(!immersive&&!coverLyrics&&!appleLyrics())islandOverlay();
     if(waveBounds.w>0)canvas.wave(waveBounds,length>0?float(position/length):0.f,3.5f*amplitude.unit(),
         float(std::fmod(clock*38,32.)),theme.accent,theme.onTint.alpha(.22f));
@@ -636,10 +646,12 @@ void App::composePage(){
     barTitle.clear();barTools=Tools::None;barBack=false;
     // Page introductions and filters share the list transform. The floating
     // toolbar is composed separately and keeps the top hit targets.
-    if(canvas.bigSur&&dest.page!=Page::Osu){
+    if(continuousPage()){
         hitClip=pageContent();
+        if(!canvas.bigSur)motionTop=surface.y;
         translate(0,-scroll.get());
     }
+    if(nativeEnabled&&!previewScope)nativeLayout(mainRect);
     picks.bounds={};
     if(dest.music)for(auto& row:dest.music->shelves)row.bounds={};
     auto refreshPhase=pullRefresh.phase(clock);
@@ -650,6 +662,7 @@ void App::composePage(){
         scroll.jump(0);
     }
     if(!season::festive())canvas.revealPageText(1);
+    motionTop=-1;
     canvas.unclip();
     hitClip={0,0,canvas.w(),canvas.h()};
     if(canScroll&&surface.w==mainRect.w){
@@ -660,12 +673,12 @@ void App::composePage(){
 }
 Rect App::pageBounds(float split)const{
     const float w=canvas.w(),h=canvas.h(),rail=pm::rail::width(w,canvas.bigSur);
-    const float gap=w<740?10.f:16.f,dock=h<660?80.f:96.f,top=76;
+    const float gap=framePad,dock=h<660?80.f:88.f,top=gap;
     const float pw=std::clamp(w*.298f,328.f,440.f);
     // The floating dock overlays a single continuous canvas. Only the
     // scroll range reserves space for it, never the page texture.
     if(canvas.bigSur)return {rail,0,w-rail,h};
-    const float bottomSpace=current?gap+(dock+paneGap)*(1-split):56.f;
+    const float bottomSpace=gap+(current?(dock+paneGap)*(1-split):0.f);
     return {rail,top,w-rail-gap-(pw+paneGap)*split,h-top-bottomSpace};
 }
 void App::layout(){
@@ -744,11 +757,11 @@ void App::layout(){
         return;
     }
     float rail=pm::rail::width(w,canvas.bigSur);
-    float gap=w<740?10.f:16.f;
+    float gap=canvas.bigSur?(w<740?10.f:16.f):framePad;
     float pw=std::clamp(w*.298f,328.f,440.f);
     float split=panel.unit(),grown=expand.unit();
-    float top=76;
-    float dock=h<660?80.f:96.f;
+    float top=canvas.bigSur?76.f:gap;
+    float dock=h<660?80.f:88.f;
     Rect side{w-gap-pw,top,pw,h-top-gap};
     Rect bottom{rail,h-dock-gap,w-rail-gap,dock};
     if(canvas.bigSur){
@@ -787,14 +800,13 @@ void App::layout(){
     // Keep the buttons in front of the full-bleed library during both
     // directions of a slide, including a cancelled Control Center launch.
     const bool overArt=canvas.bigSur;
-    if(showChrome&&!overArt)chrome();
     startup::once(startup::log.chrome);
     auto topControls=visible.size();
     if(grown<.999f&&!immersive&&(!coverLyrics||blending)){
         if(!covered){
             auto dim=overview::smooth(std::min(1.f,pages.drawer.unit()*1.5f));
             if(dim<1){
-                if(dim>0)canvas.mask({0,71,rail,h-71},0,1-dim);
+                if(dim>0)canvas.mask({0,pm::rail::top,rail,h-pm::rail::top},0,1-dim);
                 navigation();
                 startup::once(startup::log.rail);
                 if(dim>0)canvas.unmask();
@@ -856,8 +868,9 @@ void App::layout(){
                 visible[j]->bounds=visible[j]->bounds.move(dx,0).intersect(exposed);
         }
     }
+    if(showChrome&&!overArt)chrome();
     if(overArt&&(shade.entering||shade.returning))settingsLayer();
-    if(showChrome&&overArt){
+    if(showChrome&&overArt&&(dest.page!=Page::Plugins||extensions.section==plugins::Panel)){
         float alpha=1;
 #if YADA_FULL
         if(dest.page==Page::Osu)alpha-=pulse.frame;
@@ -898,16 +911,28 @@ void App::layout(){
     scope=5;
     startup::once(startup::log.pane);
     if(current)player(bottom,side,full);
-    else shortcutButton({w-gap-40,h-48,40,40});
+    else cornerButton({w-gap-44,h-52,40,40});
+    if(!canvas.bigSur&&showChrome&&!roomInFlight()){
+        // Draw last so the player mask never hides window commands.
+        hitClip={0,0,w,h};
+        if(scroll.get()>0&&split<1&&grown<1&&dest.page!=Page::Osu){
+            Rect first=roomMotion::windowButton(0,w,{},0);
+            Rect last=roomMotion::windowButton(2,w,{},0);
+            float opacity=.86f*(1-split)*(1-grown)*std::min(1.f,float(scroll.get())/36);
+            canvas.box({first.x,first.cy()-18,last.r()-first.x,36},18,theme.surface.alpha(opacity));
+        }
+        windowButtons({},0,mix(theme.ink,theme.onTint,std::max(split,grown)));
+    }
     lastArtRect=artRect;
     lastMainRect=mainRect;
     hitClip={0,0,w,h};
     advanceFlight();
-    float gripY=h-gap;
+    const float gripHeight=std::max(12.f,gap);
+    float gripY=h-gripHeight;
 #if YADA_FULL
     if(dest.page==Page::Osu)gripY+=32*pulse.flight.at(11);
 #endif
-    if((!guide.coversPlayer()||guide.peeking()||guide.step==Guide::Done)&&!expanded&&grown<.01f&&loaded&&!pages.inOverview()&&!pages.recent)homeIndicator({0,gripY,w,gap});
+    if((!guide.coversPlayer()||guide.peeking()||guide.step==Guide::Done)&&!expanded&&grown<.01f&&loaded&&!pages.inOverview()&&!pages.recent)homeIndicator({0,gripY,w,gripHeight});
     else pages.grip={};
     if(importing){
         auto r=Rect{mainRect.x+32,mainRect.b()-21,mainRect.w-64,16};
@@ -915,125 +940,85 @@ void App::layout(){
         moving|=!reduce;
     }
 }
-Rect App::brandRect()const{
-    if(canvas.bigSur)return {};
-    auto width=TitleBar{canvas.w()}.wordmark()?std::clamp(island.shell.x-27,49.f,200.f):49.f;
-    return {16,13,width,49};
+Rect App::drawerButtonRect()const{
+    return {rail::width(canvas.w())*.5f-19,14,38,38};
 }
-void App::drawBrand(){
-    if(canvas.bigSur)return;
+void App::drawerButton(){
+    if(canvas.bigSur||dest.page==Page::Plugins)return;
     scope=0;
-    Rect brand=brandRect();
+    auto box=drawerButtonRect();
 #if YADA_FULL
-    if(dest.page==Page::Osu)brand.y-=82*pulse.flight.at(2);
+    if(dest.page==Page::Osu)box.y-=82*pulse.flight.at(2);
 #endif
-    auto& home=node(A::Drawer,brand,pages.menu?L"Close navigation drawer":L"Open navigation drawer",pages.menu);
-    auto over=home.hover.unit(),down=home.press.unit(),drawer=pages.drawer.unit();
-    auto bounce=reduce?0.f:4*drawer*(1-drawer);
-    // Keep the whole hit target, with only an outline for keyboard focus.
-    if(keyboard&&focus==home.key)focusLayer(brand,24,theme.accent,2,-2);
-    followPointer(home,brand);
-    // A brief spin on hover also works before the first track is loaded.
-    // Keep the final angle when the pointer leaves or playback resumes.
-    if(!reduce&&!playing&&!modal&&hot==home.key&&clock-hoverStart<2.5){
-        float speed=3.1f*over*(1-flow::smooth(float((clock-hoverStart-1.55)/.95)));
-        brandTurn=std::fmod(brandTurn+speed*float(dt),2*std::numbers::pi_v<float>);
-        moving=true;
-    }
-    Rect disc{brand.x+1.5f,brand.cy()-23,46,46};
-    disc=disc.inset(2*down-(reduce?0:over)+bounce).move(0,2*bounce);
-    brandDisc={disc,home.tiltX.get(),home.tiltY.get(),reduce?0:over,reduce?0:drawer};
-    if(!recordFrame)brandDisc.draw(canvas,reduce?0:yada::recordPhase(position)+brandTurn);
-    // Fade each complete element before the expanding search field reaches it.
-    float wordmarkAlpha=flow::smooth((brand.w-164)/29);
-    auto ink=mix(theme.ink,theme.accent,over*.32f+down*.16f);
-    if(wordmarkAlpha>0){
-        canvas.text(L"YadaMusic",{brand.x+55,brand.y+down,116,brand.h},21.5f,ink.alpha(wordmarkAlpha),770,Left,0,false,-.55f);
-    }
-    float menu=flow::smooth((brand.w-191)/9);
-    if(menu>0){
-        auto cross=overview::smooth(drawer);
-        float wave=reduce?0.f:over*(1-cross);
-        float cx=brand.x+183,cy=brand.cy();
-        auto stroke=theme.ink.alpha(.82f*menu*(1-wave));
-        if(cross<1)canvas.line(cx-7,cy,cx+7,cy,1.9f,stroke.alpha(1-cross));
-        for(int sign:{-1,1}){
-            float angle=sign*std::numbers::pi_v<float>*.25f*cross;
-            float y=cy+sign*4.6f*(1-cross);
-            float dx=std::cos(angle)*7.5f,dy=std::sin(angle)*7.5f;
-            canvas.line(cx-dx,y-dy,cx+dx,y+dy,1.9f,stroke);
-        }
-        if(wave>.01f){
-            float intensity=playing?std::min(1.f,3.6f*audio->rms.load(std::memory_order_relaxed)):0;
-            for(int i=-2;i<=2;++i){
-                float peak=1-std::min(1.f,std::abs(i*.5f-home.tiltX.get())*.9f);
-                float h=wave*(1.4f+peak*(4.3f+2*intensity)+1.1f*std::cos(i*2.f+home.tiltY.get()));
-                auto barInk=mix(Color::rgb(0xff762b),Color::rgb(0xab26cb),(i+2)*.25f);
-                float x=cx+3.6f*i;
-                canvas.line(x,cy-h,x,cy+h,2.3f,mix(barInk,theme.ink,.24f).alpha(wave*menu));
-            }
-        }
+    auto& n=node(A::Drawer,box,pages.menu?L"Close navigation drawer":L"Open navigation drawer",pages.menu);
+    state(n,box,19,theme.ink);
+    float u=pages.drawer.unit(),h=reduce?0.f:n.hover.unit();
+    for(int j=-1;j<=1;++j){
+        float length=8+(j==0?2:-1)*h;
+        float dy=j*5*(1-u),angle=j*u*.785398f;
+        float dx=length*std::cos(angle),rise=length*std::sin(angle);
+        canvas.line(box.cx()-dx,box.cy()+dy-rise,box.cx()+dx,box.cy()+dy+rise,1.9f,
+                    theme.ink.alpha(j?1.f:1-u));
     }
 }
 void App::musicBar(){
     if(expanded||expand.unit()>.01f||pages.visible()||island.presenting())return;
 #if YADA_FULL
-    if(dest.page==Page::Osu&&pulse.flight.live())return;
+    if(canvas.bigSur&&dest.page==Page::Osu&&pulse.flight.live())return;
 #endif
     const auto slots=rail::MusicBar(canvas.w());
     const auto search=island.shell;
-    float x=slots.left;
+    const bool mac=canvas.bigSur;
+    float x=mac?slots.left:mainRect.x+10;
+    Color background=mac?Color{}:theme.low.alpha(.88f);
     constexpr float cy=TitleBar::musicCenter;
-    if(barBack&&search.x>x+42){
+    if(dest.page!=Page::Plugins&&barBack&&search.x>=x+36){
         Action pop=A::Back;
 #if YADA_FULL
         if(dest.page==Page::Remix&&deckKeys.open)pop=A::DeckKeys;
+        if(!mac&&dest.page==Page::Osu)x-=85*pulse.flight.at(1);
 #endif
         auto& previousPage=button(pop,{x,cy-18,34,36},ic::chevron_left,
-                                  pop.type==A::Back?L"Back":L"Back to Remix",{},theme.accent,20,8);
+                                  pop.type==A::Back?L"Back":L"Back to Remix",background,theme.accent,20,mac?8.f:18.f);
         previousPage.connected=dest.viaPanel;
         previousPage.hideTooltip=true;
         x+=38;
     }
-    const float room=search.x-x-10;
-    if(!barTitle.empty()&&room>34){
-        float size=room<100?16.f:room<150?18.f:21.f;
-        canvas.text(barTitle,{x+2,cy-20,room-2,40},size,theme.ink,720,Left,0,false,-.35f);
-    }
-    float right=canvas.w()-16;
+    float right=mac?canvas.w()-16:std::min(mainRect.r()-12,canvas.w()-148)-(updateVersion.empty()?0.f:44.f);
     const float available=right-search.r()-6;
-    if(available<28)return;
-    const float slot=std::min(42.f,available/4);
+    auto finishBar=[&]{
+        if(nativeUI)nativeAccessories(x,right,search,cy);
+        const float room=search.x-x-10;
+        if(mac&&!barTitle.empty()&&room>34){
+            float size=room<100?16.f:room<150?18.f:21.f;
+            Rect rect{x+2,cy-20,room-2,40};
+            if(!nativeUI||!nativeTitle(rect,barTitle,size))canvas.text(barTitle,rect,size,theme.ink,720,Left,0,false,-.35f);
+        }
+    };
+    if(available<28){finishBar();return;}
+    const float slot=mac?std::min(42.f,available/4):38.f;
     auto command=[&](Action act,wchar_t icon,View label,bool warning=false){
         float w=std::min(40.f,slot);
         if(right-w<search.r()+3)return;
         right-=w;
-        button(act,{right,cy-18,w,36},icon,label,{},warning?theme.red:theme.accent,19,8,true);
+        button(act,{right,cy-18,mac?w:35.f,36},icon,label,background,warning?theme.red:theme.accent,19,mac?8.f:18.f,true);
     };
     auto page=dest.page;
     switch(barTools){
-    case Tools::Home:case Tools::Catalog:
-        if(dest.music){
-            bool home=barTools==Tools::Home;
-            float group=std::min(128.f,available*(home?.75f:1.f));
-            if(group<78)return;
-            musicTools({right-group,cy-18,group,36},Tone::Surface,
-                       dest.music->busy||(home&&dest.music->local));
-            if(home&&available-group>=26)
-                button({A::Nav,Id(Page::Stats)},{right-group-slot,cy-18,slot,36},ic::history,
-                       L"Listening stats",{},theme.accent,19,8,true);
-        }
+    case Tools::Home:
+        command({A::Nav,Id(Page::Stats)},ic::history,L"Listening stats");
         break;
     case Tools::Radio:{
         bool enabled=!tunerArtists.empty();
         auto box=Rect{right-std::min(142.f,available),cy-17,std::min(142.f,available),34};
+        right=box.x;
         auto& create=node(A::BuildStation,box,L"Create radio");
         create.disabled=!enabled;
         auto face=box.inset(1.5f*create.press.unit());
         auto ink=enabled?theme.onAccent:theme.sub;
         canvas.box(face,8,enabled?theme.accent:theme.low);state(create,face,8,ink);
         const bool label=face.w>=90;
-        canvas.icon(ic::radio,label?Rect{face.x+6,face.y,24,face.h}:face,18,ink,true);
+        animatedIcon(create,ic::radio,label?Rect{face.x+6,face.y,24,face.h}:face,18,ink,true);
         if(label)canvas.text(face.w>=124?L"Create radio":L"Create",
                              {face.x+31,face.y,face.w-37,face.h},13,ink,620,Mid);
         break;
@@ -1050,10 +1035,6 @@ void App::musicBar(){
             command(A::AddList,ic::add,L"Add songs");
         }else if(page==Page::History)command(A::ClearHistory,ic::delete_,L"Clear history");
         else if(page==Page::Library||page==Page::Liked)command(A::Sort,ic::sort,L"Sort");
-        if(account.signedIn()&&page==Page::Library)
-            command({A::Catalog,Id(yt::Page::Library)},ic::cloud,L"From account");
-        else if(accountSection(page)&&!dest.music)
-            command({A::Nav,Id(Page::Accounts)},ic::cloud,L"Music accounts");
         break;
     case Tools::Bookmarks:command(A::Bookmark,ic::bookmark_add,L"Bookmark current position");break;
     case Tools::Lyrics:
@@ -1063,16 +1044,28 @@ void App::musicBar(){
             command(A::ImportLyrics,ic::upload_file,L"Import lyrics");
         }
         command(A::LyricSettings,ic::settings,L"Lyrics list settings");break;
+    case Tools::Shortcuts:command(A::Shortcuts,ic::keyboard,L"Keyboard shortcuts");break;
+    case Tools::Sort:command(A::Sort,ic::sort,L"Sort");break;
+#if YADA_FULL
+    case Tools::Studio:
+        command(A::Devices,ic::headphones,L"Audio devices");
+        command(A::DeckKeys,ic::keyboard,L"DJ keys");
+        command(A::Listen,ic::mic,L"Karaoke room");
+        break;
+    case Tools::Deck:
+        command({A::DeckKeys,2},ic::refresh,L"Defaults");
+        command({A::DeckKeys,1},ic::keyboard,deckKeys.enabled?L"Keys on":L"Keys off");
+        break;
+#endif
     case Tools::Equalizer:command(A::StudioReset,ic::refresh,L"Reset EQ");break;
     default:break;
     }
+    finishBar();
 }
 void App::chrome(){
     float w=canvas.w();
     scope=0;
-    const TitleBar toolbar{w,canvas.bigSur};
-    const auto search=island.shell;
-    if(pages.drawer.unit()<=.001f)drawBrand();
+    if(pages.drawer.unit()<=.001f)drawerButton();
     const bool updateReady=!updateVersion.empty()&&!roomInFlight()&&!pulse.active();
     constexpr auto restartLabel=L"Update ready · Restart YadaMusic";
     if(canvas.bigSur){
@@ -1098,45 +1091,15 @@ void App::chrome(){
         if(!roomInFlight())windowButtons({},0,theme.ink);
         return;
     }
-    float right=toolbar.right();
-    if(updateReady&&right-search.r()>=48){
-        bool label=right-search.r()>=320;
-        Rect update{right-(label?106.f:44.f),16,label?106.f:44.f,44};
-        if(label)pill(A::UpdateReady,update,ic::arrow_upward,L"Update",theme.accent,theme.onAccent);
-        else button(A::UpdateReady,update,ic::arrow_upward,restartLabel,theme.accent,theme.onAccent,23,22);
-        right=update.x-6;
+    shade.grouped=false;
+    musicBar();
+    if(updateReady){
+        float right=std::min(pageBounds(panel.unit()).r()-12,w-148);
+        button(A::UpdateReady,{right-38,15,38,38},ic::arrow_upward,restartLabel,theme.accent,theme.onAccent,20,19);
     }
-    const float space=right-search.r();
-    const float extra=std::clamp((space-110)/24,0.f,1.f);
-    const float controlsWidth=44+20*extra;
-    Rect trigger{right-controlsWidth,16,controlsWidth,44};
-    float addEnd=trigger.x-groups::gap;
-    float addWidth=std::min(toolbar.addLabel()?133.f:44.f,addEnd-search.r()-7);
-    shade.grouped=addWidth>=40;
-    if(shade.grouped){
-        Rect add{addEnd-addWidth,trigger.y,addWidth,trigger.h};
-#if YADA_FULL
-        if(dest.page==Page::Osu)add.y-=78*pulse.flight.at(1);
-#endif
-        auto& n=node(A::Import,add,L"Add music");
-        auto r=add.inset(n.press.unit()*1.5f);
-        auto unfold=std::clamp((r.w-44)/89,0.f,1.f);
-        groupCell(r,groups::ends(0,2,r.h*.5f,groups::inner,shade.open.unit()),theme.tint,&n,theme.onTint,false);
-        canvas.icon(ic::add,{r.x+3+unfold*3,r.y,38,r.h},22,theme.onTint);
-        if(unfold>.64f)canvas.text(L"Add music",{r.x+42,r.y,r.w-52,r.h},14,theme.onTint.alpha((unfold-.64f)/.36f),640,Mid);
-    }
-    if(space>=48){
-#if YADA_FULL
-        if(dest.page==Page::Osu)trigger.y-=78*pulse.flight.at(3);
-#endif
-        shade.trigger=trigger;
-        if(!shade.visible())controlTrigger(node(A::Controls,trigger,L"Control center"));
-    }
-    // These three controls are drawn on top by the room during the
-    // hand-off. They must never be baked into either cached image.
-    if(!roomInFlight())windowButtons({},0,theme.ink);
 }
 void App::windowButtons(Rect first,float progress,Color playerInk){
+    if(canvas.bigSur&&dest.page==Page::Plugins&&extensions.section!=plugins::Panel&&!progress)return;
     bool zoomed=IsZoomed(hwnd);
     const Part buttons[]{
         {A::Minimize,ic::remove,L"Minimize"},
@@ -1154,6 +1117,8 @@ void App::windowButtons(Rect first,float progress,Color playerInk){
         auto r=roomMotion::windowButton(i,canvas.w(),first,progress);
         if(canvas.bigSur){
             r=mix(TitleBar::light(i),roomMotion::windowButton(i,canvas.w(),first,1),progress);
+            if(!progress&&storeRail.position.active())
+                r.x+=storeRail.offset(false,rail::width(canvas.w(),true));
         }
 #if YADA_FULL
         if(dest.page==Page::Osu)r.y-=80*pulse.flight.at(i+4);
@@ -1184,18 +1149,34 @@ void App::windowButtons(Rect first,float progress,Color playerInk){
         auto ends=groups::ends(i+1,4,r.h*.5f,seam);
         groupCell(r,ends,theme.surface.alpha(.64f*progress),&n,ink,false);
         auto size=std::lerp(i==1?17.f:19.f,i==1?first.h*.47f:first.h*.54f,progress);
-        canvas.rotatingIcon(part.icon,r.move(0,down-.7f*over),size*(1-.095f*down+.045f*over),
-            ink,i==2?down*34:0);
+        animatedIcon(n,part.icon,r,size,ink);
     }
     scope=oldScope;
+}
+void App::pruneArtworkHints(){
+    if(noArt.size()>residency::missingCovers||seeds.size()>residency::paletteKeys){
+        constexpr Id full=Id(1)<<63;
+        auto displayed=[&](Id key){
+            Id id=key&~full;
+            return id==current||pending.contains(key)||
+                std::ranges::any_of(visible,[id](auto control){return control->action.arg==id;});
+        };
+        residency::pruneHints(noArt,residency::missingCovers,displayed);
+        residency::pruneHints(seeds,residency::paletteKeys,[&](const auto& item){
+            return displayed(item.first)||canvas.imageSize(item.first)||canvas.imageSize(item.first|full);
+        });
+    }
 }
 void App::uploadArt(size_t key,Pixels& pixels,int requested){
     bool upgrade=canvas.imageSize(key)>0;
     canvas.upload(key,std::move(pixels),requested);
     if(!canvas.starting()&&!cfg.preview)scheduleTrim();
     if(reduce||upgrade)return;
-    if(artArrival.size()>96)std::erase_if(artArrival,[&](auto& v){return clock-v.second>.28;});
-    artArrival[key]=now();
+    // The main frame clock stands still in the tray while the taskbar
+    // keeps requesting covers. Use the arrival clock for both timestamps.
+    const auto stamp=now();
+    if(artArrival.size()>96)std::erase_if(artArrival,[&](auto& v){return stamp-v.second>.28;});
+    artArrival[key]=stamp;
 }
 bool App::drawArt(size_t key,Rect r,float radius,float focusY){
     auto it=artArrival.find(key);
@@ -1238,6 +1219,14 @@ void App::substituteArt(Id id,Rect r,float radius,bool folderTile){
         ink=mix(theme.onTint,theme.onAlt,shade/7.f);
         canvas.gradient(r,radius,mix(base,tint,.24f),mix(base,theme.accent,.27f));
         canvas.icon(ic::music_note,r,d*.43f,ink,true);
+        return;
+    }
+    if(canvas.bigSur){
+        // One restrained sleeve, including small previews and queue thumbnails.
+        auto paper=mix(theme.low,theme.high,.55f);
+        auto tint=mix(paper,theme.accent,.08f+.04f*float(identity%4));
+        canvas.gradient(r,radius,paper,tint,true);
+        canvas.icon(ic::music_note,r,d*.42f,theme.sub.alpha(.79f),true);
         return;
     }
     if(previewControls){
@@ -1326,24 +1315,19 @@ void App::queueCover(Id id,int size,bool full){
         }
     }
 }
-void App::beginScroll(float y,float bottomInset,float sideInset){
+void App::beginScroll(float y,float bottomInset){
     rowsTop=y;
-    if(canvas.bigSur){
-        // Push the viewport in pane coordinates, independent of the header's
-        // current scroll translation. Only the children should move.
-        translate();
-        y=mainRect.y;sideInset=0;
-    }
-    scroller={mainRect.x+sideInset,y,mainRect.w-2*sideInset,mainRect.b()-y-bottomInset};
-    canvas.clip(scroller);hitClip=scroller;canScroll=true;
-    if(canvas.bigSur){
-        hitClip=scroller.intersect(pageContent());
-        if(dest.page==Page::Osu){
-            // Maps scroll under the fixed glass filters. Only exposed rows
-            // should be selectable through the floating sheet.
-            hitClip.h=std::max(0.f,hitClip.b()-rowsTop);
-            hitClip.y=rowsTop;
-        }
+    // Push the clip in pane coordinates, independent of the current
+    // translation. Keep the input region below the fixed search field.
+    translate();
+    scroller={mainRect.x,mainRect.y,mainRect.w,mainRect.h-bottomInset};
+    canvas.clip(scroller);canScroll=true;
+    hitClip=scroller.intersect(pageContent());
+    if(canvas.bigSur&&dest.page==Page::Plugins&&extensions.section!=plugins::Panel&&mainRect.x>=150)
+        hitClip=scroller;
+    if(dest.page==Page::Osu){
+        hitClip.h=std::max(0.f,hitClip.b()-rowsTop);
+        hitClip.y=rowsTop;
     }
     translate(0,-scroll.get()+12*(1-entryProgress(1)));
 }
@@ -1361,10 +1345,11 @@ void App::endScroll(float bottom){
     default:break;
     }
     if(canvas.bigSur)contentBottom+=std::max(0.f,scroller.b()-pageContent().b());
+    else if(!current)contentBottom+=32;
     maxScroll=std::max(0.f,contentBottom-scroller.b()+22);
     float before=scroll.get();
-    const float viewport=canvas.bigSur?std::max(1.f,pageContent().b()-
-        (dest.page==Page::Osu?rowsTop:pageContent().y)):scroller.h;
+    const float viewport=std::max(1.f,std::min(scroller.b(),pageContent().b())-
+        (dest.page==Page::Osu?rowsTop:pageContent().y));
     scroll.bounds(maxScroll,viewport,reduce);
     moving|=scroll.active()||before!=scroll.get();
 }

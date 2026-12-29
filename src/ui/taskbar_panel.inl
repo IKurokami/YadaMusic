@@ -6,7 +6,7 @@ struct App::TaskbarPanel final: UI {
     App& app;
     taskbar::Anchor anchor{};
     taskbar::Edge edge;
-    enum : UINT_PTR { Dwell=81,Leave };
+    enum : UINT_PTR { Dwell=81,Leave,FollowLyrics };
     Cadence pacing;
     bool dismissed{},over{},dead{},drawing{},mounted{},wakePending{};
     Spring reveal{};
@@ -20,6 +20,8 @@ struct App::TaskbarPanel final: UI {
     ComPtr<ID2D1Bitmap1> output;
     ComPtr<ID2D1ImageBrush> playerBrush;
     ComPtr<IDWriteFactory> labelFonts;
+    ComPtr<ID2D1SolidColorBrush> labelPen;
+    taskbar::Label titleLabel,artistLabel;
     ID3D11Device* device{};
     UpNext queue;
     PanelLyricView lines;
@@ -132,13 +134,23 @@ struct App::TaskbarPanel final: UI {
         else SetTimer(hwnd,Dwell,210,nullptr);
     }
     void wake(){wakePending=true;}
-    bool scheduled()const{return mounted&&!dead&&!drawing;}
+    // The desktop backdrop is composed by Windows. A settled, paused
+    // panel needs no polling, even when the main surface is in the tray.
+    uint64_t paintedRevision{};
+    bool animating{},wasPlaying{};
+    float palettePosition{};
+    bool scheduled()const{
+        return mounted&&!dead&&!drawing&&(wakePending||animating||app.playing||wasPlaying||
+            track!=app.current||lyricRevision!=app.lyricRevision||
+            paintedRevision!=app.invalidation||palettePosition!=app.palette.unit());
+    }
     HANDLE wait(){return pacing.wait(nullptr,scheduled(),!wakePending);}
     void drawIfReady()noexcept{
         if(scheduled()&&!wait())try{paint();}catch(...){retire();}
     }
     void releaseSurface(){
         desktop.clear();
+        titleLabel={};artistLabel={};labelPen.Reset();
         playerBrush.Reset();output.Reset();target.Reset();visual.Reset();chain.Reset();compositor.Reset();
         surface={};device=nullptr;
     }
@@ -270,6 +282,7 @@ struct App::TaskbarPanel final: UI {
             if(a.playing)a.position+=std::clamp(a.clock-a.together.status.updated,0.,.6)*a.together.status.music.rate;
         }
         if(!IsWindowVisible(a.hwnd)||IsIconic(a.hwnd)||a.canvas.occluded){
+            a.canvas.advancePanelFrame();
             a.theme=a.desired;
             a.advanceLyricClock();
         }
@@ -350,17 +363,19 @@ struct App::TaskbarPanel final: UI {
             bool primary=part==taskbar::Title;
             if(mini.boxes[part].w>0){
                 auto dc=a.canvas.context();
-                ComPtr<ID2D1SolidColorBrush> pen;
-                check(dc->CreateSolidColorBrush(D2D1::ColorF(color.r,color.g,color.b,alpha),&pen));
-                taskbar::drawLabel(labelFonts.Get(),dc,value,box.raw(),compactSize,primary,false,pen.Get(),
-                    DWRITE_TEXT_ALIGNMENT_LEADING,true);
+                const auto inkColor=D2D1::ColorF(color.r,color.g,color.b,alpha);
+                if(!labelPen)check(dc->CreateSolidColorBrush(inkColor,&labelPen));
+                else labelPen->SetColor(inkColor);
+                auto& run=primary?titleLabel:artistLabel;
+                run.draw(labelFonts.Get(),dc,value,box.raw(),compactSize,primary,false,labelPen.Get());
             }else{
                 a.canvas.text(value,box,std::lerp(compactSize,expandedSize,progress),color.alpha(alpha),primary?760:520);
             }
         };
-        label(taskbar::Title,t->title,titleBox,transfer.titleFont,transfer.font,ink);
+        bool flip=!t->artist.empty()&&a.extensions.artistFirst();
+        label(taskbar::Title,flip?t->artist:t->title,titleBox,transfer.titleFont,transfer.font,ink);
         if(!transfer.two)alpha*=std::clamp((transfer.p-.69f)/.27f,0.f,1.f);
-        label(taskbar::Artist,t->artist,artistBox,transfer.artistFont,15.5f,mix(a.theme.sub,ink,.42f));
+        label(taskbar::Artist,flip?t->title:t->artist,artistBox,transfer.artistFont,15.5f,mix(a.theme.sub,ink,.42f));
         auto start=a.visible.size();
         a.hitClip={0,0,edge.width,edge.height};
         a.transport(transfer.buttons,&transfer);
@@ -461,7 +476,11 @@ struct App::TaskbarPanel final: UI {
         // hover panel to render at the monitor's maximum refresh rate.
         const bool singing=app.panelLyrics.enabled&&app.lyrics.timed&&app.playing&&!reduce;
         const bool motion=reveal.active()||pressed||lines.reveal.active()||lines.scroll.active()||(moving&&!singing);
-        pacing.submitted(currentTime,true,motion?0.:singing?1./60.:app.playing&&!reduce?1./30.:.3);
+        animating=motion;
+        wasPlaying=app.playing;
+        paintedRevision=app.invalidation;
+        palettePosition=app.palette.unit();
+        pacing.submitted(currentTime,motion||wasPlaying,motion?0.:singing?1./60.:app.playing&&!reduce?1./30.:.3);
         wakePending=false;
     }
     // Exercise the production composition pass using an invisible --snapshot window.
@@ -507,6 +526,29 @@ struct App::TaskbarPanel final: UI {
                 log<<mini.progress<<" "<<mini.x<<" "<<mini.y<<" "<<mini.size;
                 for(auto box:mini.boxes)log<<" "<<box.x<<" "<<box.y<<" "<<box.w<<" "<<box.h;
                 log<<"\n";
+            }
+        }
+        if(!app.playing&&imageKey&&fs::is_directory(dir/L"idle")){
+            // Drive a hidden production swap chain to rest without moving the
+            // mouse. Main-window invalidations must also wake a paused panel.
+            reveal.jump(1);
+            wake();
+            unsigned frames=0;
+            while(scheduled()&&frames<240){
+                lastFrame=now()-1./60;
+                paint();
+                ++frames;
+            }
+            std::ofstream report(dir/L"idle"/(Str(name)+L".txt"));
+            report<<"frames to settle: "<<frames<<'\n';
+            if(dead||scheduled())report<<"failed to settle";
+            else{
+                app.request();
+                if(!scheduled())report<<"missed invalidation";
+                else{
+                    paint();
+                    report<<(dead||scheduled()?"unexpected redraw":"idle and wake passed");
+                }
             }
         }
         // Rebuild the open panel's input targets after the closing sequence.
@@ -615,22 +657,30 @@ struct App::TaskbarPanel final: UI {
             KillTimer(hwnd,w);
             if(w==Dwell){open();return 0;}
             if(w==Leave)checkLeave();
-            if(w==Leave||w==7)wake();
+            if(w==Leave||w==FollowLyrics||w==7)wake();
             return 0;
         case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:{
             POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&pt);
             float x=pt.x/scale-edge.dx(reveal.unit()),y=pt.y/scale-edge.dy(reveal.unit());
-            float delta=float(GET_WHEEL_DELTA_WPARAM(w))/WHEEL_DELTA;
+            INPUT_MESSAGE_SOURCE source{};GetCurrentInputMessageSource(&source);
+            int units=GET_WHEEL_DELTA_WPARAM(w);
+            bool fine=source.deviceType==IMDT_TOUCHPAD||units%WHEEL_DELTA!=0;
+            float delta=float(units)/WHEEL_DELTA;
+            if(msg==WM_MOUSEHWHEEL){
+                if(queue.open&&queue.chips.has(x,y)){queue.filters.wheel(delta*58,fine);wake();}
+                return 0;
+            }
             if(queue.open){
-                if(queue.chips.has(x,y))queue.filters.wheel(-delta*58,false);
-                else queue.list.wheel(-delta*102,false);
+                if(queue.chips.has(x,y))queue.filters.wheel(-delta*58,fine);
+                else queue.list.wheel(-delta*102,fine);
             }else if(app.panelLyrics.enabled&&lines.bounds.has(x,y)){
-                lines.manualUntil=now()+3;lines.scroll.wheel(-delta*85,false);
+                lines.manualUntil=now()+3;lines.scroll.wheel(-delta*85,fine);
+                SetTimer(hwnd,FollowLyrics,3010,nullptr);
             }else app.setVolume(std::clamp(app.volume+delta*.035f,0.f,1.f));
             wake();return 0;
         }
         case WM_CAPTURECHANGED:
-            pressed=0;seekPreview=-1;queueDrag=coverDrag=false;queue.lift.to(queue.open);swipe.to(0);
+            pressed=0;seekPreview=-1;queueDrag=coverDrag=false;queue.lift.to(queue.open);swipe.to(0);wake();
             if(!over&&!anchor.inside)SetTimer(hwnd,Leave,205,nullptr);
             return 0;
         case WM_MOUSEMOVE:case WM_MOUSELEAVE:case WM_LBUTTONDOWN:case WM_LBUTTONUP:case WM_RBUTTONUP:

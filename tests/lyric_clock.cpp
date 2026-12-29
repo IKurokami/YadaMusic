@@ -3,6 +3,7 @@
 // public recording to the ytm-rs e7ccea1 reference without shipping lyrics.
 #include "lyric_source.h"
 #include "lyric_sources.h"
+#include "background_work.h"
 #include "audio/audio.h"
 #include "innertube/youtube.h"
 #include "innertube/innertube.h"
@@ -28,6 +29,54 @@ std::string sha(std::string_view s){
     return hex;
 }
 void offline(){
+    {
+        // Probe only this test thread. Verify that the worker can run
+        // foreground work again even after cancellation via an exception.
+        const auto thread=GetCurrentThread();
+        auto memory=[&]{
+            MEMORY_PRIORITY_INFORMATION value{};
+            GetThreadInformation(thread,ThreadMemoryPriority,&value,sizeof(value));
+            return value.MemoryPriority;
+        };
+        auto power=[&]{
+            THREAD_POWER_THROTTLING_STATE value{THREAD_POWER_THROTTLING_CURRENT_VERSION,0,0};
+            GetThreadInformation(thread,ThreadPowerThrottling,&value,sizeof(value));
+            return std::pair(value.ControlMask,value.StateMask);
+        };
+        const auto oldMemory=memory();
+        const auto oldPower=power();
+        try{
+            BackgroundWork scan(BackgroundWork::Kind::BulkRead);
+            VERIFY(memory()<=oldMemory&&power()==oldPower);
+            const auto scanMemory=memory();
+            {
+                BackgroundWork cleanup(BackgroundWork::Kind::Maintenance);
+                VERIFY(memory()<=scanMemory);
+                std::printf("Background priority %lu -> %lu, power masks %lu / %lu\n",
+                    oldMemory,memory(),power().first,power().second);
+            }
+            VERIFY(memory()==scanMemory&&power()==oldPower);
+            throw 1;
+        }catch(int){}
+        VERIFY(memory()==oldMemory&&power()==oldPower);
+    }
+    {
+        Temp tmp;
+        auto dir=tmp.dir/L"cache";
+        cacheLyrics(dir/L"first",Str(620000,L'a'),1);
+        fs::last_write_time(dir/L"first",fs::file_time_type::clock::now()-std::chrono::hours(1));
+        cacheLyrics(dir/L"latest",Str(620000,L'b'),1);
+        VERIFY(!fs::exists(dir/L"first")&&fs::exists(dir/L"latest"));
+        cacheLyrics(dir/L"latest",Str(620000,L'c'),1);
+        VERIFY(fs::file_size(dir/L"latest")==620000);
+        for(int i=0;i<30;i++)cacheLyrics(dir/L"small",L"Test",1);
+        VERIFY(fs::exists(dir/L"latest")&&fs::exists(dir/L"small"));
+        fs::create_directory(dir/L"nested");
+        trimCache(dir,0);
+        VERIFY(!fs::exists(dir/L"latest")&&!fs::exists(dir/L"small")&&fs::is_directory(dir/L"nested"));
+        cacheLyrics(dir/L"disabled",L"Test",0);
+        VERIFY(!fs::exists(dir/L"disabled"));
+    }
     LyricClock clock;
     VERIFY(clock.tick(10,true,1)==10);
     VERIFY(nearValue(clock.tick(10.01,true,1.02),10.0188));

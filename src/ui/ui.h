@@ -9,6 +9,7 @@
 
 namespace pm {
 namespace taskbar { struct Flight; }
+namespace plugins::views { class Document; struct Element; }
 enum class Act {
     None,Nav,Back,Minimize,Maximize,Close,Search,ClearSearch,Import,Files,Directory,Play,Previous,Next,Seek,Volume,Mute,
     Select,Like,More,Shuffle,Repeat,CycleTheme,Expand,Lyrics,Queue,PlayAll,Mix,Quick,Rotate,Daily,Collection,Tab,Sort,Order,Scroll,
@@ -37,7 +38,7 @@ enum class Act {
     YearPreview,
 #endif
 #endif
-    InterfaceStyle,UpdateReady,RestartUpdate,
+    InterfaceStyle,UpdateReady,RestartUpdate,Plugin,NativeAccessory,
 };
 using A=Act;
 struct Action {
@@ -65,7 +66,7 @@ struct Part {
 struct Control {
     Action action;
     Rect bounds,unclipped;
-    float zoom=1;
+    float zoom=1,sliderScale=0;
     Str label,status;
     int key{};
     bool selected{},range{},vertical{},edit{},disabled{},connected{},dial{},hideTooltip{},compactCaption{};
@@ -88,7 +89,17 @@ class UI {
     float pressInset{};
     float startX{},startY{};
 protected:
+    std::shared_ptr<plugins::views::Document> nativeUI;
+    void nativeNode(const Control&);
+    bool nativeFace(Control&,Rect,wchar_t,Color,Color,bool caption=false,float font=14);
     DimmingMotion dimming;
+    std::unordered_map<int,DimmingMotion> sliderMotions;
+    bool liquidSliders()const{return canvas.bigSur&&!canvas.solidMaterials;}
+    DimmingMotion& sliderMotion(const Control& n){
+        return n.action.type==A::GlassDim?dimming:sliderMotions[n.key];
+    }
+    void glassTrack(Control&,Rect,float);
+    void sliderThumb(const Control&,const DimmingMotion&);
     HWND hwnd{};
     Canvas canvas;
     Theme theme{};
@@ -118,6 +129,7 @@ protected:
     };
     double dt=0,clock=0,lastFrame=0,hoverStart=0,inputStamp=0;
     Rect hitClip;
+    float motionTop=-1;
     float offsetX=0,offsetY=0;
     flow::Pose pose;
     Rect screen(Rect r)const{return pose.map(r);}
@@ -140,7 +152,12 @@ protected:
     };
     [[nodiscard]] ItemScope motion(Rect r,float progress=1,float order=0,
                                    flow::Axis axis=flow::Axis::Y,bool fixed=false){
-        auto step=reduce||fixed?flow::Pose{}:flow::item(r,pose.inverse(hitClip),axis,progress,order);
+        auto viewport=hitClip;
+        if(axis==flow::Axis::Y&&motionTop>=0&&viewport.y>motionTop){
+            viewport.h+=viewport.y-motionTop;
+            viewport.y=motionTop;
+        }
+        auto step=reduce||fixed?flow::Pose{}:flow::item(r,pose.inverse(viewport),axis,progress,order);
         return {*this,pose.then(step)};
     }
     std::vector<Control*> visible;
@@ -156,8 +173,11 @@ protected:
         int key{};
     } fader;
     void drawFader(const Fader&,float level);
-    void request(){dirty=true;fader.onlyLevel=false;}
-    void requestLevel(){if(!dirty)fader.onlyLevel=true;dirty=true;}
+    // Unlike dirty, the revision survives a main-window paint and also
+    // advances when the main window is hidden in the tray.
+    uint64_t invalidation{};
+    void request(){++invalidation;dirty=true;fader.onlyLevel=false;}
+    void requestLevel(){++invalidation;if(!dirty)fader.onlyLevel=true;dirty=true;}
     bool tick(Spring& s,Token t=spatial,double eps=.00015){
         bool alive=s.step(dt,t,reduce,eps);moving|=alive;return alive;
     }
@@ -209,6 +229,7 @@ protected:
         connected(r,std::span<const Part>{parts.begin(),parts.size()},vertical,size,opening);
     }
     void focusLayer(Rect bounds,float radius,Color ink,float width=2,float inset=0);
+    void animatedIcon(const Control&,wchar_t,Rect,float,Color,bool filled=false);
     void state(Control&,Rect,float radius,Color color,bool overlay=true);
     Color previewFill(Color color)const{
         color.a=std::min(color.a,.73f);

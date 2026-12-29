@@ -18,11 +18,15 @@ void App::studioFader(Rect cell,Action action,View label,int value,int lo,int hi
     float top=cell.y+(cell.h-57)*.5f;
     canvas.text(label,{cell.x+pad,top,cell.w-2*pad-statusW-4,25},cell.w<224?13.5f:14.5f,ink,650);
     canvas.text(n.status,{cell.r()-pad-statusW,top,statusW,25},14,theme.accent,690,Right);
-    // The full tile is draggable. Match UI::pointer's four-pixel inset.
+    // The tile owns input. The track defines the value endpoints.
     Rect rail{cell.x+pad,top+25,cell.w-2*pad,32};
     n.track=screen(rail);
     float thumb=std::lerp(rail.x+4,rail.r()-4,amount);
-    if(canvas.bigSur)sur::slider(canvas,rail,amount,theme.accent,theme.muted,false,press);
+    if(liquidSliders()){
+        glassTrack(n,rail,amount);
+        return;
+    }
+    else if(canvas.bigSur)sur::slider(canvas,rail,amount,theme.accent,theme.muted,false,press);
     float h=11+2*hover+2*press;
     if(!canvas.bigSur&&thumb>rail.x+6)canvas.box({rail.x,rail.cy()-h*.5f,thumb-rail.x-6,h},h*.5f,theme.accent);
     if(!canvas.bigSur&&thumb<rail.r()-6)canvas.box({thumb+6,rail.cy()-h*.5f,rail.r()-thumb-6,h},h*.5f,theme.muted);
@@ -128,10 +132,15 @@ void App::studioEq(Rect area,const RemixParams& profile){
             canvas.text(label,value,label.size()>3?11.f:13.f,mix(numberInk,theme.onAccent,highlight),670,Mid);
             float width=canvas.bigSur?4.f:std::min(col-7,(thick+3*h+4*p)*(1-.59f*graph));
             auto rest=Rect{cx-width*.5f,top,width,base-top};
-            canvas.box(rest,width*.5f,mix(theme.high,theme.muted,.23f+.15f*h).alpha(1-.46f*graph));
-            float heightToThumb=std::max(width,base-cy+width*.5f);
-            canvas.box({rest.x,base-heightToThumb,width,heightToThumb},width*.5f,
-                mix(accent,theme.ink,.06f*h).alpha(1-.91f*graph));
+            if(liquidSliders()){
+                glassTrack(n,lane,f);
+                if(n.sliderScale>0)centers[i].y=(-sliderMotion(n).center-pose.dy)/pose.scale;
+            }else{
+                canvas.box(rest,width*.5f,mix(theme.high,theme.muted,.23f+.15f*h).alpha(1-.46f*graph));
+                float heightToThumb=std::max(width,base-cy+width*.5f);
+                canvas.box({rest.x,base-heightToThumb,width,heightToThumb},width*.5f,
+                    mix(accent,theme.ink,.06f*h).alpha(1-.91f*graph));
+            }
             canvas.text(Str(hz[i])+(col>=58?L" Hz":L""),{lane.x-1,base+6,col+2,24},
                 col>=58?12.5f:12.f,theme.sub,590,Mid);
             if(keyboard&&focus==n.key)focusLayer(rest,width*.5f,theme.accent,2,-3);
@@ -145,6 +154,7 @@ void App::studioEq(Rect area,const RemixParams& profile){
             }
         }
         for(int i=0;i<10;++i){
+            if(liquidSliders())continue;
             auto [cx,cy]=centers[i];auto& n=*controls[i];
             auto p=n.press.unit(),h=n.hover.unit();
             float d=std::min(thick*.74f,22.f)+h*2+p*3;

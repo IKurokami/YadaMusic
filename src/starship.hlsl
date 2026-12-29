@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "starship_pose.hlsli"
-cbuffer Pose:register(b0){float time,phase,open,padding;}
+cbuffer Pose:register(b0){float time,phase,open,bank;}
 struct Vertex{
     float3 p:POSITION;
     float3 n:NORMAL;
@@ -15,6 +15,7 @@ struct Surface{
 };
 Surface vsMain(Vertex v){
     FlightPose m=flightPose(phase,time,open);
+    m.attitude.y+=bank;
     float3 p=orient(v.p,m);
     Surface o;
     o.position=float4(p.x/128.,-p.y/64.,.5-p.z/258.,perspective(p));
@@ -51,7 +52,25 @@ float4 psMain(Surface v):SV_Target{
     float edge=seam(44.4-.789*p.x-p.y-4.3,.36);
     float panels=saturate((folds+ribs)*smoothstep(45,50,p.x)+spine);
     if(mat==0)col=col*(1-.52*panels)+float3(.091,.10,.115)*edge;
-    if(mat==1)col=base*.37+.13*sky*rim;
+    // Flatter lower skin with swept controls and recessed bay doors.
+    float leading=44.4-.789*p.x-p.y;
+    float bay=max(abs(p.x-6.2)-4.6,abs(p.y-3.5)+.56*abs(p.x-6.2)-14.);
+    float hatch=max(abs(p.x-23)-4.6,abs(p.y+1.5)+.66*abs(p.x-23)-8.);
+    float door=min(bay,hatch);
+    float bevel=seam(door,.61);
+    float stripe=seam(leading-1.1,1.05);
+    float nose=seam(abs(p.y-24)+p.x*.8-4,.56);
+    float keel=seam(p.x,.63)*(1-smoothstep(15,21,abs(p.y-3)));
+    float marker=seam(p.x-82,1.5)*seam(leading-6,1.02);
+    float3 lamp=v.local.x<0?float3(1,.16,.09):float3(.08,1,.71);
+    float lip=seam(door+1.4,.55);
+    if(mat==1){
+        float3 metal=base+.092*sky+.31*reflected+sky*(.39*rim+.16*stripe);
+        metal+=sky*(.14*edge+.075*lip);
+        metal*=1-.17*(1-smoothstep(-1,1,door));
+        col=metal*(1-.61*saturate((folds+ribs)*smoothstep(45,50,p.x)+bevel+nose+keel));
+        col+=lamp*marker;
+    }
     if(mat==2)col=base+.078+.35*reflected+sky*(.20+.36*rim);
     if(mat==3)col=base*.54+.17*reflected;
     if(mat==4)col=float3(.026,.09,.137)+.41*reflected+

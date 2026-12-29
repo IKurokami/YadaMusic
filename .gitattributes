@@ -1,2 +1,7 @@
 *.sh text eol=lf
+plugins/entries/**/*.lua text eol=lf
+plugins/entries/**/*.md text eol=lf
+plugins/entries/**/*.json text eol=lf
+plugins/catalog.json text eol=lf
+plugins/entries/**/*.png binary
 installer/baselines/**/*.manifest -text

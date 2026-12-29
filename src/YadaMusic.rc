@@ -5,13 +5,21 @@
 #if YADA_FULL
 213 RCDATA "../assets/setup-apple-full-light.png"
 214 RCDATA "../assets/setup-apple-full-dark.png"
+215 RCDATA "../assets/home-material-full-light.png"
+216 RCDATA "../assets/home-material-full-dark.png"
+217 RCDATA "../assets/home-apple-full-light.png"
+218 RCDATA "../assets/home-apple-full-dark.png"
 #else
 213 RCDATA "../assets/setup-apple-lite-light.png"
 214 RCDATA "../assets/setup-apple-lite-dark.png"
+215 RCDATA "../assets/home-material-lite-light.png"
+216 RCDATA "../assets/home-material-lite-dark.png"
+217 RCDATA "../assets/home-apple-lite-light.png"
+218 RCDATA "../assets/home-apple-lite-dark.png"
 #endif
 1 VERSIONINFO
- FILEVERSION 2,6,0,0
- PRODUCTVERSION 2,6,0,0
+ FILEVERSION 2,7,0,0
+ PRODUCTVERSION 2,7,0,0
  FILETYPE VFT_APP
 BEGIN
  BLOCK "StringFileInfo"
@@ -25,8 +33,8 @@ BEGIN
 #endif
    VALUE "OriginalFilename", "YadaMusic.exe"
    VALUE "ProductName", "YadaMusic for Windows"
-   VALUE "FileVersion", "2.6.0"
-   VALUE "ProductVersion", "2.6.0"
+   VALUE "FileVersion", "2.7.0"
+   VALUE "ProductVersion", "2.7.0"
    VALUE "LegalCopyright", "GPL-3.0-or-later"
   END
  END

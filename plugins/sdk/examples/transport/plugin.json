@@ -1,0 +1,28 @@
+{
+  "id": "native-transport",
+  "name": "Transport",
+  "version": "1.0.0",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "both",
+  "category": "Tools",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "A play and pause control for your titlebar.",
+  "changes": "Choose the left or right side.",
+  "permissions": [
+    "native"
+  ],
+  "settings": [
+    {
+      "key": "side",
+      "label": "Placement",
+      "choices": [
+        "Right",
+        "Left"
+      ]
+    }
+  ],
+  "effects": {},
+  "source": "plugin.cpp"
+}

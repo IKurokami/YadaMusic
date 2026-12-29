@@ -47,6 +47,11 @@ PageContent::Placeholder::Kind classifyControl(const Control& n,bool featured){
 }
 void App::loadingArt(Rect photo,float radius,size_t key,float alpha){
     if(photo.w<1||photo.h<1||alpha<=0)return;
+    if(canvas.bigSur){
+        float blend=reduce?.3f:.3f+.12f*std::sin(float(std::fmod(clock,6.283185307))*3+float(key%7));
+        canvas.box(photo,radius,mix(theme.low,theme.high,blend).alpha(alpha));
+        return;
+    }
     if(previewControls){
         canvas.icon(ic::music_note,photo,std::min(photo.w,photo.h)*.38f,theme.accent.alpha(alpha));
         return;
@@ -144,7 +149,22 @@ void App::paintPlaceholder(const Placeholder& item,size_t order,float settle,Id 
         line(item.byline,-shimmer,.116f,strong);
     }else
 #endif
-    {
+    if(canvas.bigSur){
+        float pulse=reduce?0:std::sin(float(std::fmod(liveTime,6.283185307))*3-order*.41f);
+        if(item.kind!=Placeholder::Heading){
+            const auto photo=item.photo;
+            auto tone=mix(theme.low,theme.high,.46f+.24f*pulse);
+            if(item.kind==Placeholder::Promo||item.kind==Placeholder::Mood)
+                canvas.box(item.surface,10,theme.low.alpha(fade));
+            if(photo.w>0&&photo.h>0){
+                float radius=sur::artworkRadius(std::min(photo.w,photo.h));
+                if(!image||settle<=.04f||!canvas.image(image,photo,radius,ease(settle*2.2f)*fade))
+                    canvas.box(photo,radius,tone.alpha(fade));
+            }
+        }
+        line(item.title,pulse,.15f,theme.sub);
+        line(item.byline,-pulse,.10f,theme.sub);
+    }else{
         auto wave=beat(liveTime,order,reduce);
         auto r=item.surface;
         auto f=item.photo;

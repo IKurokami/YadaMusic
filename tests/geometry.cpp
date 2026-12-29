@@ -123,7 +123,7 @@ int wmain(int argc,wchar_t** argv) try {
                     for(int j=0;j<3;j++){
                         auto r=roomMotion::windowButton(j,width,first,u);
                         VERIFY(r.x>edge&&r.r()<=width&&r.h>=36.f);
-                        if(!i)VERIFY(r.x==width-139+44*j&&r.y==13);
+                        if(!i)VERIFY(r.x==width-138+40*j&&r.y==14&&r.w==38&&r.h==38);
                         if(i==200)VERIFY(std::abs(r.x-first.x-(j+1)*47.5f*scale)<.002f);
                         edge=r.r();
                     }
@@ -507,13 +507,21 @@ int wmain(int argc,wchar_t** argv) try {
             VERIFY(compact.row(rail::count)<=480-55);
         }
         VERIFY(sidebar.w==rail::width(width,true)&&sidebar.pitch>0);
-        VERIFY(width>=820?sidebar.w>=170:sidebar.w==rail::width(width));
+        VERIFY(width>=820?sidebar.w>=170:sidebar.w==76);
         TitleBar toolbar{width};
         auto rest=toolbar.home(),notice=toolbar.expanded(false),focus=toolbar.expanded(true);
         VERIFY(rest.w>=230&&notice.w>=rest.w&&focus.w>=notice.w);
         VERIFY(focus.x>=TitleBar::left&&focus.r()<=toolbar.right());
-        VERIFY(notice.r()<=width-262&&rest.x>=76);
-        if(width<935)VERIFY(notice.w>=rest.w+50&&focus.w>=rest.w+100);
+        VERIFY(rest.x>=TitleBar::left&&rest.r()<=toolbar.right());
+        for(float split:{0.f,.5f,1.f}){
+            if(split>0&&width<1030)continue;
+            toolbar.paneLeft=rail::width(width)+14;
+            toolbar.paneRight=std::min(width-20-(std::clamp(width*.298f,328.f,440.f)+4)*split,toolbar.right());
+            for(auto box:{toolbar.home(),toolbar.expanded(false),toolbar.expanded(true)}){
+                VERIFY(box.x>=toolbar.paneLeft-.01f&&box.r()<=toolbar.paneRight+.01f);
+                VERIFY(box.b()<TitleBar::materialTop&&box.w>=230);
+            }
+        }
     }
     {
         auto day=sur::palette(false,{},false),night=sur::palette(true,{},false);

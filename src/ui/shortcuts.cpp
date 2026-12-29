@@ -184,7 +184,11 @@ void tileBackground(Canvas& canvas,Rect full,const Theme& theme,float progress){
 }
 }
 
-void App::shortcutButton(Rect r){
+void App::cornerButton(Rect r){
+    if(!canvas.bigSur){
+        button({A::Nav,Id(Page::Settings)},r,ic::settings,L"Settings",theme.high,theme.ink,22,20,false,dest.page==Page::Settings);
+        return;
+    }
     auto& n=node(A::Shortcuts,r,L"Keyboard shortcuts");
     auto b=r.inset(1.5f*n.press.unit()-.75f*n.hover.unit());
     float radius=b.h*(.5f-.12f*n.press.unit());
@@ -313,10 +317,14 @@ void App::shortcutPanel(DialogLayer& layer,bool active){
     for(size_t i=0;i<layouts.size();++i){
         auto& group=layouts[i];
         auto& section=sections[i];
+#if YADA_FULL
+        if(section.title==L"Pulse"&&!pulse.enabled)continue;
+#endif
         bool whole=term.empty()||normalized(section.title).contains(term);
         float height=heading-seam;
         for(auto& item:section.rows){
             if(item.name.empty())break;
+            if(!canvas.bigSur&&item.name==L"Control center")continue;
             if(!whole&&!normalized(item.name).contains(term)&&!normalized(describe(item)).contains(term))continue;
             Row row{&item};
             for(size_t j=0;j<item.keys.size()&&!item.keys[j].empty();++j){

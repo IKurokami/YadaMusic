@@ -43,6 +43,6 @@ struct Chart {
 Library discover(std::stop_token stop,const fs::path& fixture={});
 Library cachedIndex(std::stop_token,const fs::path& cache,std::string& previous);
 std::optional<Library> refreshIndex(std::stop_token,const fs::path& fixture,
-                                    const fs::path& cache,const std::string& previous);
+                                    const fs::path& cache,const std::string& previous, const fs::path& provider=exeDir()/L"plugins/native-osu");
 Chart readChart(const Difficulty&,std::stop_token);
 }

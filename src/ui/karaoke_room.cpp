@@ -60,7 +60,7 @@ void App::roomVoice(Rect area,float s,View notice,bool error){
                          voiceChat?L"Voice chat on · Everyone can open mic and talk together · ":L"",
                          timing+adjustment,lag.jitter,lag.extra);
     if(lag.limited)n.status+=L" · The connection is too slow to keep the music in sync";
-    canvas.box(info,18*s,error?theme.red:theme.surface.alpha(.78f));
+    canvas.box(info,(canvas.bigSur?8:18)*s,error?theme.red:theme.surface.alpha(.78f));
     auto indicator=error?ic::error:!notice.empty()?ic::info:lag.limited?ic::wifi_off:
                    t.startingMic?ic::hourglass_empty:live?ic::graphic_eq:lag.rtt<0?ic::hourglass_empty:ic::sync;
     auto ink=error?theme.surface:!notice.empty()?theme.accent:live||lag.limited?theme.red:theme.sub;

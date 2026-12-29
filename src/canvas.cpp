@@ -208,7 +208,7 @@ int Canvas::lyricFace(View text,View language,int selection,bool japanese){
     }
     return face;
 }
-IDWriteTextLayout* Canvas::typeset(View str,float widthDip,float heightDip,float size,int weight,Align align,int symbol,bool wrap,float spacing){
+Canvas::TextRun& Canvas::textRun(View str,float widthDip,float heightDip,float size,int weight,Align align,int symbol,bool wrap,float spacing){
     Rect r{0,0,widthDip,heightDip};
     // A spring can still be positive on its final frame and round to 0.
     // DirectWrite requires a positive em size, even for invisible glyphs.
@@ -266,14 +266,15 @@ IDWriteTextLayout* Canvas::typeset(View str,float widthDip,float heightDip,float
             varied->SetFontAxisValues(axes,3,{0,UINT32(str.size())});
             if(spacing!=0)varied->SetCharacterSpacing(0,spacing,0,{0,UINT32(str.size())});
         }
-        p=std::addressof(layouts.add(key,std::move(layout)));
+        p=std::addressof(layouts.add(key,TextRun{std::move(layout)}));
     }
-    return p->Get();
+    return *p;
 }
 float Canvas::text(View str,Rect r,float size,Color c,int weight,Align align,int symbol,bool wrap,float spacing){
     if(str.empty()||r.w<=0||r.h<=0||size<=0)return 0;
     startup::once(startup::log.firstText);
-    auto p=typeset(str,r.w,r.h,size,weight,align,symbol,wrap,spacing);
+    auto& run=textRun(str,r.w,r.h,size,weight,align,symbol,wrap,spacing);
+    auto p=run.layout.Get();
     startup::once(startup::log.textReady);
     if(framebuffer()){if(c.a>0)dib->glyphs(p,r.x,r.y,c);}
     else if(c.a>0&&!symbol&&letterTime<.60f){
@@ -284,9 +285,9 @@ float Canvas::text(View str,Rect r,float size,Color c,int weight,Align align,int
         float step=std::min(.037f,.245f/str.size());
         if(age>0)LetterWave(dc.Get(),pen(c,true),UINT(str.size()),age,0,step,.178f,std::min(8.f,size*.39f)).paint(p,r);
     }else if(c.a>0)dc->DrawTextLayout({r.x,r.y},p,pen(c,true),D2D1_DRAW_TEXT_OPTIONS_NO_SNAP|D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
-    DWRITE_TEXT_METRICS m{};p->GetMetrics(&m);
+    run.measure();
     startup::once(startup::log.firstGlyph);
-    return m.widthIncludingTrailingWhitespace;
+    return run.width;
 }
 void Canvas::caption(View line,Rect r,Color ink,float age,float exit){
     if(line.empty()||age<=0||exit>=1)return;
@@ -392,7 +393,7 @@ float Canvas::edit(View str,Rect r,Color ink,Color selection,Color accent,size_t
     unclip();return cx-offset;
 }
 void Canvas::icon(wchar_t code,Rect r,float size,Color c,bool filled){
-    if(bigSur&&size>0&&sur::symbol(code,filled,[&](bool fill,auto paint){
+    if((bigSur||code==ic::skip_tip_left||code==ic::skip_tip_right)&&size>0&&sur::symbol(code,filled,[&](bool fill,auto paint){
         auto key=keyOf({0x535552,size_t(code),size_t(filled)});
         auto geometry=paths.find(key);
         if(!geometry){
@@ -484,7 +485,7 @@ void Canvas::sceneTiles(std::span<const SceneTile> tiles,const Theme& theme){
 }
 void Canvas::form(Rect r,Color c,shape::Form form,float amount,float angle,shape::Start origin){
     if(c.a<=0||r.w<=0||r.h<=0)return;
-    if(bigSur)return box(r,.21f*std::min(r.w,r.h),c);
+    if(bigSur)return box(r,std::min(9.f,.19f*std::min(r.w,r.h)),c);
     auto geometry=outline(form,amount,origin);
     if(framebuffer())return dib->path(geometry,formTransform(r,angle),c);
     D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
@@ -492,7 +493,7 @@ void Canvas::form(Rect r,Color c,shape::Form form,float amount,float angle,shape
     dc->FillGeometry(geometry,pen(c));dc->SetTransform(old);
 }
 void Canvas::maskForm(Rect r,shape::Form form,float amount,float angle,shape::Start origin){
-    if(bigSur)return mask(r,.21f*std::min(r.w,r.h));
+    if(bigSur)return mask(r,std::min(9.f,.19f*std::min(r.w,r.h)));
     if(framebuffer())return dib->push(outline(form,amount,origin),formTransform(r,angle));
     dc->PushLayer(LayerParameters1(InfiniteRect(),outline(form,amount,origin),
         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,formTransform(r,angle)),nullptr);
@@ -869,6 +870,39 @@ bool Canvas::scrollImage(size_t key,Rect r,float radius,ComPtr<ID2D1BitmapBrush>
     tileBrush->SetTransform(Matrix3x2F::Scale(fit,fit)*Matrix3x2F::Translation(
         r.cx()-.5f*size.width*fit,r.cy()-.5f*size.height*fit));
     dc->FillRoundedRectangle(RoundedRect(r.raw(),radius,radius),tileBrush.Get());
+    return true;
+}
+void Canvas::uploadSprite(size_t key,Pixels pixels){
+    if(!pixels.width||!pixels.height||pixels.data.size()!=size_t(pixels.width)*pixels.height)return;
+    const auto bytes=pixels.data.size()*sizeof(uint32_t);
+    SpriteSheet sheet;
+    if(framebuffer())sheet.pixels=std::move(pixels);
+    else{
+        auto prop=BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+        check(dc->CreateBitmap({pixels.width,pixels.height},pixels.data.data(),pixels.width*4,&prop,&sheet.bitmap));
+    }
+    sprites.add(key,std::move(sheet),bytes);
+}
+bool Canvas::sprite(size_t key,Rect r,int cols,int rows,int index,float opacity){
+    if(cols<1||cols>64||rows<1||rows>64||index<0||index>=cols*rows||r.w<=0||r.h<=0)return false;
+    auto source=[&](float width,float height){
+        float a=width/cols,b=height/rows;
+        return Rect{a*(index%cols)+.5f,b*(index/cols)+.5f,a-1,b-1};
+    };
+    auto p=sprites.find(key);
+    if(!p)return false;
+    if(framebuffer()){
+        auto& px=p->pixels;
+        if(px.width<=UINT(cols)||px.height<=UINT(rows))return false;
+        dib->image(px,r,source(float(px.width),float(px.height)),opacity);
+        return true;
+    }
+    if(!p->bitmap)return false;
+    auto s=p->bitmap->GetSize();
+    if(s.width<=cols||s.height<=rows)return false;
+    const auto filter=r.w*dpi/96.f>s.width/cols?D2D1_INTERPOLATION_MODE_CUBIC:
+        D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC;
+    dc->DrawBitmap(p->bitmap.Get(),r.raw(),opacity,filter,source(s.width,s.height).raw());
     return true;
 }
 bool Canvas::image(size_t key,Rect r,float radius,float alpha,float focusY){

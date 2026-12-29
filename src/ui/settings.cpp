@@ -1,4 +1,4 @@
-#include "ui/sur.h"
+#include "art.h"
 #include "ui/app.h"
 #include "ui/updates.h"
 namespace pm {
@@ -173,7 +173,7 @@ void App::aboutPage(float x,float& y,float w,bool compact){
     {
         auto reveal=motion(hero,enter);
         const auto paper=Color::rgb(0xfff6fc);
-        canvas.mask(hero,30);
+        canvas.mask(hero,canvas.bigSur?11:30);
         float d=std::min(hero.h*1.22f,w*.42f);
         Rect disc{hero.r()-d*.99f+(1-enter)*d*.22f,hero.cy()-d*.47f,d,d};
         auto area=screen(hero);
@@ -190,7 +190,7 @@ void App::aboutPage(float x,float& y,float w,bool compact){
         canvas.text(L"FOR WINDOWS",top,12.5f,paper,700,Left,0,false,1.8f);
         canvas.text(L"YadaMusic",productBox,font,paper,795,Left,0,false,-1.3f);
         auto badge=Rect{left,meta.y,53,27};
-        canvas.box(badge,14,theme.accent);
+        canvas.box(badge,canvas.bigSur?6:14,theme.accent);
         canvas.text(edition,badge,14,theme.onAccent,700,Mid);
         canvas.text(version,{badge.r()+12,meta.y,width-65,28},16,paper,620);
         canvas.unmask();
@@ -206,8 +206,11 @@ void App::aboutPage(float x,float& y,float w,bool compact){
         node({A::Text,Id(3+index)},box,name).status=detail;
         groupCell(box,groups::ends(index,2,24,7),theme.low.alpha(.82f),nullptr,{},!split);
         auto mark=Rect{box.x+16,split?box.y+15:box.cy()-20,40,40};
-        canvas.form(mark,index?theme.alt:theme.tint,index?shape::Form::Cookie:shape::Form::SoftSquare,1,-9);
-        canvas.icon(icon,mark,22,index?theme.onAlt:theme.onTint,true);
+        if(canvas.bigSur)canvas.icon(icon,mark,23,theme.accent,true);
+        else{
+            canvas.form(mark,index?theme.alt:theme.tint,index?shape::Form::Cookie:shape::Form::SoftSquare,1,-9);
+            canvas.icon(icon,mark,22,index?theme.onAlt:theme.onTint,true);
+        }
         canvas.text(name,{box.x+68,split?box.y+15:box.cy()-23,width-80,split?40.f:25.f},split?18.f:16.f,theme.ink,690);
         auto caption=split?Rect{box.x+20,box.y+60,width-40,61}:Rect{x+68,box.cy()+2,w-82,22};
         canvas.text(detail,caption,split?15.f:w<560?12.5f:14.f,theme.sub,510,Left,0,split);
@@ -222,10 +225,10 @@ void App::aboutPage(float x,float& y,float w,bool compact){
         auto& n=node(a,b,name);n.status=detail;n.connected=true;
         float h=n.hover.unit(),p=n.press.unit();
         groupCell(b,groups::ends(index,2,22,7),mix(theme.low.alpha(.8f),theme.ink,.06f*h+.07f*p),&n,theme.ink);
-        canvas.icon(icon,{x+13,y,44,b.h},23,theme.accent,canvas.bigSur);
+        animatedIcon(n,icon,{x+13,y,44,b.h},23,theme.accent,canvas.bigSur);
         canvas.text(name,{x+68,b.cy()-23,w-120,25},16,theme.ink,655);
         canvas.text(detail,{x+68,b.cy()+2,w-120,22},w<560?12.5f:13.5f,theme.sub,500);
-        canvas.icon(ic::open_in_new,{b.r()-51+2*h,y,35,b.h},21,theme.accent);
+        animatedIcon(n,ic::open_in_new,{b.r()-51+2*h,y,35,b.h},21,theme.accent);
         y=b.b()+3;
     };
     link(A::Project,0,ic::public_,L"Project on GitHub",L"Source code, releases and issue tracker");
@@ -250,24 +253,13 @@ void App::preferences(){
         searchBox={x+w-sw,y,sw,32};
         y+=38;
     }else{
-        // Keep a stationary tap valid if the page moves between down and up.
-        button(A::Back,{x,y,40,40},ic::arrow_back,L"Back",theme.low,theme.ink,22).connected=dest.viaPanel;
-        const bool inlineSearch=w>=760;
-        const float titleW=inlineSearch?176.f:w-212.f;
-        canvas.text(L"Settings",{x+52,y-3,titleW,46},shortPage?27.f:33.f,theme.ink,755,Left,0,false,-.6f);
-        Rect keys{x+w-153,y,153,40};
-        auto& help=node(A::Shortcuts,keys,L"Keyboard shortcuts");
-        canvas.box(keys,20,theme.high.alpha(.73f));
-        state(help,keys,20,theme.ink);
-        canvas.icon(ic::keyboard,{keys.x+10,y,25,40},20,theme.ink);
-        canvas.text(L"Shortcuts",{keys.x+41,y,72,40},14,theme.ink,615);
-        auto f1=Rect{keys.r()-37,y+8,28,24};
-        canvas.box(f1,8,theme.surface.alpha(.8f));
-        canvas.text(L"F1",f1,12,theme.sub,680,Mid);
+        barBack=true;
+        barTools=Tools::Shortcuts;
+        const bool inlineSearch=w>=430;
+        canvas.text(L"Settings",{x,y-3,w,46},shortPage?25.f:28.f,theme.ink,755,Left,0,false,-.6f);
         if(inlineSearch){
-            float maxW=std::max(180.f,keys.x-(x+52+titleW)-24.f);
-            float sw=std::min(360.f,maxW);
-            searchBox={keys.x-sw-12.f,y,sw,40};
+            float sw=std::min(360.f,w-160);
+            searchBox={x+w-sw,y,sw,40};
             y+=shortPage?50:57;
         }else{
             y+=shortPage?48:52;
@@ -281,7 +273,7 @@ void App::preferences(){
     canvas.box(searchBox,canvas.bigSur?10:searchBox.h*.5f,theme.low.alpha(.92f));
     if(searchActive||(keyboard&&focus==searchField.key))
         focusLayer(searchBox,canvas.bigSur?10:searchBox.h*.5f,theme.accent,1.5f);
-    canvas.icon(ic::search,{searchBox.x+6,searchBox.y,34,searchBox.h},20,theme.sub);
+    animatedIcon(searchField,ic::search,{searchBox.x+6,searchBox.y,34,searchBox.h},20,theme.sub);
     Rect searchText{searchBox.x+42,searchBox.y,searchBox.w-42-(settingsQuery.empty()?16.f:38.f),searchBox.h};
     if(settingsQuery.empty())
         canvas.text(mac&&searchBox.w<178?L"Search":L"Search settings…",searchText.move(2,0),14.5f,theme.sub);
@@ -323,13 +315,13 @@ void App::preferences(){
             ink=mix(theme.sub,theme.accent,u);
             canvas.box(face,9,mix(theme.ink.alpha(.05f*over+.09f*p),theme.accent.alpha(.12f+.04f*p),u));
             state(n,face,9,theme.accent,false);
-            canvas.icon(s.icon,{box.x,y+4,cell,25},23,ink,selected);
+            animatedIcon(n,s.icon,{box.x,y+4,cell,25},23,ink,selected);
             canvas.text(s.title,{box.x,y+29,cell,20},cell<68?11.5f:12.5f,ink,selected?650:530,Mid);
             continue;
         }
         groupCell(box,ends,mix(bg,ink,.065f*over+.065f*p),&n,ink,sidebarNav);
         if(sidebarNav){
-            canvas.icon(s.icon,{box.x+12,box.y,34,box.h},23,ink,n.selected);
+            animatedIcon(n,s.icon,{box.x+12,box.y,34,box.h},23,ink,n.selected);
             canvas.text(s.title,{box.x+55,box.cy()-24,cell-66,26},17,ink,690);
             canvas.text(s.description,{box.x+55,box.cy()+2,cell-64,22},13,ink,510);
         }else{
@@ -338,7 +330,7 @@ void App::preferences(){
             int weight=650;
             float label=canvas.text(s.title,{0,0,180,32},font,{},weight);
             auto line=box.center(label+3,navHeight).move(icons?12.f:0.f,p-over);
-            if(icons)canvas.icon(s.icon,{line.x-25,line.y,20,line.h},19,ink,n.selected);
+            if(icons)animatedIcon(n,s.icon,{line.x-25,line.y,20,line.h},19,ink,n.selected);
             canvas.text(s.title,line,font,ink,weight,Mid);
         }
         if(u>.01f){
@@ -351,10 +343,10 @@ void App::preferences(){
         canvas.box({mainRect.x,y,mainRect.w,1},0,theme.ink.alpha(.095f));
         w=std::min(w,630.f);x=mainRect.cx()-w*.5f;y+=1;
     }else if(sidebarNav){x+=rail+22;w-=rail+22;}
-    else y+=navHeight+(shortPage?10:16);
+    else y+=navHeight+(shortPage?8:12);
     beginScroll(y);
     if(sidebarNav){
-        scroller.x=x-6;scroller.w=w+14;hitClip=scroller;
+        scroller.x=x-6;scroller.w=w+14;hitClip=scroller.intersect(pageContent());
     }
     const bool compact=scroller.h<435;
     if(mac)y+=14;
@@ -372,9 +364,9 @@ void App::preferences(){
             y+=30;
             return;
         }
-        Rect b{x+4,y,w-8,compact?29.f:39.f};
+        Rect b{x+4,y,w-8,compact?28.f:33.f};
         auto reveal=motion(b);
-        canvas.text(title,b,compact?17.f:20.f,title==L"Danger zone"?theme.red:theme.ink,715);
+        canvas.text(title,b,compact?16.f:18.f,title==L"Danger zone"?theme.red:theme.ink,715);
         if(!detail.empty())canvas.text(detail,b,compact?12.5f:14.f,theme.sub,540,Right);
         y=b.b()+(compact?2:5);
     };
@@ -385,7 +377,7 @@ void App::preferences(){
     auto row=[&](Action a,wchar_t ico,View title,View detail,View name,
                  std::optional<bool> toggleValue={},bool clear=false){
         bool on=toggleValue.value_or(false);
-        Rect r{x,y,w,mac?(detail.empty()?32.f:46.f):compact?47.f:detail.empty()?56.f:67.f};
+        Rect r{x,y,w,mac?(detail.empty()?32.f:46.f):compact?47.f:detail.empty()?48.f:57.f};
         y=r.b()+(mac?1:3);
         auto ends=outline(r);
         if(screen(r).intersect(scroller).h<=0)return;
@@ -409,8 +401,8 @@ void App::preferences(){
                 canvas.gradient(check,4,mix(base,theme.surface,.15f),base,true);
                 if(u>0)canvas.icon(ic::check,check,15,theme.onAccent.alpha(u),true);
             }else{
-                canvas.icon(ico,{x+7,r.y+2,22,24},18,clear?theme.red:theme.accent,true);
-                canvas.icon(ic::chevron_right,{r.r()-29+hover,r.y,20,r.h},16,theme.sub);
+                animatedIcon(n,ico,{x+7,r.y+2,22,24},18,clear?theme.red:theme.accent,true);
+                animatedIcon(n,ic::chevron_right,{r.r()-29+hover,r.y,20,r.h},16,theme.sub);
             }
             canvas.text(title,{left,r.y+2,w-75,23},14,ink,540);
             if(!detail.empty())canvas.text(detail,{left,r.y+23,w-75,20},12.5f,theme.sub,460);
@@ -420,7 +412,7 @@ void App::preferences(){
         groupCell(r,ends,mix(bg,reset?theme.red:theme.ink,hover*.06f+p*.08f),&n,theme.ink);
         float indent=compact?49.f:58.f;
         auto iconInk=clear?theme.red:on?theme.accent:theme.sub;
-        canvas.icon(ico,{x+4,r.y,indent-4,r.h},compact?20.f:23.f,iconInk,on);
+        animatedIcon(n,ico,{x+4,r.y,indent-4,r.h},compact?20.f:23.f,iconInk,on);
         bool swatches=a.type==A::Dynamic&&dynamic;
         float width=w-indent-(toggleValue?84:58)-(swatches?65:0);
         bool single=detail.empty()||(compact&&!searching&&dest.settings==SettingsTab::General&&a.type!=A::TaskbarPlayer);
@@ -435,10 +427,10 @@ void App::preferences(){
             }
         }
         if(toggleValue)toggle({r.r()-66,r.cy()-14,48,28},n);
-        else canvas.icon(clear?ic::delete_:ic::chevron_right,{r.r()-51+2*hover,r.y,35,r.h},22,clear?theme.red:theme.sub);
+        else animatedIcon(n,clear?ic::delete_:ic::chevron_right,{r.r()-51+2*hover,r.y,35,r.h},22,clear?theme.red:theme.sub);
     };
     auto level=[&](Action a,wchar_t icon,View label,View name,float value,float maximum,View unit){
-        Rect b{x,y,w,compact?49.f:61.f};
+        Rect b{x,y,w,mac?61.f:compact?49.f:54.f};
         y=b.b()+3;
         auto ends=outline(b);
         if(screen(b).intersect(scroller).h<=0)return;
@@ -447,27 +439,33 @@ void App::preferences(){
             const auto text=unit==L"%"?std::format(L"{}%",int(value)):value?std::format(L"{} {}",int(value),unit):Str(L"Off");
             const float start=x+std::min(201.f,w*.42f);
             canvas.text(label,{x+38,b.y,start-x-45,b.h},13.5f,theme.ink,540);
-            slider(a,{start,b.y,b.r()-start-92,b.h},name,value,0,maximum,theme.accent,theme.muted);
-            canvas.text(text,{b.r()-83,b.y,73,b.h},13.f,theme.sub,510,Right);
+            auto count=visible.size();
+            bool inThumb=a.type==A::GlassDim;
+            slider(a,{start,b.y,b.r()-start-(inThumb?30:92),b.h},name,value,0,maximum,theme.accent,theme.muted);
+            if(visible.size()>count)visible.back()->status=text;
+            if(!inThumb)canvas.text(text,{b.r()-83,b.y,73,b.h},13.f,theme.sub,510,Right);
             return;
         }
         groupCell(b,ends,theme.low.alpha(.85f));
         float indent=compact?49.f:58.f;
-        canvas.icon(icon,{x+4,b.y,indent-4,b.h},21,theme.sub);
+
         bool glass=a.type==A::GlassDim;
         float titleWidth=glass?std::clamp(w-indent-154.f,106.f,174.f):131.f;
         canvas.text(label,{x+indent,b.y,titleWidth,b.h},compact?14.5f:15.5f,theme.ink,620);
         Str readout=unit==L"%"?std::format(L"{}%",int(value)):value?std::format(L"{} {}",int(value),unit):Str(L"Off");
         auto chip=Rect{b.r()-84,b.cy()-15,69,30};
         if(!glass){
-            canvas.box(chip,15,theme.high);
+            canvas.box(chip,canvas.bigSur?7:15,theme.high);
             canvas.text(readout,chip,14,theme.ink,650,Mid);
         }
         auto start=x+indent+titleWidth+(glass?18.f:8.f);
         auto end=glass?b.r()-27:chip.x-18;
         auto before=visible.size();
         slider(a,{start,b.y,end-start,b.h},name,value,0,maximum,theme.accent,theme.muted);
-        if(visible.size()>before)visible.back()->status=readout;
+        if(visible.size()>before){
+            visible.back()->status=readout;
+            animatedIcon(*visible.back(),icon,{x+4,b.y,indent-4,b.h},21,theme.sub);
+        }
     };
     float gap=mac?15.f:compact?10.f:18.f;
 #if YADA_NEW_YEAR && YADA_FULL && !defined(NDEBUG)
@@ -640,12 +638,7 @@ void App::preferences(){
         }else{
             constexpr View names[]={L"Material 3 Expressive",L"Apple Music"};
             float gutter=compact?10.f:16.f, width=(w-gutter)*.5f;
-            float height=std::clamp(width*.64f,142.f,compact?165.f:232.f);
-            // HCT conversion is independent of hover, press and scroll animation.
-            struct Swatch { uint32_t seed; bool dark,festive; Theme colours; };
-            static thread_local Swatch material{};
-            if(!material.colours.surface.a||material.seed!=seed||material.dark!=dark||material.festive!=season::festive())
-                material={seed,dark,season::festive(),Theme::make(seed,dark)};
+            float height=width*.625f+40;
             for(int i=0;i<2;++i){
                 Rect r{x+i*(width+gutter),y,width,height};
                 if(screen(r).intersect(scroller).h<=0)continue;
@@ -654,79 +647,38 @@ void App::preferences(){
                 auto& n=node({A::InterfaceStyle,Id(i)},r,names[i],activeStyle);
                 n.connected=true;
                 n.status=activeStyle?L"Selected":L"Available";
-                auto sample=musicStyle?sur::palette(dark,material.colours,dynamic&&seeds.contains(current)):material.colours;
-                float radius=canvas.bigSur?15.f:22.f;
-                canvas.box(r,radius,mix(theme.low,theme.tint,.58f*n.color.unit()));
-                state(n,r,radius,theme.ink);
-                if(activeStyle&&!canvas.bigSur)canvas.box(r.inset(1),radius-1,theme.accent,2);
-                float h=height-59,span=std::min(width-28,h*1.96f);
-                auto pane=r.center(span,h).move(0,-14-n.hover.unit()*2).inset(n.press.unit()*2);
-                canvas.box(pane,musicStyle?7.f:13.f,sample.bg);
-                if(!canvas.bigSur)canvas.box(pane,musicStyle?7.f:13.f,sample.ink.alpha(.11f),1);
-                if(musicStyle){
-                    constexpr uint32_t dots[]={0xff5f57,0xfebc2e,0x28c840};
-                    for(int j=0;j<3;++j)canvas.circle(pane.x+9+8*j,pane.y+10,2.8f,Color::rgb(dots[j]));
-                }else canvas.circle(pane.x+11,pane.y+10,5,sample.accent);
-                float left=pane.x+span*(musicStyle?.26f:.15f);
-                canvas.box({left+3,pane.y+5,pane.r()-left-13,10},musicStyle?3:5,sample.surface);
-                constexpr wchar_t glyphs[]={ic::home,ic::library_music,ic::favorite};
-                for(int j=0;j<3;++j){
-                    Rect item{pane.x+4,pane.y+20+j*(pane.h-25)/3,left-pane.x-8,(pane.h-25)/3-2};
-                    if(!j)canvas.box(item,musicStyle?4:12,musicStyle?sample.accent:sample.tint);
-                    auto symbol=item.center(14,14);
-                    if(musicStyle)symbol.x=item.x+1;
-                    canvas.icon(glyphs[j],symbol,12,j?sample.sub:musicStyle?sample.onAccent:sample.accent,true);
-                    if(musicStyle)canvas.box({item.x+16,item.cy()-1.5f,item.w-19,3},1,(j?sample.sub:sample.onAccent).alpha(.75f));
-                }
-                Rect miniPlayer{left,pane.y+20,pane.r()-left-5,pane.h-25};
-                canvas.box(miniPlayer,musicStyle?4:11,sample.surface);
-                if(musicStyle){
-                    float unit=(miniPlayer.w-16)/3;
-                    for(int j=0;j<3;++j){
-                        Rect art{miniPlayer.x+4+j*(unit+4),miniPlayer.y+5,unit,miniPlayer.h-31};
-                        Id id=j==0?current:playback.queue.size()>size_t(j)?playback.queue[(playback.cursor+j)%playback.queue.size()]:0;
-                        if(id)cover(id,art,4);
-                        else{
-                            canvas.gradient(art,4,j==1?sample.tint:sample.alt,sample.accent,true);
-                            canvas.icon(ic::music_note,art,16,sample.onAccent,true);
-                        }
-                    }
-                    auto dock=Rect{miniPlayer.x+6,miniPlayer.b()-22,miniPlayer.w-12,18};
-                    canvas.box(dock,9,sample.high);
-                    canvas.icon(ic::skip_previous,{dock.x+5,dock.y,14,18},10,sample.ink,true);
-                    canvas.icon(ic::play_arrow,{dock.x+18,dock.y,14,18},12,sample.ink,true);
-                    canvas.icon(ic::skip_next,{dock.x+31,dock.y,14,18},10,sample.ink,true);
-                    canvas.box({dock.x+51,dock.cy()-4,dock.w-63,3},1.5f,sample.ink);
-                    canvas.box({dock.x+51,dock.cy()+2,(dock.w-63)*.6f,2},1,sample.accent);
-                }else{
-                    float d=std::min(miniPlayer.h-14,miniPlayer.w*.42f);
-                    auto art=miniPlayer.center(d,d);art.x=miniPlayer.x+7;
-                    if(current)cover(current,art,11);
-                    else{
-                        canvas.gradient(art,11,sample.accent,sample.alt,true);
-                        canvas.icon(ic::music_note,art,d*.55f,sample.onAccent,true);
-                    }
-                    float tx=art.r()+7,tw=miniPlayer.r()-tx-7;
-                    canvas.box({tx,art.y+2,tw*.85f,5},2,sample.ink);
-                    canvas.box({tx,art.y+11,tw*.56f,3},1.5f,sample.sub);
-                    float cy=art.cy()+2;
-                    canvas.box({tx,cy,tw,3},1.5f,sample.muted);
-                    canvas.box({tx,cy,tw*.46f,3},1.5f,sample.accent);
-                    constexpr wchar_t transport[]={ic::skip_previous,ic::play_arrow,ic::skip_next};
-                    for(int j=0;j<3;++j){
-                        float unit=std::min(28.f,tw/3);
-                        Rect btn{tx+tw*.5f+(j-1.5f)*unit,art.b()-std::min(21.f,d*.36f),unit-1,std::min(21.f,d*.36f)};
-                        canvas.box(btn,j==1?10:5,j==1?sample.alt:sample.accent);
-                        canvas.icon(transport[j],btn,std::min(16.f,unit),j==1?sample.onAlt:sample.onAccent,true);
+                // These are Home captures, separate from the original setup artwork.
+                int index=i*2+int(dark);
+                auto key=0x59414441484f4d00ull+index;
+                if(!canvas.imageSize(key)){
+                    // A partial build can have only the original setup resources.
+                    // Keep each layout visible even if a Home PNG fails to decode.
+                    for(int base:{215,211}){
+                        auto resource=FindResourceW(nullptr,MAKEINTRESOURCEW(base+index),RT_RCDATA);
+                        auto data=resource?LoadResource(nullptr,resource):nullptr;
+                        auto bytes=data?static_cast<const char*>(LockResource(data)):nullptr;
+                        if(!bytes)continue;
+                        auto pixels=decodeArtwork({bytes,SizeofResource(nullptr,resource)},800);
+                        if(!pixels.width||!pixels.height)continue;
+                        canvas.upload(key,std::move(pixels),800);
+                        break;
                     }
                 }
-                Rect label{r.x+10,r.b()-41,r.w-20,35};
-                canvas.text(names[i],label,width<205?12.f:15.f,theme.ink,660,Mid);
-                if(activeStyle&&(canvas.bigSur||width>220)){
-                    auto mark=Rect{r.r()-32,width>220?label.cy()-10:r.y+9,20,20};
-                    canvas.circle(mark.cx(),mark.cy(),10,theme.accent);
-                    canvas.icon(ic::check,mark,14,theme.onAccent,true);
+                float lift=reduce?0.f:n.hover.unit()*3;
+                auto shot=Rect{x+i*(width+gutter),y-lift,width,width*.625f}.inset(n.press.unit()*2);
+                if(!canvas.image(key,shot,canvas.bigSur?9.f:14.f))
+                    canvas.text(L"Preview unavailable",shot,13,theme.sub,500,Mid);
+                Rect label{r.x,r.b()-36,r.w,32};
+                auto color=activeStyle?theme.accent:theme.ink;
+                auto size=width<200?12.f:14.f;
+                if(activeStyle){
+                    float mark=std::min(18.f,width*.085f);
+                    auto check=Rect{shot.r()-mark-7,shot.y+7,mark,mark};
+                    canvas.circle(check.cx(),check.cy(),mark*.5f,theme.accent);
+                    canvas.icon(ic::check,check,mark*.75f,theme.onAccent,true);
                 }
+                if(keyboard&&focus==n.key)focusLayer(label,10,theme.accent,1.5f);
+                canvas.text(names[i],label,size,color,activeStyle?710:550,Mid);
             }
             y+=height;
         }
@@ -824,17 +776,22 @@ void App::stats(){
         auto& s=statReveal[i];
         s.to(std::clamp((nav.unit()-.14f*i)/(.97f-.14f*i),0.f,1.f));
         tick(s,{156,1},.001);
-        Rect r{x+(w+3)*i/3,y+(1-s.unit())*22,(w-6)/3,98};
+        float gap=canvas.bigSur?10.f:3.f;
+        Rect r{x+(w+gap)*i/3,y+(1-s.unit())*22,(w-2*gap)/3,98};
         auto& n=node({A::Nav,Id(links[i])},r,names[i]);
         float p=n.press.unit(),h=n.hover.unit();
         auto b=r.inset(2*p);
-        auto ink=i==0?theme.onTint:i==1?theme.onAlt:theme.onAccent;
-        groupCell(b,groups::ends(i,3,27,7),i==0?theme.tint:i==1?theme.alt:theme.accent,&n,ink,false);
-        canvas.mask(b,27);
+        auto ink=canvas.bigSur?theme.ink:i==0?theme.onTint:i==1?theme.onAlt:theme.onAccent;
+        groupCell(b,groups::ends(i,3,27,7),canvas.bigSur?theme.low:i==0?theme.tint:i==1?theme.alt:theme.accent,&n,ink,false);
+        canvas.mask(b,canvas.bigSur?sur::controlRadius(b):27.f);
         auto stamp=b.center(86,86).move(b.w*.41f,4-6*h);
-        canvas.form(stamp,ink.alpha(.13f),i==0?shape::Form::Cookie:i==1?shape::Form::SoftSquare:shape::Form::Sunny,
+        if(canvas.bigSur){
+            if(b.w>132)canvas.icon(icons[i],{b.r()-47,b.y+9,38,38},21,theme.accent,true);
+        }else{
+            canvas.form(stamp,ink.alpha(.13f),i==0?shape::Form::Cookie:i==1?shape::Form::SoftSquare:shape::Form::Sunny,
                     .8f+.2f*h,-17+90*(1-s.unit())+h*30);
-        canvas.rotatingIcon(icons[i],stamp.move(-13,0),27,ink.alpha(.64f),h*23-14*p,true);
+            canvas.rotatingIcon(icons[i],stamp.move(-13,0),27,ink.alpha(.64f),h*23-14*p,true);
+        }
         float left=b.x+std::min(22.f,b.w*.09f);
         auto value=std::to_wstring(std::llround(data[i]*s.unit()));
         float font=value.size()>5?18.f:b.w<180?24.f:31.f;
@@ -851,11 +808,8 @@ void App::stats(){
 void App::bookmarks(){
     heading(L"Audio bookmarks",ic::arrow_back);
     float x=mainRect.x+26,w=mainRect.w-52,y=pageContent().y+26;
-    if(canvas.bigSur){barTools=Tools::Bookmarks;y=pageContent().y+10;}
-    else{
-        button(A::Bookmark,{x+w-42,y,42,42},ic::bookmark_add,L"Bookmark current position",theme.tint,theme.onTint);
-        y+=57;
-    }
+    barTools=Tools::Bookmarks;
+    y=pageContent().y+(canvas.bigSur?10.f:60.f);
     beginScroll(y);
     constexpr float stride=67;
     auto& rows=marks.rows();
