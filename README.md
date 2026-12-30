@@ -6,5 +6,5 @@ Open Plugins in YadaMusic 2.7.0 or newer to install one item. The app checks the
 
 - [osu 1.2.0](offline/native-osu.zip) · full
 - [Discord Rich Presence 1.0.1](offline/native-discord.zip) · both
-- [YouTube Comments 1.0.0](offline/native-youtube-comments.zip) · both
+- [YouTube Comments 1.1.0](offline/native-youtube-comments.zip) · both
 - [B-2 Spirit](offline/b2-spirit.zip) · full
