@@ -90,9 +90,26 @@ for folder in ['native-discord', 'native-youtube-comments']:
         call('activate', rows[0][1].decode())
         assert rows[0][0] == b'panel.open'
         load_page()
-        reply = next(r[3] for r in rows if r[3] >= 100)
+        values[b'panel.ui'] = b'2'
+        call('views')
+        assert rows[0][0] == b'sidebar.symbol.comments'
+        call('panel')
+        assert rows[0][0] == b'track.header'
+        assert [r[1] for r in rows if r[0] == b'tab'] == [b'Top', b'Newest']
+        authors = [r for r in rows if r[0] == b'byline']
+        assert authors and len(authors) == sum(r[0] == b'post' for r in rows)
+        print(len(authors), 'authors,', sum(r[2].startswith(b'https://') for r in authors), 'photos')
+        reply = next(r[3] for r in rows if r[0] == b'foot' and r[3] >= 100)
+        call('panel.action', '1000')
+        call('panel')
+        assert any(r[0] == b'post.expanded' and r[3] == 1000 for r in rows)
+        del values[b'panel.ui']
         call('panel.action', str(reply))
         load_page()
+        values[b'panel.ui'] = b'2'
+        call('panel')
+        assert any(r[0] == b'section' for r in rows)
+        del values[b'panel.ui']
         call('panel.action', '4')
         call('panel')
         assert any(r[0] == b'item' for r in rows)

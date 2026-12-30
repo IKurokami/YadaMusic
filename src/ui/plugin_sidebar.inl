@@ -7,6 +7,18 @@
     auto blue=canvas.bigSur?Color::rgb(dark?0x429dff:0x087cff):theme.accent;
     const View backTitle=s.selected.empty()?L"Back to Music":
         s.confirm!=ex::Cancel||s.section==ex::Code||s.section==ex::Panel?L"Back to plugin":L"Back to Store";
+    // A single selection plate retains velocity through rapid filter changes.
+    const bool codeTree=s.section==ex::Code&&s.confirm==ex::Cancel&&!s.selected.empty();
+    if(!codeTree){
+        const float pitch=std::clamp((canvas.h()-156)/6,48.f,78.f);
+        float index=float(storeMotion::rank(s.filter));
+        Rect spot=w<150?Rect{5,(canvas.bigSur?88.f:rail::top)+(1+index)*pitch,w-10,pitch-4}
+                        :Rect{10,106+34*index,w-20,32};
+        if(w<150&&!canvas.bigSur)spot=spot.center(std::min(spot.w,56.f),33).move(0,-9);
+        auto selection=storeMotionState.rail.update(spot,dt,reduce||previewScope||cfg.preview,moving);
+        canvas.box(selection,w>=150?6.f:canvas.bigSur?8.f:16.f,
+                   w>=150?theme.ink.alpha(.064f):canvas.bigSur?theme.accent.alpha(.14f):theme.tint.alpha(.90f));
+    }
     if(w<150){
         float y=canvas.bigSur?88.f:rail::top;
         const float pitch=std::clamp((canvas.h()-156)/6,48.f,78.f);
@@ -14,8 +26,8 @@
             Rect r{5,y,w-10,pitch-4};
             auto& n=node(act,r,name,active);
             auto shape=canvas.bigSur?r:r.center(std::min(r.w,56.f),33).move(0,-9);
-            canvas.box(shape,canvas.bigSur?8.f:16.f,canvas.bigSur?theme.accent.alpha(.14f*n.color.unit()+.08f*n.hover.unit()):
-                       theme.tint.alpha(.9f*n.color.unit()+.1f*n.hover.unit()));
+            canvas.box(shape,canvas.bigSur?8.f:16.f,canvas.bigSur?theme.accent.alpha(.08f*n.hover.unit()):
+                       theme.tint.alpha(.1f*n.hover.unit()));
             animatedIcon(n,glyph,r.center(32,26).move(0,-9),21,active?blue:theme.ink,active);
             canvas.text(name,{1,r.cy()+4,w-2,18},w<68?10.f:w<90?11.f:12.f,active?blue:theme.ink,550,Mid);
             y+=pitch;
@@ -33,7 +45,7 @@
         Rect r{10,y,w-20,32};
         auto& c=node(act,r,name,on);
         c.hideTooltip=true;
-        canvas.box(r,6,theme.ink.alpha(.064f*c.color.unit()+.045f*c.hover.unit()));
+        canvas.box(r,6,theme.ink.alpha(.045f*c.hover.unit()+.045f*c.press.unit()));
         animatedIcon(c,glyph,{15,y,25,32},17,on?blue:theme.ink,on);
         canvas.text(name,{44,y,w-60,32},13.3f,on?blue:theme.ink,on?650:490);
     };

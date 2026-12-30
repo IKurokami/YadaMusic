@@ -39,7 +39,10 @@ void App::lyricSourcePicker(DialogLayer& layer,Rect body){
         L"YouTube Music songs",L"YouTube Music songs",L"YouTube Music songs"
     };
     static_assert(std::size(descriptions)==std::size(lyricSources));
-    float pitch=(body.b()-y-72)/6;
+    const bool compact=body.b()-y<328;
+    const float footer=compact?48.f:73.f;
+    const float pitch=(body.b()-y-footer)/6;
+    const bool details=pitch>=44&&w>=350;
     const float width=(w-6)*.5f;
     for(size_t i=0;i<std::size(lyricSources);++i){
         auto src=LyricSource(i);
@@ -57,23 +60,32 @@ void App::lyricSourcePicker(DialogLayer& layer,Rect body){
         float q=n.select.unit();
         auto ink=mix(theme.ink,theme.onTint,q);
         auto sub=mix(theme.sub,theme.onTint.alpha(.82f),q);
-        canvas.box(tile,canvas.bigSur?7:13,mix(theme.low,theme.tint,q));
-        if(!n.disabled)state(n,tile,canvas.bigSur?7:13,ink);
-        else{ink=mix(theme.low,theme.sub,.72f);sub=mix(theme.low,theme.sub,.65f);}
-        if(src==selected)canvas.icon(ic::check,{tile.r()-34,tile.y,30,tile.h},19,ink);
-        canvas.text(label,{tile.x+13,tile.cy()-20,width-47,23},14.5f,ink,660);
-        canvas.text(detail,{tile.x+13,tile.cy()+1,width-30,18},12.f,sub,510);
+        const float radius=canvas.bigSur?8.f:13.f;
+        auto base=appleLyrics()?theme.ink.alpha(n.disabled?.035f:.09f):theme.low;
+        canvas.box(tile,radius,mix(base,theme.tint,q));
+        if(!n.disabled)state(n,tile,radius,ink);
+        else{ink=ink.alpha(.56f);sub=sub.alpha(.65f);}
+        if(src==selected)canvas.icon(ic::check,{tile.r()-30,tile.y,26,tile.h},18,ink);
+        canvas.text(label,{tile.x+11,tile.cy()-(details?20.f:11.5f),width-(src==selected?40:18),23},14.5f,ink,660);
+        if(details)canvas.text(detail,{tile.x+11,tile.cy()+1,width-19,18},12.f,sub,510);
     }
-    y=body.b()-67;
-    canvas.text(!syncSources?L"Enable Sync lyrics in Library settings for more services.":
-        target?L"Choose a source to save it for this song.":L"Online services receive song details when selected.",
-        {x+5,y,w-10,22},13,theme.sub,520);
+    y=body.b()-39;
+    if(!compact){
+        Rect note{x+5,y-28,w-10,22};
+        if(target==current&&current&&!lyrics.unisonVideo.empty())lyricCredit(note,Left);
+        else canvas.text(!syncSources?L"Enable Sync lyrics in Library settings for more services.":
+            target?L"Choose a source to save it for this song.":L"Online services receive song details when selected.",
+            note,13,theme.sub,520);
+    }
     if(target){
-        connected({x,y+28,w,39},{
-            {{A::PickLyrics,Id(LyricSource::Count)},ic::settings,L"Use default",follow,Tone::Soft,true},
-            {A::LyricApi,ic::public_,L"Edit API",false,Tone::Soft,true}
+        const bool labels=w>=353;
+        connected({x,y,w,39},{
+            {A::FindLyrics,ic::search,L"Find lyrics",false,Tone::Glass,labels,1,false,false,L"Find"},
+            {A::ImportLyrics,ic::upload_file,L"Import lyrics",false,Tone::Glass,labels,1.1f,false,false,L"Import"},
+            {{A::PickLyrics,Id(LyricSource::Count)},ic::settings,L"Use default",follow,Tone::Glass,labels,1.22f,false,false,L"Default"},
+            {A::LyricApi,ic::public_,L"Edit API",false,Tone::Glass,labels,.91f,false,false,L"API"}
         });
-    }else pill(A::LyricApi,{x,y+28,w,39},ic::public_,L"Edit API",theme.high,theme.ink);
+    }else pill(A::LyricApi,{x,y,w,39},ic::public_,L"Edit API",theme.high,theme.ink);
 }
 void App::overlay(DialogLayer& layer,size_t level){
     PreviewControls foreground(*this,layer.fromPreview);
@@ -116,11 +128,18 @@ void App::overlay(DialogLayer& layer,size_t level){
         }else if(exit)visible.resize(priorCount);
         return;
     }
+    const bool apple=appleLyrics();
+    const bool lyricGlass=apple&&(showing==Dialog::LyricSources||showing==Dialog::LyricSettings);
     const bool setupAlert=showing==Dialog::RemoveFolder&&guide.active&&!guide.folderOnly;
     float w=std::min(setupAlert?332.f:422.f,canvas.w()-32.f);
     auto t=song(chosen);
     bool playlistSource=layer.fromPreview?layer.sourceIndex>=0:
         dest.playlist&&layer.subject.type!=A::Expand&&layer.subject.type!=A::Jump;
+    const bool playerMenu=showing==Dialog::More&&expanded&&!coverLyrics&&chosen==current&&current;
+    const bool remotePlayer=playerMenu&&together.temporary.contains(chosen);
+#if YADA_FULL
+    const bool showVideo=playerMenu&&t&&t->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
+#endif
     int rows=0;Str headline;
     float height=0;
     switch(showing){
@@ -161,14 +180,21 @@ void App::overlay(DialogLayer& layer,size_t level){
     case Dialog::Timer:headline=L"Sleep timer";rows=stopAt?6:5;break;
     case Dialog::Sort:headline=L"Sort songs";rows=5;break;
     case Dialog::LyricSettings:
-        headline=L"Lyrics list theme";
-        height=!current?195.f:lyrics.timed?325.f:248.f;
+        headline=L"Lyrics settings";
+        w=std::min(374.f,canvas.w()-32);
+        height=142.f+(current&&lyrics.timed?58.f:0.f);
         break;
     case Dialog::LyricSources:headline=L"Lyrics sources";height=526;w=std::min(498.f,canvas.w()-32);break;
     case Dialog::LyricApi:headline=L"Custom lyrics API";height=350;w=std::min(484.f,canvas.w()-32);break;
     case Dialog::Edit:headline=L"Edit library details";height=406;break;
     case Dialog::Source:headline=L"Add from a link";height=270;break;
     default:return;
+    }
+    if(playerMenu){
+        rows+=1+int(remotePlayer);
+#if YADA_FULL
+        rows+=int(showVideo);
+#endif
     }
     if(rows){
         height=92+rows*(showing==Dialog::Artists?60.f:49.f);
@@ -182,6 +208,17 @@ void App::overlay(DialogLayer& layer,size_t level){
         ((layer.fromPreview||showing==Dialog::More)&&rows&&height>canvas.h()-24);
     float pitch=tight?42.f:showing==Dialog::Artists?60.f:47.f;
     if(tight)height=70+rows*pitch;
+    // Keep the top edge fixed as the two sections exchange space.
+    constexpr float sectionHeight=46,lyricInset=14;
+    const float displayHeight=current&&lyrics.timed?166.f:110.f;
+    const float sourceHeight=std::clamp(canvas.h()-198.f,260.f,444.f);
+    if(lyricGlass){
+        tick(layer.lyricDisplay,{430,1});
+        tick(layer.lyricSourcesOpen,{430,1});
+        w=std::min(480.f,canvas.w()-24);
+        height=2*(sectionHeight+lyricInset)+displayHeight*layer.lyricDisplay.unit()+
+               sourceHeight*layer.lyricSourcesOpen.unit();
+    }
     height=std::min(height,canvas.h()-24);
     Rect full{0,0,canvas.w(),canvas.h()};
     float u=sheet.unit();
@@ -195,15 +232,17 @@ void App::overlay(DialogLayer& layer,size_t level){
     const bool confirmation=showing==Dialog::VocalSettings||showing==Dialog::ResetProfile||
         showing==Dialog::RemoveFolder||showing==Dialog::UpdateReady;
     auto target=popover::place(full,confirmation?Rect{}:anchor,w,height,level>0);
+    if(lyricGlass)target.box={full.r()-w-12,std::min(66.f,full.b()-height-12),w,height};
     auto origin=dialogSource.w>0?dialogSource.center(std::min(92.f,dialogSource.w),std::min(48.f,dialogSource.h)):
         target.box.center(88,48);
     // The playlist picker grows out of the actual button and folds back
     // to it. Let the rows follow the moving glass in both directions.
     bool playlistPicker=layer.fromPreview&&showing==Dialog::AddTo;
-    if(playlistPicker&&dialogSource.w>0)origin=dialogSource;
+    const bool connectedPanel=playlistPicker||lyricGlass;
+    if(connectedPanel&&dialogSource.w>0)origin=dialogSource;
     if(setupAlert)origin=target.box.inset(12);
-    auto shell=mix(origin,target.box,playlistPicker?u:1-(1-u)*(1-u));
-    auto r=playlistPicker?target.box:shell.center(w,height).move(0,(1-sheet.get())*14.f);
+    auto shell=mix(origin,target.box,connectedPanel?u:1-(1-u)*(1-u));
+    auto r=connectedPanel?target.box:shell.center(w,height).move(0,(1-sheet.get())*14.f);
     if(active){popup=shell;menuList={};}
     auto radius=std::min({canvas.bigSur?13.f:18+10*u,shell.w*.5f,shell.h*.5f});
     if(confirmation)canvas.box(full,0,Color::rgb(0x000000).alpha(.32f*u));
@@ -211,23 +250,32 @@ void App::overlay(DialogLayer& layer,size_t level){
         radius=17;
         canvas.box(shell,radius,Color::rgb(dark?0x303033:0xf7f7f9).alpha(u));
     }else{
-        popover::surface(canvas,theme,target,shell,radius,u,mx,my,layer.fromPreview);
-        if(canvas.bigSur)canvas.box(shell,radius,theme.surface.alpha(.77f*u));
+        if(lyricGlass){
+            // Diffuse the high contrast lyric strokes behind the controls,
+            // retaining the album colour, refracted edges and moving highlight.
+            Lens lens{radius,reduce?0.f:.48f,0,0,mx,my};
+            lens.material=Lens::Material::FrostedPanel;
+            lens.opacity=u;
+            canvas.glass(shell,theme.surface,lens);
+        }else{
+            popover::surface(canvas,theme,target,shell,radius,u,mx,my,layer.fromPreview);
+            if(canvas.bigSur)canvas.box(shell,radius,theme.surface.alpha(.77f*u));
+        }
     }
     hitClip=shell;
     canvas.mask(shell,radius,std::clamp((u-.19f)*1.68f,0.f,1.f));
-    ItemScope content(*this,playlistPicker?lift::pickerPose(shell,r):pose);
-    Rect body=r.inset(tight?12.f:22.f);
+    ItemScope content(*this,connectedPanel?lift::pickerPose(shell,r):pose);
+    Rect body=r.inset(lyricGlass?lyricInset:tight?12.f:22.f);
     if(confirmation&&!setupAlert)canvas.box(shell.inset(1),radius-1,theme.surface);
-    else if(!layer.fromPreview&&(showing==Dialog::VersionsMenu||showing==Dialog::VersionName||showing==Dialog::VersionUpdate||
+    else if(!lyricGlass&&!layer.fromPreview&&(showing==Dialog::VersionsMenu||showing==Dialog::VersionName||showing==Dialog::VersionUpdate||
        showing==Dialog::AudioDevices||showing==Dialog::Endpoint||showing==Dialog::VoiceLevels||showing==Dialog::DeckLibrary||
        showing==Dialog::LyricSources||showing==Dialog::LyricApi))
         canvas.box(shell.inset(1),radius-1,theme.surface.alpha(
             showing==Dialog::LyricApi||showing==Dialog::LyricSources?1.f:.965f));
-    else if(level&&!layer.fromPreview)canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.72f));
+    else if(!lyricGlass&&level&&!layer.fromPreview)canvas.box(shell.inset(1),radius-1,theme.surface.alpha(.72f));
     Canvas::GlassItems lit(canvas,u);
     float x=body.x,y=body.y,wide=body.w;
-    if(!setupAlert){
+    if(!setupAlert&&!lyricGlass){
         canvas.text(headline,{x+5,y,wide-49,38},w<380?20.f:23.f,theme.ink,710);
         button(A::Cancel,{body.r()-38,y-1,39,39},ic::close,L"Dismiss",theme.low,theme.sub,21);
         y+=tight?44:54;
@@ -259,7 +307,7 @@ void App::overlay(DialogLayer& layer,size_t level){
     auto songOptions=[&]{
         auto item=layer.subject;
         auto like=[&]{option({A::Like,chosen},ic::favorite,t->liked?L"Unlike":L"Like");};
-        if(item.type==A::Expand){
+        if(item.type==A::Expand||playerMenu){
             like();
             option(A::Timer,stopAt?ic::bedtime:ic::timer,L"Sleep timer");
         }else if(item.type==A::Jump){
@@ -322,6 +370,21 @@ void App::overlay(DialogLayer& layer,size_t level){
         option(A::ManageFolders,ic::folder_open,L"Manage music folders");
         option(A::Service,ic::link,L"Open a YouTube Music link");break;
     case Dialog::More:if(t){
+        if(playerMenu){
+            connected({x,y,wide,pitch-2},{
+                {A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled,Tone::Glass},
+                {A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,L"Repeat",playback.repeat!=0,Tone::Glass},
+                {A::Lyrics,ic::lyrics,L"Lyrics",false,Tone::Glass},
+                {A::Fullscreen,immersive?ic::close_fullscreen:ic::open_in_full,
+                 immersive?L"Exit full screen":L"Full screen",immersive,Tone::Glass}
+            });
+            y+=pitch+4;
+            if(remotePlayer)option(A::Timer,stopAt?ic::bedtime:ic::timer,L"Sleep timer");
+#if YADA_FULL
+            if(showVideo)option({A::VideoMode,0,1},ic::play_arrow,L"Music video",videoEnabled&&videoRequested==current);
+#endif
+            flush();
+        }
         if(chosen==current){
 #if YADA_FULL
             if(canPulse()){
@@ -471,7 +534,6 @@ void App::overlay(DialogLayer& layer,size_t level){
         if(auto thumb=scrollThumb(listScroll,area.h,area.h,28.f,16.f);thumb.max>0)
             canvas.box({body.r()+5,area.y+thumb.offset,4,thumb.size},2,theme.muted);
     }break;
-    case Dialog::LyricSources:lyricSourcePicker(layer,{x,y,wide,body.b()-y});break;
     case Dialog::LyricApi:{
         bool use=layer.subject.slot!=0;
         auto value=trim(input);
@@ -490,28 +552,69 @@ void App::overlay(DialogLayer& layer,size_t level){
         });
         break;
     }
+    case Dialog::LyricSources:
     case Dialog::LyricSettings:{
-        lyricThemePicker({x,y,wide,44});y+=53;
-        pill({A::LyricSources,current?1u:0u},{x,y,wide,42},ic::manage_search,L"Lyrics sources",theme.tint,theme.onTint);
-        y+=52;
-        if(!current)break;
-        connected({x,y,wide,42},{
-            {A::ImportLyrics,ic::upload_file,L"Import lyrics",false,Tone::Soft,true},
-            {A::FindLyrics,ic::search,L"Find lyrics",false,Tone::Soft,true}
-        });
-        if(auto songNow=this->active();lyrics.timed&&songNow){
-            y+=51;
-            Rect sync{x,y,wide-98,38};
-            auto& reset=node({A::Offset,2},sync,L"Reset lyric sync");
-            reset.status=std::format(L"{:+} ms",songNow->offset);
-            state(reset,sync,14,theme.accent);
-            canvas.text(L"Sync    "+reset.status,sync.move(6,0),15,theme.ink,620);
-            connected({x+wide-92,y,92,38},{
-                {{A::Offset,0},ic::remove,L"Subtract 50 ms"},
-                {{A::Offset,1},ic::add,L"Add 50 ms"}
-            });
-            lyricCredit({x+6,y+44,wide-12,25},Left);
+        if(!lyricGlass&&showing==Dialog::LyricSources){
+            lyricSourcePicker(layer,{x,y,wide,body.b()-y});break;
         }
+        auto stepper=[&](A action,View label,Str value,View decrease,View increase,bool low,bool high){
+            Rect row{x,y,wide,44};
+            Rect resetRect{x,y,wide-101,44};
+            auto& reset=node({action,2},resetRect,action==A::Offset?L"Reset lyric sync":L"Reset text size");
+            reset.status=value;
+            state(reset,resetRect,11,theme.accent);
+            canvas.text(label,{x+6,y,wide-189,44},14.5f,theme.ink,610);
+            canvas.text(value,{row.r()-190,y,80,44},14,theme.sub,570,Right);
+            connected({row.r()-92,y+3,92,38},{
+                {{action,0},ic::remove,decrease,false,Tone::Glass,false,1,low},
+                {{action,1},ic::add,increase,false,Tone::Glass,false,1,high}
+            });
+            y+=58;
+        };
+        auto display=[&]{
+            lyricThemePicker({x,y,wide,44});y+=56;
+            if(lyricGlass){
+                stepper(A::AppleLyricSize,L"Text size",std::format(L"{}%",appleLyricSize),
+                    L"Smaller lyrics",L"Larger lyrics",appleLyricSize<=80,appleLyricSize>=140);
+            }
+            if(auto songNow=this->active();lyrics.timed&&songNow){
+                stepper(A::Offset,L"Sync",std::format(L"{:+} ms",songNow->offset),
+                    L"Subtract 50 ms",L"Add 50 ms",songNow->offset<=-60000,songNow->offset>=60000);
+            }
+        };
+        if(!lyricGlass){display();break;}
+        auto section=[&](Id number,Spring& spring,View title,wchar_t icon,float extent,auto draw){
+            float open=spring.unit();
+            Rect header{x,y,wide,sectionHeight};
+            auto& n=node({A::LyricSection,number},header,title,spring.goal>0);
+            state(n,header,12,theme.ink);
+            animatedIcon(n,icon,{x+5,y,28,sectionHeight},21,theme.accent);
+            canvas.text(title,{x+41,y,wide-88,sectionHeight},16,theme.ink,670);
+            canvas.rotatingIcon(ic::keyboard_arrow_up,{header.r()-38,y,34,sectionHeight},19,
+                                theme.sub,180*(1-open));
+            if(keyboard&&focus==n.key)focusLayer(header,12,theme.accent,2);
+            y=header.b();
+            if(open<=.001f)return;
+            Rect window{x,y,wide,extent*open};
+            const auto saved=hitClip;
+            hitClip=screen(window).intersect(hitClip);
+            const auto start=visible.size();
+            // A zero-radius opacity layer does not clip DirectWrite glyphs.
+            canvas.clip(window);
+            if(open<.999f)canvas.mask(window,0,flow::smooth(open));
+            draw();
+            if(open<.999f)canvas.unmask();
+            canvas.unclip();
+            // Hidden rows must not receive keyboard, pointer or UIA actions.
+            if(open<.96f||spring.goal==0)visible.resize(start);
+            hitClip=saved;
+            y=window.b();
+        };
+        section(0,layer.lyricDisplay,L"Display & sync",ic::tune,displayHeight,display);
+        canvas.line(x+7,y,x+wide-7,y,1,theme.ink.alpha(.12f));
+        section(1,layer.lyricSourcesOpen,L"Lyrics sources",ic::manage_search,sourceHeight,[&]{
+            lyricSourcePicker(layer,{x,y,wide,sourceHeight});
+        });
     }break;
     case Dialog::Sort:{
         View names[]={L"Title",L"Artist",L"Album",L"Duration",L"Most played"};
@@ -681,6 +784,6 @@ void App::overlay(DialogLayer& layer,size_t level){
     flush();canvas.unmask();
     hitClip=full;
     if(exit)visible.resize(priorCount);
-    else if(u<(playlistPicker?.70f:.36f))visible.clear();
+    else if(u<(connectedPanel?.70f:.36f))visible.clear();
 }
 }

@@ -668,7 +668,7 @@ void Canvas::drawPreview(Rect r,ID2D1Bitmap1* bitmap){
     Rect source{std::clamp((s.width-r.w*ratio)*.5f,0.f,1.f),0,r.w*ratio,r.h*ratio};
     dc->DrawBitmap(bitmap,r.raw(),1,D2D1_INTERPOLATION_MODE_CUBIC,source.raw());
 }
-HRESULT Canvas::end(double* presentStart){
+HRESULT Canvas::end(double* presentStart,bool present){
     recycledPreview.Reset();
     if(framebuffer()){
         startup::once(startup::log.raster);
@@ -678,7 +678,7 @@ HRESULT Canvas::end(double* presentStart){
     HRESULT hr=dc->EndDraw();
     startup::once(startup::log.raster);
     if(presentStart)*presentStart=now();
-    if(SUCCEEDED(hr)&&swap)hr=swap->Present(1,0);
+    if(present&&SUCCEEDED(hr)&&swap)hr=swap->Present(1,0);
     occluded=hr==DXGI_STATUS_OCCLUDED;
     return hr;
 }

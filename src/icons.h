@@ -101,6 +101,7 @@ inline constexpr wchar_t login = 0xea77;
 inline constexpr wchar_t logout = 0xe9ba;
 inline constexpr wchar_t lyrics = 0xec0b;
 inline constexpr wchar_t manage_search = 0xf02f;
+inline constexpr wchar_t menu = 0xe5d2;
 inline constexpr wchar_t mic = 0xe31d;
 inline constexpr wchar_t mic_off = 0xe02b;
 inline constexpr wchar_t more_horiz = 0xe5d3;

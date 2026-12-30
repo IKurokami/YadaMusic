@@ -109,6 +109,15 @@ struct Island {
         Shortcut shortcut{};
     };
     IslandMode mode=IslandMode::Rest;
+    // Keep the outgoing label independent of the current lyrics vector,
+    // which may be replaced asynchronously while the transition is running.
+    struct Caption {
+        IslandMode mode=IslandMode::Rest;
+        uint64_t track{};
+        Str text,sub;
+    } caption,outgoing;
+    float outgoingWeight{};
+    double loadingSince{};
     Rect home{},shell{},bar{},art{},activeLyric{},indicator{},anchor{};
     Spring open,depth,emphasis,lighting,pointerX,pointerY,compact,change{1},yPull;
     std::array<Spring,5> rows{};

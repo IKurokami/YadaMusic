@@ -64,7 +64,11 @@ void App::pluginAction(Action a){
         });
         request();return;
     }
-    if(s.selected.empty()&&(op==Install||op==Preferences||op==Toggle)){
+    if(s.selected.empty()&&(op==Details||op==Panel||op==Install||op==Preferences||op==Toggle)){
+        storeMotionState.listScroll=std::max(0.f,scroll.get());
+        storeMotionState.listSaved=true;
+    }
+    if(s.selected.empty()&&(op==Install||op==Panel||op==Preferences||op==Toggle)){
         if(a.slot<0||size_t(a.slot)>=s.entries.size()||s.safe)return;
         auto& target=s.entries[a.slot];
         if(target.blocked||!target.display().compatible())return;
@@ -103,6 +107,9 @@ void App::pluginAction(Action a){
             s.confirm=Cancel;
             if(op!=Gallery)scroll.jump(0);
             request();return;
+        }
+        if(op==Panel&&e->active()&&e->panelOnly&&!s.safe){
+            s.section=Panel;s.confirm=Cancel;scroll.jump(0);request();return;
         }
         if(op==PanelAction){
             if(e->active()&&e->module&&!s.safe&&s.section==Panel&&a.slot>0){

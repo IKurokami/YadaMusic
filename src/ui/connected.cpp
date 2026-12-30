@@ -161,6 +161,22 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
         }
         bg=mix(bg,selected,n.color.unit());ink=mix(ink,onSelected,n.color.unit());
         bg=mix(bg,ink,std::clamp(hover*.085f+press*.095f,0.f,.22f));
+        if(p.emphasis>0&&!canvas.bigSur){
+            // Keep the group's shared seams and spring-driven corner shapes.
+            // Only the middle cell gets a solid fill in the expanded view.
+            const bool primary=p.tone==Tone::Play;
+            auto face=primary?mix(theme.accent,theme.ink,hover*.07f+press*.09f):
+                              theme.ink.alpha(.115f+hover*.075f+press*.09f);
+            bg=mix(bg,face,p.emphasis);
+            ink=mix(ink,primary?theme.onAccent:theme.ink,p.emphasis);
+            if(primary){
+                // The play surface keeps soft inner corners at rest and
+                // rounds into a capsule as the glyph changes to pause.
+                float soft=.30f*p.emphasis*(1-n.press.unit());
+                auto ends=groups::morphEnds({cell.leading,cell.trailing},b.w,b.h,soft);
+                cell.leading=ends.leading;cell.trailing=ends.trailing;
+            }
+        }
         if(previewControls)bg=previewFill(bg);
         else if(vertical&&modal&&p.tone!=Tone::Glass&&p.tone!=Tone::Soft)bg=bg.alpha(.69f);
         // Assigned roles are read-only but still need to identify the singer.
@@ -181,7 +197,13 @@ void UI::connected(Rect group,std::span<const Part> parts,bool vertical,float fo
                       p.tone!=Tone::Negative&&p.tone!=Tone::Filled&&p.tone!=Tone::Accent)){
                 face=b.center(std::min(48.f,b.w),std::min(40.f,b.h));
                 ink=p.tone==Tone::Danger?theme.red:mix(theme.ink,theme.accent,p.tone==Tone::Play?0.f:sel);
-                canvas.box(face,8,ink.alpha(.08f*h+.11f*down));
+                if(p.emphasis>0&&p.tone==Tone::Play){
+                    float d=std::min(b.h,b.w)*(1-.05f*down);
+                    face=mix(face,b.center(d,d),p.emphasis);
+                    canvas.box(face,std::lerp(8.f,d*.5f,p.emphasis),
+                               mix(theme.accent,theme.ink,h*.08f+down*.10f).alpha(p.emphasis*(p.disabled?.4f:1.f)));
+                    ink=mix(ink,theme.onAccent,p.emphasis);
+                }else canvas.box(face,8,ink.alpha(.08f*h+.11f*down));
             }else{
                 bool primary=p.tone==Tone::Filled||p.tone==Tone::Accent||p.tone==Tone::Negative;
                 if(primary&&p.tone!=Tone::Negative){

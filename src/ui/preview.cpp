@@ -2,6 +2,7 @@
 #include "ui/sur.h"
 #include "ui/cover_frame.h"
 #include "ui/preview_art.h"
+#include "ui/folder_motion.h"
 
 namespace pm {
 namespace {
@@ -169,7 +170,17 @@ void App::closePreview(bool immediate){
     if(peek.held&&drag.hold.cover)drag={};
     if(std::exchange(peek.held,false)&&GetCapture()==hwnd)ReleaseCapture();
     if(peek.shown()&&peek.browsing()&&peek.stack.back().kind==PreviewKind::Folder){
-        auto& list=peek.stack.back().list;
+        auto& page=peek.stack.back();
+        auto& list=page.list;
+        if(!peek.parent&&peek.stack.size()==1&&peek.action.type==A::Collection&&
+           !page.ids.empty()&&dest.page==Page::Library&&dest.tab==Tab::Folders){
+            const int count=int(page.ids.size());
+            const folder::Grid grid({0,0,canvas.w(),canvas.h()},count);
+            const float offset=std::clamp(list.get(),0.f,grid.overflow);
+            const int first=grid.pocketStart(count,offset);
+            if(offset>0)folderPositions[page.subtitle]={first,page.ids[first],offset-(first/grid.columns)*grid.stride};
+            else folderPositions.erase(page.subtitle);
+        }
         // Discard pending impulses on reversal without snapping overscroll.
         if(list.get()>=0&&list.get()<=list.maximum())list.stop();
     }
@@ -256,10 +267,24 @@ bool App::openPreview(Control& n,bool deliberate,bool held){
         pressed=focus=0;
     }
     if(a.type==A::Collection&&dest.page==Page::Library&&dest.tab==Tab::Folders&&
-       peek.key==n.key&&!peek.shown()&&peek.browsing()&&value.browsing()){
-        // A second right click reverses the same spring, even mid-flight.
-        value.open=peek.open;
-        value.stack.back().list=peek.stack.back().list;
+       value.browsing()&&value.stack.back().kind==PreviewKind::Folder){
+        auto& page=value.stack.back();
+        if(peek.key==n.key&&!peek.shown()&&peek.browsing()&&peek.stack.back().subtitle==page.subtitle){
+            // A second right click reverses the same spring, even mid-flight.
+            value.open=peek.open;
+            page.list=peek.stack.back().list;
+        }else if(auto it=folderPositions.find(page.subtitle);it!=folderPositions.end()){
+            auto& saved=it->second;
+            if(size_t(saved.first)>=page.ids.size()||page.ids[saved.first]!=saved.song){
+                // Only search on a changed sort order or library edit.
+                auto anchor=std::ranges::find(page.ids,saved.song);
+                saved.first=anchor==page.ids.end()?0:int(anchor-page.ids.begin());
+                if(anchor==page.ids.end())saved.offset=0;
+            }
+            const folder::Grid grid({0,0,canvas.w(),canvas.h()},int(page.ids.size()));
+            page.list.bounds(grid.overflow,grid.rows.h,reduce);
+            page.list.jump((saved.first/grid.columns)*grid.stride+saved.offset);
+        }
     }
     value.open.to(1);
     replacePreview(std::move(value));

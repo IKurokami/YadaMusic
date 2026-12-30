@@ -8,6 +8,17 @@ namespace pm {
 enum class Tab {Songs,Albums,Artists,Folders,Genres};
 struct Group {Str title;Ids ids;};
 
+// Local library entries normally use absolute Windows drive paths. Return
+// a borrowed parent for that case and let filesystem handle roots, UNC,
+// relative paths and repeated separators.
+inline View parentFolder(View path,Str& storage){
+    const auto end=path.find_last_of(L"\\/");
+    if(end!=View::npos&&end>2&&path[1]==L':'&&(path[2]==L'\\'||path[2]==L'/')&&
+       path[end-1]!=L'\\'&&path[end-1]!=L'/')return path.substr(0,end);
+    storage=fs::path(path).parent_path().native();
+    return storage;
+}
+
 // One snapshot for a library grid, the duplicate finder or the radio
 // artist picker. Store only the requested field and no borrowed Track data.
 class GroupRows {
@@ -26,7 +37,7 @@ private:
 public:
     explicit GroupRows(Kind by,size_t count):kind(by){
         rows.reserve(count);
-        text.reserve(count*(kind==Kind::Folders?64:24));
+        text.reserve(kind==Kind::Folders?std::min<size_t>(count,1024)*64:count*24);
     }
     void add(const Track& t){
         auto append=[&](View name,View artist={}){
@@ -46,16 +57,28 @@ public:
             break;
         case Kind::Albums:append(t.album);break;
         case Kind::Genres:append(t.genre);break;
-        case Kind::Folders:
-            if(t.online())append({},L"Streams");
-            else append(t.path);
+        case Kind::Folders:{
+            Str storage;
+            auto parent=t.online()?View(L"Streams"):parentFolder(t.path,storage);
+            // Sorted imports often have thousands of identical parents.
+            // Duplicate only the row, not the UTF-16 directory prefix.
+            if(!rows.empty()){
+                const auto last=rows.back();
+                if(last.end-last.start==parent.size()&&View(text).substr(last.start,last.end-last.start)==parent){
+                    rows.push_back({t.id,last.start,last.middle,last.end,0});
+                    break;
+                }
+            }
+            append(parent);
             break;
+        }
         case Kind::Duplicates:append(t.title,t.artist);break;
         }
     }
     Result finish(bool preview)const{
         struct Entry {Ids ids;unsigned score{};Str title;size_t slot{};};
-        std::map<Str,Entry> index;
+        std::map<Str,Entry,std::less<>> index;
+        auto previousGroup=index.end();
         std::unordered_set<Id> seen;
         Result out;
         // A credit can occur twice in a track. A tuner pool can also list
@@ -71,11 +94,19 @@ public:
             if(skip)continue;
             auto field=View(text).substr(r.start,r.middle-r.start);
             auto extra=View(text).substr(r.middle,r.end-r.middle);
-            Str name;
-            if(kind==Kind::Duplicates)name=lower(Str(field)+L"\n"+Str(extra));
-            else if(kind==Kind::Folders)name=extra.empty()?fs::path(field).parent_path().wstring():Str(extra);
-            else name=field;
-            auto& e=index[std::move(name)];
+            Str folded;
+            View name=field;
+            if(kind==Kind::Duplicates){
+                folded=lower(Str(field)+L"\n"+Str(extra));
+                name=folded;
+            }
+            if(previousGroup==index.end()||previousGroup->first!=name){
+                auto pos=index.lower_bound(name);
+                if(pos==index.end()||pos->first!=name)
+                    pos=index.try_emplace(pos,Str(name));
+                previousGroup=pos;
+            }
+            auto& e=previousGroup->second;
             if(e.ids.empty()){
                 e.score=r.score;
                 if(kind==Kind::Duplicates&&preview)e.title=field;

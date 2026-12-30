@@ -27,6 +27,26 @@ struct Event {
     void button(int id,const std::string& label,bool primary=false)const{
         send("button",label,primary?"primary":"",id);
     }
+    // Optional layout commands on ABI 1. Older hosts answer with an empty string.
+    bool panelUI()const{return get("panel.ui")=="2";}
+    bool sidebar(const std::string& key,const std::string& label,const std::string& symbol,bool selected)const{
+        auto op="sidebar.symbol."+symbol;
+        return send(op.c_str(),key,label,selected);
+    }
+    void tool(int id,const std::string& label,const std::string& symbol)const{
+        send("tool",label,symbol,id);
+    }
+    void tab(int id,const std::string& label,bool active)const{
+        send("tab",label,active?"selected":"",id);
+    }
+    void post(const std::string& author,const std::string& avatar,const std::string& when,
+              const std::string& text,const std::string& metric,const std::string& link,int action,
+              int fold=0,bool expanded=false)const{
+        send("byline",author,avatar);
+        send(expanded?"post.expanded":"post",when,text,fold);
+        send("foot",metric,link,action);
+    }
+    void region(const std::string& key,int height)const{send("paint.region",key,{},height);}
     template<class F> bool work(F task)const{
         auto job=new F(std::move(task));
         auto run=[](void* p,YadaWakeV1 notify,void* context){

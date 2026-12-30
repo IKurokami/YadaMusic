@@ -91,6 +91,10 @@ void App::folderPreview(Control& card,Rect window,Rect original){
     auto shadeColor=Color::rgb(0x0c111f);
     auto& list=page.list;
     list.bounds(grid.overflow,grid.rows.h,reduce);
+    const float offset=list.get();
+    const int lead=grid.pocketStart(count,offset);
+    const int seats=std::min(count,3);
+    const auto seated=[&](int i){return i>=lead&&i<lead+seats;};
     // Only the backdrop is cached. The live grid reverses from the exact
     // position drawn on the last frame, including partial rows.
     auto& backdrop=previewSlide.folderBackdrop;
@@ -106,7 +110,7 @@ void App::folderPreview(Control& card,Rect window,Rect original){
         if(count&&reveal>0){
             lift::Backdrop wash{{window.x,window.y,window.w,window.h*.68f},0,.08f};
             lift::paintBackdrop(canvas,wash,wash.bounds,0,.18f*reveal,1,shadeColor,[&]{
-                cover(page.ids.front(),wash.bounds,0,true);
+                cover(page.ids[lead],wash.bounds,0,false,true);
             });
         }
         if(previewSlide.cacheFolder&&!backdrop.source.w){
@@ -140,18 +144,17 @@ void App::folderPreview(Control& card,Rect window,Rect original){
     }
     const float opening=flow::smooth(t/.44f);
     const auto pocket=folder::Pocket(original,card.tiltY.unit(),opening);
-    const float offset=list.get();
     auto [first,end]=grid.visible(count,offset,window);
     const auto freeSpace=mix(scroller,window,flow::smooth(t/.21f));
     canvas.clip(freeSpace);
     // The top band remains visible under the title, but cannot intercept
     // clicks intended for the fixed controls.
     hitClip=freeSpace.intersect({window.x,head.b(),window.w,window.b()-head.b()});
-    // A scrolled-out sleeve returns to its own pocket, without drawing
-    // the entire library. Only visible items participate in depth sorting.
+    // Only three visible sleeves land in the fan. Keep absolute indices
+    // for the projected grid and relative indices for the pocket.
     auto project=[&](int i,float amount){
-        auto start=pocket.coverAt(i,count);
-        if(i>=3)start=start.center(start.w*.56f,start.h*.56f);
+        auto start=pocket.coverAt(seated(i)?i-lead:0,count);
+        if(!seated(i))start=start.center(start.w*.56f,start.h*.56f);
         // Release the stagger of the three stacked sleeves as the grid
         // forms. Opposite corners then share the same vanishing point.
         auto centre=pocket.coverAt(0,count);
@@ -160,24 +163,26 @@ void App::folderPreview(Control& card,Rect window,Rect original){
         return folder::project(grid,start,i,count,offset,amount);
     };
     ComPtr<ID2D1BitmapBrush> scrollBrush;
-    auto paintCover=[&](Id id,Rect bounds,float radius){
+    auto paintCover=[&](Id id,Rect bounds,float radius,float alpha){
         // Keep the same brush and crop on both sides of the first closing
         // frame. Avoid allocating a layer and resampling each moving cover.
-        if(!canvas.scrollImage(id,bounds,radius,scrollBrush)&&
-           !canvas.scrollImage(id|0x8000000000000000ull,bounds,radius,scrollBrush))
-            cover(id,bounds,radius,false,true);
+        if(canvas.scrollImage(id,bounds,radius,scrollBrush,alpha)||
+           canvas.scrollImage(id|0x8000000000000000ull,bounds,radius,scrollBrush,alpha))return;
+        if(alpha<1)canvas.mask(bounds,0,alpha);
+        cover(id,bounds,radius,false,true);
+        if(alpha<1)canvas.unmask();
     };
-    auto drawTile=[&](const folder::Flight& tilePose,bool seated){
+    auto drawTile=[&](const folder::Flight& tilePose){
         int i=tilePose.index;
         auto songInfo=song(page.ids[i]);
         if(!songInfo)return;
         float u=tilePose.opening;
-        float opacity=seated?1-opening:i<3?1.f:flow::smooth((u-.025f)/.32f);
+        float opacity=seated(i)?1.f:flow::smooth((u-.025f)/.32f);
         if(opacity<=0)return;
         auto image=tilePose.image;
         bool selected=page.ids[i]==current;
         float over=0;
-        if(!seated){
+        if(p.shown()&&t>=.83f){
             Rect hit{image.x,image.y,image.w,image.h+27};
             auto& item=node(p.command(A::Play,i),hit,songInfo->title,selected);
             if(p.focusRow==i&&item.bounds.h>0){focus=item.key;p.focusRow=-1;}
@@ -185,9 +190,8 @@ void App::folderPreview(Control& card,Rect window,Rect original){
             image=image.inset((3*item.press.unit()-2*over)*u);
             item.artwork=image;
         }
-        float angle=i<3&&u<.45f?pocket.sleeve(i,count).degrees*(1-flow::smooth(u/.45f)):0;
+        float angle=seated(i)&&u<.45f?pocket.sleeve(i-lead,count).degrees*(1-flow::smooth(u/.45f)):0;
         folder::Turn turn(canvas,image,angle);
-        if(opacity<1)canvas.mask(image,0,opacity);
         float round=canvas.bigSur?sur::artworkRadius(image.w):std::min(std::lerp(pocket.radius,grid.side*.216f,u),
                              std::min(image.w,image.h)*.24f);
         // Request one resolution for the flight. Project the artwork and
@@ -202,14 +206,13 @@ void App::folderPreview(Control& card,Rect window,Rect original){
             dc->SetTransform(basis*previous);
             Rect face{0,0,grid.side,grid.side};
             float corner=round*grid.side/std::min(image.w,image.h);
-            paintCover(page.ids[i],face,corner);
+            paintCover(page.ids[i],face,corner,opacity);
             auto shadow=Color::rgb(0x07091a);
             float dim=std::max(0.f,-tilePose.depth)*.43f;
-            canvas.gradient(face,corner,shadow.alpha(dim),
-                            shadow.alpha(dim+.085f*tilePose.bend),true);
+            canvas.gradient(face,corner,shadow.alpha(dim*opacity),
+                            shadow.alpha((dim+.085f*tilePose.bend)*opacity),true);
             dc->SetTransform(previous);
-        }else paintCover(page.ids[i],image,round);
-        if(opacity<1)canvas.unmask();
+        }else paintCover(page.ids[i],image,round,opacity);
         float labels=flow::smooth((u-.62f)/.32f);
         if(labels>0){
             float controls=flow::smooth((u-.78f)/.2f);
@@ -227,22 +230,31 @@ void App::folderPreview(Control& card,Rect window,Rect original){
             }
         }
     };
-    if(opening<1)for(int i=std::min(count,3)-1;i>=0;--i)
-        if(i<first)drawTile(project(i,0),true);
-    std::vector<folder::Flight> flyingTiles;
-    if(t<1)flyingTiles.reserve(std::max(0,end-first));
-    for(int i=end-1;i>=first;--i){
-        if(grid.tile(i,offset).b()+30<=window.y){
-            if(i<3&&opening<1)drawTile(project(i,0),true);
-            continue;
-        }
-        if(t>=1)drawTile({i,grid.tile(i,offset),0,1,0,0,0},false);
-        else flyingTiles.push_back(project(i,t));
+
+    // A normal window fits on the stack. Larger viewports allocate by
+    // visible tile count only, independently of the library size.
+    std::array<folder::Flight,64> localTiles;
+    std::vector<folder::Flight> largeTiles;
+    auto tiles=localTiles.data();
+    if(t<1&&size_t(end-first)>localTiles.size()){
+        largeTiles.resize(end-first);
+        tiles=largeTiles.data();
     }
-    std::ranges::sort(flyingTiles,[](const auto& a,const auto& b){
+    size_t flights=0;
+    for(int i=end-1;i>=first;--i){
+        if(grid.tile(i,offset).b()+30<=window.y||(!seated(i)&&t<=.025f))continue;
+        if(t>=1)drawTile({i,grid.tile(i,offset),0,1,0,0,0});
+        else tiles[flights++]=project(i,t);
+    }
+    std::span flyingTiles(tiles,flights);
+    std::ranges::sort(flyingTiles,[&](const auto& a,const auto& b){
+        if(t<.35f){
+            if(seated(a.index)!=seated(b.index))return seated(b.index);
+            if(seated(a.index))return a.index>b.index;
+        }
         return a.depth==b.depth?a.index>b.index:a.depth<b.depth;
     });
-    for(auto& tilePose:flyingTiles)drawTile(tilePose,false);
+    for(auto& tilePose:flyingTiles)drawTile(tilePose);
     canvas.unclip();hitClip=window;
     if(opening<1){
         Rect front=pocket.front;

@@ -12,7 +12,7 @@
 namespace comments {
 using Json=nlohmann::json;
 using std::string;
-struct Row {string author,text,age,likes,count,replies;};
+struct Row {string author,text,age,likes,count,replies,avatar;};
 struct Page {std::vector<Row> rows;string more;};
 struct Failure {string message;};
 inline const Json& field(const Json& j,const char* name){
@@ -67,7 +67,8 @@ inline Page parse(const Json& response){
         auto text=value(field(p,"content"),"content");
         if(id.empty()||text.empty())continue;
         byId[id]={shorten(value(field(c,"author"),"displayName"),96),shorten(text,15500),
-                  value(p,"publishedTime"),value(bar,"likeCountNotliked"),value(bar,"replyCount"),{}};
+                  value(p,"publishedTime"),value(bar,"likeCountNotliked"),value(bar,"replyCount"),{},
+                  value(field(c,"author"),"avatarThumbnailUrl")};
         order.push_back(id);
     }
     for(auto name:{"onResponseReceivedEndpoints","onResponseReceivedActions"}){

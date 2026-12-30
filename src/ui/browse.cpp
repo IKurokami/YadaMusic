@@ -288,10 +288,15 @@ void App::collections(float y){
             canvas.gradient(pocket.rear,pocket.radius,back,Color::rgb(dark?0x303551:0xc3d2f4),true);
             if(!liftingFolder){
                 int count=int(ids.size());
+                int first=0;
+                if(auto pos=folderPositions.find(g.title);pos!=folderPositions.end()){
+                    const auto& saved=pos->second;
+                    if(saved.first+3<=count&&ids[saved.first]==saved.song)first=saved.first;
+                }
                 for(int j=std::min(3,count)-1;j>=0;--j){
                     auto [face,angle]=pocket.sleeve(j,count);
                     folder::Turn turn(canvas,face,angle);
-                    cover(ids[j],face,canvas.bigSur?sur::artworkRadius(face.w):pocket.radius,false,true);
+                    cover(ids[first+j],face,canvas.bigSur?sur::artworkRadius(face.w):pocket.radius,false,true);
                 }
                 folder::lip(canvas,pocket,dark);
             }

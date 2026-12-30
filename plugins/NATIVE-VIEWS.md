@@ -1,5 +1,7 @@
 # C++ views for YadaMusic
 
+[Native panels and sidebar symbols](PANEL-UI.md) in Windows 2.7.1 add tabs, conversation rows, theme colors and custom drawing. Check `event.panelUI()` before using panel UI 2. ABI 1 remains compatible with 2.7.0.
+
 For externally installed plugins, see [Local Store and the V1 module SDK](MARKET.md). The private C++ classes below are for integration into the player build.
 
 The Windows player exposes a frame-scoped UI tree in [views.h](../src/plugins/views.h). A trusted extension can reserve a titlebar accessory, change the appearance of existing controls, draw a custom view and observe actions. Full and Lite share the API. Use the source headers that ship with the player revision you build.

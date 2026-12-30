@@ -29,12 +29,13 @@ int main()try{
     if(!window)return 2;
     const auto file=fs::temp_directory_path()/std::format(L"yada-motion-{}-{}.png",GetCurrentProcessId(),GetTickCount64());
     Canvas canvas;canvas.init(window);canvas.resize(800,320,96);
-    // Run the two setup shaders against opaque D2D layers on the same
+    // Run the three setup transitions against opaque D2D layers on the same
     // device. Returning to D2D must not leave a stale shader input bound.
     {
         Canvas::Layer start,end;
         Rect bounds{0,0,800,320};
-        auto setupFrame=[&](float progress,bool finish){
+        using Reveal=Canvas::Reveal;
+        auto setupFrame=[&](float progress,Reveal finish){
             canvas.begin(Color::rgb(0xff0000));
             if(!start.bitmap){
                 canvas.beginLayer(start,Color::rgb(0xffffff));canvas.endLayer(start);
@@ -45,11 +46,15 @@ int main()try{
             canvas.capture(file);check(canvas.end());
             return Frame(file);
         };
-        auto a=setupFrame(0,false),b=setupFrame(1,false);
-        auto burn=setupFrame(.44f,false),wave=setupFrame(.44f,true);
+        auto a=setupFrame(0,Reveal::Account),b=setupFrame(1,Reveal::Account);
+        auto burn=setupFrame(.44f,Reveal::Account);
         if(changed(a,b,bounds)!=800*320||changed(a,burn,bounds)<10000||
-           changed(b,burn,bounds)<10000||changed(burn,wave,bounds)<10000||
-           changed(a,setupFrame(0,true),bounds)||changed(b,setupFrame(1,true),bounds))return 8;
+           changed(b,burn,bounds)<10000)return 8;
+        for(auto style:{Reveal::Material,Reveal::Music}){
+            auto wave=setupFrame(.44f,style);
+            if(changed(burn,wave,bounds)<10000||changed(a,setupFrame(0,style),bounds)||
+               changed(b,setupFrame(1,style),bounds))return 8;
+        }
     }
     const Rect card{16,16,466,148},disc{298,5,178,178},badge{24,208,64,64},cover{508,32,256,256};
     auto render=[&](float mx,float my,float rms,bool reduce,double position=0.){

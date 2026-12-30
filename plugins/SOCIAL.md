@@ -45,3 +45,5 @@ Include [yada.hpp](sdk/yada.hpp). Check Event::valid before using the optional A
 - Register sidebar.comments or sidebar.audio in views. On activate send panel.open.
 - On panel emit header, status, note, item and button rows. A button carries a positive integer slot and optionally the body primary. The host lays out text, controls, scroll and accessibility. On panel.action read the slot from target. Send top to reset scrolling or settings to open the plugin preferences.
 - Event::work accepts a background function capturing owned data. It receives a wake callback that requests a repaint. Never capture the event, app pointer or query callbacks. Cancel outstanding work on shutdown. Wake is valid only until that function returns.
+
+See the [native panel UI guide](PANEL-UI.md) for the responsive layout, custom regions, theme colors and sidebar symbols used in this preview.

@@ -13,7 +13,7 @@
 #include <d2d1_3.h>
 #include <dwrite_3.h>
 #include <atomic>
-#include <list>
+#include "render_cache.h"
 #include <stop_token>
 namespace pm {
 struct Rect {
@@ -35,50 +35,6 @@ inline Rect mix(Rect a,Rect b,float t){
 enum Align {Left,Mid,Right};
 inline constexpr int SerifFace=4,MonoFace=5;
 struct Pixels { UINT width{},height{};std::vector<uint32_t> data;uint32_t seed{};float subjectY=-1; };
-template<class T> class Cache {
-    struct Item{size_t key;T value;size_t cost;};
-    using Queue=std::list<Item>;
-    Queue order;
-    std::unordered_map<size_t,typename Queue::iterator> index;
-    size_t limit,budget,used=0;
-public:
-    explicit Cache(size_t n,size_t maxCost=SIZE_MAX):limit(n),budget(maxCost){index.reserve(n);}
-    T* find(size_t key) {
-        auto i=index.find(key); if(i==index.end())return nullptr;
-        order.splice(order.begin(),order,i->second);return std::addressof(i->second->value);
-    }
-    T& add(size_t key,T value,size_t cost=1) {
-        if(auto v=find(key)){
-            used-=order.front().cost;*v=std::move(value);order.front().cost=cost;
-        }else{
-            order.emplace_front(key,std::move(value),cost);index.emplace(key,order.begin());
-        }
-        used+=cost;
-        while(order.size()>1&&(order.size()>limit||used>budget)){
-            used-=order.back().cost;index.erase(order.back().key);order.pop_back();
-        }
-        return order.front().value;
-    }
-    template<class Match> void keepRecent(size_t count,Match match){
-        for(auto it=order.begin();it!=order.end();){
-            if(!match(it->key)){++it;continue;}
-            if(count){--count;++it;continue;}
-            used-=it->cost;
-            index.erase(it->key);
-            it=order.erase(it);
-        }
-    }
-    size_t cost()const{return used;}
-    size_t size()const{return order.size();}
-    template<class Keep> void trim(size_t maxCount,size_t maxBytes,Keep keep){
-        for(auto i=order.end();i!=order.begin()&&(order.size()>maxCount||used>maxBytes);){
-            --i;
-            if(keep(i->key,i->value))continue;
-            used-=i->cost;index.erase(i->key);i=order.erase(i);
-        }
-    }
-    void clear(){order.clear();index.clear();used=0;}
-};
 // Geometry only. Every contour uses the same clear panel optics and dimming.
 struct GlassContour {
     Rect page{};
@@ -91,7 +47,7 @@ struct Lens {
     float pointerX=-500, pointerY=-500;
     Rect joined{};
     float softness=0;
-    enum class Material { Clear, Cover, Preview, Slider, Folder, Taskbar, Squeeze, FolderBackdrop, MusicDock } material=Material::Clear;
+    enum class Material { Clear, Cover, Preview, Slider, Folder, Taskbar, Squeeze, FolderBackdrop, MusicDock, FrostedPanel } material=Material::Clear;
     float rimExtension=0;
     float opacity=1;
     float angle=0;
@@ -337,7 +293,7 @@ public:
     void panelGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1,Rect anchor={},float join=0,float angle=0,
                     const GlassContour& contour={});
     void previewGlass(Rect,float radius,const Theme&,float x,float y,float opacity=1);
-    HRESULT end(double* presentStart=nullptr);
+    HRESULT end(double* presentStart=nullptr,bool present=true);
     void recover(Hardware ready={});
     void translate(float x,float y,float zoom=1);
     bool framebuffer()const{return dib!=nullptr;}
@@ -384,6 +340,8 @@ public:
     float edit(View,Rect,Color ink,Color selection,Color accent,size_t lo,size_t hi,size_t caret,bool composition,bool blink,float& offset);
     size_t hitText(View,Rect,float x,float offset);
     void icon(wchar_t code,Rect r,float size,Color c,bool filled=false);
+    bool materialIcon(wchar_t code,Rect r,float size,Color ink,float progress,float fill=0,float angle=0);
+    void mediaIcon(wchar_t code,Rect r,float size,Color ink,float progress);
     void rotatingIcon(wchar_t code,Rect r,float size,Color c,float angle,bool filled=false);
     void form(Rect r,Color c,shape::Form shape,float amount=1,float angle=0,shape::Start origin=shape::Start::Pill);
     void maskForm(Rect r,shape::Form shape,float amount=1,float angle=0,shape::Start origin=shape::Start::Pill);
@@ -424,7 +382,7 @@ public:
     bool hasSprite(size_t key){return sprites.find(key)!=nullptr;}
     void uploadSprite(size_t key,Pixels pixels);
     bool sprite(size_t key,Rect r,int cols,int rows,int index,float opacity);
-    bool scrollImage(size_t key,Rect r,float radius,ComPtr<ID2D1BitmapBrush>& brush);
+    bool scrollImage(size_t key,Rect r,float radius,ComPtr<ID2D1BitmapBrush>& brush,float opacity=1);
     void uploadVideo(UINT width,UINT height,const uint8_t* bgra,UINT stride,uint64_t serial);
     bool drawVideo(Rect r,float radius=0,float opacity=1);
     void clearVideo(){videoSurface={};}

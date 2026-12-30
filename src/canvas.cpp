@@ -3,8 +3,10 @@
 #include "startup.h"
 #include "dib.h"
 #include "letter_wave.h"
+#include "media_icons.h"
 #include "lyric_regions.h"
 #include <numbers>
+#include "material_motion.h"
 #include <bit>
 namespace pm {
 using namespace D2D1;
@@ -392,7 +394,83 @@ float Canvas::edit(View str,Rect r,Color ink,Color selection,Color accent,size_t
     if(blink&&lo==hi)box({start+cx,r.cy()-10.5f,1.65f,21},.85f,accent);
     unclip();return cx-offset;
 }
+// Material Symbols masters from tools/material_symbols.py. The resource is
+// memory-mapped. Only paths actually seen in this window enter the D2D cache.
+bool Canvas::materialIcon(wchar_t code,Rect r,float size,Color c,float progress,float fill,float angle){
+    if(bigSur||code<0xe000)return false;
+    // Transport has dedicated reversible play/pause and skip timelines.
+    if(code==ic::play_arrow||code==ic::pause||code==ic::skip_previous||code==ic::skip_next||
+       code==ic::repeat||code==ic::shuffle)return false;
+    static const auto words=[]()->std::span<const uint16_t>{
+        auto res=FindResourceW(nullptr,MAKEINTRESOURCEW(710),RT_RCDATA);
+        if(!res)return {};
+        auto p=static_cast<const uint16_t*>(LockResource(LoadResource(nullptr,res)));
+        return p?std::span<const uint16_t>(p,SizeofResource(nullptr,res)/2):std::span<const uint16_t>{};
+    }();
+    if(words.size()<16384)return false;
+    const size_t offset=2*(code-0xe000);
+    size_t pos=words[offset]|(uint32_t(words[offset+1])<<16);
+    if(pos<16384||pos+2>words.size())return false;
+    if(size<=0||c.a<=0)return true;
+    const auto count=words[pos++];
+    const unsigned weight=words[pos++]?unsigned(std::clamp(fill,0.f,1.f)*96+.5f):0;
+    const symbols::Pose pose(code,progress);
+    const auto key=keyOf({0x4d335359,size_t(code),weight,pose.frame});
+    auto geometry=paths.find(key);
+    if(!geometry){
+        ComPtr<ID2D1PathGeometry> g;check(d2->CreatePathGeometry(&g));
+        ComPtr<ID2D1GeometrySink> sink;check(g->Open(&sink));
+        sink->SetFillMode(D2D1_FILL_MODE_WINDING);
+        symbols::Part part(code,0,0);
+        const float blend=weight/96.f;
+        auto point=[&]{
+            float x=std::lerp(float(int16_t(words[pos])),float(int16_t(words[pos+2])),blend)*.5f;
+            float y=std::lerp(float(int16_t(words[pos+1])),float(int16_t(words[pos+3])),blend)*.5f;
+            pos+=4;
+            return Point2F(part.cs*x-part.sn*y+part.x,part.sn*x+part.cs*y*part.sy+part.y);
+        };
+        unsigned contour=0;
+        bool active=false;
+        for(unsigned i=0;i<count;i++){
+            if(pos>=words.size())return false;
+            auto op=words[pos++];
+            if(op==1&&!active&&pos+4<=words.size()){
+                part=symbols::Part(code,pose.frame,contour++);
+                sink->BeginFigure(point(),D2D1_FIGURE_BEGIN_FILLED);
+                active=true;
+            }else if(op==2&&active&&pos+4<=words.size())sink->AddLine(point());
+            else if(op==3&&active&&pos+8<=words.size()){
+                const D2D1_QUADRATIC_BEZIER_SEGMENT curve{point(),point()};
+                sink->AddQuadraticBezier(curve);
+            }else if(op==4&&active){
+                sink->EndFigure(D2D1_FIGURE_END_CLOSED);active=false;
+            }else return false;
+        }
+        if(active)return false;
+        check(sink->Close());
+        geometry=std::addressof(paths.add(key,g));
+    }
+    const float em=size/960.f,k=em*pose.scale;
+    auto map=Matrix3x2F::Scale(k,k)*Matrix3x2F::Rotation(angle+pose.turn)*
+        Matrix3x2F::Translation(r.cx()+pose.dx*em,r.cy()+pose.dy*em);
+    if(framebuffer())dib->path(geometry->Get(),map,c,0);
+    else{
+        D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+        dc->SetTransform(map*old);
+        dc->FillGeometry(geometry->Get(),pen(c));
+        dc->SetTransform(old);
+    }
+    return true;
+}
 void Canvas::icon(wchar_t code,Rect r,float size,Color c,bool filled){
+    if(!bigSur){
+        if(materialIcon(code,r,size,c,1,filled))return;
+        if(code==ic::play_arrow||code==ic::pause||code==ic::skip_previous||code==ic::skip_next||
+           code==ic::repeat||code==ic::shuffle){
+            mediaIcon(code==ic::pause?ic::play_arrow:code,r,size,c,code==ic::play_arrow?0.f:1.f);
+            return;
+        }
+    }
     if((bigSur||code==ic::skip_tip_left||code==ic::skip_tip_right)&&size>0&&sur::symbol(code,filled,[&](bool fill,auto paint){
         auto key=keyOf({0x535552,size_t(code),size_t(filled)});
         auto geometry=paths.find(key);
@@ -428,6 +506,7 @@ void Canvas::icon(wchar_t code,Rect r,float size,Color c,bool filled){
     if(code)text(View(&code,1),r.center(size+8,size+8),size,c,400,Mid,filled?2:1);
 }
 void Canvas::rotatingIcon(wchar_t code,Rect r,float size,Color c,float angle,bool filled){
+    if(!bigSur&&materialIcon(code,r,size,c,1,filled,angle))return;
     if(std::abs(angle)<.01f||(bigSur&&framebuffer())){icon(code,r,size,c,filled);return;}
     if(framebuffer()){
         auto b=r.center(size+8,size+8);
@@ -638,24 +717,65 @@ void Canvas::maskFolder(Rect r,float taper){
     if(framebuffer())return dib->push(p->Get(),transform,1);
     dc->PushLayer(LayerParameters1(InfiniteRect(),p->Get(),D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,transform),nullptr);
 }
+void Canvas::mediaIcon(wchar_t code,Rect r,float size,Color c,float progress){
+    namespace m=mediaMotion;
+    if(size<=0||c.a<=0)return;
+    const bool back=code==ic::skip_previous;
+    const auto& clipData=m::clip(code);
+    const float u=std::clamp(progress,0.f,1.f);
+    // Compress the bar-only interval between the two masked skip layers.
+    // Keep the authored acceleration and endpoints of each stroke.
+    const bool skip=back||code==ic::skip_next;
+    const float time=skip?(u<.38f?u*.25f/.38f:u<.56f?std::lerp(.25f,2.f/3,(u-.38f)/.18f):
+                          std::lerp(2.f/3,1.f,(u-.56f)/.44f)):u;
+    const float frame=(code==ic::play_arrow?1-u:time)*clipData.frames;
+    auto k=size/24.f;
+    auto base=Matrix3x2F::Scale(back?-k:k,k)*Matrix3x2F::Translation(r.cx(),r.cy());
+    for(size_t i=clipData.layers.size();i-->0;){
+        const auto& part=clipData.layers[i];
+        auto pose=part.at(frame);
+        if(pose.opacity<=0||pose.scale<.001f)continue;
+        // Only one contour actually deforms. All other layers reuse a single
+        // geometry across progress, colours, DPI, and mirrored previous/next.
+        size_t step=code==ic::play_arrow&&i==0?size_t(std::round((1-u)*64)):0;
+        auto key=keyOf({0x75616e69,size_t(back?ic::skip_next:code),i,step});
+        auto geometry=paths.find(key);
+        if(!geometry){
+            ComPtr<ID2D1PathGeometry> g;check(d2->CreatePathGeometry(&g));
+            ComPtr<ID2D1GeometrySink> sink;check(g->Open(&sink));
+            part.outline(sink.Get(),float(step)/64);
+            check(sink->Close());
+            geometry=std::addressof(paths.add(key,g));
+        }
+        const bool masked=pose.left>-32;
+        if(masked){
+            auto x=back?-pose.right:pose.left;
+            clip({r.cx()+x*k,r.cy()-size*.5f,(pose.right-pose.left)*k,size});
+        }
+        // Repeat rotates about the layer anchor, not the source origin.
+        auto map=Matrix3x2F::Scale(pose.scale,pose.scale)*Matrix3x2F::Translation(pose.x,pose.y)*
+                 Matrix3x2F::Rotation(pose.angle)*base;
+        auto ink=c.alpha(pose.opacity);
+        // Preserve a filled transport silhouette at small sizes. The outline
+        // supplies round joins and caps, including the moving skip bar.
+        bool fill=part.mode!=m::Stroke&&part.vertices.back().end==2;
+        bool stroke=part.mode!=m::Fill;
+        if(framebuffer()){
+            if(fill)dib->path(geometry->Get(),map,ink);
+            if(stroke)dib->path(geometry->Get(),map,ink,2.f);
+        }else{
+            D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
+            auto pigment=pen(ink);
+            dc->SetTransform(map*old);
+            if(fill)dc->FillGeometry(geometry->Get(),pigment);
+            if(stroke)dc->DrawGeometry(geometry->Get(),pigment,2.f,round.Get());
+            dc->SetTransform(old);
+        }
+        if(masked)unclip();
+    }
+}
 void Canvas::play(Rect r,float t,Color c){
-    if(bigSur){
-        float size=std::min(r.w,r.h)*.69f;
-        float u=std::clamp(t,0.f,1.f);
-        if(u<1)icon(ic::play_arrow,r,size*(1-.24f*u),c.alpha(1-u),true);
-        if(u>0)icon(ic::pause,r,size*(.76f+.24f*u),c.alpha(u),true);
-        return;
-    }
-    size_t i=size_t(std::round(std::clamp(t,0.f,1.f)*96));size_t id=keyOf({2,i});
-    auto p=paths.find(id);
-    if(!p){
-        shape::Path a,b;shape::playLeft().sample(i/96.f,a);shape::playRight().sample(i/96.f,b);
-        path(id,a,&b);p=paths.find(id);
-    }
-    if(framebuffer())return dib->path(p->Get(),formTransform(r,0),c);
-    D2D1_MATRIX_3X2_F old;dc->GetTransform(&old);
-    dc->SetTransform(Matrix3x2F::Scale(r.w,r.h)*Matrix3x2F::Translation(r.x,r.y)*old);
-    dc->FillGeometry(p->Get(),pen(c));dc->SetTransform(old);
+    mediaIcon(ic::play_arrow,r,std::min(r.w,r.h)*(bigSur?.82f:.90f),c,t);
 }
 void Canvas::organic(Rect r,Color c,float t,float angle){
     static const shape::Morph cookie(shape::star(9,.8f,.5f),shape::star(8,.8f,.15f));
@@ -857,7 +977,7 @@ void Canvas::logo(Rect r,float phase){
 }
 // During a grid scroll, sample resident thumbnails through a single brush
 // instead of allocating an opacity layer and a cubic resample per cell.
-bool Canvas::scrollImage(size_t key,Rect r,float radius,ComPtr<ID2D1BitmapBrush>& tileBrush){
+bool Canvas::scrollImage(size_t key,Rect r,float radius,ComPtr<ID2D1BitmapBrush>& tileBrush,float opacity){
     if(framebuffer()||r.w<=0||r.h<=0)return false;
     auto entry=images.find(key);
     if(!entry||!entry->bitmap)return false;
@@ -867,6 +987,7 @@ bool Canvas::scrollImage(size_t key,Rect r,float radius,ComPtr<ID2D1BitmapBrush>
     entry->seen=imageFrame;
     auto size=bitmap->GetSize();
     float fit=std::max(r.w/size.width,r.h/size.height);
+    tileBrush->SetOpacity(opacity);
     tileBrush->SetTransform(Matrix3x2F::Scale(fit,fit)*Matrix3x2F::Translation(
         r.cx()-.5f*size.width*fit,r.cy()-.5f*size.height*fit));
     dc->FillRoundedRectangle(RoundedRect(r.raw(),radius,radius),tileBrush.Get());

@@ -1,5 +1,24 @@
 # YadaMusic changelog
 
+## Windows v2.7.1 · December 30, 2026
+
+[Full Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Full-2.7.1-Setup.exe) · [Lite Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Lite-2.7.1-Setup.exe) · [Full ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Full.zip) · [Lite ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Lite.zip) · [SHA-256](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/SHA256SUMS-Windows.txt)
+
+### What changed
+
+- **Home** fits more Quick picks in Material 3 Expressive. Changing density keeps the current view and scroll position.
+- **Now playing** connects the artwork to Up next when you swipe. The queue uses grouped tracks and keeps Settings clear of the list. Taskbar Now Playing follows the desktop queue state.
+- **Apple Lyrics** shows the next songs directly on the background when no lyrics are available. Text controls and lyric sources share one settings panel.
+- **Folders and library** reuse visible artwork when closing a preview, remember the scroll position and reduce repeated work in grouping, ordering, search and drawing.
+- **Plugins** gain connected transitions, animated Material controls and sidebar selection. YouTube Comments 1.1.0 adds author photos, sorting and inline replies. Open **Plugins → Refresh → Updates** to update it separately.
+- **For plugin authors** the native panel API adds tabs, posts, palette queries and drawing regions without changing ABI 1. See [panel UI 2](plugins/PANEL-UI.md).
+
+### Windows measurements
+
+Three warm starts on one Windows 11 PC. Median private RAM was **34.34 MiB** with a window and Taskbar off. In the tray it was **2.85 MiB** with Taskbar off and **15.56 MiB** with a live Windhawk connection. [Player comparison and raw samples](docs/benchmarks/v2.7.1/README.md).
+
+An intact 2.7.0 installation can update just the signed manifest and compressed player. Calculated transfer sizes are 19.1 MiB for Full and 7.0 MiB for Lite, excluding protocol overhead.
+
 ## Windows v2.7.0 · December 29, 2026
 
 [Full Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/YadaMusic-Full-2.7.0-Setup.exe) · [Lite Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/YadaMusic-Lite-2.7.0-Setup.exe) · [Full ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/YadaMusic-Full.zip) · [Lite ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/YadaMusic-Lite.zip) · [SHA-256](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.0/SHA256SUMS-Windows.txt)
@@ -251,7 +270,7 @@ The installer, portable ZIP and automatic update all carry the same FLAC excerpt
 - Hold any movable **Up next** row for about a third of a second and drag it in Now playing, Listen together or Karaoke. Short taps on row buttons still work.
 - Room icons distinguish available songs, solo turns, open duets and full duets. Compact controls keep their full names in tooltips and screen readers.
 - **Karaoke** supports solo registrations, open duets, partner selection and host approval. **Ctrl + Shift + M** toggles your room mic at any time. **Hear myself** controls local monitoring separately.
-- Karaoke participants now hear the backing track on a common schedule. The room adjusts for network jitter, late packets and each output device. Guests can fine-tune music and lyrics in 10 ms steps under **Audio devices**. [Music timing over a VPN](LISTEN_TOGETHER.md#music-timing-over-a-vpn) covers the remaining delay for live voices.
+- Karaoke participants now hear the backing track on a common schedule. The room adjusts for network jitter, late packets and each output device. Guests can fine-tune music and lyrics in 10 ms steps under **Audio devices**. [Music timing over a VPN](docs/guides/LISTEN_TOGETHER.md#music-timing-over-a-vpn) covers the remaining delay for live voices.
 - **Remix → Studio** combines Song FX and Master EQ. Switch between **This song** and **All songs**, adjust nine combined presets with **Intensity**, and compare the result with the original. Choose **EQ + bass** or **FX + speed** to combine two presets directly. The playback settings shortcut opens Studio.
 - **Versions** now saves the full mix. Import only EQ, bass and enhancements or only effects and speed to create a hybrid. Choose **Use for all songs** to copy a saved mix to the shared defaults while keeping the song draft. Previous saved mixes still load with their shared tone.
 - Each side of a crossfade has its own EQ and enhancement history. Studio uses the existing room sound permissions and preserves personal drafts when guests leave.

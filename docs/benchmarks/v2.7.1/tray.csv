@@ -1,0 +1,7 @@
+trial,player,window_ms,private_ws_mib,cpu_percent,samples,processes,taskbar
+0,tray-off,0,2.855,0.0,10,1,off
+0,tray-on,0,16.395,0.0,10,1,Connected to the Windows taskbar
+1,tray-on,0,15.473,0.0,10,1,Connected to the Windows taskbar
+1,tray-off,0,2.848,0.0,10,1,off
+2,tray-off,0,2.789,0.0,10,1,off
+2,tray-on,0,15.555,0.0,10,1,Connected to the Windows taskbar

@@ -65,6 +65,9 @@ struct PlaybackQueue {
     // occurrence keys. Only [cursor+1, sourceStart()) was queued by hand.
     // Once it drains, advancing the cursor consumes one source row at a time.
     size_t manualEnd{};
+    // A cursor change keeps the order. A new occurrence, a move or a
+    // replacement invalidates the preview without a full per-frame scan.
+    uint64_t orderVersion{};
     size_t sourceStart()const{
         return cursor<queue.size()?std::clamp(manualEnd,cursor+1,queue.size()):queue.size();
     }
@@ -108,6 +111,7 @@ struct PlaybackQueue {
     void toggle(std::mt19937& rng){
         if(queue.empty()||cursor>=queue.size())return;
         if(!shuffled){
+            ++orderVersion;
             original=queue;shuffled=true;
             shuffleSongs(queue,sourceStart(),rng,lookup);return;
         }
@@ -144,11 +148,12 @@ struct PlaybackQueue {
         }
         edited();
     }
-    void edited(){original.clear();shuffled=false;}
+    void edited(){++orderVersion;original.clear();shuffled=false;}
     // A single new seed plays now. Keep the played occurrences and the
     // manual FIFO, even if the new pick has the same ID as one of them.
     size_t pickSeed(Id id){
         const auto at=std::min(cursor+1,queue.size());
+        ++orderVersion;
         queue.resize(sourceStart());
         queue.insert(queue.begin()+at,id);
         manualEnd=queue.size();
@@ -165,6 +170,7 @@ struct PlaybackQueue {
         if(shuffled)next.original=next.queue;
         auto count=next.appendRadio(incoming,rng,next.queue.size()+2500,seed);
         if(count){
+            ++orderVersion;
             queue.swap(next.queue);
             original.swap(next.original);
         }
@@ -180,6 +186,7 @@ struct PlaybackQueue {
             queue.push_back(id);
             if(shuffled)original.push_back(id);
         }
+        if(queue.size()!=start)++orderVersion;
         if(shuffled)shuffleSongs(queue,start,rng,lookup);
         return queue.size()-start;
     }
@@ -193,6 +200,7 @@ struct PlaybackQueue {
             original.insert(original.begin()+std::min(index,original.size()),entries.begin(),entries.end());
         }
         if(!atEnd)manualEnd=sourceStart()+entries.size();
+        ++orderVersion;
         queue.insert(queue.begin()+offset,entries.begin(),entries.end());
         return offset;
     }
@@ -207,6 +215,7 @@ struct PlaybackQueue {
             if(pos<original.size())original.erase(original.begin()+pos);
         }
         if(index<manualEnd)--manualEnd;
+        ++orderVersion;
         queue.erase(queue.begin()+index);
         if(cursor>index)--cursor;
         if(cursor==queue.size()&&cursor)--cursor;
@@ -219,7 +228,8 @@ struct PlaybackQueue {
             return end-std::count_if(queue.begin(),queue.begin()+end,drop);
         };
         cursor=remaining(cursor);manualEnd=remaining(manualEnd);
-        std::erase_if(original,drop);std::erase_if(queue,drop);
+        std::erase_if(original,drop);
+        if(std::erase_if(queue,drop))++orderVersion;
         cursor=queue.empty()?0:std::min(cursor,queue.size()-1);
         if(queue.empty())edited();
     }
@@ -228,6 +238,7 @@ struct PlaybackQueue {
         auto split=sourceStart();
         bool movingCurrent=from==cursor&&!pending();
         if(!moveEntry(queue,from,to))return false;
+        ++orderVersion;
         if(from<split&&to>=split)--split;
         else if(from>=split&&to<=split)++split;
         cursor=movedIndex(cursor,from,to);

@@ -123,24 +123,6 @@ bool App::nativeTitle(Rect r,View text,float size){
 int App::nativeSidebarCount()const{
     return nativeUI?nativeUI->sidebarCount():0;
 }
-void App::nativeSidebar(int index,Rect r,bool compact){
-    auto item=nativeUI?nativeUI->navigation(index):nullptr;
-    if(!item||previewScope)return;
-    item->bounds=r;
-    auto& n=node({A::NativeAccessory,item->key},r,item->label,item->selected);
-    auto highlight=n.color.unit();
-    auto ink=mix(theme.accent,theme.onAccent,highlight);
-    auto fill=mix(theme.ink.alpha(.055f*n.hover.unit()+.10f*n.press.unit()),theme.accent,highlight);
-    if(nativeFace(n,r,item->icon,fill,ink,!compact,compact?20.f:13.5f))return;
-    const bool stacked=compact&&r.h>=34;
-    auto face=compact?r.center(std::min(48.f,r.w),std::min(30.f,r.h)).move(0,stacked?-7.f:0.f):r;
-    canvas.box(face.inset(n.press.unit()),canvas.bigSur?8.f:14.f,fill);
-    animatedIcon(n,item->icon,compact?face:Rect{r.x+8,r.y,24,r.h},compact?20.f:18.f,ink,item->selected);
-    if(!compact)canvas.text(item->label,{r.x+39,r.y,r.w-44,r.h},13.5f,
-        mix(theme.ink,theme.onAccent,highlight),item->selected?625:515);
-    else if(stacked)canvas.text(item->label,{r.x,r.cy()+5,r.w,16},11,theme.ink,575,Mid);
-    if(keyboard&&focus==n.key)focusLayer(r,8,theme.accent,1.5f);
-}
 bool App::nativeIslandLabel(std::string_view id,Str& text,Rect r,float opacity,int weight){
     auto& doc=*nativeUI;
     auto& e=doc.append(doc.region("island"),"label",id,"pulse",screen(r),text);

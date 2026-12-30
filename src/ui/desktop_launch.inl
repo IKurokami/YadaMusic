@@ -32,7 +32,7 @@ struct App::DesktopLaunch {
     }
     taskbar::Anchor source{};
     RECT viewport{};
-    Rect origin{},destination{},player{};
+    Rect origin{},destination{},player{},sheetCrop{};
     std::array<Rect,6> from{},to{};
     bool cloaked{},disableTransitions{};
     double started{};
@@ -72,9 +72,15 @@ struct App::DesktopLaunch {
         if(hover){
             float p=pane->reveal.unit();
             auto region=box(pane->edge.bounds);
-            origin=region.move(pane->edge.dx(p)*pane->scale,pane->edge.dy(p)*pane->scale).intersect(region);
+            auto surface=region.move(pane->edge.dx(p)*pane->scale,pane->edge.dy(p)*pane->scale);
+            origin=surface.intersect(region);
             sheet=pane->surface.bitmap;
-            for(size_t i=0;i<from.size();++i)from[i]=pixels(pane->parts[i],pane->scale);
+            if(sheet){
+                auto size=sheet->GetSize();
+                sheetCrop=project(origin,surface,{0,0,size.width,size.height});
+            }
+            for(size_t i=0;i<from.size();++i)
+                from[i]=pixels(pane->parts[i],pane->scale).move(surface.x-origin.x,surface.y-origin.y);
         }
         owner=a.hwnd;
         foregroundAtClick=GetForegroundWindow();
@@ -172,13 +178,13 @@ struct App::DesktopLaunch {
         float radius=std::min({pane.w*.45f,pane.h*.45f,density*std::lerp(18.f,30.f,rise)});
         dc->BeginDraw();
         dc->Clear(D2D1::ColorF(0,0.f));
-        if(cloaked||!owner){
+        {
             // Expand a crop out of the real destination pane. The rest of
             // the desktop unfolds around the shared player without stretching.
             Rect full{0,0,destination.w,destination.h};
             auto crop=mix(player,full,spread);
             auto desktop=project(crop,player,pane);
-            tile(frame.Get(),crop,desktop,std::lerp(radius,8*density,spread),ease(t,.18f,.65f));
+            tile(frame.Get(),crop,desktop,std::lerp(radius,8*density,spread),a.expanded?lock:ease(t,.18f,.65f));
         }
         float show=1-ease(t,.66f,.98f);
         // Extend a sliver of the actual pane's inner gutter. Its gradient
@@ -186,10 +192,7 @@ struct App::DesktopLaunch {
         float inset=std::min(16*density,std::min(player.w,player.h)*.2f);
         Rect gutter{player.x+inset*.45f,player.y+inset,2,player.h-2*inset};
         tile(frame.Get(),gutter,pane,radius,show);
-        if(sheet){
-            auto size=sheet->GetSize();
-            tile(sheet.Get(),{0,0,size.width,size.height},pane,radius,1-ease(t,.03f,.35f));
-        }
+        if(sheet)tile(sheet.Get(),sheetCrop,pane,radius,1-ease(t,.03f,.35f));
         tile(frame.Get(),player,pane,radius,lock*show);
         if(lock<1){
             for(size_t i=0;i<to.size();++i){
@@ -217,7 +220,7 @@ struct App::DesktopLaunch {
         check(dc->EndDraw());
     }
 };
-void App::openFromTaskbar(){
+void App::openFromTaskbar(bool expandPlayer){
     if(!desktopLaunch&&!reduce&&active()&&!cfg.hidden&&!guide.active){
         try{
             auto launch=std::make_shared<DesktopLaunch>();
@@ -226,6 +229,19 @@ void App::openFromTaskbar(){
         }catch(...){desktopLaunch.reset();}
     }
     if(taskbarPanel)taskbarPanel->retire();
+    if(expandPlayer&&active()){
+        // The launch samples one frame. Lay out its final destination before
+        // ShowWindow can synchronously invalidate the client.
+        if(searchFocus)dismissSearch();
+        coverLyrics=false;
+        expanded=true;
+        if(pendingTaskbarQueue)toggleUpNext(true);
+        if(desktopLaunch){
+            expand.jump(1);stage.reveal.jump(0);playerPull.jump(0);flying=0;
+            upNext.lift.jump(upNext.open);
+            panelLyrics.reveal.jump(0);
+        }
+    }
     showPlayer();
     if(!cfg.hidden&&(!desktopLaunch||!desktopLaunch->cloaked))
         DesktopLaunch::raisePlayer(hwnd);

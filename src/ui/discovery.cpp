@@ -206,25 +206,27 @@ float App::discoveryLinks(float x,float y,float w){
 float App::speedDialView(float x,float y,float w){
     if(speedDial.empty())return y;
     const dock::Span span(w,pageBounds(0).w-48,pageBounds(1).w-48,panel.active()&&!dockOrigin.w);
-    auto columns=[](float width){return width>=916?4:width>=635?3:2;};
+    const bool dense=compactHome&&!canvas.bigSur&&dest.page==Page::Home;
+    const float stride=dense?46:58;
+    auto columns=[dense](float width){return dense?std::clamp(int((width+3)/173),1,7):width>=916?4:width>=635?3:2;};
     const int wide=columns(span.wide),side=columns(span.side);
     const int cols=span.t<.5f?wide:side;
     const int count=std::min(int(speedDial.size()),cols*2);
     auto rows=[&](int n){return std::min(2,(int(speedDial.size())+n-1)/n);};
     const float gap=3,slot=span.blend((span.wide+gap)/wide,(span.side+gap)/side);
-    const float bottom=y+58+span.blend(float(rows(wide)),float(rows(side)))*58;
+    const float bottom=y+stride+span.blend(float(rows(wide)),float(rows(side)))*stride;
     if(screen({x,y,w,202}).b()<scroller.y||y-scroll.get()>scroller.b())return bottom;
     {
         auto labelMotion=motion({x,y,w,40});
-        canvas.text(L"Speed dial",{x+1,y,w-64,40},24,theme.ink,710,Left,0,false,-.36f);
+        canvas.text(L"Speed dial",{x+1,y,w-64,40},dense?17.f:24.f,theme.ink,710,Left,0,false,-.36f);
         button({A::Nav,Id(Page::History)},{x+w-53,y,53,38},ic::history,L"Listening history",theme.low,theme.ink,20);
     }
-    y+=50;
+    y+=stride-8;
     for(int i=0;i<count;++i){
         auto id=speedDial[i];
         auto track=song(id);if(!track)continue;
         int rowIdx=i/cols,colIdx=i%cols;
-        auto r=Rect{x+colIdx*slot,y+rowIdx*58,std::min(slot-gap,w-colIdx*slot),55};
+        auto r=Rect{x+colIdx*slot,y+rowIdx*stride,std::min(slot-gap,w-colIdx*slot),stride-3};
         if(r.w<85)continue;
         float opacity=flow::smooth((r.w-85)/55);
         if(wide!=side&&i>=side)opacity*=flow::smooth(std::abs(span.t-.5f)*2);
@@ -241,10 +243,12 @@ float App::speedDialView(float x,float y,float w){
         auto sb=screen(b);
         corners=groups::clipCorners(corners,sb.y,sb.b(),scroller.y,scroller.b(),22.f,colIdx==0,colIdx+1==inRow);
         groupTile(b,corners,mix(theme.low,theme.tint,n.color.unit()),n,theme.ink);
-        Rect photo{b.x+7,b.cy()-21,42,42};
+        float edge=dense?33:42;
+        Rect photo{b.x+7,b.cy()-.5f*edge,edge,edge};
         albumCard(n,id,{},photo,canvas.bigSur?7:13+10*h,0);
-        titleLine(n,track->title,{b.x+60,b.cy()-23,b.w-72,24},15,id==current?theme.onTint:theme.ink,665);
-        canvas.text(track->artist,{b.x+60,b.cy()+2,b.w-72,20},13,id==current?theme.onTint.alpha(.82f):theme.sub,520);
+        float tx=photo.r()+(dense?8:11);
+        titleLine(n,track->title,{tx,b.cy()-(dense?20:23),b.r()-tx-12,dense?21.f:24.f},dense?14.f:15.f,id==current?theme.onTint:theme.ink,665);
+        canvas.text(track->artist,{tx,b.cy()+(dense?0:2),b.r()-tx-12,dense?19.f:20.f},dense?12.f:13.f,id==current?theme.onTint.alpha(.82f):theme.sub,520);
         if(h>.01f||id==current){
             float a=id==current?1:h;
             canvas.box(photo,canvas.bigSur?7:13+10*h,Color::rgb(0x080b14).alpha(a*.46f));
@@ -374,7 +378,7 @@ float App::releaseGrid(float x,float y,float w,size_t start,size_t count){
             float a=selected?1.f:h;
             canvas.form(play,(selected?theme.accent:theme.surface).alpha(a),
                 shape::Form::Cookie,.58f+.42f*h,-19+42*h);
-            canvas.play(play.center(d*.82f,d*.82f),selected?morph.unit():0,
+            home::playBadge(canvas,play,selected?morph.unit():0,
                 (selected?theme.onAccent:theme.ink).alpha(a));
         }
         float tw=innerW-(entry.track()?31.f:4.f);

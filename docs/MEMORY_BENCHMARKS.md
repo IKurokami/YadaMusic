@@ -1,3 +1,5 @@
+> [Current Windows comparison and live Taskbar measurements](benchmarks/v2.7.1/README.md). Earlier studies below use different workloads.
+
 # Windows performance · YadaMusic Full 2.4.0
 
 December 27, 2026 · Windows 11 Home build 26300 · Intel Core i5-12500H · 16 logical processors · 16 GB RAM.

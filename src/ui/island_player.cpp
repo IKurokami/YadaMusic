@@ -5,9 +5,8 @@
 
 namespace pm {
 bool App::islandAvailable()const{
-    // Expanded Now Playing keeps the title bar. Only the cover and
-    // immersive layouts replace it with a full-window surface.
-    return !modal&&!pages.visible()&&!shade.visible()&&!coverLyrics&&!stage.reveal.active()&&
+    // A hidden Island must not take a drag from the expanded player.
+    return !expanded&&expand.unit()<.5f&&!modal&&!pages.visible()&&!shade.visible()&&!coverLyrics&&!stage.reveal.active()&&
            !appleLyrics()&&!immersive&&!searchFocus&&!together.notices.shown;
 }
 bool App::islandHasPlayback()const{

@@ -189,6 +189,9 @@ bool App::gestureStart(float x,float y){
     }else if(upNext.chips.has(x,y)){
         if(upNext.filters.maximum()>0)horizontal=T::QueueChips;
         vertical=upNext.open?T::QueueList:T::PageScroll;
+    }else if(type==A::Nav&&target.arg==Id(Page::Settings)&&upNext.rows.has(x,y)){
+        // The list now extends beside the pinned Settings hit target.
+        return false;
     }else if(upNext.rows.has(x,y)){
         armQueueHold(x,y,false);
         vertical=T::QueueList;
@@ -682,12 +685,34 @@ void App::finishGesture(float dx,float dy,DWORD elapsed){
         if(playback.queue.size()>1&&gesture::commit(std::abs(dx),dx<0?-last.velocity:last.velocity,artRect.w)){
             auto step=dx<0?1:-1;
             auto next=(playback.cursor+playback.queue.size()+step)%playback.queue.size();
-            double progress=std::abs(artSwipe.x);
+            const auto source=current;
+            const auto destination=playback.queue[next];
+            const double progress=std::abs(artSwipe.x);
+            const bool stageSwipe=expanded&&!coverLyrics&&!reduce&&expand.unit()>=.94f;
             moveTo(next,0,playing);
+            if(playback.cursor!=next||current!=destination){
+                // A room host can defer or reject the request.
+                artSwipe.to(0);break;
+            }
             trackDirection=step;
-            nowArt.jump(progress);nowArt.to(1);nowArt.v=-velocity*step;
+            if(stageSwipe){
+                previousCover=source;
+                upNext.swipe={step,int(next),float(progress),source,destination};
+                // The cover has already travelled part of its width. Match its
+                // release speed over the remaining distance, even on a flick.
+                nowArt.jump(0);
+                nowArt.v=std::clamp(-velocity*step/std::max(.25,1-progress),0.,9.);
+                flying=0;
+            }else{
+                nowArt.jump(progress);nowArt.v=-velocity*step;
+            }
+            nowArt.to(1);
             artSwipe.jump(0);
-        }else{artSwipe.to(0);artSwipe.v=velocity;}
+        }else{
+            artSwipe.to(0);
+            // Avoid crossing zero and briefly previewing the opposite song.
+            artSwipe.v=std::clamp(velocity,std::min(0.,-16*artSwipe.x),std::max(0.,-16*artSwipe.x));
+        }
         break;
     }
     default:break;
@@ -736,7 +761,7 @@ void App::wheel(int delta,bool fine,bool horizontalAxis){
         }
         return;
     }
-    if(!modal&&(pages.menu||searchFocus||(!coverLyrics&&!immersive&&!appleLyrics()&&(canvas.bigSur||island.presenting())&&island.shell.has(mx,my))))return;
+    if(!modal&&(pages.menu||searchFocus||(!coverLyrics&&!immersive&&!appleLyrics()&&((canvas.bigSur&&expand.unit()<.5f)||island.presenting())&&island.shell.has(mx,my))))return;
     if(!modal&&dest.page==Page::Plugins&&extensions.section==plugins::Code&&
        extensions.confirm==plugins::Cancel&&extensions.find(extensions.selected)&&pluginTreeBounds.has(mx,my)){
         if(!horizontalAxis&&wheelLines&&pluginTreeScroll.maximum()>0){

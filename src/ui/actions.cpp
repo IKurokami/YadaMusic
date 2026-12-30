@@ -159,6 +159,13 @@ void App::context(Action a){
     }
 }
 void App::action(Action a){
+    if(dest.page==Page::Plugins&&!reduce&&!previewScope&&!modal){
+        if(auto c=byKey(invoking?invoking:focus);c&&c->action==a&&!c->disabled){
+            auto& m=storeMotionState;
+            m.tap=c->bounds;m.tapKey=c->key;m.tappedAt=now();
+            if(extensions.selected.empty())m.tappedArt=c->artwork;
+        }
+    }
     if(a.type==A::NativeAccessory){if(nativeEnabled)nativeActivate(a.arg);return;}
     if(nativeEnabled&&nativeAction(a))return;
     if(cfg.report.empty())return performAction(a);
@@ -227,6 +234,7 @@ void App::performAction(Action a){
     auto id=a.arg;
     auto t=song(id);
     auto selected=song(chosen);
+    const bool sourcePicker=dialog()==Dialog::LyricSources||(dialog()==Dialog::LyricSettings&&appleLyrics());
     switch(a.type){
     case A::Listen:roomAction(a);return;
     case A::FindRecording:findRoomRecording(id);return;
@@ -264,7 +272,9 @@ void App::performAction(Action a){
             commitQueueSwipe(queueSwipe.motion.offset.goal>0?1:-1);
         break;
     case A::CoverTap:play();break;
-    case A::Fullscreen:fullscreen(!immersive);break;
+    case A::Fullscreen:
+        if(dialog()==Dialog::More)hide();
+        fullscreen(!immersive);break;
     case A::MotionTools:case A::MotionStyle:case A::MotionFont:case A::MotionGroup:case A::MotionPart:
     case A::MotionPage:case A::MotionReset:case A::CaptionLanguage:case A::PlainLine:stageAction(a);break;
     case A::QueueFilter:extendRadio(int(id));break;
@@ -355,11 +365,11 @@ void App::performAction(Action a){
     case A::DismissSearch:if(id)toastUntil=0;else dismissSearch();break;
     case A::CompactHome:
         compactHome=!compactHome;
-        for(auto& prior:backstack)if(prior.page==Page::Home&&prior.music){
-            prior.preview.Reset();prior.scrollY=prior.music->scroll=0;
-            for(auto& strip:prior.music->shelves)strip.bounds={};
-        }
-        persist();break;
+        // Density changes only the layout. Keep the live result, scroll
+        // positions and preview until the reflowed Home can replace it.
+        for(auto& card:sidebar.cards)card.slot=-1;
+        cachedFrame=false;
+        persist();request();break;
     case A::StartInTray:{
         // This flag is read before the database worker and graphics start.
         auto path=cfg.root/L"start-in-tray";
@@ -544,18 +554,34 @@ void App::performAction(Action a){
         else expanded=true;
         break;
     case A::Lyrics:
+        if(dialog()==Dialog::More)hide();
         if(upNext.open)toggleUpNext(false);
         if(current)toggleCoverLyrics();else go(Page::Lyrics);break;
-    case A::LyricSettings:show(Dialog::LyricSettings);break;
+    case A::LyricSettings:
+        show(Dialog::LyricSettings);
+        if(appleLyrics())dialogs[dialogDepth-1].subject={A::LyricScope,current};
+        break;
+    case A::LyricSection:
+        if(appleLyrics()&&(dialog()==Dialog::LyricSources||dialog()==Dialog::LyricSettings)){
+            auto& panel=dialogs[dialogDepth-1];
+            auto& section=id?panel.lyricSourcesOpen:panel.lyricDisplay;
+            const bool opening=section.goal==0;
+            section.to(opening?1:0);
+            if(opening)(id?panel.lyricDisplay:panel.lyricSourcesOpen).to(0);
+            request();
+        }
+        break;
     case A::LyricSources:
         show(Dialog::LyricSources);
         dialogs[dialogDepth-1].subject={A::LyricScope,id?current:0};
+        dialogs[dialogDepth-1].lyricDisplay.jump(0);
+        dialogs[dialogDepth-1].lyricSourcesOpen.jump(1);
         break;
     case A::LyricScope:
-        if(dialog()==Dialog::LyricSources)dialogs[dialogDepth-1].subject={A::LyricScope,id?current:0};
+        if(sourcePicker)dialogs[dialogDepth-1].subject={A::LyricScope,id?current:0};
         break;
     case A::PickLyrics:{
-        if(dialog()!=Dialog::LyricSources||id>Id(LyricSource::Count))break;
+        if(!sourcePicker||id>Id(LyricSource::Count))break;
         auto target=dialogs[dialogDepth-1].subject.arg;
         if(target&&target!=current){showToast(L"The song changed. Reopen lyric sources.");hide();break;}
         auto source=LyricSource(id);
@@ -565,7 +591,7 @@ void App::performAction(Action a){
         hide();break;
     }
     case A::LyricApi:{
-        if(dialog()!=Dialog::LyricSources)break;
+        if(!sourcePicker)break;
         auto target=dialogs[dialogDepth-1].subject.arg;
         show(Dialog::LyricApi);
         dialogs[dialogDepth-1].subject={A::LyricApi,target,id?1:0};
@@ -586,6 +612,14 @@ void App::performAction(Action a){
         }else{
             hide(true);
             if(active()&&lyricChoice(current)==LyricSource::Custom)readLines(true);
+        }
+        break;
+    }
+    case A::AppleLyricSize:{
+        const int size=id==2?100:std::clamp(appleLyricSize+(id?10:-10),80,140);
+        if(size!=appleLyricSize){
+            appleLyricSize=size;
+            persist();
         }
         break;
     }
@@ -619,7 +653,7 @@ void App::performAction(Action a){
         persist();syncVideo();break;
 #endif
     case A::FindLyrics:
-        if(dialog()==Dialog::LyricSettings)hide();
+        if(dialog()==Dialog::LyricSettings||dialog()==Dialog::LyricSources)hide();
         onlineLyrics();break;
     case A::LyricCredit:{
         auto url=lyrics.creditUrl(id==1);

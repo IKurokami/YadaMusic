@@ -66,7 +66,7 @@ void App::pluginsChanged(){
     if(extensions.section==plugins::Panel&&!extensions.module(extensions.selected))extensions.section=plugins::Overview;
     bool lua=false;
     for(auto& e:extensions.entries){
-        e.commands={};e.title.clear();e.button.clear();e.note.clear();e.accent.reset();
+        e.commands={};e.title.clear();e.button.clear();e.note.clear();e.accent.reset();e.panelOnly=false;
         if(!e.active()||extensions.safe)continue;
         if(e.installed.allows("native"))nativeEnabled=true;
         else if(e.installed.api>=2)lua=true;

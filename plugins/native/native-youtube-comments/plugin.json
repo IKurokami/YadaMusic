@@ -1,7 +1,7 @@
 {
   "id": "native-youtube-comments",
   "name": "YouTube Comments",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "IKurokami",
   "api": 2,
   "edition": "both",
@@ -9,7 +9,7 @@
   "license": "GPL-3.0-only",
   "review": 0,
   "description": "Read public comments and replies for the YouTube Music song playing now.",
-  "changes": "Switch between Top and Newest, read threads and follow the current track without leaving YadaMusic.",
+  "changes": "A compact conversation view with author photos, inline replies, track artwork and quick sorting. Older players retain the original layout.",
   "permissions": [
     "native"
   ],

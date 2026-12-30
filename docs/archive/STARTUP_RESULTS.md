@@ -12,4 +12,4 @@ Windows 11 Home build 26300, Core i5-12500H, 16 logical processors, 16 GB RAM, 2
 
 The window and search columns use medians across five warm launches. Restore is the median across two minimized trials. The window measurement uses the first detected visible window of at least 400,000 square pixels. The search check also requires an answer to WM_NULL.
 
-[Individual launches](docs/benchmarks/v2.3.0/launch.csv) · [Internal timings](STARTUP_TIMINGS.md) · [Visible window method and exclusions](docs/MEMORY_BENCHMARKS.md)
+[Individual launches](../benchmarks/v2.3.0/launch.csv) · [Internal timings](STARTUP_TIMINGS.md) · [Visible window method and exclusions](../MEMORY_BENCHMARKS.md)

@@ -29,7 +29,7 @@ Choose a song and select **Open lyrics** or the artwork to sing along. Each devi
 
 **Reduce vocals** starts off in every karaoke room. The host can select **All vocals** to reduce the lead and backing voices, or **Lead only** to preserve harmonies where possible. Review the warning and select **Enable**. Open the same control to switch models, cancel preparation or select **Turn off**. Leaving the room clears this choice. Guests hear the processed mix without installing a model. Microphone audio is separate.
 
-Full downloads the chosen model and shared runtime on first use (up to 83 MB). Processing runs on the host PC and uses additional GPU or CPU time and memory. Some voices may remain. While processing catches up or after an error, the original music is audible. Karaoke takes priority over the Auto Remix vocal setting. [How vocal separation works](docs/Vocals.md)
+Full downloads the chosen model and shared runtime on first use (up to 83 MB). Processing runs on the host PC and uses additional GPU or CPU time and memory. Some voices may remain. While processing catches up or after an error, the original music is audible. Karaoke takes priority over the Auto Remix vocal setting. [How vocal separation works](../Vocals.md)
 
 ### Route karaoke audio
 

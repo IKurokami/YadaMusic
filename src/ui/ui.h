@@ -38,7 +38,7 @@ enum class Act {
     YearPreview,
 #endif
 #endif
-    InterfaceStyle,UpdateReady,RestartUpdate,Plugin,NativeAccessory,
+    InterfaceStyle,UpdateReady,RestartUpdate,Plugin,NativeAccessory,AppleLyricSize,LyricSection,
 };
 using A=Act;
 struct Action {
@@ -62,6 +62,7 @@ struct Part {
     bool filled=false;
     View compactName{}; // Optional narrow caption. Keep name for accessibility and tooltips.
     float offsetY{};
+    float emphasis{}; // Fraction of the expanded playback layout.
 };
 struct Control {
     Action action;
@@ -76,6 +77,7 @@ struct Control {
     double value{},lo{},hi{1};
     Spring hover,press,select,color,shape,tiltX,tiltY;
     double pulseEnd{};
+    float iconAge=1;
     float rippleAge=2,rippleX{},rippleY{};
     unsigned frame{};
 };

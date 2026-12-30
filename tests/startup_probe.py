@@ -1,6 +1,6 @@
 """External Windows startup probe. Run on an unlocked, unobstructed desktop.
 No global input, clipboard, existing profile or machine settings are touched.
-Requires Python 3.11+ x64 and Pillow. See STARTUP.md for definitions.
+Requires Python 3.11+ x64 and Pillow. See docs/guides/STARTUP.md for definitions.
 """
 import argparse
 import contextlib

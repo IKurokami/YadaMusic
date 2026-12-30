@@ -4,13 +4,13 @@
 #include "http.h"
 
 namespace pm {
-void App::profileAvatar(Rect b,View picture,View name){
+void App::profileAvatar(Rect b,View picture,View name,bool publicProfile){
     float d=std::min(b.w,b.h);
     canvas.box(b,d*.5f,theme.surface);
     if(!name.empty()&&name.front()>32&&name.front()<0xd800)
         canvas.text(name.substr(0,1),b,d*.48f,theme.accent,720,Mid);
     else canvas.icon(ic::account_circle,b,d*.72f,theme.accent,true);
-    if(!yt::profilePhotoUrl(picture))return;
+    if(!yt::profilePhotoUrl(picture)||(publicProfile&&GetEnvironmentVariableW(L"YADAMUSIC_OFFLINE",nullptr,0)))return;
     const auto id=(std::hash<View>{}(picture)&0x3fffffffffffffffull)|0x4000000000000000ull;
     int resolution=artworkSize(d*scale,false);
     if(canvas.imageSize(id)<resolution&&!pending.contains(id)&&!noArt.contains(id)&&pending.size()<32){
@@ -18,12 +18,12 @@ void App::profileAvatar(Rect b,View picture,View name){
         auto token=operations.get_token();
         // Profile photos are displayed from memory. Avoid the shared public
         // album cache, and never attach account information to image requests.
-        artworkWorkers[id%artworkWorkers.size()].enqueue([this,id,url=Str(picture),token,resolution]{
+        artworkWorkers[id%artworkWorkers.size()].enqueue([this,id,url=Str(picture),token,resolution,publicProfile]{
             auto image=profileArtwork(url,resolution,token);
-            post([this,id,url,token,resolution,image=std::move(image)]()mutable{
+            post([this,id,url,token,resolution,publicProfile,image=std::move(image)]()mutable{
                 pending.erase(id);
                 if(token.stop_requested())return;
-                if(std::ranges::none_of(account.channels,[&](auto& p){return url==p.picture;}))return;
+                if(!publicProfile&&std::ranges::none_of(account.channels,[&](auto& p){return url==p.picture;}))return;
                 if(image.width)uploadArt(id,image,resolution);
                 else noArt.insert(id);
             });

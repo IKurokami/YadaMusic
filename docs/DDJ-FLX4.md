@@ -4,7 +4,7 @@ Hai deck dùng cùng bố cục. Giữ **SHIFT** khi thực hiện tổ hợp c�
 
 ## Đối chiếu với YadaMusic
 
-Mở [hướng dẫn Remix](../REMIX.md) để xem thao tác trong ứng dụng. Deck A tương ứng với CH1, Deck B tương ứng với CH2. Các ô bên dưới dành cho lần thử trên thiết bị vật lý. Tính năng đã có trên phần mềm vẫn cần đối chiếu với bàn thật.
+Mở [hướng dẫn Remix](guides/REMIX.md) để xem thao tác trong ứng dụng. Deck A tương ứng với CH1, Deck B tương ứng với CH2. Các ô bên dưới dành cho lần thử trên thiết bị vật lý. Tính năng đã có trên phần mềm vẫn cần đối chiếu với bàn thật.
 
 - **Duyệt và nạp bài** dùng hai mũi tên thay cho núm xoay. Bấm tên bài để đổi giữa hàng đợi và thư viện. Shift + Load A tìm bài liên quan. Shift + Load B mở thư viện. YadaMusic không có cây thư mục của rekordbox.
 - **Jog và tempo** dùng chuột hoặc cảm ứng. Trên Deck A, kéo ảnh ở tâm để chỉnh tốc độ và reverb. Scratch trên phần đĩa bên ngoài ảnh và phía trong vành. Chế độ Wide dùng dải phát 0,70× đến 1,50×. Có thể bấm Shift trên màn hình cho thao tác tiếp theo hoặc giữ phím Shift.
@@ -17,7 +17,7 @@ Mở [hướng dẫn Remix](../REMIX.md) để xem thao tác trong ứng dụng.
 
 - Giữ cách đặt Play/Pause trên Z/N và Cue trên A/H của [rekordbox 7, Performance 1](https://cdn.rekordbox.com/files/20241203185020/rekordbox7.0.5_default_keyboard_shortcut_reference_EN.pdf#page=4). Mỗi cặp nằm cùng vị trí tương đối dưới hai bàn tay. Shift + Cue trở về đầu bài.
 - FLX4 có tám pad trên mỗi deck. Remix dùng hai hàng 1234/QWER và 7890/UIOP trên bàn phím QWERTY, để 5/6 cho Load A/B. Ctrl với hàng số chọn chế độ. Shift chuyển sang chức năng thứ hai. Không cần hàng phím chức năng hoặc bàn phím số phụ.
-- [Serato Play](https://support.serato.com/hc/en-us/articles/360001274856-Serato-Play) cho phép bật chế độ phím DJ và xem sơ đồ. Trong Remix, dùng **Ctrl + /** để xem, tắt hoặc đổi phím. Xem [bảng phím mặc định](../REMIX.md#bàn-phím-gọn).
+- [Serato Play](https://support.serato.com/hc/en-us/articles/360001274856-Serato-Play) cho phép bật chế độ phím DJ và xem sơ đồ. Trong Remix, dùng **Ctrl + /** để xem, tắt hoặc đổi phím. Xem [bảng phím mặc định](guides/REMIX.md#bàn-phím-gọn).
 
 ## Duyệt bài và phát nhạc
 

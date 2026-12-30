@@ -155,6 +155,13 @@ void App::shutdown(){
     if(closing.exchange(true))return;operations.request_stop();
     pluginStop();
     desktopLaunch.reset();taskbarPanel.reset();
+    // Capture actual shell visibility while the bridge still owns its slot.
+    // Hidden test windows may have the preference on without a live client.
+    if(!cfg.report.empty()){
+        auto status=cfg.report;
+        status+=L".taskbar.txt";
+        writeText(status,!taskbarEnabled?L"off":cfg.hidden||cfg.preview?L"hidden":taskbarPlayer.status());
+    }
     taskbarPlayer.enable(hwnd,false);
 #if YADA_NEW_YEAR
     welcome.cancel.request_stop();
@@ -293,6 +300,7 @@ bool App::canSwitchGraphics(){
         (!canScroll||!scroll.active())&&(!dialogDepth||!menuScroll().active());
 }
 void App::resetGraphics(){
+    storeMotionState={};
     desktopLaunch.reset();
     guide.release();
     if(styleReveal.pending)applyInterfaceStyle(styleReveal.toMusic);
@@ -587,7 +595,9 @@ int App::run(HINSTANCE instance,int show){
         // A key ignored by a dialog, or an input while minimized, has no
         // frame to measure. Never charge the next interaction for idle time.
         if(!drawable&&inputStamp){inputStamp=0;metrics.waiting={};}
-        HANDLE event=cadence.wait(canvas.waitable(),drawable,moving&&!dirty);
+        // The launch overlay presents on its own swap chain. Waiting for
+        // another main-buffer signal here would stall until the rescue timer.
+        HANDLE event=cadence.wait(desktopLaunch?nullptr:canvas.waitable(),drawable,moving&&!dirty);
         // A shell dialog has its own STA and modal loop. Wait for its
         // thread alongside the frame clock, including when minimized.
         HANDLE events[5];
@@ -669,7 +679,7 @@ int App::run(HINSTANCE instance,int show){
             cadence.reset(true);
         }
         if(!closing&&!finishingQueue&&!displayActivity.asleep()&&!IsIconic(hwnd)&&!canvas.occluded&&((IsWindowVisible(hwnd)||cfg.hidden)&&(dirty||moving))&&
-            (handoff||!cadence.wait(canvas.waitable(),true,moving&&!dirty))){
+            (handoff||!cadence.wait(desktopLaunch?nullptr:canvas.waitable(),true,moving&&!dirty))){
             auto stamp=now();render();
             if(handoff){
                 metrics.graphicsHandoff=now()-handoff;

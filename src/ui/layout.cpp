@@ -10,6 +10,18 @@
 #include "ui/playback_motion.h"
 #include <numbers>
 namespace pm {
+namespace {
+// Keep the moving light in the clear space above the content. It can be
+// composed over a cached scene without rerasterizing the sleeve or text.
+void playerLight(Canvas& canvas,Rect surface,Color dye,double seconds,float amount){
+    if(amount<=0||surface.w<=0)return;
+    float wave=float(std::sin(seconds*.34));
+    float width=surface.w*.61f;
+    float height=std::min(101.f,surface.h*.17f);
+    float x=surface.cx()+surface.w*.175f*wave;
+    canvas.glow({x-width*.5f,surface.y+2,width,height},dye.alpha(.145f*amount));
+}
+}
 void App::advanceLyricClock(){
     // Never advance lyrics from wall time during a cold start, stall or
     // seek. Otherwise follow the same smoothed media clock in every view.
@@ -138,7 +150,9 @@ void App::render(){
 #endif
     auto previousUI=nativeUI;
     if(nativeEnabled)nativePrepare();
-    islandMotion();tick(nowArt,{305,.89});tick(artSwipe,spatial);
+    islandMotion();
+    tick(nowArt,upNext.swipe.step?Token{235,.98}:Token{305,.89});
+    tick(artSwipe,expanded?Token{360,1}:spatial);
     for(auto& layer:dialogs){
         if(layer.kind==Dialog::Together){
             moving|=roomMotion::advance(layer.reveal,dt,reduce);
@@ -158,7 +172,8 @@ void App::render(){
         dialogs.pop_back();
     }
     moving|=storeRail.advance(dest.page==Page::Plugins&&extensions.section!=plugins::Panel,dt,reduce);
-    const bool pageAnimating=storeRail.position.active()||nav.active()||pageEntry<1||panel.active()||expand.active()||
+    if(dest.page!=Page::Plugins&&storeMotionState.scene.seen)storeMotionState={};
+    const bool pageAnimating=storeMotionState.scene.active()||storeRail.position.active()||nav.active()||pageEntry<1||panel.active()||expand.active()||
         upNext.lift.active()||tabArrival.active()||stage.reveal.active();
     const bool roomOverlay=dialogs.size()==1&&roomInFlight()&&loaded;
     const bool coveredByRoom=roomOverlay&&dialogs.front().background.covered();
@@ -224,11 +239,12 @@ void App::render(){
         peek.action.type==A::Collection&&peek.stack.size()==1&&
         peek.stack.back().kind==PreviewKind::Folder&&dest.page==Page::Library&&dest.tab==Tab::Folders&&
         peek.origin.key==peek.key&&peek.action.arg<groups.size()&&groups[peek.action.arg].title==peek.origin.label&&
-        loaded&&!importing&&!reduce&&!canvas.solidMaterials&&!canvas.framebuffer()&&
+        loaded&&!libraryDirty&&!importing&&!reduce&&!canvas.solidMaterials&&!canvas.framebuffer()&&
         !pageAnimating&&!expanded&&!guide.active&&dialogs.empty()&&!pages.visible()&&!sidebar.active&&!shade.visible()&&
         peek.stack.back().list.maximum()>0;
-    const bool gridMoving=folderOverlay&&(peek.stack.back().list.active()||peek.stack.back().list.held());
-    previewSlide.cacheFolder=gridMoving&&peek.shown()&&peek.open.unit()>=1;
+    // A restored viewport may never receive a wheel event before Back.
+    // Capture once when fully open, then only redraw the foreground grid.
+    previewSlide.cacheFolder=folderOverlay&&peek.shown()&&peek.open.unit()>=1;
     if(!folderOverlay||background.source.w!=canvas.w()||background.source.h!=canvas.h())
         background={};
     if(background.bitmap){
@@ -238,7 +254,8 @@ void App::render(){
     }
     // The underlying library must be laid out again before it becomes
     // visible, including its current folder geometry and hit targets.
-    auto folderAnchor=background.bitmap&&previewSlide.cacheFolder?byKey(peek.key):nullptr;
+    const bool coveredFolder=folderOverlay&&!peek.shown()&&peek.open.unit()>=.62f;
+    auto folderAnchor=background.bitmap&&(previewSlide.cacheFolder||coveredFolder)?byKey(peek.key):nullptr;
     if(previousUI&&(justLevel||reuse||folderAnchor||reusePlayer))nativeUI=std::move(previousUI);
     if(justLevel){
         canvas.replay(true);
@@ -315,14 +332,20 @@ void App::render(){
     if(!guide.coversPlayer()||showPlayerLayer){
         startup::once(trace.layout);
         layout();
+        if(dest.page==Page::Plugins&&!pages.visible()&&!expanded&&!shade.visible())storeFeedback();
         startup::once(trace.laidOut);
         if(!immersive&&!coverLyrics&&!appleLyrics()&&(!stage.reveal.active()||island.presenting())&&!pages.covered()&&!pages.landing()){
             float alpha=refreshHeader?1-flow::smooth(pullRefresh.drop.unit()*2):1;
+            // The search surface remains available to an explicit search.
+            // Only the duplicate now-playing capsule recedes with the dock.
+            if(!island.presenting()&&!searchFocus)alpha*=1-flow::smooth(expand.unit()*2);
             if(alpha>0){
-                if(alpha<1)canvas.mask({0,0,canvas.w(),canvas.h()},0,alpha);
-                drawIsland();
-                if(!recordFrame)islandOverlay();
-                if(alpha<1)canvas.unmask();
+                auto first=visible.size();
+                // Glass ends a D2D batch. Apply alpha to its shader and
+                // its ink separately, never wrap the lens in a D2D layer.
+                drawIsland(alpha);
+                if(!recordFrame&&(!refreshHeader||alpha>=1))islandOverlay();
+                if(alpha<.5f)visible.resize(first);
             }
 #if YADA_FULL
             if((pulse.launching&&islandPull.committing)||pulse.returning){
@@ -552,11 +575,16 @@ void App::render(){
             canvas.capture(cfg.snapshot);cfg.snapshot.clear();PostMessageW(hwnd,WM_CLOSE,0,0);
         }
     }
-    if(desktopLaunch)drawDesktopLaunch();
+    // Keep the final composition surface alive through the first real Present.
+    auto launchFrame=desktopLaunch;
+    if(launchFrame)drawDesktopLaunch();
     auto draw=now()-clock;
     double presentStart{};
     startup::once(trace.submit);
-    auto hr=canvas.end(firstInput&&!cfg.report.empty()?&presentStart:nullptr);
+    // The composition window owns the desktop transition. Retain the last
+    // presented client until its replacement reaches the window, rather
+    // than flashing the final layout behind the first animation frame.
+    auto hr=canvas.end(firstInput&&!cfg.report.empty()?&presentStart:nullptr,!desktopLaunch);
     if(FAILED(hr)){
         cancelGesture();sidebar={};
         resetGraphics();return;
@@ -606,7 +634,9 @@ void App::render(){
     }
 }
 void App::animatedLayer(){
-    if(!immersive&&!coverLyrics&&!appleLyrics())islandOverlay();
+    if(!reduce&&!highContrast&&!coverLyrics&&!appleLyrics()&&playing&&expanded&&!island.presenting())
+        playerLight(canvas,playerRect,theme.accent,position,expand.unit());
+    if(!immersive&&!coverLyrics&&!appleLyrics()&&(expand.unit()<.5f||island.presenting()||searchFocus))islandOverlay();
     if(waveBounds.w>0)canvas.wave(waveBounds,length>0?float(position/length):0.f,3.5f*amplitude.unit(),
         float(std::fmod(clock*38,32.)),theme.accent,theme.onTint.alpha(.22f));
     if(meterBounds.w>0){
@@ -638,6 +668,7 @@ void App::composePage(){
             musicTransition.carry=0;
         }
     }
+    if(dest.page==Page::Plugins&&!previewScope)beginStoreMotion(surface);
     canvas.beginPage(surface,theme.surface);
     // The composited page already has a rounded mask. A second inset
     // scissor left flat strips at the top and bottom while scrolling.
@@ -669,6 +700,7 @@ void App::composePage(){
         auto track=scroller.intersect(pageContent());
         guideScroll(scroll,{mainRect.r()-21,track.y+15,20,track.h-30},L"Scroll",.2f);
     }
+    if(dest.page==Page::Plugins&&!previewScope)blendStoreMotion(surface);
     canvas.endPage();
 }
 Rect App::pageBounds(float split)const{
@@ -689,6 +721,7 @@ void App::layout(){
     // Apple Lyrics covers the player. Keep the dock where it was until the
     // destination is known, including the direct return through the Island.
     const bool apple=appleLyrics();
+    if(!apple)lyricQueueState={};
     if(!apple){
         bool side=sidePlayer(dest.page);
         if(wasApple)panel.jump(side);
@@ -717,7 +750,7 @@ void App::layout(){
         showStageControls();
     }else if(leavingApple){
         appleReveal.jump(0);
-        if(lastArtRect.w>2&&lastArtRect.h>2&&!reduce)setFlight(current,lastArtRect);
+        if(!desktopLaunch&&lastArtRect.w>2&&lastArtRect.h>2&&!reduce)setFlight(current,lastArtRect);
         if(showPanelLyrics())panelLyrics.reveal.jump(1);
     }
     wasApple=apple;
@@ -730,8 +763,10 @@ void App::layout(){
 #if YADA_LYRIC_EFFECTS
     if(!coverLyrics&&!stage.reveal.active())stage.renderer.clear();
 #endif
+    if(!current)pendingTaskbarQueue=false;
+    if(pendingTaskbarQueue&&(panel.goal||expand.goal))toggleUpNext(true);
     if(!panel.goal&&!expand.goal&&upNext.open)toggleUpNext(false);
-    tick(panel,dock::settle,.00025);tick(expand,spatial);
+    tick(panel,dock::settle,.00025);tick(expand,{252,.91});
     if(!current||reduce||apple||(!panel.active()&&!nav.active()&&!shade.entering&&!shade.returning))dockOrigin={};
     panelLyrics.reveal.to(showPanelLyrics());
     tick(panelLyrics.reveal,{305,.96});
@@ -770,8 +805,8 @@ void App::layout(){
         // A continuous music canvas underneath the toolbar and shelves.
         if(!immersive&&!pages.covered())canvas.box({rail,0,w-rail,h},0,theme.surface);
     }
-    Rect full{gap,top,w-gap*2,h-top-gap};
-    if(immersive)full={0,0,w,h};
+    Rect full{gap,gap,w-gap*2,h-2*gap};
+    if(immersive||canvas.bigSur)full={0,0,w,h};
     else full=mix(full,Rect{0,0,w,h},stage.reveal.unit());
     // Keep responsive breakpoints and scrolling fixed during navigation.
     // Manual minimize and window resize still lay out the same live page.
@@ -780,7 +815,11 @@ void App::layout(){
     // The glass shader samples the actual page. Keep it at native scale
     // behind overlays so text and thin rules stay on the same pixel grid.
     playerRect=mix(travel.place(bottom,side),full,grown);
-    if(!coverLyrics&&!immersive)playerRect.y+=playerPull.get();
+    if(!coverLyrics&&!immersive){
+        const float pull=playerPull.get();
+        playerRect.y+=pull;
+        bottom.y+=pull;side.y+=pull;full.y+=pull;
+    }
     // The opaque Recents backdrop covers the window chrome, player and
     // search lens. The card samples the page texture directly while panning.
     bool covered=pages.covered();
@@ -868,9 +907,9 @@ void App::layout(){
                 visible[j]->bounds=visible[j]->bounds.move(dx,0).intersect(exposed);
         }
     }
-    if(showChrome&&!overArt)chrome();
+    if(showChrome&&!overArt&&grown<.999f)chrome();
     if(overArt&&(shade.entering||shade.returning))settingsLayer();
-    if(showChrome&&overArt&&(dest.page!=Page::Plugins||extensions.section==plugins::Panel)){
+    if(showChrome&&overArt&&grown<.999f&&(dest.page!=Page::Plugins||extensions.section==plugins::Panel)){
         float alpha=1;
 #if YADA_FULL
         if(dest.page==Page::Osu)alpha-=pulse.frame;
@@ -890,8 +929,10 @@ void App::layout(){
     }
     if(covered)return;
     if(blending){
-        drawIsland();
-        islandOverlay();
+        if(grown<.5f||island.presenting()){
+            drawIsland();
+            islandOverlay();
+        }
         canvas.box({0,0,w,h},0,Color::rgb(0x000000).alpha(stage.reveal.unit()));
         // These controls are visual remnants only while the cover moves.
         if(coverLyrics||stage.reveal.unit()>.5f){visible.clear();topControls=0;}
@@ -906,12 +947,15 @@ void App::layout(){
             });
             else visible.resize(topControls);
         }
-        if(!immersive&&!blending&&!coverLyrics)canvas.box({0,69,w,h-69},0,theme.ink.alpha(.13f*grown));
     }
     scope=5;
     startup::once(startup::log.pane);
     if(current)player(bottom,side,full);
     else cornerButton({w-gap-44,h-52,40,40});
+    if(canvas.bigSur&&showChrome&&grown>0&&!roomInFlight()){
+        hitClip={0,0,w,h};
+        windowButtons({},0,theme.ink);
+    }
     if(!canvas.bigSur&&showChrome&&!roomInFlight()){
         // Draw last so the player mask never hides window commands.
         hitClip={0,0,w,h};
@@ -923,6 +967,8 @@ void App::layout(){
         }
         windowButtons({},0,mix(theme.ink,theme.onTint,std::max(split,grown)));
     }
+    if(!recordFrame&&!reduce&&!highContrast&&!coverLyrics&&playing&&grown>0&&!island.presenting())
+        playerLight(canvas,playerRect,theme.accent,position,grown*(1-stage.reveal.unit()));
     lastArtRect=artRect;
     lastMainRect=mainRect;
     hitClip={0,0,w,h};
@@ -952,6 +998,7 @@ void App::drawerButton(){
 #endif
     auto& n=node(A::Drawer,box,pages.menu?L"Close navigation drawer":L"Open navigation drawer",pages.menu);
     state(n,box,19,theme.ink);
+    if(canvas.materialIcon(ic::menu,box,23,theme.ink,pages.drawer.unit()))return;
     float u=pages.drawer.unit(),h=reduce?0.f:n.hover.unit();
     for(int j=-1;j<=1;++j){
         float length=8+(j==0?2:-1)*h;
@@ -1088,7 +1135,7 @@ void App::chrome(){
             musicBar();
             if(fade>0)canvas.unmask();
         }
-        if(!roomInFlight())windowButtons({},0,theme.ink);
+        if(!roomInFlight()&&expand.unit()==0)windowButtons({},0,theme.ink);
         return;
     }
     shade.grouped=false;
@@ -1099,7 +1146,7 @@ void App::chrome(){
     }
 }
 void App::windowButtons(Rect first,float progress,Color playerInk){
-    if(canvas.bigSur&&dest.page==Page::Plugins&&extensions.section!=plugins::Panel&&!progress)return;
+    if(canvas.bigSur&&dest.page==Page::Plugins&&extensions.section!=plugins::Panel&&!progress&&expand.unit()<.5f)return;
     bool zoomed=IsZoomed(hwnd);
     const Part buttons[]{
         {A::Minimize,ic::remove,L"Minimize"},

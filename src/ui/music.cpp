@@ -331,11 +331,13 @@ Id App::rememberMusic(const yt::Entry& entry){
     }
     auto& image=entry.image.empty()?links.image:entry.image;
     auto& albumId=entry.albumId.empty()?links.albumId:entry.albumId;
-    if(image!=links.image||albumId!=links.albumId||*artistId!=links.artistId){
+    const bool coverChanged=image!=links.image;
+    if(coverChanged||albumId!=links.albumId||*artistId!=links.artistId){
         t.setLinks({image,*artistId,albumId});updated=true;
     }
     if(!t.duration&&entry.seconds){t.duration=entry.seconds;updated=true;}
     if(updated){t.prepare();dirtyMusic.remember(t);if(!fresh)invalidateOrder();}
+    if(coverChanged&&id==current&&loaded&&nativeEnabled&&!closing)nativeEvent("artwork");
     return id;
 }
 void App::updateDuration(Track& track,double duration){

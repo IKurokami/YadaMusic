@@ -38,6 +38,8 @@ struct App::TaskbarPanel final: UI {
     double seekPreview=-1;
     explicit TaskbarPanel(App& owner):app(owner){
         lines.reveal.jump(app.panelLyrics.enabled);
+        queue.open=app.upNext.open||app.pendingTaskbarQueue;
+        queue.lift.jump(queue.open);queue.recenter=queue.open;
         volumeLevel.jump(app.muted?0:app.volume);
     }
     ~TaskbarPanel()override{
@@ -134,6 +136,18 @@ struct App::TaskbarPanel final: UI {
         else SetTimer(hwnd,Dwell,210,nullptr);
     }
     void wake(){wakePending=true;}
+    bool queueWanted()const{return app.upNext.open||app.pendingTaskbarQueue;}
+    void setQueue(bool show,bool publish){
+        queue.open=show;
+        queue.lift.to(show);
+        if(show){queue.recenter=true;rows={};}
+        if(!publish)return;
+        // Keep one intent, but independent viewports, scroll bounds and springs.
+        if(show&&!app.expanded&&!app.sidePlayer(app.dest.page)){
+            app.pendingTaskbarQueue=true;
+            app.request();
+        }else app.toggleUpNext(show);
+    }
     // The desktop backdrop is composed by Windows. A settled, paused
     // panel needs no polling, even when the main surface is in the tray.
     uint64_t paintedRevision{};
@@ -141,6 +155,7 @@ struct App::TaskbarPanel final: UI {
     float palettePosition{};
     bool scheduled()const{
         return mounted&&!dead&&!drawing&&(wakePending||animating||app.playing||wasPlaying||
+            (!queueDrag&&queue.open!=queueWanted())||
             track!=app.current||lyricRevision!=app.lyricRevision||
             paintedRevision!=app.invalidation||palettePosition!=app.palette.unit());
     }
@@ -263,6 +278,7 @@ struct App::TaskbarPanel final: UI {
         if(track!=a.current){
             a.previousCover=track;
             track=a.current;a.panelLyrics.manualUntil=0;a.panelLyrics.scroll.reset();
+            a.upNext.recenter=true;
             a.nowArt.jump(a.previousCover?std::abs(a.artSwipe.get()):1);
             a.artSwipe.jump(0);a.nowArt.to(1);a.scrub=-1;
         }
@@ -443,6 +459,7 @@ struct App::TaskbarPanel final: UI {
         auto& c=app.canvas;
         auto dc=c.context();
         D2D1_MATRIX_3X2_F transform;dc->GetTransform(&transform);
+        if(!queueDrag&&queue.open!=queueWanted())setQueue(queueWanted(),false);
         drawing=true;surface.exchange(c);
         struct Restore {
             TaskbarPanel& fly;
@@ -475,7 +492,8 @@ struct App::TaskbarPanel final: UI {
         // Sweeping ink needs frame updates but should not force an idle
         // hover panel to render at the monitor's maximum refresh rate.
         const bool singing=app.panelLyrics.enabled&&app.lyrics.timed&&app.playing&&!reduce;
-        const bool motion=reveal.active()||pressed||lines.reveal.active()||lines.scroll.active()||(moving&&!singing);
+        const bool motion=reveal.active()||pressed||queue.lift.active()||queue.list.active()||
+            queue.filters.active()||lines.reveal.active()||lines.scroll.active()||(moving&&!singing);
         animating=motion;
         wasPlaying=app.playing;
         paintedRevision=app.invalidation;
@@ -552,22 +570,31 @@ struct App::TaskbarPanel final: UI {
             }
         }
         // Rebuild the open panel's input targets after the closing sequence.
-        if(reveal.unit()<1)save(1,L"-reopened");
+        if(queue.open){
+            setQueue(false,true);queue.lift.jump(0);
+            save(1,L"-collapsed");
+        }else if(reveal.unit()<1)save(1,L"-reopened");
         auto handle=queue.handle;
         auto point=MAKELPARAM(int(handle.cx()*scale),int(handle.cy()*scale));
         event(WM_MOUSEMOVE,0,point);
         if(!hot||!byKey(hot)||byKey(hot)->action.type!=A::QueueSheet)return;
         event(WM_LBUTTONDOWN,MK_LBUTTON,point);
         event(WM_LBUTTONUP,0,point);
-        if(!queue.open)return;
+        if(!queue.open||!queueWanted())throw std::runtime_error("Taskbar queue did not reach player");
         queue.lift.jump(1);
         save(1,L"-queue");
+        app.toggleUpNext(false);
+        save(1,L"-queue-closing");
+        if(queue.open||queue.lift.goal!=0)throw std::runtime_error("Taskbar did not follow player queue");
+        app.toggleUpNext(true);
+        save(1,L"-queue-return");
+        if(!queue.open||queue.lift.goal!=1)throw std::runtime_error("Taskbar queue did not reopen");
+        setQueue(false,true);
+        if(queueWanted())throw std::runtime_error("Taskbar close did not reach player");
     }
     void showMain(Action a){
-        app.openFromTaskbar();
-        if(a.type==A::Expand){
-            app.expanded=true;app.request();
-        }else app.action(a);
+        app.openFromTaskbar(a.type==A::Expand);
+        if(a.type!=A::Expand)app.action(a);
     }
     void action(Action a)override{
         if(app.closing||!app.active())return;
@@ -577,12 +604,11 @@ struct App::TaskbarPanel final: UI {
             if(a.arg==1){collapse();return;}
             return showMain(a);
         case A::QueueSheet:
-            queue.open=!queue.open;queue.recenter=queue.open;
-            queue.lift.to(queue.open);break;
+            setQueue(!queue.open,true);break;
         case A::QueueScroll:
             queue.filters.to(queue.filters.goal()+a.slot*queue.filters.page()*.75);break;
         case A::PanelLyrics:
-            queue.open=false;queue.lift.to(0);
+            setQueue(false,true);
             lines.manualUntil=0;
             app.action(a);
             break;
@@ -629,7 +655,7 @@ struct App::TaskbarPanel final: UI {
             if(queueDrag)queue.lift.jump(std::clamp(dragLift+(startY-y)/std::max(1.f,queue.travel),0.f,1.f));
             if(coverDrag)swipe.jump(std::clamp((x-startX)/std::max(1.f,art.w),-1.f,1.f));
             if(msg==WM_LBUTTONUP){
-                if(queueDrag){queue.open=queue.lift.unit()>.45f;queue.recenter=queue.open;queue.lift.to(queue.open);}
+                if(queueDrag)setQueue(queue.lift.unit()>.45f,true);
                 if(coverDrag&&std::abs(swipe.get())>.26f)action(swipe.get()>0?A::Previous:A::Next);
                 swipe.to(0);pressed=0;coverDrag=queueDrag=false;
                 if(GetCapture()==hwnd)ReleaseCapture();

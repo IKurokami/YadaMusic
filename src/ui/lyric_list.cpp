@@ -147,6 +147,73 @@ void App::panelLyricView(Rect area){
         pill({A::Continue,1},{area.r()-94,area.b()-36,94,34},ic::lyrics,L"Follow",theme.accent,theme.onAccent,false,13);
 }
 
+// Use the existing lyric column and page scroll. Only rows within this
+// small window request covers, even when the source queue has thousands.
+void App::lyricQueue(Rect column){
+    auto& q=lyricQueueState;
+    const auto& songs=playback.queue;
+    const auto first=std::min(playback.cursor+1,songs.size());
+    const size_t count=songs.size()-first;
+    const auto white=Color::rgb(0xffffff);
+    const bool compact=column.h<360;
+    const float font=std::clamp(std::min(column.w*.052f,column.h*.085f),15.f,26.f);
+    const float size=std::clamp(font*2.18f,32.f,57.f);
+    const float pitch=size+std::clamp(column.h*.039f,12.f,32.f);
+    const float cap=std::min(column.h-(compact?36.f:53.f),4*pitch);
+    const float height=std::min(cap,float(count)*pitch);
+    const float label=compact?26.f:39.f;
+    const float top=column.cy()-(height+label)*.5f;
+    const Rect view{column.x,top+label,column.w,height};
+    if(!q.visible||q.track!=current||q.cursor!=playback.cursor){
+        q={current,playback.cursor,clock,true};
+        scroll.reset();freeScrollUntil=0;
+    }
+    const float phase=reduce||cfg.preview?1.f:std::clamp(float((clock-q.opened)/.38),0.f,1.f);
+    moving|=phase<1;
+    canvas.text(L"Up next",{view.x,top,view.w,label},std::clamp(font*.70f,13.f,17.f),
+                white.alpha(.68f*flow::smooth(phase*2)),650);
+    scroller=view;
+    maxScroll=std::max(0.f,float(count)*pitch-height);
+    canScroll=maxScroll>0;
+    scroll.bounds(maxScroll,height,reduce);
+    const auto before=hitClip;
+    hitClip=before.intersect(view);
+    canvas.clip(view);
+    const int start=std::max(0,int(std::floor(scroll.get()/pitch)));
+    for(int i=start;i<int(count)&&i<start+6;++i){
+        const auto slot=first+i;
+        const auto id=songs[slot];
+        const auto track=song(id);
+        if(!track)continue;
+        const float arrive=flow::reveal(phase,float(i-start)*1.6f);
+        Rect row{view.x,view.y+pitch*i-scroll.get()+(1-arrive)*16,view.w,pitch};
+        if(row.intersect(view).h<=0)continue;
+        auto& n=node({A::Jump,id,int(slot)},row,track->label());
+        n.hideTooltip=true;n.disabled=arrive<.15f;
+        const float emphasis=n.key==focus&&keyboard?1.f:n.hover.unit();
+        const float move=reduce?0.f:emphasis*4-n.press.unit()*2;
+        const float a=arrive*std::lerp(std::clamp(1-.12f*(i-scroll.get()/pitch),.54f,1.f),1.f,emphasis);
+        const float padding=std::clamp(size*.3f,10.f,18.f);
+        Rect image{row.x+std::max(0.f,move),row.cy()-size*.5f,size,size};
+        if(!reduce)image=image.inset(1.75f*n.press.unit());
+        n.artwork=image;
+        const float x=image.r()+padding;
+        const float fade=std::min(16.f,pitch*.17f);
+        const bool above=row.y<view.y,below=row.b()>view.b();
+        if(above)canvas.fadeMask({view.x,view.y+fade,view.w,-fade});
+        else if(below)canvas.fadeMask({view.x,view.b()-fade,view.w,fade});
+        if(a<.999f)canvas.mask(image,0,a);
+        cover(id,image,size*.16f);
+        if(a<.999f)canvas.unmask();
+        const float line=font*1.19f;
+        const float y=row.cy()-(track->artist.empty()?.5f:.9f)*line;
+        titleLine(n,track->title,{x,y,row.r()-x-4,line},font,white.alpha(a),700);
+        canvas.text(track->artist,{x,y+line,row.r()-x-4,line*.82f},font*.72f,white.alpha(.72f*a),500);
+        if(above||below)canvas.unmask();
+    }
+    canvas.unclip();hitClip=before;
+}
+
 void App::appleLyricView(float reveal){
     auto t=active();
     if(!t)return;
@@ -243,9 +310,24 @@ void App::appleLyricView(float reveal){
         column={w*.10f,start,w*.8f,h-start};
     }
     float font=std::clamp(column.w/12.8f,22.f,std::max(22.f,h*.063f));
+    font*=appleLyricSize*.01f;
     float colSlide=(1.f-easeR)*28.f;
     if(easeR<.999f)canvas.mask(column,0,easeR);
-    lyricColumn(column.move(0,colSlide),(stacked?column.y+column.h*.35f:art.cy())+colSlide,font,false);
+    if(lyrics.lines.empty()&&!lookup&&!textWaiting&&column.h>=112&&column.w>=130&&
+       !playback.queue.empty()&&playback.cursor<playback.queue.size()-1){
+        lyricQueue(column.move(0,colSlide));
+    }else{
+        if(lyricQueueState.visible){
+            scroll.reset();freeScrollUntil=0;lyricQueueState={};
+        }
+        if(lyrics.lines.empty()){
+            const bool waiting=lookup||textWaiting;
+            const auto label=waiting?L"Finding lyrics…":L"No lyrics available";
+            auto box=column.center(column.w,36).move(0,colSlide);
+            node(A::Text,box,label);
+            canvas.text(label,box,std::min(21.f,font),white.alpha(.62f),600,Mid);
+        }else lyricColumn(column.move(0,colSlide),(stacked?column.y+column.h*.35f:art.cy())+colSlide,font,false);
+    }
     if(easeR<.999f)canvas.unmask();
     // No permanent toolbar, player dock, or hit targets from the library.
     float opacity=stage.controls.unit();
@@ -253,8 +335,7 @@ void App::appleLyricView(float reveal){
         auto first=visible.size();
         auto ink=white.alpha(opacity*.86f);
         button(A::Back,{16,14,42,42},ic::arrow_back,L"Back",{},ink,24);
-        button({A::LyricSources,1},{w-104,14,42,42},ic::manage_search,L"Lyrics sources",{},ink,23);
-        button(A::LyricSettings,{w-58,14,42,42},ic::settings,L"Lyrics list settings",{},ink,23);
+        button(A::LyricSettings,{w-58,14,42,42},ic::tune,L"Lyrics options",{},ink,23);
         if(opacity<.4f)visible.resize(first);
     }
     if(lyrics.timed&&freeScrollUntil>clock)

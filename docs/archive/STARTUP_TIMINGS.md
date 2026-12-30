@@ -11,4 +11,4 @@
 
 These native metrics start inside the app. Graphics handoff is an interval. Parentheses show the number of launches reporting each event. A zero in the CSV represents an event that was not recorded.
 
-[Samples](docs/benchmarks/v2.3.0/startup.csv) · [Visible window measurements](STARTUP_RESULTS.md) · [Launch order](STARTUP.md)
+[Samples](../benchmarks/v2.3.0/startup.csv) · [Visible window measurements](STARTUP_RESULTS.md) · [Launch order](../guides/STARTUP.md)

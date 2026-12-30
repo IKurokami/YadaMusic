@@ -54,7 +54,7 @@ bool App::previewContent(Preview& p){
     };
     auto queue=[&]{
         page.kind=K::Queue;page.title=L"Play queue";
-        page.ids=playback.queue;page.anchor=int(playback.cursor);
+        page.ids=playback.queue;page.anchor=int(playback.cursor);page.orderVersion=playback.orderVersion;
         if(a.type==A::Previous||a.type==A::IslandPrevious)page.anchor=std::max(0,page.anchor-3);
         else if(a.type!=A::Nav)page.title=L"Up next";
     };
@@ -428,7 +428,8 @@ void App::previewSync(PreviewPage& page){
     if(page.kind==PreviewKind::Folder&&!peek.parent&&peek.stack.size()==1&&
        peek.action.type==A::Collection&&dest.page==Page::Library&&dest.tab==Tab::Folders)return;
     if(page.kind==PreviewKind::Queue){
-        if(page.ids!=playback.queue){
+        if(page.orderVersion!=playback.orderVersion||page.ids.size()!=playback.queue.size()){
+            page.orderVersion=playback.orderVersion;
             page.ids=playback.queue;
             previewIndex(page);
             // An edit can put a different occurrence under a held button.

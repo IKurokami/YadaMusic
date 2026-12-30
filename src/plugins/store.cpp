@@ -426,14 +426,19 @@ void Store::load(const fs::path& root,bool safeMode){
         merge(bundled());
         auto cache=read(root/L"plugin-catalog.json",catalogLimit);
         if(!cache.empty()&&decode(cache).at("revision").get<unsigned>()>revision)merge(cache);
+        // Seed the embedded offers before restoring installed modules. An
+        // independent update can be newer than the player's entire catalog.
+        const bool local=fs::exists(market);
+        if(!local&&!bundledMarket().empty())mergeMarket(bundledMarket());
         auto saved=read(root/L"plugins.json",10*catalogLimit);
         if(!saved.empty())restore(saved);
         status=L"Offline catalog · refresh to check GitHub";
         try{
-            if(fs::exists(market))refreshMarket();
+            if(local)refreshMarket();
             else{
                 market.clear();
-                if(!bundledMarket().empty())mergeMarket(bundledMarket());
+                for(auto& e:entries)if(e.installed&&!e.installed.digest.empty()&&e.offered&&
+                    version(e.offered.version)<version(e.installed.version))e.offered=e.installed;
                 auto savedMarket=read(root/L"plugin-market.json",8*catalogLimit);
                 if(!savedMarket.empty())mergeMarket(savedMarket);
                 status=L"Plugin Store · refresh to check GitHub";

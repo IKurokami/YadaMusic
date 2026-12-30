@@ -156,9 +156,10 @@ void App::themePicker(Rect area){
 }
 
 void App::lyricThemePicker(Rect area){
+    const bool apple=appleLyrics()||lyricTheme==LyricTheme::AppleMusic;
     connected(area,{
-        {{A::LyricTheme,Id(LyricTheme::Classic)},ic::view_list,L"Classic",lyricTheme==LyricTheme::Classic,Tone::Soft,true},
-        {{A::LyricTheme,Id(LyricTheme::AppleMusic)},ic::album,L"Apple Music",lyricTheme==LyricTheme::AppleMusic,Tone::Soft,true}
+        {{A::LyricTheme,Id(LyricTheme::Classic)},ic::view_list,L"Classic",!apple,Tone::Soft,true},
+        {{A::LyricTheme,Id(LyricTheme::AppleMusic)},ic::album,L"Apple Music",apple,Tone::Soft,true}
     });
 }
 

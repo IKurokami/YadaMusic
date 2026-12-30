@@ -50,4 +50,18 @@ int main(){
     require(cache.size()==1&&cache.cost()==30&&cache.find(3));
     cache.add(3,3,17);require(cache.cost()==17);
     cache.clear();require(!cache.size()&&!cache.cost());
+    // Reuse free slots with collisions, selective eviction and pinned rows.
+    auto& pinned=cache.add(0,1,10);
+    for(size_t i=1;i<10000;++i){
+        const auto id=(i<<32)|i;
+        cache.add(id,int(i),25);
+        require(cache.find(0)==&pinned&&*cache.find(id)==int(i));
+        cache.keepRecent(1,[](size_t key){return key!=0;});
+        require(cache.cost()==35&&cache.size()==2);
+    }
+    cache.add(8,9,105);
+    require(!cache.find(0)&&cache.cost()==105&&cache.size()==1);
+    cache.add(8,10,5);
+    cache.trim(0,0,[](size_t,int){return false;});
+    require(!cache.size()&&!cache.find(8)&&!cache.cost());
 }

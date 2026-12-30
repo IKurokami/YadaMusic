@@ -41,13 +41,23 @@ struct SearchIndex {
         for(auto& group:groups)group.clear();
         featured.clear();
         auto all=filter==yt::Filter::All;
-        std::unordered_set<Str> seen;
+        // The immutable result owns these strings for the entire build.
+        // Deduplicate by Entry::same without formatting a key per result.
+        struct Hash {
+            size_t operator()(const yt::Entry* e)const{
+                auto hash=std::hash<View>{};
+                return hash(e->id)^(hash(e->params)<<1)^(e->track()?0u:unsigned(e->kind));
+            }
+        };
+        auto same=[](const yt::Entry* a,const yt::Entry* b){return a->same(*b);};
+        std::unordered_set<const yt::Entry*,Hash,decltype(same)> seen;
+        seen.reserve(result.rows.size());
         for(size_t i=0;i<result.rows.size();++i){
             auto& e=result.rows[i];
             if(!e.valid())continue;
             // "Top result" and the matching shelf commonly repeat an
             // entry. Editions and special radio parameters remain distinct.
-            if(!seen.emplace(std::to_wstring(e.track()?-1:int(e.kind))+L":"+e.id+L":"+e.params).second)continue;
+            if(!seen.insert(&e).second)continue;
             if(all&&featured.empty()){featured.push_back(i);continue;}
             groups[section(e.kind)].push_back(i);
         }

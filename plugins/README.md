@@ -1,5 +1,7 @@
 # YadaMusic Plugin Store
 
+[Native panels and sidebar symbols](PANEL-UI.md) in Windows 2.7.1 add tabs, conversation rows, theme colors and custom drawing. Check `event.panelUI()` before using panel UI 2. ABI 1 remains compatible with 2.7.0.
+
 [Design guide](DESIGN.md) · [Lua tutorial](PACKAGES.md) · [C++ SDK](MARKET.md) · [Offline kits](https://github.com/IKurokami/YadaMusic/tree/plugin-store)
 
 Open **Plugins** on the left of the player, use **Settings → Plugins** or press **Ctrl+Shift+P**. Discover and Categories work offline. Refresh checks the local PluginStore when present. Otherwise it checks both GitHub catalogs. Native modules are signed and downloaded individually when you confirm installation. Review the source and permissions before installing or updating.

@@ -1,6 +1,6 @@
 # Pulse in YadaMusic Full
 
-Install the [external osu package](plugins/native/native-osu/README.md), enable it in Plugins and open **osu** in the sidebar. The plugin scans the local osu!lazer and osu!stable libraries on first visit or when resuming an osu! song at startup. Use Refresh after adding or removing beatmaps. No sign-in or online search is needed.
+Install the [external osu package](../../plugins/native/native-osu/README.md), enable it in Plugins and open **osu** in the sidebar. The plugin scans the local osu!lazer and osu!stable libraries on first visit or when resuming an osu! song at startup. Use Refresh after adding or removing beatmaps. No sign-in or online search is needed.
 
 1. Select a song to play it. The same scrolling list expands to show its difficulties. Click a difficulty to launch Pulse through the Island.
 2. Search by song, artist, difficulty or mapper. The star range and mode and collection selectors filter individual difficulties. Sort and group act on the remaining songs. Selecting the last star value removes the upper bound. Stable charts without ratings appear when the lower bound is zero.
@@ -19,7 +19,7 @@ The Store verifies and installs the worker and renderer into a versioned profile
 
 The C++ worker detects standard installations, registered file associations and configured song folders. It reads an in-memory snapshot of client.realm and resolves files by hash. It leaves the original library untouched. Unregistered custom folders may be missed. The profile cache is `cache/native-osu-library-v1.json`.
 
-Build the [signed local Store](plugins/MARKET.md) including the plugin_market_test target. Run osu_library_test.exe --installed from the build's bin directory for an optional local scan. It prints aggregate counts only.
+Build the [signed local Store](../../plugins/MARKET.md) including the plugin_market_test target. Run osu_library_test.exe --installed from the build's bin directory for an optional local scan. It prints aggregate counts only.
 
 ## Pixel comparison on Windows
 

@@ -44,19 +44,34 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
     const ex::Operation tabs[]={ex::Overview,ex::Preferences,ex::Docs,ex::Code};
     const View captions[]={L"Overview",L"Settings",L"Docs",L"Code"};
     float segment=std::min(material?122.f:95.f,w/4);
+    auto& transition=storeMotionState.scene;
+    int activeTab=int(std::find(std::begin(tabs),std::end(tabs),tab)-std::begin(tabs));
+    if(activeTab<4){
+        Rect selectedTab{x+activeTab*segment,y,segment-3,30};
+        if(material)selectedTab={selectedTab.cx()-22,y+30,44,3};
+        auto cursor=storeMotionState.tabs.update(selectedTab,dt,reduce||previewScope,moving);
+        canvas.box(cursor,material?1.5f:6.f,material?blue:blue.alpha(.115f));
+    }
     for(int i=0;i<4;i++){
         Rect r{x+i*segment,y,segment-3,30};
         auto& c=node(act(tabs[i]),r,captions[i],tab==tabs[i]);
         if(material){
             canvas.box(r,15,blue.alpha(.07f*c.hover.unit()));
-            if(tab==tabs[i])canvas.box({r.cx()-22,r.b()+1,44,3},1.5f,blue);
-        }else canvas.box(r,6,blue.alpha(tab==tabs[i]?.115f:.06f*c.hover.unit()));
-        canvas.text(captions[i],r,w<455?11.f:13.f,tab==tabs[i]?blue:theme.sub,tab==tabs[i]?680:500,Mid);
+        }else canvas.box(r,6,blue.alpha(.06f*c.hover.unit()));
+        auto labelBox=reduce?r:r.move(0,c.press.unit()-c.hover.unit());
+        canvas.text(captions[i],labelBox,w<455?11.f:13.f,mix(theme.sub,blue,c.select.unit()),tab==tabs[i]?680:500,Mid);
     }
     y+=material?55:43;
+    bool tabChange=transition.kind==storeMotion::Change::Tab&&transition.active();
+    if(tabChange&&!previewScope){
+        float edge=screen({x,y-5,w,1}).y;
+        storeMotionState.blendClip=mainRect.intersect({mainRect.x,edge,mainRect.w,mainRect.h});
+    }
+    auto contentMotion=storeEnter({x,y,w,scroller.h});
     if(tab==ex::Overview){
         float icon=material?(w>530?106.f:80.f):(w>530?95.f:72.f);
-        if(!pluginImage(p,"icon.png",{x,y,icon,icon},icon*.20f))pluginBadge(canvas,p,{x,y,icon,icon});
+        Rect emblem{x,y,icon,icon};
+        storeEmblem(p,emblem,emblem.w*.20f,true);
         float left=x+icon+21;
         canvas.text(wide(p.name),{left,y-3,w-icon-25,36},material&&w>540?29.f:w>540?23.f:19.f,theme.ink,730);
         if(material){
@@ -89,9 +104,12 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
                     break;
                 }
             }
+            if(!get&&e.active()&&e.panelOnly)primary=act(ex::Panel);
             auto& c=node(primary,r,label);
-            canvas.box(r,material?r.h*.5f:11,blue.alpha(1-c.press.unit()*.25f));
-            canvas.text(label,r,material?15.f:13.f,material?theme.onAccent:Color::rgb(0xffffff),680,Mid);
+            float push=reduce?0:3*c.press.unit()-1.2f*c.hover.unit();
+            auto face=r.center(r.w-2*push,r.h-push);
+            canvas.box(face,material?face.h*.5f:11,blue.alpha(1-c.press.unit()*.25f));
+            canvas.text(label,face,(material?15.f:13.f)-push*.22f,material?theme.onAccent:Color::rgb(0xffffff),680,Mid);
             if(e.installed&&e.enabled&&!get)
                 pill(act(ex::Toggle),material?Rect{x,r.y,r.w,r.h}:Rect{r.r()+8,r.y,79,28},0,L"Disable",
                      material?theme.tint:theme.low,material?theme.onTint:theme.sub,false,material?15:12);
@@ -129,6 +147,7 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
         for(int i=0;i<6;++i){
             float leftX=x+cell*(i%cols),top=y+62*(i/cols);
             if(i%cols)canvas.line(leftX,top+12,leftX,top+51,1,hair);
+            auto statMotion=storeEnter({leftX,top,cell,62},i+1);
             canvas.text(titles[i],{leftX,top+9,cell,17},10,theme.sub,620,Mid);
             canvas.text(values[i],{leftX+3,top+25,cell-6,27},14,theme.ink,640,Mid);
         }
@@ -139,7 +158,8 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
         y+=35;prose(wide(p.changes));y+=9;
         canvas.line(x,y,x+w,y,1,hair);
     }else{
-        canvas.text(wide(p.name),{x,y,w-86,32},21,theme.ink,740);
+        storeEmblem(p,{x,y,32,32},7,true);
+        canvas.text(wide(p.name),{x+42,y,w-128,32},21,theme.ink,740);
         if(e.installed&&!e.blocked&&!storeView.safe)
             pill(act(e.update()?ex::Install:ex::Toggle),{x+w-84,y,84,28},0,e.update()?L"Update":e.enabled?L"Disable":L"Enable",theme.low,blue,false,13);
         y+=37;
@@ -185,6 +205,7 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
             if(longRow)height+=40*((n+columns-1)/columns);
             Rect area{x,y,w,height};y+=height+6;
             if(!visibleAt(area))continue;
+            auto rowMotion=storeEnter(area,index);
             canvas.box(area,canvas.bigSur?sur::tileRadius(area):20.f,theme.low);
             auto cy=area.y+27;
             auto maxLabel=longRow?w-32:w*.44f;
@@ -202,22 +223,27 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
             }else if(o.kind=="toggle"){
                 bool on=value=="On";
                 Rect toggle{x+w-64,cy-14,49,28};
-                auto& control=node(act(ex::Choose,base+1-selected),toggle,wide(o.label),on);
-                if(canvas.bigSur)sur::toggle(canvas,toggle,theme,on?1.f:0.f,control.press.unit());
+                // Keep the control identity stable as the next value flips.
+                auto& control=node(act(ex::Choose,base),toggle,wide(o.label),on);
+                control.action.slot=base+1-selected;
+                if(canvas.bigSur)sur::toggle(canvas,toggle,theme,control.select.unit(),control.press.unit());
                 else{
-                    canvas.box(toggle,14,on?theme.accent:theme.sub.alpha(.43f));
-                    canvas.circle(toggle.cx()+(on?10:-10),cy,11,Color::rgb(0xffffff));
+                    canvas.box(toggle,14,mix(theme.sub.alpha(.43f),theme.accent,control.select.unit()));
+                    canvas.circle(toggle.cx()+20*control.select.unit()-10,cy,11,Color::rgb(0xffffff));
                     state(control,toggle,14,theme.accent,false);
                 }
             }else if(o.kind=="range"||(!longRow&&o.kind=="color"&&n*38>w*.5f)){
                 float width=std::min(225.f,w*.49f),left=x+w-width-15;
                 canvas.text(wide(value),{left,cy-21,width,23},14,theme.ink,650,Mid);
                 float track=width/(n-1);
-                if(canvas.bigSur)sur::slider(canvas,{left-4,cy+1,width+8,20},float(selected)/(n-1),theme.accent,theme.muted,false);
+                float trackX=left+track*selected;
+                if(index<=int(std::size(storeMotionState.choices)))
+                    trackX=storeMotionState.choices[index-1].update({trackX,cy,1,1},dt,reduce||previewScope||cfg.preview,moving).x;
+                if(canvas.bigSur)sur::slider(canvas,{left-4,cy+1,width+8,20},(trackX-left)/width,theme.accent,theme.muted,false);
                 else{
                     canvas.box({left,cy+9,width,5},2,theme.sub.alpha(.23f));
-                    if(selected)canvas.box({left,cy+9,track*selected,5},2,theme.accent);
-                    canvas.circle(left+track*selected,cy+11,7,theme.accent);
+                    if(trackX>left)canvas.box({left,cy+9,trackX-left,5},2,theme.accent);
+                    canvas.circle(trackX,cy+11,7,theme.accent);
                 }
                 for(int c=0;c<n;c++){
                     float a=left+track*std::max(0.f,c-.5f),b=left+track*std::min(n-1.f,c+.5f);
@@ -234,11 +260,26 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
             }else{
                 const float width=longRow?w-22:w*.51f;
                 float cell=width/(longRow?columns:n);
-                for(int c=0;c<n;c++){
+                auto slotFor=[&](int c){
                     float left=longRow?x+11+cell*(c%columns):x+w-width-11+c*cell;
                     float top=longRow?area.y+(o.hint.empty()?46:66)+40*(c/columns):cy-17;
-                    pill(act(ex::Choose,base+c),{left+2,top,cell-4,34},0,wide(o.choices[c]),
-                        c==selected?theme.accent:theme.surface,c==selected?theme.onAccent:theme.ink,c==selected,13);
+                    return Rect{left+2,top,cell-4,34};
+                };
+                const float radius=canvas.bigSur?6.f:17.f;
+                for(int c=0;c<n;c++)canvas.box(slotFor(c),radius,theme.surface);
+                auto marker=slotFor(selected);
+                if(index<=int(std::size(storeMotionState.choices)))
+                    marker=storeMotionState.choices[index-1].update(marker,dt,reduce||previewScope||cfg.preview,moving);
+                canvas.box(marker,radius,theme.accent);
+                for(int c=0;c<n;c++){
+                    auto slot=slotFor(c);
+                    auto label=wide(o.choices[c]);
+                    auto& ctl=node(act(ex::Choose,base+c),slot,label,c==selected);
+                    state(ctl,slot,radius,theme.ink);
+                    float overlap=std::clamp(marker.intersect(slot).w/slot.w,0.f,1.f)*
+                                  std::clamp(marker.intersect(slot).h/slot.h,0.f,1.f);
+                    canvas.text(label,slot.move(0,reduce?0:ctl.press.unit()),13,
+                                mix(theme.ink,theme.onAccent,flow::smooth(overlap)),610,Mid);
                 }
             }
         }

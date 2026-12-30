@@ -1,5 +1,6 @@
 #include "ui/app.h"
 #include "ui/plugin_tree.h"
+#include "plugins/views.h"
 #if YADA_NEW_YEAR
 #include "ui/new_year.h"
 #endif
@@ -76,6 +77,69 @@ void dotField(Canvas& canvas,Rect icon,Color color,float age,float strength){
                       color.alpha(weight*(.78f+.22f*crest)));
     }
 }
+}
+
+// The droplet and the glyph share one continuous fill level. Retarget the
+// current pose on pointer exit or navigation without drawing a second edge.
+void App::railSymbol(Rect face,wchar_t glyph,Color ink,Color accent,float size,float angle,float age,float fill,float selection){
+    const float u=reduce||age<0?1.f:std::min(1.f,age/.44f);
+    float weight=std::max(fill,selection);
+    auto color=mix(ink,accent,fill*(1-selection));
+    if(!canvas.materialIcon(glyph,face,size,color,u,weight,angle))
+        canvas.rotatingIcon(glyph,face,size,color,angle,weight>.5f);
+}
+
+void App::nativeSidebar(int index,Rect r,bool compact){
+    auto item=nativeUI?nativeUI->navigation(index):nullptr;
+    if(!item||previewScope)return;
+    item->bounds=r;
+    auto& n=node({A::NativeAccessory,item->key},r,item->label,item->selected);
+    auto highlight=n.color.unit();
+    auto ink=mix(theme.accent,theme.onAccent,highlight);
+    auto fill=mix(theme.ink.alpha(.055f*n.hover.unit()+.10f*n.press.unit()),theme.accent,highlight);
+    if(nativeFace(n,r,item->icon,fill,ink,!compact,compact?20.f:13.5f))return;
+    const bool stacked=compact&&r.h>=34;
+    auto face=compact?r.center(std::min(48.f,r.w),std::min(30.f,r.h)).move(0,stacked?-7.f:0.f):r;
+    if(!canvas.bigSur&&compact&&size_t(index)<pluginDrops.size()){
+        using overview::smooth;
+        auto& drop=pluginDrops[index];
+        if(drop.key!=item->key||reduce||sidebar.active)drop={item->key,{}};
+        auto& splash=drop.splash;
+        if(!reduce&&!sidebar.active){
+            splash.update(clock,(!touching&&hot==n.key)||(keyboard&&focus==n.key),
+                          pressed==n.key||n.pulseEnd>clock||n.rippleAge<.06f);
+            moving|=splash.animating(clock);
+        }
+        const float age=splash.age(clock),out=splash.retreat(clock);
+        const float amount=reduce?n.hover.unit():smooth(age/.095f)*(1-smooth(out*1.6f));
+        const auto accent=item->icon==ic::subtitles?Color::rgb(dark?0xff8787:0xbf192b):
+                          item->icon==ic::album?Color::rgb(dark?0xff91cb:0xaa1863):theme.accent;
+        const float room=std::clamp((r.h-42)/12,0.f,1.f);
+        const float t=age<0?1.f:std::min(1.f,age/.38f);
+        const float bounce=std::sin(t*9)*(1-smooth(t));
+        if(highlight>0)canvas.form(face.center(48,48),mix(theme.bg,accent,dark?.20f:.13f).alpha(highlight),
+                                   shape::Form::Cookie,0,0);
+        state(n,face,14,accent,reduce);
+        if(!reduce)dotField(canvas,face,accent,age,amount);
+        railSymbol(face.move(0,-2*bounce),item->icon,mix(theme.sub,accent,highlight),accent,
+                   21+highlight+2*amount+3*bounce-n.press.unit()*1.4f,std::sin(t*14)*10*(1-t),age,amount,highlight);
+        if(out<1&&!reduce)droplets(canvas,face,accent,age,out,room);
+        if(stacked){
+            const int weight=int(550+180*highlight);
+            const float measured=canvas.text(item->label,{0,0,1000,16},10.8f,{},weight);
+            float font=std::clamp(10.8f*(r.w+7)/std::max(1.f,measured),9.f,10.8f);
+            canvas.text(item->label,{r.x-5,r.cy()+5,r.w+10,16},font,
+                        mix(mix(theme.sub,theme.ink,highlight),accent,amount),weight,Mid);
+        }
+        if(keyboard&&focus==n.key)focusLayer(r,8,theme.accent,1.5f);
+        return;
+    }
+    canvas.box(face.inset(n.press.unit()),canvas.bigSur?8.f:14.f,fill);
+    animatedIcon(n,item->icon,compact?face:Rect{r.x+8,r.y,24,r.h},compact?20.f:18.f,ink,item->selected);
+    if(!compact)canvas.text(item->label,{r.x+39,r.y,r.w-44,r.h},13.5f,
+        mix(theme.ink,theme.onAccent,highlight),item->selected?625:515);
+    else if(stacked)canvas.text(item->label,{r.x,r.cy()+5,r.w,16},11,theme.ink,575,Mid);
+    if(keyboard&&focus==n.key)focusLayer(r,8,theme.accent,1.5f);
 }
 
 void App::beginRail(int slot){
@@ -475,10 +539,9 @@ void App::musicRail(const rail::Track& track){
         float bounce=0,angle=0;
         if(age>=0&&age<.38f){
             float t=age/.38f;
-            bounce=std::sin(t*9-1)*(1-overview::smooth(t));
-            if(link.page==Page::Music||link.page==Page::History)
-                angle=(link.page==Page::Music?1:-1)*95*(1-overview::smooth(t));
-            else if(link.page!=Page::Liked)angle=std::sin(t*14)*10*(1-t);
+            bounce=std::sin(t*9)*(1-overview::smooth(t));
+            if(link.page!=Page::Music&&link.page!=Page::History&&link.page!=Page::Liked)
+                angle=std::sin(t*14)*6*(1-t);
         }
 #if YADA_NEW_YEAR
         if(season::festive()){
@@ -490,12 +553,7 @@ void App::musicRail(const rail::Track& track){
         }
         auto face=stateRect.move(0,(room*2-1)*influence-2*bounce);
         float size=21+selection+2*influence-n.press.get()*1.4f+2*fill+3*bounce;
-        if(!highlighted&&fill<1)canvas.rotatingIcon(link.glyph,face,size,ink,angle);
-        if(highlighted||fill>0){
-            if(!highlighted&&fill<1)canvas.clip({face.x,face.y,face.w,face.h*fill});
-            canvas.rotatingIcon(link.glyph,face,size,highlighted?ink:accent,angle,true);
-            if(!highlighted&&fill<1)canvas.unclip();
-        }
+        railSymbol(face,link.glyph,ink,accent,size,angle,age,fill,following?proximity:n.select.unit());
         if(!season::festive()){
             if(out<1&&!reduce)droplets(canvas,stateRect,accent,age,out,room);
         }

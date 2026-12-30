@@ -48,7 +48,7 @@ float3 readAt(float2 pos) {
     float2 px=clamp(pos-sampleBox.xy,.5,animation.yz-.5);
     return scene.SampleLevel(linearClamp,px*sampleBox.zw,0).rgb;
 }
-// Share the bevel and pointer response. Only the taskbar popup needs frost.
+// Share the bevel and pointer response across clear and frosted panels.
 float4 playerLens(float2 pos,float d,float2 normal,bool clearDock){
     float dp=optics.z;
     float depth=max(0.,-d/dp);
@@ -199,7 +199,8 @@ float4 psMain(float4 vertex:SV_Position):SV_Target {
         float dist=roundBox(pWorld,halfSize,optics.x);
         float2 normal=float2(ddx(dist),ddy(dist));
         clip(.5-dist);
-        float3 body=playerLens(pos,dist,normal,true).rgb;
+        // Keep the dock clear. Lyrics panels diffuse the large text beneath them.
+        float3 body=playerLens(pos,dist,normal,optics.w<8.5).rgb;
         return float4(lerp(readAt(pos),body,saturate(.5-dist)*animation.w),1.);
     }
     [branch] if(optics.w>6.5)return folderBackdrop(pos);

@@ -2,6 +2,7 @@
 #include "ui/app.h"
 #include "plugins/views.h"
 #include "plugins/market.h"
+#include "art.h"
 
 namespace pm::plugins {
 // Explicit allowlist. Never include native code discovered on disk or by
@@ -125,6 +126,16 @@ std::vector<plugins::PanelItem> App::nativePanel(const std::string& owner,int sl
     plugins::Dynamic::dispatch(*this,slot<0?"panel":"panel.action",owner,
         slot<0?std::string{}:std::to_string(slot),nullptr,nullptr,&result);
     return result;
+}
+void App::nativeRegion(const std::string& owner,View name,Rect bounds){
+    if(previewScope||name.empty()||bounds.w<=0||bounds.h<=0)return;
+    plugins::views::Element el;
+    el.id=utf8(name);el.bounds=screen(bounds);el.tag="region";
+    plugins::views::Paint paint{canvas,theme,el,bounds,clock,0,0,reduce};
+    canvas.clip(bounds);
+    plugins::Dynamic::dispatch(*this,"paint",owner,el.id,nullptr,&paint);
+    canvas.unclip();
+    moving|=paint.animate&&!reduce;
 }
 void App::nativeEvent(std::string_view event){
     plugins::Dynamic::dispatch(*this,std::string(event));

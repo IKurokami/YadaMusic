@@ -392,7 +392,7 @@ float App::shelf(float x,float y,float w,View titleText,int section){
                 auto pInk=selected?theme.onAccent:theme.ink;
                 canvas.form(play,fill.alpha(.97f*a),shape::Form::Cookie,
                     std::clamp(.42f+.58f*hover+.4f*card.select.unit(),0.f,1.f),-23+hover*51);
-                canvas.play(play.center(d*.83f,d*.83f),selected?morph.unit():0,pInk.alpha(a));
+                home::playBadge(canvas,play,selected?morph.unit():0,pInk.alpha(a));
             }
         }
         if(shown>.48f){
@@ -423,7 +423,8 @@ float App::homeTop(float x,float y,float w){
     bool night=local.wHour<6||local.wHour>=18;
     View greeting=local.wHour<5?L"Good night":local.wHour<12?L"Good morning":local.wHour<18?L"Good afternoon":L"Good evening";
     const bool signedIn=account.signedIn();
-    float size=std::clamp((w-69)/7.6f,20.f,32.f);
+    const float line=compactHome?40:52;
+    float size=std::clamp((w-69)/7.6f,20.f,compactHome?25.f:32.f);
     auto drop=reduce?0.f:1-arrival.get();
     if(signedIn){
         const auto& channel=account.channels[account.active];
@@ -433,9 +434,9 @@ float App::homeTop(float x,float y,float w){
         y+=22;
     }
     {
-        auto greetingMotion=motion({x,y,w,52});
-        float len=canvas.text(greeting,{x-50*drop,y-29*drop,w-62,52},size,theme.ink,765,Left,0,false,-.8f);
-        Rect emblem{x+len+12-50*drop,y+5-29*drop,43,43};
+        auto greetingMotion=motion({x,y,w,line});
+        float len=canvas.text(greeting,{x-50*drop,y-29*drop,w-62,line},size,theme.ink,765,Left,0,false,-.8f);
+        Rect emblem{x+len+12-50*drop,y+5-29*drop,line-9,line-9};
         auto& stats=node({A::Nav,Id(Page::Stats)},emblem,L"Listening stats");
         float f=stats.hover.get()-stats.press.get();
         float arrive=reduce||canvas.bigSur?1:std::min(nav.unit(),arrival.unit());
@@ -444,7 +445,7 @@ float App::homeTop(float x,float y,float w){
         canvas.rotatingIcon(night?ic::nights_stay:ic::wb_sunny,emblem,22,theme.onAlt,-14+f*19,true);
         if(keyboard&&focus==stats.key)canvas.box(emblem.inset(-2),24,theme.accent,2);
     }
-    return y+56;
+    return y+line+4;
 }
 flow::Pose App::rankedCard(Rect r,Id id,int slot,bool dial){
     if(previewScope||reduce||r.w<=0||r.h<=0)return pose;
@@ -522,6 +523,20 @@ float App::localHome(float x,float y,float w){
     return speedDialView(x,y,w);
 }
 float App::mixTiles(float x,float y,float w){
+    if(compactHome&&!canvas.bigSur&&dest.page==Page::Home){
+        const bool any=!quick.empty();
+        const bool stack=w<340;
+        float width=stack?w:(w-4)*.5f;
+        for(int i=0;i<2;i++){
+            Rect box{x+(stack?0:i*(width+4)),y+(stack?i*48.f:0),width,44};
+            if(screen(box).intersect(scroller).h<=0)continue;
+            Action action=any?Action(i?A::Daily:A::Mix):i?Action(A::Search):Action(A::Nav,Id(Page::Library));
+            const auto label=any?(i?L"Daily mix":L"Play your mix"):(i?L"Search for music":L"Open library");
+            pill(action,box,any?(i?ic::queue_music:ic::shuffle):(i?ic::search:ic::library_music),
+                 label,i?theme.tint:theme.alt,i?theme.onTint:theme.onAlt,false,14);
+        }
+        return y+(stack?104:56);
+    }
     bool any=!quick.empty(),stack=w<home::mixStackWidth;
     float gapX=3,tile=stack?w:(w-gapX)*.5f;
     float h=stack?124.f:std::clamp(tile*.33f,126.f,168.f);

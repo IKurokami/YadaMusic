@@ -38,6 +38,9 @@ target/
 
 # Non-essential docs and auxiliary dev scripts (keep only build/test essentials)
 /docs/*
+!/docs/README.md
+!/docs/guides/
+!/docs/archive/
 !/docs/benchmarks/
 /docs/benchmarks/**
 !/docs/benchmarks/v*/
@@ -54,6 +57,9 @@ target/
 !/docs/memory_phases.csv
 /tools/*
 !/tools/pack-icon.ps1
+!/tools/media_icons.py
+!/tools/compile_icons.cjs
+!/tools/material_symbols.py
 !/tools/build.cmd
 !/tools/compile.cmd
 !/tools/render_decks.py

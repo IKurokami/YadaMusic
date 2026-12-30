@@ -4,7 +4,7 @@ Nhấn **Ctrl + R** hoặc **E** từ thư viện để mở Remix trong Lite ho
 
 ## Trộn hai bài
 
-![Hai deck và bộ trộn âm thanh · Full 2.3.0](media/v230-full-decks.png)
+![Hai deck và bộ trộn âm thanh · Full 2.3.0](../../media/v230-full-decks.png)
 
 1. Bấm **Find tracks** trong Remix, tìm theo tên bài, nghệ sĩ hoặc album. Có thể gõ tiếng Việt không dấu. Nếu chưa có bài nào, chọn **Load A** để đặt bài đầu tiên ở trạng thái tạm dừng. Khi đã có bài, nút **Find tracks** nằm trên thanh nhịp và cho phép chọn **Load A** hoặc **Load B**. A là đầu phát chính và giữ các bài đang chờ. B nạp độc lập, kể cả khi bài chưa có trong hàng đợi.
 2. Bấm Play trên từng deck. Kéo crossfader về A hoặc B để nghe riêng một bên. Hai dãy núm ở giữa chỉnh Trim, High, Mid, Low và Filter. Khi có BPM của cả hai bài, **Smart fader** đổi tempo theo crossfader và mức âm lượng của hai kênh. Khi hai kênh cân bằng, hai bài 100 và 120 BPM cùng phát ở 110 BPM. Dải trầm chuyển dần giữa hai deck và tiếng echo nhỏ dần khi đóng hẳn một kênh. **Smart CFX** kết hợp bộ lọc với echo.
@@ -74,7 +74,7 @@ Bấm **Ctrl + R** để vào Remix, sau đó **Ctrl + /** để xem hoặc đ�
 - **Đổi phím** — Trong **DJ keys**, chọn một chức năng bằng chuột hoặc Tab rồi Enter. Nhấn chữ, số hoặc dấu, có thể kèm Ctrl. Nếu bị trùng, Enter hoán đổi hai gán phím và Esc hủy. Backspace hoặc Delete bỏ gán. **Defaults** khôi phục toàn bộ. Cài đặt được lưu theo hồ sơ.
 - **Tạm tắt** — Chọn **Keys on** để tắt phím DJ và dùng lại các phím chung, chẳng hạn `L` để xem lời. Phím DJ chỉ hoạt động trong Remix khi có bài, ngoài ô nhập liệu, hộp thoại và chế độ khách. Thả phím hoặc chuyển cửa sổ để kết thúc nghe thử Cue và Pad FX đang giữ.
 
-![Phím tắt DJ · Full 2.3.0](media/v230-full-keys.png)
+![Phím tắt DJ · Full 2.3.0](../../media/v230-full-keys.png)
 
 ## Tách giọng trong Auto Remix
 
@@ -88,13 +88,13 @@ Chọn **Karaoke room → Create karaoke room** hoặc mở **Ctrl + T** và ch�
 
 Micro mặc định tắt. **Local mic off** cho phép chủ phòng nghe giọng trên máy khi nhạc đang phát. Bấm **Local mic on** để tắt. **Share mic** hoặc **Ctrl + Shift + M** bật chia sẻ giọng với những người trong phòng Karaoke. Chọn **Mute my mic** để ngừng chia sẻ. Khi đang chia sẻ, **Hear myself** chỉ đổi việc nghe giọng trên máy. Xem [hướng dẫn kết nối](LISTEN_TOGETHER.md).
 
-![Tạo phòng karaoke · Full 2.3.0](media/v230-full-karaoke.png)
+![Tạo phòng karaoke · Full 2.3.0](../../media/v230-full-karaoke.png)
 
 ## Studio
 
 Mở **Remix → Studio** hoặc **Settings → Playback → Sound Studio**. Chọn **This song** để chỉnh riêng bài đang nghe. Chọn **All songs** để nghe thử và chỉnh âm thanh mặc định. Quay lại **This song** để tiếp tục bản phối riêng. Bài có phiên bản mặc định sẽ dùng bản đó khi phát lại.
 
-![Studio với cấu hình Bass Club · Full 2.3.0](media/v230-full-studio.png)
+![Studio với cấu hình Bass Club · Full 2.3.0](../../media/v230-full-studio.png)
 
 ### Ghép hai preset ngay trong Studio
 
@@ -135,8 +135,8 @@ Bản nháp chỉ tồn tại trong phiên chạy hiện tại. Khi làm khách 
 
 ## Xuất video bàn DJ
 
-YadaMusic có thể chạy một phiên phối đã chuẩn bị sẵn, xuất âm thanh và vẽ từng khung hình 1920 × 1080 từ cùng một lịch điều khiển. [Hướng dẫn xuất video](docs/deck-export.md) mô tả định dạng dự án, cách đưa các lớp âm thanh vào hai deck và cách tạo MP4 bằng FFmpeg. Tính năng này chạy từ dòng lệnh. Việc tách giọng, căn tốc độ và cắt các đoạn nhạc cần được thực hiện trước khi xuất.
+YadaMusic có thể chạy một phiên phối đã chuẩn bị sẵn, xuất âm thanh và vẽ từng khung hình 1920 × 1080 từ cùng một lịch điều khiển. [Hướng dẫn xuất video](../deck-export.md) mô tả định dạng dự án, cách đưa các lớp âm thanh vào hai deck và cách tạo MP4 bằng FFmpeg. Tính năng này chạy từ dòng lệnh. Việc tách giọng, căn tốc độ và cắt các đoạn nhạc cần được thực hiện trước khi xuất.
 
 ## Phạm vi hỗ trợ
 
-Bố cục dựa trên [sơ đồ DDJ-FLX4 cho rekordbox trên Windows](https://cdn.rekordbox.com/files/20221108163821/DDJ-FLX4_Hardware_Diagram_en.pdf), có đối chiếu [Mixxx](https://manual.mixxx.org/2.5/en/chapters/user_interface) và [Cue Loops của Serato](https://support.serato.com/hc/en-us/articles/18050017443087-Cue-Loops). Hai dải nhịp tham khảo [dạng sóng của Mixxx](https://manual.mixxx.org/2.3/en_gb/chapters/user_interface) và [Beat Matching Display của Serato](https://support.serato.com/hc/en-us/articles/225126448-Beat-Matching-Display). [Danh sách nút phần cứng](docs/DDJ-FLX4.md) dùng để đối chiếu. YadaMusic điều khiển bằng phần mềm, chưa có kết nối MIDI hay ghi micro. Smart Fader, Beat FX và Release FX dùng thuật toán riêng của ứng dụng. Ở cửa sổ hẹp, cuộn xuống để xem các mô-đun còn lại. Dạng sóng toàn bài áp dụng cho tệp trên máy dài tối đa 20 phút. Vòng lặp lưu tối đa 32 giây âm thanh.
+Bố cục dựa trên [sơ đồ DDJ-FLX4 cho rekordbox trên Windows](https://cdn.rekordbox.com/files/20221108163821/DDJ-FLX4_Hardware_Diagram_en.pdf), có đối chiếu [Mixxx](https://manual.mixxx.org/2.5/en/chapters/user_interface) và [Cue Loops của Serato](https://support.serato.com/hc/en-us/articles/18050017443087-Cue-Loops). Hai dải nhịp tham khảo [dạng sóng của Mixxx](https://manual.mixxx.org/2.3/en_gb/chapters/user_interface) và [Beat Matching Display của Serato](https://support.serato.com/hc/en-us/articles/225126448-Beat-Matching-Display). [Danh sách nút phần cứng](../DDJ-FLX4.md) dùng để đối chiếu. YadaMusic điều khiển bằng phần mềm, chưa có kết nối MIDI hay ghi micro. Smart Fader, Beat FX và Release FX dùng thuật toán riêng của ứng dụng. Ở cửa sổ hẹp, cuộn xuống để xem các mô-đun còn lại. Dạng sóng toàn bài áp dụng cho tệp trên máy dài tối đa 20 phút. Vòng lặp lưu tối đa 32 giây âm thanh.

@@ -103,6 +103,13 @@ struct Grid {
         int afterLast=std::max(firstLine,int(std::ceil((window.b()-top)/stride)));
         return {std::min(count,firstLine*columns),std::min(count,afterLast*columns)};
     }
+    // Pick the first substantially visible line below the floating header.
+    // A short last line borrows neighbours from the preceding visible row.
+    int pocketStart(int count,float scroll)const{
+        const float offset=std::clamp(scroll,0.f,overflow);
+        const int line=int(std::floor(offset/stride+.5f));
+        return std::min(line*columns,std::max(0,count-3));
+    }
     Rect tile(int index,float scroll)const{
         return {rows.cx()+(index%columns-(columns-1)*.5f)*pitch-side*.5f,
                 rows.y+insetY+(index/columns)*stride-scroll,side,side};

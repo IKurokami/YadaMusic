@@ -3,6 +3,7 @@
 #include "overview.h"
 #include "mission_layout.h"
 #include "ui/flow.h"
+#include "ui/plugin_motion.h"
 #include "ui/playback_motion.h"
 #include "ui/display_activity.h"
 #include "ui/dock_motion.h"
@@ -1013,6 +1014,53 @@ void shortcutWave(){
     }
 }
 int main(){
+    {
+        plugins::Store s;
+        storeMotion::Transition scene;
+        VERIFY(scene.advance(s,0,false)&&scene.kind==storeMotion::Change::Entry);
+        for(int fps:{60,120,200}){
+            s.selected="native-discord";
+            VERIFY(scene.advance(s,0,false)&&scene.kind==storeMotion::Change::Open);
+            for(int j=1;j<=fps/10;++j)VERIFY(!scene.advance(s,1./fps,false));
+            VERIFY(std::abs(scene.progress-.1f/.39f)<.001f&&scene.remaining(3)>scene.remaining());
+            storeMotion::Flight flight;
+            Rect tile{680,440,70,70},header{125,78,102,102};
+            flight.launch(s.selected,tile,false);
+            flight.to=header;
+            VERIFY(flight.sample(0).x==tile.x);
+            auto middle=flight.sample(scene.progress);
+            VERIFY(middle.y>header.y&&middle.y<tile.y&&middle.w>tile.w);
+            flight.launch(s.selected,header,false);
+            flight.to=tile;
+            VERIFY(flight.sample(0).x==middle.x&&flight.last.w==middle.w);
+            VERIFY(flight.sample(1).x==tile.x&&flight.last.w==tile.w);
+            s.selected.clear();
+            VERIFY(scene.advance(s,0,false)&&scene.kind==storeMotion::Change::Back&&scene.direction<0);
+            s.filter=plugins::Updates;
+            scene.advance(s,0,true);
+            VERIFY(!scene.active()&&scene.remaining()==0);
+            s.filter=plugins::Browse;
+            scene.advance(s,0,false);
+            VERIFY(scene.direction<0);
+        }
+        s.selected="test";s.section=plugins::Code;
+        scene.advance(s,0,true);
+        s.file=4;
+        VERIFY(scene.advance(s,0,false)&&scene.kind==storeMotion::Change::File);
+        for(int i=0;i<50;i++)scene.advance(s,.005,false);
+        VERIFY(!scene.active()&&scene.enter({5,5,150,70}).scale==1);
+        storeMotion::Indicator cursor;
+        bool moving=false;
+        Rect left{0,4,65,25},right{150,4,80,25};
+        cursor.update(left,.016,false,moving);
+        auto b=cursor.update(right,.016,false,moving);
+        VERIFY(moving&&b.x>0&&b.x<right.x);
+        auto reverse=cursor.update(left,0,false,moving);
+        VERIFY(reverse.x==b.x&&reverse.w==b.w);
+        for(int i=0;i<180;++i){moving=false;cursor.update(left,.005,false,moving);}
+        VERIFY(!moving&&cursor.left.get()==0);
+        VERIFY(cursor.update(right,0,true,moving).x==150&&!moving);
+    }
     {
         DisplayActivity screen;
         VERIFY(screen.progressTimer(true,true,true));

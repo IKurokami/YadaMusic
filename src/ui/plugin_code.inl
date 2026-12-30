@@ -41,8 +41,12 @@ void App::pluginCode(plugins::Entry& entry){
         auto name=wide(entries[i].name);
         Rect r{left,full.y+3,tabW-1,39};
         auto& n=node(act(ex::File,i),r,name,i==currentFile);
-        canvas.box(r,5,i==currentFile?clean:theme.ink.alpha(.05f*n.hover.unit()));
-        if(i==currentFile)canvas.box({r.x+3,r.y,r.w-6,2},1,blue);
+        canvas.box(r,5,mix(theme.ink.alpha(.05f*n.hover.unit()),clean,n.color.unit()));
+        if(!reduce)r=r.move(0,1.6f*n.press.unit()-1.4f*n.hover.unit());
+        if(i==currentFile){
+            auto cursor=storeMotionState.files.update({r.x+3,r.y,r.w-6,2},dt,reduce||previewScope,moving);
+            canvas.box(cursor,1,blue);
+        }
         canvas.icon(entries[i].group==3?ic::tune:entries[i].group==1?ic::grid_view:ic::lyrics,
                     {left+5,r.y,24,39},15,entries[i].group==3?theme.sub:blue);
         canvas.text(name,{left+31,r.y,tabW-38,39},12.5f,i==currentFile?theme.ink:theme.sub,560);
@@ -68,6 +72,10 @@ void App::pluginCode(plugins::Entry& entry){
     float y=scroller.y+10;
     auto visibleAt=[&](Rect r){return screen(r).intersect(scroller).h>0;};
     translate(0,-scroll.get());
+    if(!previewScope){
+        if(storeMotionState.scene.kind==storeMotion::Change::File)storeMotionState.blendClip=scroller;
+        place(pose.then(storeMotionState.scene.enter(scroller)));
+    }
     if(file.group==1){
         auto height=std::min(scroller.h-18,std::min(width*.55f,440.f));
         pluginImage(p,file.name,{codeLeft+12,y,width-24,height},9);y+=height;

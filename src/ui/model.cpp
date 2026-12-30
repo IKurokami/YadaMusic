@@ -297,6 +297,7 @@ void App::restore(ResumeState lib){
     if(lyricApi.size()>2048||lyricApiUrl(lyricApi,Track{}).empty())lyricApi.clear();
     lyricTheme=num(L"lyricTheme",int(LyricTheme::AppleMusic))==int(LyricTheme::Classic)?
         LyricTheme::Classic:LyricTheme::AppleMusic;
+    appleLyricSize=std::clamp(num(L"appleLyricSize",100),80,140);
     panelLyrics.enabled=num(L"panelLyrics",0)==1;
 #if YADA_FULL
     videoEnabled=num(L"videoEnabled",1)!=0;
@@ -408,6 +409,7 @@ void App::hydrate(Hydration lib){
     versions=std::move(lib.versions);
 #endif
     marks=std::move(lib.marks);lists=std::move(data.lists);
+    ++playback.orderVersion;
     playback.queue=std::move(data.queue);playback.cursor=lib.cursor;playback.manualEnd=lib.manualEnd;
     savedQueueSlots=std::move(lib.index.queueSlots);
     playback.original=std::move(lib.original);playback.shuffled=!playback.original.empty();
@@ -552,7 +554,7 @@ void App::scan(Paths paths,bool launch){
                         if(launch){
                             start(*ids);
                         }
-                        else if(!current&&!together.guest()){playback.queue=*ids;moveTo(0,0,false);saveQueue();}
+                        else if(!current&&!together.guest()){++playback.orderVersion;playback.queue=*ids;moveTo(0,0,false);saveQueue();}
                         if(!launch)go(Page::Library);
                     }
                     if(!importing){
@@ -657,6 +659,7 @@ void App::persist(Id changedBookmark){
     set(L"interfaceStyle",canvas.bigSur);
     set(L"musicQuality",int(quality));set(L"onlineSuggestions",onlineSuggestions);set(L"autoplayRadio",autoplayRadio);
     set(L"syncSources",syncSources);
+    set(L"appleLyricSize",appleLyricSize);
     set(L"lyricTheme",int(lyricTheme));set(L"panelLyrics",panelLyrics.enabled);
 #if YADA_FULL
     set(L"videoEnabled",videoEnabled);
@@ -967,7 +970,11 @@ void App::open(Destination next,bool returning,bool restore){
     if(dest.page==Page::Search)island.submitted=query=dest.title;
     else island.title.flying=false;
     if(dest.page==Page::Search||dest.page==Page::Music||dest.page==Page::Home||accountSection(dest.page)){
-        if(!dest.music||!dest.music->received)loadMusic();
+        // Cached Home can already be visible while a fresh guest feed is
+        // pending. Re-entering loadMusic here would reset that viewport.
+        const bool resumeHome=returning&&leavingSettings&&dest.page==Page::Home&&
+                              dest.music&&(dest.music->local||!dest.music->result->rows.empty());
+        if(!dest.music||(!dest.music->received&&!resumeHome))loadMusic();
         else{
             pageRequest=std::stop_source{};
             scroll.bounds(dest.music->scroll+1,mainRect.h,reduce);scroll.jump(dest.music->scroll);
@@ -993,6 +1000,14 @@ void App::go(Page page){
         setScroll(0);return;
     }
     if(page==Page::Home){
+        if(dest.page==Page::Settings&&!backstack.empty()&&backstack.back().page==Page::Home){
+            // A settings round-trip keeps the Home tab and scroll anchor,
+            // including local Home without an online response.
+            auto resume=std::move(backstack.back());
+            backstack.pop_back();
+            open(std::move(resume),true);
+            return;
+        }
         // Returning from another section can use the last good Home
         // response immediately. Refresh still explicitly fetches new data.
         auto home=std::find_if(backstack.rbegin(),backstack.rend(),[](auto& d){
@@ -1038,7 +1053,11 @@ void App::back(){
             extensions.section=plugins::Overview;
         }
         backPreview=false;backDrag.jump(0);
-        scroll.jump(0);request();return;
+        const bool list=extensions.selected.empty()&&storeMotionState.listSaved;
+        if(list)scroll.bounds(storeMotionState.listScroll+1,mainRect.h,true);
+        scroll.jump(list?storeMotionState.listScroll:0);
+        if(list)storeMotionState.listSaved=false;
+        request();return;
     }
     if(immersive){fullscreen(false);return;}
     if(expanded){expanded=false;request();return;}

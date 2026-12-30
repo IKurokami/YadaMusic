@@ -35,11 +35,21 @@ Control& UI::node(Action act,Rect r,View name,bool selected){
     if(previewScope)key+=size_t(previewScope)*0x517cc1b727220a95ull;
     // A command can be repeated in a surface (artwork and chevron, for example).
     // Expose every occurrence under its own persistent automation identity.
-    while(nodes.contains(key)&&nodes.at(key).frame==frame)key=key*1099511628211ull+0x9e3779b9u;
-    auto& n=nodes[key];
+    auto entry=nodes.try_emplace(key).first;
+    while(entry->second.frame==frame&&entry->second.key){
+        key=key*1099511628211ull+0x9e3779b9u;
+        entry=nodes.try_emplace(key).first;
+    }
+    auto& n=entry->second;
     if(!n.key){n.key=++serial;n.select.jump(selected);n.color.jump(selected);n.shape.jump(selected);}
     // Read-only rows never become hot. Their renderer can animate hover
     // without registering an action, and a filtered-out row loses its hover.
+    const bool iconHot=n.key==hot||(keyboard&&focus==n.key);
+    if(reduce||canvas.bigSur||act.type==A::Text)n.iconAge=1;
+    // Click feedback has its own press spring. Reuse a hover animation
+    // already in flight instead of jumping the glyph back to frame zero.
+    else if(n.iconAge>=1&&((iconHot&&n.hover.goal==0)||n.rippleAge==0))n.iconAge=0;
+    else if(n.iconAge<1)n.iconAge=std::min(1.f,n.iconAge+float(dt)/.44f);
     if(act.type!=A::Text){n.hover.to(n.key==hot||(!canvas.bigSur&&keyboard&&focus==n.key));tick(n.hover,fastEffect);}
     else if(n.frame+1!=frame)n.hover.jump(0);
     n.action=act;n.unclipped=screen(r);n.zoom=pose.scale;n.sliderScale=0;n.bounds=n.unclipped.intersect(hitClip);n.frame=frame;
@@ -52,7 +62,16 @@ Control& UI::node(Action act,Rect r,View name,bool selected){
     n.press.to(held||n.pulseEnd>clock);n.select.to(selected);n.color.to(selected);
     n.shape.to(held?!selected:selected);
     tick(n.press,fast);tick(n.color,effect);
-    if(act.type==A::SeekLyric){
+    if(act.type==A::Play||act.type==A::IslandPlay||act.type==A::Like){
+        // The imported timelines already contain easing. Move the playhead
+        // at a constant speed so a second click reverses from the same pose.
+        const double duration=act.type==A::Like?10./30:8./30;
+        const auto step=reduce?1.:dt/duration;
+        n.select.x+=std::clamp(n.select.goal-n.select.x,-step,step);
+        n.select.v=0;
+        moving|=n.select.active();
+        tick(n.shape,{440,.74});
+    }else if(act.type==A::SeekLyric){
         // Lyric rows paint colour, hover and press, never the button
         // shape or selection spring. Keep their accessibility state.
         n.select.jump(selected);n.shape.jump(n.shape.goal);
@@ -134,26 +153,35 @@ void UI::state(Control& n,Rect r,float radius,Color c,bool overlay){
 }
 void UI::animatedIcon(const Control& n,wchar_t glyph,Rect b,float size,Color ink,bool filled){
     if(!glyph)return;
-    if(glyph==ic::skip_previous||glyph==ic::skip_next||glyph==ic::fast_forward||glyph==ic::fast_rewind){
-        // The trailing arrow advances one place while its replacement grows
-        // in behind it. Both endpoints land on the same pair of outlines.
-        bool forward=glyph==ic::skip_next||glyph==ic::fast_forward;
-        auto tip=forward?ic::skip_tip_right:ic::skip_tip_left;
-        float age=n.key==hot?float(clock-hoverStart):1.f;
-        // A press during the hover cycle finishes that cycle without a jump.
-        if(age>=.32f&&(n.key!=hot||age-n.rippleAge>=.32f))age=n.rippleAge;
-        float u=reduce||n.disabled?1.f:std::clamp(age/.32f,0.f,1.f);
-        float phase=u*u*(3-2*u);
-        if(u<1)moving=true;
-        float d=size*(forward?.375f:-.375f);
-        auto arrow=[&](float shift,float scale){
-            if(scale<=.001f)return;
-            canvas.icon(tip,b.move(shift*d,0),size*scale,ink,true);
-        };
-        arrow(-.5f-.34f*(1-phase),phase);
-        arrow(phase-.5f,1+.32f*phase*(1-phase));
-        arrow(.5f+.34f*phase,1-phase);
+    if(glyph==ic::favorite&&n.action.type==A::Like){
+        if(!canvas.bigSur){
+            float t=n.select.unit();
+            const float phase=reduce||n.disabled?1.f:n.iconAge;
+            if(canvas.materialIcon(glyph,b,size,ink,phase,t*t*(3-2*t))){
+                moving|=phase<1;return;
+            }
+        }
+        canvas.mediaIcon(glyph,b,size,ink,n.select.unit());
         return;
+    }
+    const bool skip=glyph==ic::skip_previous||glyph==ic::skip_next;
+    if(skip||glyph==ic::repeat||glyph==ic::shuffle){
+        // No hover loop. A skip or mode change plays the clip once.
+        const float duration=skip?.38f:.44f;
+        float u=reduce||n.disabled?1.f:std::clamp(n.rippleAge/duration,0.f,1.f);
+        canvas.mediaIcon(glyph,b,size,ink,u);
+        return;
+    }
+    if(!canvas.bigSur){
+        const float progress=reduce||n.disabled?1.f:n.iconAge;
+        const float hover=reduce||n.disabled?0.f:n.hover.unit();
+        const float press=reduce||n.disabled?0.f:n.press.unit();
+        const float fill=filled&&!n.selected&&!n.select.active()?1.f:
+            std::max(n.select.unit(),std::max(hover*.66f,press));
+        if(canvas.materialIcon(glyph,b,size*(1-.09f*press),ink,progress,fill)){
+            moving|=progress<1;
+            return;
+        }
     }
     if(reduce||n.disabled)return canvas.icon(glyph,b,size,ink,filled);
     float h=n.hover.unit(),p=n.press.unit(),t=n.select.unit();
@@ -191,7 +219,7 @@ void UI::animatedIcon(const Control& n,wchar_t glyph,Rect b,float size,Color ink
         }
         return;
     }
-    case ic::repeat:case ic::repeat_one:case ic::shuffle:angle=16*pulse-27*p;break;
+    case ic::repeat_one:angle=16*pulse-27*p;break;
     case ic::more_horiz:case ic::more_vert:{
         for(int i=-1;i<=1;++i){
             float step=i*size*(.255f+.045f*h-.03f*p);
@@ -387,7 +415,7 @@ void UI::paintEnd(){
     auto h=held&&held->range?held:at(mx,my);auto next=h?h->key:0;
     if(next!=hot){hot=next;hoverStart=clock;moving=true;}
     if(focus&&!byKey(focus))focus=0;
-    if(pressed&&!byKey(pressed))pressed=0;
+    if(pressed&&!held)pressed=0;
     if((frame%30)==0||nodes.size()>1024)std::erase_if(nodes,[&](const auto& kv){return frame-kv.second.frame>2;});
     for(auto* n:accessible)if(n->sliderScale>0){
         auto& motion=sliderMotion(*n);

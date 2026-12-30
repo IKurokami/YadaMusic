@@ -1,6 +1,7 @@
 #pragma once
 #include "ui/ui.h"
 #include "plugins/store.h"
+#include "ui/plugin_motion.h"
 #include "taskbar/client.h"
 #include "audio/vocals.h"
 #include "audio/devices.h"
@@ -229,6 +230,17 @@ class App final:public UI,private PageContent {
     static constexpr UINT mediaMessage=WM_APP+2;
     Config cfg;
     plugins::Store extensions;
+    storeMotion::State storeMotionState;
+    void beginStoreMotion(Rect);
+    void blendStoreMotion(Rect);
+    void storeEmblem(const plugins::Package&,Rect,float,bool header=false);
+    bool storeLanding(const plugins::Package&,Rect,bool);
+    void storeFeedback();
+    void storeArtwork(Control&,const plugins::Package&,Rect,float);
+    void storeRefresh(Action,Rect,Color,Color);
+    [[nodiscard]] ItemScope storeEnter(Rect area,int index=0){
+        return {*this,previewScope?pose:pose.then(storeMotionState.scene.enter(area,index))};
+    }
     void pluginAction(Action);
     void pluginStore();
     void pluginPage(float x,float& y,float w,View search);
@@ -271,6 +283,7 @@ class App final:public UI,private PageContent {
     void pluginPanel(float x,float& y,float w);
     bool nativeAction(Action&);
     void nativeEvent(std::string_view);
+    void nativeRegion(const std::string& owner,View name,Rect bounds);
     std::vector<plugins::PanelItem> nativePanel(const std::string& owner,int slot=-1);
     void nativePaint();
     void nativePrepare();
@@ -305,7 +318,7 @@ class App final:public UI,private PageContent {
     struct DesktopLaunch;
     std::shared_ptr<DesktopLaunch> desktopLaunch;
     std::array<Rect,6> launchParts{};
-    void openFromTaskbar();
+    void openFromTaskbar(bool expandPlayer=false);
     void drawDesktopLaunch();
     void trayEvent(LPARAM event);
     Metrics metrics;
@@ -382,12 +395,38 @@ class App final:public UI,private PageContent {
         Rect handle{},rows{},chips{};
         float travel=1;
         bool open{},recenter{};
+        // Only onscreen queue occurrences are retained between frames.
+        struct Pose { int slot; Id id; Rect row,art; };
+        std::vector<Pose> shown,previous;
+        // Preserve the live rectangles so reversing a skip mid-flight
+        // starts at the last drawn pixels, even for repeated recordings.
+        Rect takeoff{},incoming{};
+        // The signed distance already travelled by the sleeve at release.
+        // Queue layout starts its own interpolation at zero on that frame.
+        struct Swipe {
+            int step=0,slot=-1;
+            float distance=0;
+            Id source{},destination{};
+        } swipe;
+        struct ReturnCover {
+            Id id{};
+            int slot=-1;
+            Rect from{},target{},live{};
+            float radius{};
+        } returning;
+        int cursor=-1;
+        Id track{};
+        void beginStage(Id current,int index,bool animate);
+        void resetStage();
+        const Pose* origin(int slot,Id id)const;
     } upNext;
+    // A collapsed dock has no sheet to draw. Carry the taskbar intent until it can.
+    bool pendingTaskbarQueue{};
     Spring volumeWidth,volumeFill;
     void coverGlass(Rect cover,float radius,float open,bool onStage=false,float visibility=1);
     void recessedVolume(Rect bounds,float opacity=1);
     void toggleUpNext(bool show);
-    void queueSheet(Rect area,size_t firstControl,bool pinnedPlayer=false);
+    void queueSheet(Rect area,size_t firstControl,bool pinnedPlayer=false,float minimal=0);
     QueueSections queueSections(bool tray)const;
     void queueDivider(Rect r);
     float queueFilters(float x,float y,float w);
@@ -432,7 +471,7 @@ class App final:public UI,private PageContent {
     float librarySources(float x,float y,float w);
     void musicView();
     void accounts();
-    void profileAvatar(Rect,View picture,View name);
+    void profileAvatar(Rect,View picture,View name,bool publicProfile=false);
     void accountAction(yt::Command);
     void suggestMusic();
     void musicAction(Action);
@@ -652,6 +691,7 @@ class App final:public UI,private PageContent {
         roomMotion::Background background;
         ScrollMotion scroll;
         Spring titleHover,searchHover;
+        Spring lyricDisplay{1},lyricSourcesOpen;
         shortcutMotion::Transition shortcuts;
         bool fromPreview{};
         bool resetAcknowledged{};
@@ -931,7 +971,7 @@ class App final:public UI,private PageContent {
         PreviewKind kind=PreviewKind::Playlist;
         Str title,subtitle;
         Ids ids;
-        uint64_t checkedAt{};
+        uint64_t checkedAt{},orderVersion{};
         // Map a playable occurrence to a visual row, skipping shelf links.
         std::vector<int> playable;
         PreviewSections sections;
@@ -1104,6 +1144,9 @@ class App final:public UI,private PageContent {
     void previewQueueEdit(int from,int to,int inserted=1);
     void queueCollection(Ids,bool next);
     void previewPageView(Control&,Rect window,Rect original);
+    // Session-only. Store a row anchor, never a copy of a folder or its bitmaps.
+    struct FolderPosition {int first; Id song; float offset;};
+    std::unordered_map<Str,FolderPosition> folderPositions;
     void folderPreview(Control&,Rect window,Rect original);
     void folderLenses(size_t first);
     void previewPlayerView(Control&,Rect window,Rect original);
@@ -1149,7 +1192,7 @@ class App final:public UI,private PageContent {
     bool prepareText{};
     void refreshSuggestions();
     void islandMotion();
-    void drawIsland();
+    void drawIsland(float opacity=1);
     void islandOverlay();
     void submitSearch(Str value,Rect origin={});
     void dismissSearch();
@@ -1323,10 +1366,18 @@ class App final:public UI,private PageContent {
     void stageOptions(Rect);
     void lyricCredit(Rect,Align);
     LyricTheme lyricTheme=LyricTheme::AppleMusic;
+    int appleLyricSize=100;
     bool appleLyrics()const;
     void lyricThemePicker(Rect);
     void appleLyricView(float reveal=1.f);
     void lyricColumn(Rect,float center,float font,bool side);
+    void lyricQueue(Rect);
+    struct {
+        Id track{};
+        size_t cursor{};
+        double opened{};
+        bool visible{};
+    } lyricQueueState;
     Spring appleReveal{1};
     bool wasApple{};
     Rect lastArtRect{},lastMainRect{};
@@ -1648,6 +1699,9 @@ class App final:public UI,private PageContent {
     struct TabNeighbors {Action previous,next;};
     TabNeighbors tabGestures(Action target)const;
     std::array<rail::Splash,rail::count> railSplashes{};
+    struct PluginDrop { uint64_t key{}; rail::Splash splash; };
+    std::array<PluginDrop,4> pluginDrops{};
+    void railSymbol(Rect,wchar_t,Color,Color,float,float,float,float,float);
     gesture::WheelTabs wheelTabs;
     gesture::WheelStream wheelStream;
     void finishGesture(float dx,float dy,DWORD elapsed);
@@ -1869,7 +1923,7 @@ class App final:public UI,private PageContent {
     void bookmarks();
     void lyricView();
     void player(Rect bottom,Rect side,Rect full,taskbar::Flight* flight=nullptr);
-    void transport(Rect r,taskbar::Flight* flight=nullptr);
+    void transport(Rect r,taskbar::Flight* flight=nullptr,float emphasis=0);
     void seekBar(Rect r);
     void cover(Id,Rect,float radius,bool full=false,bool folderTile=false);
     void queueCover(Id,int size,bool full);

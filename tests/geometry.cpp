@@ -1,4 +1,5 @@
 #include "canvas.h"
+#include "material_motion.h"
 #include "ui/identity.h"
 #include "ui/sur.h"
 #include "ui/rail.h"
@@ -12,11 +13,81 @@
 #include "groups.h"
 #include "ui/search_title.h"
 #include "ui/cover_frame.h"
+#include "ui/player_stage.h"
 #include <cstdio>
 #include <cstdlib>
 using namespace pm;
 #define VERIFY(cond) do{ if(!(cond)){printf("Failed line %d: %s\n",__LINE__,#cond);return 1;} }while(false)
 int wmain(int argc,wchar_t** argv) try {
+    // Expanded playback must leave the queue handle, volume rail and
+    // seek targets clear at both sides of the responsive breakpoints.
+    for(float w:{604.f,620.f,809.f,810.f,811.f,1030.f,1280.f,1920.f})
+    for(float h:{511.f,560.f,720.f,820.f,1010.f,1280.f})
+    for(float aspect:{1.f,1.33f,16.f/9}){
+        Rect area{8,46,w,h};
+        auto p=playerStage::layout(area,aspect);
+        VERIFY(p.album.x>=area.x&&p.album.y>=area.y&&p.album.b()<=area.b()-61);
+        VERIFY(std::abs(p.album.w/p.album.h-aspect)<.001f);
+        if(p.landscape)VERIFY(p.album.r()+36<p.title.x);
+        else VERIFY(p.album.b()+16<p.title.y);
+        VERIFY(p.title.x>=area.x&&p.title.r()<=area.r());
+        VERIFY(p.byline.b()<=p.seek.y&&p.seek.b()+30<=p.buttons.y);
+        VERIFY(p.buttons.b()<=area.b()-61-playerStage::queueSpace(h-62)&&p.buttons.x>=p.title.x-.001f);
+    }
+    // Motion starts in the actual queue cell and finishes at the sleeve,
+    // independent of the preview size or which side of the player it is on.
+    for(Rect from:{Rect{721,590,39,39},Rect{190,132,45,45}}){
+        const Rect to{38,92,435,435};
+        auto start=playerStage::transfer(from,to,0);
+        auto end=playerStage::transfer(from,to,1);
+        VERIFY(start.x==from.x&&start.y==from.y&&start.w==from.w&&start.h==from.h);
+        VERIFY(end.x==to.x&&end.y==to.y&&end.w==to.w&&end.h==to.h);
+        for(float release:{0.f,.19f,.47f,.88f,1.f}){
+            auto leaving=playerStage::returnSwipe(to,from,release,0);
+            VERIFY(leaving.mask.x==to.x&&leaving.mask.w==to.w);
+            VERIFY(leaving.photo.x==to.x+release*to.w&&leaving.photo.w==to.w);
+            float previousSlide=release,previousArrival=0;
+            for(int frame=1;frame<=200;++frame){
+                const float phase=frame/200.f;
+                auto pose=playerStage::returnSwipe(to,from,release,phase);
+                VERIFY(pose.photo.w<=leaving.photo.w+.001f&&pose.photo.w>=from.w-.001f);
+                VERIFY(std::abs(pose.photo.cx()-leaving.photo.cx())<10);
+                VERIFY(std::abs(pose.photo.cy()-leaving.photo.cy())<10);
+                VERIFY(playerStage::slide(release,phase)>=previousSlide);
+                VERIFY(playerStage::arrival(phase)>=previousArrival&&playerStage::arrival(phase)<=1);
+                previousSlide=playerStage::slide(release,phase);
+                previousArrival=playerStage::arrival(phase);
+                leaving=pose;
+            }
+            VERIFY(leaving.photo.x==from.x&&leaving.photo.y==from.y&&leaving.photo.w==from.w);
+            VERIFY(leaving.mask.x==from.x&&leaving.mask.y==from.y&&leaving.mask.w==from.w);
+        }
+        auto last=start;
+        for(int i=1;i<=200;++i){
+            auto card=playerStage::transfer(from,to,i/200.f);
+            VERIFY(card.w>=last.w&&card.w==card.h&&card.y>=12);
+            VERIFY(std::abs(card.cx()-last.cx())<4&&std::abs(card.cy()-last.cy())<4);
+            last=card;
+        }
+    }
+    // The last visible song remains reachable alongside Settings. Exercise
+    // partial rows as they scroll past the button and narrower floating trays.
+    for(float w:{282.f,360.f,520.f}){
+        Rect gear{w-53,547,40,40};
+        float lastWidth=w;
+        for(float bottom=465;bottom<=600;bottom+=.5f){
+            Rect full{13,bottom-59,w-26,59};
+            auto row=playerStage::queueRow(full,gear);
+            VERIFY(row.x==full.x&&row.y==full.y&&row.h==full.h);
+            VERIFY(row.w<=lastWidth+.001f&&row.w>=w-72-.001f);
+            if(bottom<=517)VERIFY(row.w==full.w);
+            if(bottom>=541)VERIFY(row.r()<=gear.x-6+.001f);
+            VERIFY(playerStage::queueRow(full,{}).w==full.w);
+            lastWidth=row.w;
+        }
+        Rect floating{13,541,w-100,59};
+        VERIFY(playerStage::queueRow(floating,gear).w==floating.w);
+    }
     // The brand should track the same point at different refresh rates,
     // release cleanly at the edge, and stop immediately on Reduce motion.
     for(auto hz:{30,60,144}){
@@ -360,6 +431,20 @@ int wmain(int argc,wchar_t** argv) try {
                 if(first>0)VERIFY(grid.tile(first-1,offset).y+grid.stride<=window.y+.5f);
                 if(end<count)VERIFY(grid.tile(end,offset).y>=window.b()-.5f);
                 if(count&&offset==grid.overflow)VERIFY(end==count);
+                const int lead=grid.pocketStart(count,offset);
+                VERIFY(lead>=first&&lead+std::min(count,3)<=end);
+                if(offset==grid.overflow&&count==50000)VERIFY(lead>49000);
+                const float relative=offset-(lead/grid.columns)*grid.stride;
+                VERIFY(grid.pocketStart(count,(lead/grid.columns)*grid.stride+relative)==lead);
+                for(int i=lead;i<lead+std::min(count,3);++i){
+                    const auto face=grid.tile(i,offset);
+                    VERIFY(face.b()>grid.header.b()&&face.y<window.b());
+                    auto start=folder::Pocket({25,326,172,172},0).coverAt(i-lead,count);
+                    auto closed=folder::project(grid,start,i,count,offset,0).image;
+                    auto open=folder::project(grid,start,i,count,offset,1).image;
+                    VERIFY(closed.x==start.x&&closed.y==start.y);
+                    VERIFY(open.x==face.x&&open.y==face.y);
+                }
             }
             Rect art{25,326,172,172};
             folder::Pocket idle(art,0),hover(art,1);
@@ -587,6 +672,55 @@ int wmain(int argc,wchar_t** argv) try {
     VERIFY(hwnd);
     {
         Canvas c;c.init(hwnd);c.resize(800,330,96);c.begin(t.bg);
+        constexpr wchar_t railIcons[]={ic::home,ic::explore,ic::library_music,ic::favorite,
+            ic::queue_music,ic::history,ic::graphic_eq,ic::subtitles,ic::album,ic::headphones,ic::settings};
+        // Optional visual regression strip from the same renderer as the UI.
+        if(argc==3&&View(argv[1])==L"--symbols"){
+            const fs::path output=argv[2];
+            fs::create_directories(output);
+            check(c.end());
+            for(int frame=0;frame<=96;frame++){
+                c.begin(Color::rgb(0x16131c));
+                c.box({0,165,800,165},0,Color::rgb(0xfff8ff));
+                for(int row=0;row<2;row++)for(int j=0;j<11;j++){
+                    float u=std::clamp((frame-j*3)/32.f,0.f,1.f);
+                    float fill=std::clamp((frame-j*3)/14.f,0.f,1.f)*
+                               std::clamp((j*3+56-frame)/14.f,0.f,1.f);
+                    fill=fill*fill*(3-2*fill);
+                    auto ink=mix(Color::rgb(row?0x51495f:0xe6dbf9),Color::rgb(row?0x6641b5:0xc5a9ff),fill);
+                    Rect cell{4+j*72.f,row*165.f+20,72,72};
+                    VERIFY(c.materialIcon(railIcons[j],cell,44,ink,u,fill));
+                    VERIFY(c.materialIcon(railIcons[j],cell.move(0,64),22,ink,u,fill));
+                }
+                c.capture(output/std::format(L"symbols-{:03}.png",frame));
+                check(c.end());
+            }
+            argc=1;
+            c.begin(t.bg);
+        }
+        for(int i=0;i<=96;++i){
+            const float u=i/96.f;
+            for(auto glyph:railIcons){
+                VERIFY(c.materialIcon(glyph,{0,0,36,36},21,t.accent,u,u,11));
+                VERIFY(c.materialIcon(glyph,{0,0,36,36},21,t.accent,u,1-u,0));
+                if(i==0||i==96){
+                    const symbols::Pose pose(glyph,u);
+                    VERIFY(!pose.frame&&pose.scale==1&&!pose.dx&&!pose.dy&&!pose.turn);
+                }
+            }
+        }
+        // Every paired master must still decode after cache eviction.
+        int decoded=0;
+        for(int glyph=0xe000;glyph<=0xffff;glyph++)
+            decoded+=c.materialIcon(wchar_t(glyph),{0,0,32,32},22,t.ink,.5f,.5f);
+        VERIFY(decoded==174); // 180 symbols less the six dedicated transports
+        VERIFY(symbols::Part(ic::queue_music,48,0).y<0);
+        VERIFY(symbols::Part(ic::explore,48,0).sn!=0);
+        VERIFY(symbols::Part(ic::graphic_eq,48,1).sy!=1);
+        c.bigSur=true;
+        VERIFY(!c.materialIcon(ic::home,{0,0,36,36},21,t.accent,.5f));
+        c.bigSur=false;
+        check(c.end());c.begin(t.bg);
         auto shortTitle=SearchTitle::fit(c,L"marzuz",262,125,38);
         VERIFY(shortTitle.size==38&&!shortTitle.wrap&&shortTitle.second==View::npos);
         auto compact=SearchTitle::fit(c,L"Và Thế Giới Đã Mất Đi Một Người Cô Đơn",279,54,30);
@@ -619,6 +753,34 @@ int wmain(int argc,wchar_t** argv) try {
         c.wave({460,70,300,28},.7f,4,11,t.accent,t.muted);
         if(argc>1)c.capture(argv[1]);
         check(c.end());
+        c.begin(t.surface);
+        constexpr wchar_t glyphs[]={ic::play_arrow,ic::skip_previous,ic::skip_next,ic::repeat,ic::shuffle,ic::favorite};
+        for(int row=0;row<6;++row)for(int col=0;col<=12;++col){
+            Rect cell{10.f+60*col,2.f+54*row,60,54};
+            c.mediaIcon(glyphs[row],cell,40,t.accent,col/12.f);
+        }
+        if(argc>2)c.capture(argv[2]);
+        check(c.end());
+        // Optional offline preview. It needs neither playback nor a user profile.
+        if(argc>3){
+            const auto palette=Theme::make(0x689ded,true);
+            constexpr const wchar_t* labels[]={L"Play / Pause",L"Previous",L"Next",L"Repeat",L"Shuffle",L"Like"};
+            for(int frame=0;frame<150;++frame){
+                c.begin(palette.bg);
+                for(int i=0;i<6;++i){
+                    Rect cell{10.f+260*(i%3),16.f+150*(i/3),260,106};
+                    float duration=i==0?8.f/30:i==5?10.f/30:i<3?.38f:.44f;
+                    const float t=frame/60.f-.25f-.06f*i;
+                    const bool reverse=t>=1.1f;
+                    float phase=std::clamp((t-(reverse?1.1f:0.f))/duration,0.f,1.f);
+                    if(reverse&&(i==0||i==5))phase=1-phase;
+                    c.mediaIcon(glyphs[i],cell,65,palette.accent,phase);
+                    c.text(labels[i],{cell.x,cell.b()-6,cell.w,28},16,palette.ink,550,Mid);
+                }
+                c.capture(fs::path(argv[3])/std::format(L"frame-{:03}.png",frame));
+                check(c.end());
+            }
+        }
     }
     DestroyWindow(hwnd);CoUninitialize();
     puts("Motion, geometry, HCT and Direct2D rendering passed.");

@@ -21,6 +21,150 @@ static void pluginBadge(Canvas& canvas,const plugins::Package& package,Rect r){
     canvas.gradient(r,r.w*.20f,Color::rgb(0x3994ff),Color::rgb(0x174dc0));
     canvas.icon(ic::grid_view,r,r.w*.53f,Color::rgb(0xffffff),true);
 }
+void App::beginStoreMotion(Rect surface){
+    using storeMotion::Change;
+    auto& m=storeMotionState;
+    const bool changedSize=m.viewport.w!=surface.w||m.viewport.h!=surface.h||m.apple!=canvas.bigSur;
+    if(!extensions.ready){m.scene={};m.outgoing={};return;}
+    const bool instant=reduce||cfg.preview||canvas.framebuffer()||
+                       (m.scene.seen&&changedSize);
+    auto& f=m.flight;
+    const bool leaving=extensions.selected.empty()&&!m.scene.route.id.empty();
+    if(!instant&&leaving)f.launch(m.scene.route.id,m.header,false);
+    const bool changed=m.scene.advance(extensions,dt,instant);
+    if(changed){
+        if(m.scene.kind==Change::Open){
+            f.featured=m.tappedArt.w>m.tappedArt.h*1.5f;
+            f.launch(extensions.selected,m.tappedArt,f.featured);
+        }else if((m.scene.kind==Change::Prompt||m.scene.kind==Change::Tab)&&m.header.w>0&&
+                 m.header.intersect(surface).h>0){
+            f.launch(extensions.selected,m.header,false);
+        }else if(m.scene.kind!=Change::Back){
+            f.id.clear();f.last={};f.from={};
+        }
+        m.tappedArt={};
+        for(auto& cursor:m.choices)cursor.ready=false;
+    }
+    if(instant||!m.scene.active()){f.id.clear();f.last={};}
+    f.to={};m.header={};
+    m.viewport=m.blendClip=surface;m.apple=canvas.bigSur;
+    if(instant||!m.scene.active())m.outgoing={};
+    if(changed){
+        if(m.scene.kind!=Change::Tab)m.tabs.ready=false;
+        if(m.scene.kind!=Change::File)m.files.ready=false;
+        if(m.scene.kind!=Change::Filter)m.categories.ready=false;
+        if(changedSize)m.rail.ready=false;
+        if(m.scene.kind==Change::Editor||m.scene.kind==Change::Entry)
+            for(int i=0;i<4;i++)m.groups[i].jump(!(extensions.collapsed&(1u<<i)));
+        if(!instant&&m.scene.kind!=Change::Entry&&canvas.hasPage(surface)){
+            // Reuse the last composited frame, including an interrupted transition.
+            // Never redraw an outgoing page or register its controls a second time.
+            canvas.swapPage(m.outgoing);
+        }else m.outgoing={};
+    }
+    moving|=m.scene.active();
+}
+void App::blendStoreMotion(Rect surface){
+    using storeMotion::Change;
+    auto& m=storeMotionState;
+    auto& scene=m.scene;
+    auto& f=m.flight;
+    auto item=f.to.w>0?extensions.find(f.id):nullptr;
+    if(m.outgoing.bitmap){
+        const float t=flow::smooth(scene.progress*1.76f);
+        const float outgoing=1-flow::smooth(scene.progress*2.75f);
+        const float incoming=flow::smooth((scene.progress-.19f)*2.7f);
+        const bool vertical=scene.kind==Change::Prompt;
+        const float travel=scene.kind==Change::File?10.f:scene.kind==Change::Open||scene.kind==Change::Back?34.f:18.f;
+        const float d=-scene.direction*t*travel;
+        Rect old=surface.move(vertical?0.f:d,vertical?d:0.f);
+        auto clip=m.blendClip.intersect(surface);
+        // Fade through the page colour instead of displaying two sets of
+        // overlapping text. Keep the stationary tab strip outside this pass.
+        if(incoming<1)canvas.box(clip,0,theme.surface.alpha(1-incoming));
+        auto layer=[&](Rect part){
+            if(outgoing<=0||part.w<=0||part.h<=0)return;
+            canvas.clip(part);
+            canvas.drawPreviewPane(m.outgoing,old,outgoing);
+            canvas.unclip();
+        };
+        // The old bitmap already contains the icon. Cut it out before
+        // drawing the live artwork so a second copy never trails behind.
+        auto hole=f.from.inset(-.65f).move(old.x-surface.x,old.y-surface.y).intersect(clip);
+        if(incoming>=1)m.outgoing={};
+        else if(!item||hole.w<=0||hole.h<=0)layer(clip);
+        else{
+            layer({clip.x,clip.y,clip.w,hole.y-clip.y});
+            layer({clip.x,hole.y,hole.x-clip.x,hole.h});
+            layer({hole.r(),hole.y,clip.r()-hole.r(),hole.h});
+            layer({clip.x,hole.b(),clip.w,clip.b()-hole.b()});
+        }
+    }
+    if(!item)return;
+    const auto& package=item->display();
+    auto art=f.sample(scene.progress);
+    float radius=std::lerp(art.h*(canvas.bigSur?.197f:.23f),canvas.bigSur?9.f:18.f,f.coverNow);
+    canvas.clip(surface);
+    // Keep a single subject while the wide cover folds into its icon.
+    const float cross=flow::smooth((f.coverNow-.065f)*8.f);
+    if(cross<.999f&&!pluginImage(package,"icon.png",art,radius))pluginBadge(canvas,package,art);
+    if(cross>.001f){
+        canvas.mask(art,radius,cross);
+        pluginImage(package,"cover.png",art,0);
+        canvas.unmask();
+    }
+    canvas.unclip();
+}
+bool App::storeLanding(const plugins::Package& package,Rect r,bool banner){
+    auto& m=storeMotionState;
+    auto& f=m.flight;
+    if(previewScope||!m.scene.active()||f.from.w<=0||f.id!=package.id)return false;
+    if(m.scene.kind==storeMotion::Change::Back&&f.featured!=banner)return false;
+    if(r.intersect(m.viewport).h<=0)return false;
+    f.to=r;f.coverTo=float(banner);
+    return true;
+}
+void App::storeEmblem(const plugins::Package& package,Rect r,float radius,bool header){
+    if(header&&!previewScope)storeMotionState.header=screen(r);
+    if(storeLanding(package,screen(r),false))return;
+    if(!pluginImage(package,"icon.png",r,radius))pluginBadge(canvas,package,r);
+}
+void App::storeFeedback(){
+    const auto& m=storeMotionState;
+    const float t=float(clock-m.tappedAt)/.31f;
+    if(t<0||t>=1||reduce||cfg.preview||modal||m.tap.w<=0||m.tap.h<=0)return;
+    // Keep a short highlight at the actual activation point even when
+    // a command replaces its own control before the first rendered frame.
+    moving=true;
+    if(m.tap.h>100)return;
+    auto r=m.tap;
+    if(auto c=byKey(m.tapKey);c&&c->frame==frame&&c->bounds.w>0&&
+       c->bounds.h>0&&std::abs(c->bounds.cy()-r.cy())<14)r=c->bounds;
+    const float flash=std::sin(3.14159265f*std::sqrt(t));
+    auto b=r.inset(-flash*1.5f);
+    canvas.box(b,std::min(b.h*.48f,canvas.bigSur?8.f:19.f),theme.accent.alpha(.14f*flash*(1-t)));
+}
+void App::storeArtwork(Control& n,const plugins::Package& p,Rect r,float radius){
+    n.artwork=screen(r);
+    if(storeLanding(p,n.artwork,true))return;
+    followPointer(n,r);
+    float lift=reduce?0:n.hover.unit(),down=reduce?0:n.press.unit();
+    float bleed=std::min(r.w,r.h)*(.043f*lift+.012f*down);
+    canvas.mask(r,radius);
+    pluginImage(p,"cover.png",r.inset(-bleed-1).move(-.8f*bleed*n.tiltX.get(),-.6f*bleed*n.tiltY.get()),0);
+    canvas.unmask();
+}
+void App::storeRefresh(Action act,Rect r,Color base,Color ink){
+    auto& n=node(act,r,L"Refresh catalog");
+    n.disabled=extensions.busy;
+    if(base.a>0)canvas.box(r,canvas.bigSur?7.f:r.h*.5f,base);
+    state(n,r,canvas.bigSur?7.f:r.h*.5f,ink);
+    const bool spin=n.disabled&&!reduce&&!previewScope&&!cfg.preview;
+    moving|=spin;
+    const float turn=spin?float(std::fmod(clock*380.,360.)):reduce?0:32*n.hover.unit()-60*n.press.unit();
+    canvas.rotatingIcon(ic::refresh,r,canvas.bigSur?19:18,ink,turn);
+}
+
 #include "plugin_code.inl"
 #include "plugin_studio.inl"
 void App::pluginStore(){
@@ -49,7 +193,13 @@ void App::pluginStore(){
         if(!settingsQuery.empty())button(A::ClearSearch,{field.r()-41,field.cy()-16,32,32},ic::close,L"Clear plugin search",{},theme.sub,18);
         y+=height+10;
     }
-    pluginPage(x,y,w,detail?Str{}:searchKey(trim(settingsQuery)));
+    {
+        const bool tabs=detail&&extensions.confirm==plugins::Cancel&&extensions.section!=plugins::Panel;
+        const bool chips=!detail&&!canvas.bigSur&&storeMotionState.scene.kind==storeMotion::Change::Filter&&
+                         (extensions.filter==plugins::Browse||extensions.filter==plugins::Categories);
+        ItemScope entry(*this,tabs||chips||previewScope?pose:pose.then(storeMotionState.scene.enter({x,y,w,scroller.h})));
+        pluginPage(x,y,w,detail?Str{}:searchKey(trim(settingsQuery)));
+    }
     endScroll(y+38);
 }
 
@@ -119,8 +269,11 @@ void App::pluginPage(float x,float& y,float w,View search){
         auto& e=*selected;
         if(s.confirm==ext::Cancel){pluginStudio(x,y,w,e);return;}
         auto& p=s.confirm==ext::Rollback?e.prior:s.confirm==ext::Remove?e.installed:e.display();
-        canvas.text(wide(p.name),{x,y,w,35},21,theme.ink,740);y+=40;
-        line(wide(p.author+"   ·   v"+p.version+"   ·   "+p.license+"   ·   API "+std::to_string(p.api)));
+        storeEmblem(p,{x,y,58,58},12,true);
+        canvas.text(wide(p.name),{x+72,y,w-72,33},21,theme.ink,740);
+        canvas.text(wide(p.author+"   ·   v"+p.version+"   ·   "+p.license+"   ·   API "+std::to_string(p.api)),
+                    {x+72,y+32,w-72,23},13,theme.sub,490);
+        y+=73;
         if(s.confirm!=ext::Cancel){
             const bool removing=s.confirm==ext::Remove;
             line(removing?L"Remove plugin and its settings?":L"Review access",33,true);
@@ -143,7 +296,7 @@ void App::pluginPage(float x,float& y,float w,View search){
     const bool categories=s.filter==ext::Categories;
     auto categoryTitle=categories?L"Categories":s.filter==ext::Updates?L"Updates":s.filter==ext::Installed?L"Installed":L"Discover";
     canvas.text(categoryTitle,{x,y,w-42,36},24,theme.ink,740);
-    button(action(ext::Refresh),{x+w-34,y,34,34},ic::refresh,L"Refresh catalog",{},blue,19);
+    storeRefresh(action(ext::Refresh),{x+w-34,y,34,34},{},blue);
     y+=47;
     if(categories){
         int columns=w<460?1:w<720?2:3;
@@ -153,8 +306,9 @@ void App::pluginPage(float x,float& y,float w,View search){
             auto& p=s.entries[i].display();
             if(s.entries[i].blocked||!seen.insert(p.category).second)continue;
             Rect r{x+(n%columns)*w/columns,y+(n/columns)*48.f,w/columns-18,46};
+            auto reveal=storeEnter(r,1+n);
             auto& c=node(action(ext::Category,i),r,wide(p.category),s.category==p.category);
-            canvas.box(r,5,blue.alpha(s.category==p.category?.105f:c.hover.unit()*.055f));
+            canvas.box(r,5,blue.alpha(.105f*c.select.unit()+c.hover.unit()*.055f));
             canvas.icon(p.allows("overlay")?ic::star:p.allows("theme")?ic::palette:ic::music_note,{r.x+4,r.y,34,46},23,
                 Color::rgb(p.allows("overlay")?0xf78b26:0x169aff),true);
             canvas.text(wide(p.category),{r.x+46,r.y,r.w-48,46},14,theme.ink,550);
@@ -178,17 +332,25 @@ void App::pluginPage(float x,float& y,float w,View search){
         if(!shown&&s.filter==ext::Browse&&search.empty()&&p.bundle&&p.bundle->images.contains("cover.png")){
             float height=std::min(285.f,w*.315f);
             Rect card{x,y,w,height};
-            node(action(ext::Details,i),card,wide(p.name));
-            pluginImage(p,"cover.png",card,9);y+=height+22;
+            auto reveal=storeEnter(card,1);
+            auto& feature=node(action(ext::Details,i),card,wide(p.name));
+            storeArtwork(feature,p,card.inset(reduce?0:2*feature.press.unit()),9);
+            y+=height+22;
             line(L"Featured plugins",36,true);
         }
         Rect r{x+(shown%columns)*(tile+26),y,tile,88};
         if(++shown%columns==0)y+=89;
         if(screen(r).intersect(scroller).h<=0)continue;
+        auto reveal=storeEnter(r,shown+1);
         auto& c=node(action(ext::Details,i),r,wide(p.name));
-        canvas.box(r,7,theme.ink.alpha(c.hover.unit()*.04f));
+        const float push=reduce?0.f:c.press.unit();
+        auto squeeze=1-.014f*push;
+        ItemScope pressMotion(*this,pose.then({r.cx()*(1-squeeze),r.cy()*(1-squeeze),squeeze}));
+        canvas.box(r,7,theme.ink.alpha(c.hover.unit()*.04f+push*.05f));
         Rect badge{r.x+3,r.y+13,62,62};
-        if(!pluginImage(p,"icon.png",badge,12))pluginBadge(canvas,p,badge);
+        if(!reduce)badge=badge.inset(2*c.press.unit()-1.15f*c.hover.unit()).move(0,-1.7f*c.hover.unit());
+        c.artwork=screen(badge);
+        storeEmblem(p,badge,12);
         canvas.text(wide(p.name),{r.x+80,r.y+9,tile-180,26},16,theme.ink,670);
         canvas.text(wide(p.description),{r.x+80,r.y+34,tile-180,20},13,theme.sub);
         auto version=e.update()?"Installed "+e.installed.version+"  →  "+e.offered.version:p.version;
@@ -196,7 +358,8 @@ void App::pluginPage(float x,float& y,float w,View search){
         auto label=e.blocked?L"Blocked":!p.compatible()?(p.edition=="full"?L"Full only":p.edition=="lite"?L"Lite only":L"Unavailable"):
             e.update()?L"Update":e.installed?L"Open":L"Get";
         Rect tag{r.r()-86,r.cy()-14,82,28};
-        canvas.box(tag,12,blue.alpha(.09f));canvas.text(label,tag,13,blue,700,Mid);
+        if(!reduce)tag=tag.inset(1.5f*c.press.unit());
+        canvas.box(tag,12,blue.alpha(.09f+.055f*c.hover.unit()));canvas.text(label,tag,13,blue,700,Mid);
         canvas.line(r.x+80,r.b(),r.r(),r.b(),1,theme.ink.alpha(.10f));
     }
     if(shown%columns)y+=89;

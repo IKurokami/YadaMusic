@@ -3,6 +3,15 @@
 #include "ui/dock_motion.h"
 
 namespace pm::home {
+// The triangle carries more ink on its left. Ease out the optical
+// correction as the two symmetrical pause bars appear.
+inline void playBadge(Canvas& canvas,Rect badge,float paused,Color ink){
+    float d=std::min(badge.w,badge.h);
+    float t=std::clamp(paused,0.f,1.f);
+    float size=d*.655f;
+    canvas.play(badge.center(size,size).move(d*.052f*(1-t),0),t,ink);
+}
+
 struct CellFade {
     Canvas& canvas;
     bool fade;

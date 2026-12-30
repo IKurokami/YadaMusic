@@ -198,6 +198,7 @@ void App::markPlayed(){
     request();
 }
 void App::switched(bool count){
+    upNext.swipe={};
     // A lyrics-only session can rotate hundreds of layouts without any
     // cover uploads (the usual trigger for deferred cache maintenance).
     if(canvas.crowded())scheduleTrim();

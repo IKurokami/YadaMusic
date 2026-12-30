@@ -132,7 +132,8 @@ void Canvas::glass(Rect r,Color tint,const Lens& l){
     auto region=area.inset(-22.f).intersect({0,0,w(),h()});
     D3D11_BOX source{UINT(region.x*s),UINT(region.y*s),0,
         std::min(width,UINT(std::ceil(region.r()*s))),std::min(height,UINT(std::ceil(region.b()*s))),1};
-    const bool mipmaps=l.material==Lens::Material::Taskbar||l.material==Lens::Material::FolderBackdrop;
+    const bool mipmaps=l.material==Lens::Material::Taskbar||l.material==Lens::Material::FolderBackdrop||
+                       l.material==Lens::Material::FrostedPanel;
     const UINT headroom=l.material==Lens::Material::Cover?UINT(std::ceil(6*s)):0;
     g.reserve(d3.Get(),source.right-source.left+headroom,source.bottom-source.top,mipmaps);
     auto shape=[s](Rect v){return Surface::Row{v.cx()*s,v.cy()*s,v.w*s*.5f,v.h*s*.5f};};

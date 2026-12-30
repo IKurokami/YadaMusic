@@ -4,8 +4,9 @@
 #include "ui/cover_frame.h"
 #include "ui/lift.h"
 #include "ui/dock_motion.h"
+#include "ui/player_stage.h"
 namespace pm {
-void App::transport(Rect r,taskbar::Flight* transfer){
+void App::transport(Rect r,taskbar::Flight* transfer,float emphasis){
     bool pause=playing||playPending;
     bool noSkip=together.guest()&&!together.status.can(lan::SkipSongs);
     bool noPlay=together.guest()&&!together.status.can(lan::PlayPause);
@@ -20,7 +21,9 @@ void App::transport(Rect r,taskbar::Flight* transfer){
             buttons[i].offsetY=(pulse.flight.at(4+i)-pulse.flight.at(9))*66;
     }
 #endif
-    if(canvas.bigSur)r=r.center(std::min(212.f,r.w),r.h);
+    for(auto& part:buttons)part.emphasis=emphasis;
+    buttons[1].weight+=.38f*emphasis;
+    if(canvas.bigSur)r=r.center(std::min(212.f+74*emphasis,r.w),r.h);
     connected(r,buttons,false,14,1,transfer);
 }
 void App::volumeBar(Rect hit,float s){
@@ -62,37 +65,23 @@ void App::seekBar(Rect r){
     }
 }
 namespace {
-struct PlayerPlacement {
-    Rect album,title,byline,seek,buttons,actions;
-    float font=24;
-    bool landscape=false;
-};
-PlayerPlacement bigPlacement(Rect r,bool full,float aspect=1.f){
+using PlayerPlacement=playerStage::Placement;
+PlayerPlacement sideLayout(Rect r,float aspect){
     aspect=std::clamp(aspect,1.f,16.f/9.f);
     PlayerPlacement p;
-    p.landscape=full&&(r.w>810||(r.w>=570&&r.w>r.h*1.03f));
     r.h-=65;
     bool tight=r.h<650;
     auto inner=r.inset(std::clamp(r.w*.066f,18.f,32.f));
-    if(p.landscape){
-        inner.x=r.x+r.w*.514f;inner.w=r.r()-inner.x-(r.w>890?44.f:21.f);
-        if(inner.w>510)inner=inner.center(510,inner.h);
-    }
     float controls=tight?233.f:281.f;
     float maxArt=std::max(65.f,r.h-71-controls-16);
     // Reserve the entire volume capsule up front. Hovering the fader must
     // never resize the cover, move the title or change the playback targets.
     float s=std::min({inner.w,maxArt,r.w-76});
-    if(p.landscape)s=std::min(r.w*.5f-70,r.h-78);
-    float aw=s,ah=s/aspect;
-    if(ah>maxArt&&!p.landscape){ah=maxArt;aw=ah*aspect;}
-    if(p.landscape&&ah>r.h-78){ah=r.h-78;aw=ah*aspect;}
-    float start=p.landscape?r.cy()-ah*.5f+12:r.y+65+std::max(0.f,(maxArt-ah)*.35f);
-    p.album={(p.landscape?r.x+r.w*.255f:r.cx())-aw*.5f-14,start+(p.landscape?30:0),aw,ah};
-    float y=p.landscape?r.cy()-controls*.5f+24:std::max(p.album.b()+10,r.b()-controls-9);
+    float start=r.y+65+std::max(0.f,(maxArt-s/aspect)*.35f);
+    p.album={r.cx()-s*.5f-14,start,s,s/aspect};
+    float y=std::max(p.album.b()+10,r.b()-controls-9);
     float x=inner.x,w=inner.w;
     p.title={x,y,w,36};p.byline={x,y+34,w,26};
-    p.font=full&&w>360?29.f:24.f;
     y+=tight?63:72;
     p.seek={x,y,w,32};y+=32+(tight?30:39);
     p.buttons={x,y,w,tight?48.f:62.f};y=p.buttons.b()+(tight?10:15);
@@ -153,7 +142,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     bool onCover=lyricMix>.001f;
     // The music layout has a single compact transport, floating over the
     // shelves. Expanded playback and the taskbar use the full player below.
-    if(canvas.bigSur&&!transfer&&!renderingTaskbarPanel&&!immersive&&!onCover&&grown<.035f){
+    if(canvas.bigSur&&!transfer&&!renderingTaskbarPanel&&!immersive&&!onCover&&grown<=.0001f){
         hitClip=r;
         upNext.rows=upNext.handle=upNext.chips={};
         panelLyrics.bounds={};
@@ -222,10 +211,11 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     float open=std::lerp(travel.vertical,1.f,grown);
     // Shield the controls from the moving page until the glass dock lands.
     float opaque=std::max(enter(open,.19f,.96f),enter(split,.01f,.27f)*(1-grown));
+    opaque=std::max(opaque,enter(grown,.02f,.58f));
     auto corners=renderingTaskbarPanel?groups::Corners{{0,0},{0,0}}:
         paneCorners(presentedPage(),1,immersive?0.f:paneRadius*(1-lyricMix));
     if(canvas.bigSur&&!renderingTaskbarPanel&&!onCover&&!immersive){
-        float corner=std::lerp(33.f,18.f,enter(grown,0,.44f));
+        float corner=std::lerp(bottom.h*.5f,0.f,enter(grown,0,1));
         corners={{corner,corner},{corner,corner}};
     }
     // Crossfade the mini-player lens into the large player's own surface.
@@ -250,16 +240,24 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
         if(canvas.bigSur)canvas.box(r,0,theme.player.alpha(opaque));
         else canvas.gradient(r,0,theme.panel.alpha(.64f*opaque),tint.alpha(.76f*opaque),true);
     }
+    if(grown>0&&!renderingTaskbarPanel&&!highContrast){
+        float light=enter(grown,.02f,.94f)*(1-lyricMix);
+        auto dye=mix(theme.accent,Color::rgb(seed),.66f);
+        auto pool=mix(theme.alt,dye,.29f);
+        canvas.gradient(r,0,dye.alpha((dark?.18f:.12f)*light),theme.bg.alpha(.72f*light),true);
+        canvas.glow({r.x-.22f*r.w,r.y-.32f*r.h,r.w*.95f,r.h*1.36f},dye.alpha(.38f*light));
+        canvas.glow({r.x+.46f*r.w,r.y+.49f*r.h,r.w*.82f,r.h*.97f},pool.alpha((dark?.16f:.13f)*light));
+    }
     if(onCover)canvas.box(r,0,Color::rgb(0x000000).alpha(lyricMix));
     Canvas::GlassItems lit(canvas,panelBackground?1-opaque:0);
     const Rect playerSurface=r;
     const bool hasCaption=!canvas.bigSur&&!renderingTaskbarPanel&&!transfer&&!immersive;
-    if(hasCaption){
-        // Keep a draggable caption strip inside the full-height player.
+    if(hasCaption||(canvas.bigSur&&!renderingTaskbarPanel&&!transfer&&!immersive)){
+        // The expanded surface owns the caption in either layout.
         auto reserve=[](Rect& bounds,float height){bounds.y+=height;bounds.h-=height;};
-        reserve(side,38);
+        if(hasCaption)reserve(side,38);
         reserve(full,38*(1-lyricMix));
-        reserve(r,38*open*(1-lyricMix));
+        reserve(r,38*(hasCaption?open:grown)*(1-lyricMix));
     }
     // Derive all three resting geometries before interpolation. Changing
     // orientation while the player expands must not change its target midway.
@@ -268,7 +266,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     const float remixLeft=92+helpSlot+remixWidth+4;
     const auto docked=canvas.bigSur?musicPlacement(bottom):smallPlacement(bottom,remixLeft+10);
     const float aspect=videoAspect.get();
-    auto normal=bigPlacement(side,false,aspect);
+    auto normal=sideLayout(side,aspect);
     // Side queue shrinks the playing artwork and pushes live controls UP to
     // the top above the rising queue (no duplicate cover inside the queue).
     const float sideQueue=upNext.lift.unit()*split*(1-grown);
@@ -297,14 +295,50 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
         normal.seek=mix(normal.seek,{x+43,y+53,w-86,26},sideQueue);
         normal.buttons=mix(normal.buttons,{x+53,y+82,w-106,44},sideQueue);
     }
-    const auto big=bigPlacement(full,true,aspect);
-    auto path=[&](Rect a,Rect b,Rect c){return mix(travel.place(a,b),c,grown);};
+    const auto big=playerStage::layout(full,aspect);
+    const bool stageQueue=grown>=.94f&&!onCover&&!renderingTaskbarPanel;
+    const float reveal=stageQueue?upNext.lift.unit():0.f;
+    if(stageQueue)upNext.beginStage(current,int(playback.cursor),!reduce&&nowArt.unit()<1);
+    else upNext.resetStage();
+    const bool canFly=stageQueue&&!reduce&&nowArt.unit()<1&&
+                      (big.landscape||reveal<.01f)&&!videoShowing()&&std::abs(artSwipe.x)<.001f;
+    const auto& swipe=upNext.swipe;
+    const bool swiping=stageQueue&&swipe.step&&previousCover==swipe.source&&
+                       std::abs(artSwipe.x)<.0005f&&nowArt.unit()<1;
+    const float slide=swiping?playerStage::slide(swipe.distance,nowArt.unit()):nowArt.unit();
+    const bool airborne=canFly&&!swiping&&upNext.takeoff.w>0;
+    auto& backCover=upNext.returning;
+    // The old slot must still identify the same occurrence after a queue edit.
+    if(!canFly||backCover.id!=previousCover||size_t(backCover.slot)>=playback.queue.size()||
+       playback.queue[backCover.slot]!=backCover.id||!available(backCover.id))backCover={};
+    if((airborne||backCover.id)&&flying==current)flying=0;
+    const float simple=enter(grown,.08f,.68f);
+    // All curves use the live spring coordinate, never the direction flag.
+    // Let the sleeve clear the right column before lifting its labels.
+    const float lift=big.landscape?std::lerp(grown,grown*grown*grown,split):grown;
+    auto path=[&](Rect a,Rect b,Rect c){
+        auto origin=travel.place(a,b);
+        auto bounds=mix(origin,c,grown);
+        bounds.y=std::lerp(origin.y,c.y,lift);
+        return bounds;
+    };
     // The cover follows the leading edge, but scales with the available
     // height on both axes. Keep the lift arc for full-screen expansion only.
     auto sleeve=travel.place(docked.album,normal.album);
     sleeve.w=std::lerp(docked.album.w,normal.album.w,travel.vertical);
     artRect=mix(sleeve,big.album,grown);
+    if(big.landscape&&split>0){
+        // Translate the right-hand sleeve first. Enlarging too early would
+        // sweep the volume rail across the title during the turn.
+        const float resize=std::lerp(grown,enter(grown,.39f,1.f),split);
+        artRect.w=std::lerp(sleeve.w,big.album.w,resize);
+        artRect.h=std::lerp(sleeve.h,big.album.h,resize);
+        artRect.y=std::lerp(sleeve.y,big.album.y,resize);
+    }
     auto arc=4*grown*(1-grown)*(1-split);
+    if(canvas.bigSur&&!renderingTaskbarPanel){
+        artRect.x=std::max(r.x+9,std::lerp(sleeve.x,big.album.x,1-(1-grown)*(1-grown)));
+    }
     artRect.y=std::max(r.y+9,artRect.y-65*arc);
     if(onCover)artRect=mix(artRect,stagePlacement(full),lyricMix);
     const bool sideVideo=videoShowing()&&split>.05f&&grown<.99f&&!onCover;
@@ -313,7 +347,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     // a second rectangle inside the bleeding video.
     const float heroShape=sideVideo?enter(split,.45f,1.f)*(1.f-enter(compact,0.f,1.f))*(1.f-enter(grown,0.f,.85f)):0.f;
     const float dissolve=enter(heroShape,.35f,1.f);
-    const float heroH=heroShape>0?std::min(r.h*.62f,std::max(bigPlacement(side,false,aspect).byline.b()-r.y+44.f,r.w*.78f)):0.f;
+    const float heroH=heroShape>0?std::min(r.h*.62f,std::max(sideLayout(side,aspect).byline.b()-r.y+44.f,r.w*.78f)):0.f;
     const Rect heroFullRect{r.x,r.y,r.w,heroH};
     const Rect heroRect=mix(artRect,heroFullRect,heroShape);
     const float heroRad=std::lerp(std::min(28.f,artRect.w*.165f),0.f,heroShape);
@@ -341,16 +375,20 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
                 tint.alpha(0),tint.alpha(.62f*dissolve),true);
         }
     }
-    bool large=expanded;
+    bool large=grown>.5f;
     layer(enter(open,.56f,.94f)*(1-enter(lyricMix,0,.36f)),[&]{
         float top=r.y+16-11*(1-open);
         // Keep the collapse button attached to the moving player, on the
         // same centre line as the native caption controls once docked.
-        float dockedHeader=hasCaption?open*(1-grown):0.f;
+        float dockedHeader=hasCaption?open:0.f;
         float captionY=playerSurface.y+roomMotion::windowButton(0,canvas.w(),{},0).cy()-framePad-19;
-        button({A::Expand,1},{r.x+17,std::lerp(top,captionY,dockedHeader),38,38},large?ic::close_fullscreen:ic::keyboard_arrow_down,
-            large?L"Collapse player":L"Minimize player",theme.surface.alpha(.68f),ink,22);
-        bool switchable=!large&&split>.5f&&(renderingTaskbarPanel||dest.page!=Page::Lyrics);
+        button({A::Expand,1},{r.x+17,std::lerp(top,captionY,dockedHeader),38,38},ic::keyboard_arrow_down,
+            large?L"Collapse player":L"Minimize player",theme.surface.alpha(.68f*(1-simple)),ink,22);
+    });
+    layer((1-simple)*enter(open,.56f,.94f)*(1-enter(lyricMix,0,.36f)),[&]{
+        float top=r.y+16-11*(1-open);
+        float dockedHeader=hasCaption?open:0.f;
+        bool switchable=split>.5f&&(renderingTaskbarPanel||dest.page!=Page::Lyrics);
         const Part tools[]{
             {A::PanelLyrics,ic::mic,panelLyrics.enabled?L"Show artwork in Now Playing":L"Show lyrics in Now Playing",panelLyrics.enabled,Tone::Track},
             {A::Timer,stopAt?ic::bedtime:ic::timer,L"Sleep timer",stopAt>0,Tone::Track},
@@ -359,7 +397,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
         auto group=std::span(tools).subspan(switchable?0:1);
         float width=44.f*group.size();
         float labelInset=std::lerp(63.f,20.f,dockedHeader);
-        Rect label{r.x+labelInset,top,r.w-labelInset-25-width-(large?46:0),38};
+        Rect label{r.x+labelInset,top,r.w-labelInset-25-width,38};
         if(switchable&&panelLyrics.enabled){
             if(together.status.live){
                 roomBadge({label.x,top,label.w-43,38},RoomEntry::Player);
@@ -371,8 +409,6 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
             animatedIcon(openList,ic::open_in_full,{label.r()-28,top,20,38},17,ink);
         }else if(together.status.live)roomBadge({label.x,top,std::min(180.f,label.w),38},RoomEntry::Player);
         else canvas.text(L"Now playing",label,15,ink,680);
-        if(large)button(A::Fullscreen,{r.r()-151,top,38,38},immersive?ic::close_fullscreen:ic::open_in_full,
-            immersive?L"Exit full screen":L"Full screen",theme.surface.alpha(.68f),ink,20);
         connected({r.r()-17-width,top,width,40},group);
     });
     auto firstControl=visible.size();
@@ -381,9 +417,9 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
         queueSheet(r,firstControl);
         canvas.unmask();return;
     }
-    if(fullTray&&!(big.landscape&&grown>.999f)){
+    if(fullTray&&!stageQueue&&!(big.landscape&&grown>.999f)){
         auto area=r;area.y+=62;area.h-=62;
-        queueSheet(area,firstControl);
+        queueSheet(area,firstControl,false,enter(grown,.32f,.94f));
         canvas.unmask();
         return;
     }
@@ -399,10 +435,23 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     else artworkButton.hideTooltip=true;
     float hover=onCover?0:artworkButton.hover.unit(),down=onCover?0:artworkButton.press.unit();
     auto crop=artRect.inset(down*std::min(5.f,artRect.w*.035f));
+    auto sleevePhoto=[&](Rect bounds,float fraction){
+        float depth=std::max(hover,std::abs(fraction));
+        float margin=reduce?0:bounds.w*std::lerp(.048f,.031f,grown)*depth;
+        return bounds.inset(-margin).move(
+            margin*std::clamp(-fraction-.78f*artworkButton.tiltX.get(),-1.f,1.f),
+            -margin*.83f*artworkButton.tiltY.get());
+    };
     bool carrying=!heroSurface&&peek.key==artworkButton.key;
     if(carrying)artworkButton.artwork=crop;
     float radius=std::lerp(canvas.bigSur?std::min(10.f,crop.w*.15f):std::min(28.f,crop.w*.165f)+hover*4-4*down,CoverFrame::radius(crop),lyricMix);
-    float cardAlpha=heroShape>.001f?0.f:1.f;
+    const float sleeveAlpha=big.landscape?1.f:1-enter(reveal,.20f,.70f);
+    float cardAlpha=heroShape>.001f?0.f:sleeveAlpha;
+    if(renderingTaskbarPanel||desktopLaunch||cfg.preview){
+        launchParts={};
+        if(cardAlpha>.005f)launchParts[0]=artRect;
+    }
+    if(sleeveAlpha<.52f)artworkButton.disabled=true;
     if(!metrics.presents)startup::once(startup::log.artStart);
     if((!flying||flying!=current)&&cardAlpha>.005f){
         LiftOrigin origin(*this,artworkButton);
@@ -411,11 +460,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
         auto slice=[&](Id id,float fraction,bool full){
             if(!id||std::abs(fraction)>=1)return;
             auto bounds=crop.move(fraction*crop.w,0);
-            float depth=std::max(hover,std::abs(fraction));
-            float margin=reduce?0:crop.w*.048f*depth;
-            auto photo=bounds.inset(-margin).move(
-                margin*std::clamp(-fraction-.78f*artworkButton.tiltX.get(),-1.f,1.f),
-                -margin*.83f*artworkButton.tiltY.get());
+            auto photo=sleevePhoto(bounds,fraction);
             if(carrying&&id==current){peek.image=photo;peek.imageRadius=radius;}
             canvas.clip(bounds);
             if(id==current&&videoShowing()&&open>.05f)drawVideoCover(photo,0);
@@ -423,10 +468,27 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
             canvas.box(bounds,0,theme.bg.alpha(.25f*std::abs(fraction)));
             canvas.unclip();
         };
-        if(std::abs(artSwipe.x)>.0005f&&playback.queue.size()>1){
+        if(swiping){
+            // Keep the same two images and direction as the last drag frame.
+            // Previous folds the outgoing image into its own queue slot below.
+            if(backCover.id&&swipe.step<0){
+                const float settle=playerStage::arrival(nowArt.unit());
+                slice(current,(swipe.distance-1)*(1-settle),true);
+            }else{
+                slice(previousCover,-swipe.step*slide,true);
+                slice(current,swipe.step*(1-slide),true);
+            }
+        }else if(backCover.id){
+            // Uncover the previous song underneath the departing sleeve.
+            slice(current,0,true);
+        }else if(airborne){
+            // Keep the previous sleeve underneath until the incoming art lands.
+            if(previousCover&&available(previousCover))slice(previousCover,0,true);
+            else canvas.box(crop,radius,theme.surface);
+        }else if(std::abs(artSwipe.x)>.0005f&&playback.queue.size()>1){
             auto direction=artSwipe.x>0?-1:1;
             auto index=(playback.cursor+playback.queue.size()+direction)%playback.queue.size();
-            slice(current,artSwipe.get(),true);slice(playback.queue[index],artSwipe.get()+direction,false);
+            slice(current,artSwipe.get(),true);slice(playback.queue[index],artSwipe.get()+direction,stageQueue);
         }else if(previousCover&&previousCover!=current&&available(previousCover)&&nowArt.unit()<1){
             slice(previousCover,-trackDirection*nowArt.unit(),true);
             slice(current,trackDirection*(1-nowArt.unit()),true);
@@ -441,14 +503,15 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     // Direct3D samples the just-rendered artwork outside all D2D layers.
     canvas.unmask();
     lift::Motion motion(artworkButton.bounds,carrying?peek.open.unit():0.f);
-    auto visibility=motion.compact()*(1.f-enter(compact,0.f,.28f));
+    auto visibility=motion.compact()*(1.f-enter(compact,0.f,.28f))*sleeveAlpha;
     auto visibleCrop=crop.move(0,motion.dy);
     if(!onCover&&dissolve<=.5f){
         auto count=visible.size();
         // Reveal the glass shoulder after the sleeve lands, in either direction.
         float rail=renderingTaskbarPanel&&transfer?CoverFrame::volumeReveal(transfer->p):1.f;
         if(visibility>0&&rail>0&&cardAlpha>.05f&&!(renderingTaskbarPanel&&flying==current))
-            coverGlass(visibleCrop,radius,open,false,visibility*cardAlpha*rail);
+            coverGlass(visibleCrop,radius,open,false,visibility*cardAlpha*rail*
+                       (canvas.bigSur&&!renderingTaskbarPanel?enter(grown,.10f,.69f):1.f));
         if(carrying)visible.resize(count);
     }else if(onCover){
         // D3D samples the original artwork before text and outside D2D layers.
@@ -490,208 +553,274 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     }
     // Only the secondary actions fade out when the layout rotates. The shared
     // title, transport, art and progress track move to their new positions.
-    auto detail=enter(open,.64f,.97f);
-    auto titleRect=path(docked.title,normal.title,big.title);
-    if(!metrics.presents)startup::once(startup::log.artEnd);
-    auto artistRect=path(docked.byline,normal.byline,big.byline);
-    auto buttons=path(docked.buttons,normal.buttons,big.buttons);
-    auto sliderRect=path(docked.seek,normal.seek,big.seek);
-#if YADA_FULL
-    if(dest.page==Page::Osu&&pulse.flight.live()){
-        auto wave=[&](int i){return (pulse.flight.at(i)-pulse.flight.at(9))*46;};
-        titleRect.y+=wave(5);
-        artistRect.y+=wave(7);
-        sliderRect.y+=wave(8);
-    }
-#endif
-    // While the caption is beside the sleeve, bound it by the live cover
-    // and transport, not the two unrelated endpoint column widths.
-    if(split>0&&split<1&&grown<1){
-        // As the sleeve rounds the corner, slide the buttons clear of its
-        // volume tab before letting the two settle on the same baseline.
-        float overlap=artRect.r()+36-buttons.x;
-        float room=std::max(0.f,r.b()-buttons.b()-10);
-        float drop=std::clamp(artRect.b()+10-buttons.y,0.f,room);
-        buttons.y+=drop*enter(overlap,-24,4)*(1-grown);
-        float avoid=enter(artRect.b()+10-buttons.y,0,10)*(1-grown);
-        float shiftRight=std::max(0.f,overlap)*avoid;
-        buttons.x+=shiftRight;
-        buttons.w=std::max(0.f,std::min(buttons.w,r.r()-buttons.x-14));
-        float beside=(1-enter(travel.vertical,.31f,.48f))*(1-grown);
-        float align=enter(split,.13f,.44f)*beside;
-        float dy=(artRect.cy()-(titleRect.y+artistRect.b())*.5f)*align;
-        titleRect.y+=dy;artistRect.y+=dy;
-        float space=enter(buttons.y-artistRect.b(),2,26);
-        float reserve=std::max(0.f,artRect.r()+154-buttons.x);
-        buttons.x+=reserve*(1-space)*beside;
-        buttons.w=std::max(0.f,std::min(buttons.w,r.r()-buttons.x-14));
-        float right=std::lerp(titleRect.r(),std::lerp(buttons.x-14,r.r()-24,space),beside);
-        titleRect.x=std::lerp(titleRect.x,artRect.r()+33,beside);
-        titleRect.w=std::max(0.f,right-titleRect.x);
-    }
-    auto extra=mix(normal.actions,big.actions,grown);
-    bool cross=big.landscape&&grown>0&&grown<1;
-    auto roomBesideArt=[&](Rect& box){
-        if(!cross||box.y>artRect.b()+6||box.x>=artRect.r()+12)return;
-        float left=std::lerp(box.x,artRect.r()+15,enter(artRect.b()+6-box.y,0,54));
-        box.w=std::max(0.f,box.r()-left);box.x=left;
-    };
-    roomBesideArt(buttons);
-    roomBesideArt(sliderRect);
-    roomBesideArt(extra);
-    roomBesideArt(titleRect);
-    artistRect.x=titleRect.x;artistRect.w=titleRect.w;
-    auto w=titleRect.w;
-    float reserve=detail*(w>258?91:45);
-    float captionWidth=w-reserve;
-    float font=std::lerp(std::lerp(docked.font,normal.font,split),big.font,grown);
-    float shift=trackDirection*19*(1-nowArt.unit())+15*artSwipe.get();
-    float captionFade=1-enter(open,.13f,.36f)+enter(open,.55f,.84f);
-    float dockFade=1-enter(travel.vertical,.21f,.31f)+enter(travel.vertical,.48f,.77f);
-    float readability=enter(captionWidth,40,80)*std::lerp(dockFade,captionFade,enter(grown,0,.12f));
-    if(renderingTaskbarPanel||desktopLaunch||cfg.preview){
-        launchParts[0]=artRect;
-        launchParts[1]=titleRect;launchParts[2]=artistRect;
-        launchParts[1].w=launchParts[2].w=std::max(0.f,captionWidth);
-        for(int i=0;i<3;++i)launchParts[3+i]={buttons.x+i*buttons.w/3,buttons.y,buttons.w/3,buttons.h};
-    }
     const float secondary=transfer?enter(transfer->p,.925f,.995f):1.f;
-    if(transfer){
-        transfer->title=titleRect;transfer->artist=artistRect;
-        transfer->title.w=transfer->artist.w=captionWidth;
-        transfer->font=font;transfer->buttons=buttons;
-    }else layer(readability,[&]{
-        auto opacity=nowArt.unit();
-        auto titleBox=titleRect;auto byBox=artistRect;
-        titleBox.w=byBox.w=captionWidth;
-        if(previousCover&&previousCover!=current&&opacity<.95f){
-            if(auto last=song(previousCover)){
-                auto prevShift=-trackDirection*15*opacity;
-                canvas.text((artistFirst?last->artist:last->title),titleBox.move(prevShift,0),font,ink.alpha(1-opacity),760);
-                canvas.text((artistFirst?last->title:last->artist),byBox.move(prevShift*.62f,0),14+1.5f*open,sub.alpha(1-opacity),520);
-            }
+    // The large queue shares the backdrop with the transport. Fold the
+    // controls away before its rows arrive instead of hiding them with a sheet.
+    layer(1-enter(reveal,0,.32f),[&]{
+        auto detail=enter(open,.64f,.97f);
+        auto titleRect=path(docked.title,normal.title,big.title);
+        if(!metrics.presents)startup::once(startup::log.artEnd);
+        auto artistRect=path(docked.byline,normal.byline,big.byline);
+        auto buttons=path(docked.buttons,normal.buttons,big.buttons);
+        auto sliderRect=path(docked.seek,normal.seek,big.seek);
+        if(canvas.bigSur&&grown>0&&!renderingTaskbarPanel){
+            // Slide playback under the lifting sleeve, then arc into the column.
+            float across=1-(1-grown)*(1-grown);
+            buttons.x=std::lerp(docked.buttons.x,big.buttons.x,across);
+            buttons.y=std::lerp(docked.buttons.y,big.buttons.y,grown*grown);
         }
-        auto& songTitle=node({together.temporary.contains(current)?A::FindRecording:(artistFirst?A::OpenArtist:A::OpenAlbum),current},titleBox,primaryText);
-        titleLine(songTitle,primaryText,titleBox.move(shift,0),font,mix(ink,theme.accent,songTitle.hover.unit()*.72f).alpha(opacity),700+int(60*open));
-        if(keyboard&&focus==songTitle.key)focusLayer(titleBox,9,theme.accent,2);
-        auto subtitle=mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset?
-            std::format(L"{:.2f}× · {} · {}",resolveSpeed(fx,mixState).ratio(),mixTitle(),secondaryText):secondaryText;
-        if(together.status.live)subtitle=roomCredit(playback.cursor,subtitle,false);
-        if(playing&&audio->transition)subtitle=L"Auto Remix · "+subtitle;
-        auto& by=node({together.temporary.contains(current)?A::FindRecording:(artistFirst?A::OpenAlbum:A::OpenArtist),current},byBox,subtitle);
-        auto byInk=mix(sub,theme.accent,by.hover.unit()).alpha(opacity);
-        auto activeSong=together.status.music.current();
-        if(together.status.live&&captionWidth<164&&activeSong&&!activeSong->addedBy.empty()){
-            // The compact dock has space for the contributor's name or
-            // the lead-in, but rarely both. Keep the full label in UIA.
-            auto compact=byBox.move(shift*.55f,0);
-            canvas.icon(ic::playlist_add,{compact.x,compact.y,16,compact.h},15,byInk,true);
-            compact.x+=19;compact.w=std::max(0.f,compact.w-19);
-            titleLine(by,activeSong->addedBy,compact,13.5f+open,byInk,620);
-        }else titleLine(by,subtitle,byBox.move(shift*.55f,0),14+1.5f*open,byInk,520);
-        if(keyboard&&focus==by.key)focusLayer(byBox,9,theme.accent,2);
-    });
-    layer(secondary*detail*enter(w,97,198),[&]{
-        auto y=titleRect.y+7-4*compact;
-        bool remote=together.temporary.contains(current);
-        if(w>258)connected({titleRect.r()-86,y,86,42},{
-            {{remote?A::FindRecording:A::Like,current},remote?ic::search:ic::favorite,remote?L"Find recording":t->liked?L"Unlike":L"Like",t->liked,Tone::Track},
-            {{A::More,current},ic::more_vert,L"Current song options",false,Tone::Track}
-        });else button({A::More,current},{titleRect.r()-41,y,41,42},ic::more_vert,L"Current song options",theme.surface,ink);
-    });
-    if(!metrics.presents)startup::once(startup::log.labels);
-    float dockVisible=1-enter(std::lerp(travel.horizontal,1.f,grown),.07f,.31f);
-    if(!canvas.bigSur)layer(dockVisible,[&]{
-        const float cy=r.cy()+(docked.buttons.cy()-bottom.cy());
-        auto shiftControl=[&](int index){
 #if YADA_FULL
-            if(dest.page==Page::Osu)return (pulse.flight.at(index)-pulse.flight.at(9))*62.f;
-#endif
-            return 0.f;
-        };
-        Rect remix{r.r()-remixLeft,cy-20+shiftControl(7),remixWidth,40};
-        bool selected=dest.page==Page::Remix;
-        auto bg=selected?theme.accent:theme.surface.alpha(.6f);
-        auto fg=selected?theme.onAccent:ink;
-        if(remixWidth>40)pill({A::Nav,Id(Page::Remix)},remix,ic::graphic_eq,soundTitle,bg,fg,selected);
-        else button({A::Nav,Id(Page::Remix)},remix,ic::graphic_eq,fullEdition?L"Open Remix":L"Open equalizer",bg,fg,22,20,selected,selected);
-        Part tools[]{
-            {A::Lyrics,ic::lyrics,L"Lyrics",false,Tone::Track},
-            {{A::Expand,0,2},ic::keyboard_arrow_up,L"Expand player",false,Tone::Track}
-        };
-        tools[0].offsetY=shiftControl(8);
-        tools[1].offsetY=shiftControl(10);
-        connected({r.r()-92-helpSlot,cy-20,82,40},tools);
-        cornerButton({r.r()-50,cy-20+shiftControl(11),40,40});
-    });
-    if(!fullTray)layer(secondary*(dockVisible+detail)*enter(sliderRect.w,46,112),[&]{seekBar(sliderRect);});
-    float timing=enter(buttons.y-sliderRect.b(),17,30);
-    layer(secondary*detail*timing*enter(sliderRect.w,147,205)*(1-enter(compact,0,.35f)),[&]{
-        float x=sliderRect.x,y=sliderRect.b();
-        canvas.text(timeText(scrub>=0?scrub:position),{x,y,62,21},12.5f,sub,620);
-        Str formatLabel=t->format;
-        if(mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset)
-            formatLabel=std::format(L"{:.2f}× · {}",resolveSpeed(fx,mixState).ratio(),mixTitle());
-        else if(t->hz&&sliderRect.w>237)formatLabel+=std::format(L"  ·  {:g} kHz",t->hz/1000.);
-#if YADA_FULL
-        const bool canVideo=t->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
-        if(canVideo){
-            float avail=std::max(0.f,sliderRect.w-96.f);
-            float tagW=std::min(avail,canvas.text(formatLabel,{0,0,200,25},11,{},650)+16);
-            float toggleW=!formatLabel.empty()&&avail>=tagW+82.f?76.f:0.f;
-            if(toggleW>0){
-                float total=tagW+6+toggleW;
-                float left=sliderRect.cx()-total*.5f;
-                Rect badge{left,y-1,tagW,23};
-                canvas.box(badge,11.5f,ink.alpha(.07f));
-                canvas.text(formatLabel,badge,11,sub,650,Mid);
-                videoToggleControls({badge.r()+6,y-1,toggleW,23},ink,sub);
-            }else{
-                float w=avail>=50.f?std::min(76.f,avail):std::min(34.f,avail);
-                videoToggleControls({sliderRect.cx()-w*.5f,y-1,w,23},ink,sub);
-            }
-        }else
-#endif
-        {
-            float tag=std::min(sliderRect.w-116.f,canvas.text(formatLabel,{0,0,200,25},11,{},650)+20);
-            Rect badge{sliderRect.cx()-tag/2,y,tag,21};
-            canvas.box(badge,11,ink.alpha(.07f));canvas.text(formatLabel,badge,11,sub,650,Mid);
+        if(dest.page==Page::Osu&&pulse.flight.live()){
+            auto wave=[&](int i){return (pulse.flight.at(i)-pulse.flight.at(9))*46;};
+            titleRect.y+=wave(5);
+            artistRect.y+=wave(7);
+            sliderRect.y+=wave(8);
         }
-        canvas.text(timeText(length),{sliderRect.r()-62,y,62,21},12.5f,sub,620,Right);
-    });
-    if(!transfer)layer(enter(buttons.w,100,144),[&]{transport(buttons);});
-    if(!metrics.presents)startup::once(startup::log.controls);
-    const Part shuffle{A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled,Tone::Track};
-    const Part repeat{A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,
-        playback.repeat==0?L"Repeat off":playback.repeat==1?L"Repeat all":L"Repeat one",playback.repeat!=0,Tone::Track};
-    layer(secondary*enter(compact,.82f,1),[&]{
-        canvas.text(timeText(scrub>=0?scrub:position),{sliderRect.x-43,sliderRect.y,43,sliderRect.h},12,sub,620);
-        canvas.text(timeText(length),{sliderRect.r(),sliderRect.y,43,sliderRect.h},12,sub,620,Right);
-        connected({buttons.x-53,buttons.y,46,46},{shuffle});
-        connected({buttons.r()+7,buttons.y,46,46},{repeat});
-    });
-    layer(secondary*detail*enter(extra.w,163,228)*(1-enter(compact,0,.22f)),[&]{
-        auto group=extra.move(0,std::max(23*(1-detail),buttons.b()+9-extra.y));
-        canvas.box(group,canvas.bigSur?9:25,theme.surface.alpha(.58f));
-        connected(group.inset(4),{
-            shuffle,repeat,
-            {A::Lyrics,ic::lyrics,L"Lyrics",dest.page==Page::Lyrics,Tone::Track},
-            {{A::Nav,Id(Page::Remix)},ic::graphic_eq,soundTitle,dest.page==Page::Remix,Tone::Track}
+#endif
+        // While the caption is beside the sleeve, bound it by the live cover
+        // and transport, not the two unrelated endpoint column widths.
+        if(split>0&&split<1&&grown<1){
+            // As the sleeve rounds the corner, slide the buttons clear of its
+            // volume tab before letting the two settle on the same baseline.
+            float overlap=artRect.r()+36-buttons.x;
+            float room=std::max(0.f,r.b()-buttons.b()-10);
+            float drop=std::clamp(artRect.b()+10-buttons.y,0.f,room);
+            buttons.y+=drop*enter(overlap,-24,4)*(1-grown);
+            float avoid=enter(artRect.b()+10-buttons.y,0,10)*(1-grown);
+            float shiftRight=std::max(0.f,overlap)*avoid;
+            buttons.x+=shiftRight;
+            buttons.w=std::max(0.f,std::min(buttons.w,r.r()-buttons.x-14));
+            float beside=(1-enter(travel.vertical,.31f,.48f))*(1-grown);
+            float align=enter(split,.13f,.44f)*beside;
+            float dy=(artRect.cy()-(titleRect.y+artistRect.b())*.5f)*align;
+            titleRect.y+=dy;artistRect.y+=dy;
+            float space=enter(buttons.y-artistRect.b(),2,26);
+            float reserve=std::max(0.f,artRect.r()+154-buttons.x);
+            buttons.x+=reserve*(1-space)*beside;
+            buttons.w=std::max(0.f,std::min(buttons.w,r.r()-buttons.x-14));
+            float right=std::lerp(titleRect.r(),std::lerp(buttons.x-14,r.r()-24,space),beside);
+            titleRect.x=std::lerp(titleRect.x,artRect.r()+33,beside);
+            titleRect.w=std::max(0.f,right-titleRect.x);
+        }
+        auto extra=path(docked.buttons,normal.actions,big.actions);
+        bool cross=big.landscape&&grown>0&&grown<1;
+        auto roomBesideArt=[&](Rect& box){
+            if(!cross||box.y>artRect.b()+12)return;
+            float rail=enter(artRect.cy()+std::min(116.f,artRect.h*.41f)-box.y,0,40);
+            float edge=artRect.r()+13+30*rail;
+            if(box.x>=edge)return;
+            float left=std::lerp(box.x,edge,enter(artRect.b()+12-box.y,0,22));
+            box.w=std::max(0.f,box.r()-left);box.x=left;
+        };
+        if(reveal>0){
+            const float liftAway=enter(reveal,0,.4f);
+            titleRect.y-=22*liftAway;artistRect.y-=23*liftAway;
+            sliderRect.y-=32*liftAway;
+            buttons=buttons.inset(4*liftAway).move(0,-46*liftAway);
+        }
+        roomBesideArt(buttons);
+        roomBesideArt(sliderRect);
+        roomBesideArt(extra);
+        roomBesideArt(titleRect);
+        artistRect.x=titleRect.x;artistRect.w=titleRect.w;
+        auto w=titleRect.w;
+        float reserve=detail*std::lerp(w>258?91.f:45.f,45.f,enter(simple,.38f,1));
+        float captionWidth=w-reserve;
+        float font=std::lerp(std::lerp(docked.font,normal.font,split),big.font,grown);
+        float shift=trackDirection*19*(1-nowArt.unit())+15*artSwipe.get();
+        // Keep the live title legible for the entire expansion and its reverse.
+        float dockFade=1-enter(travel.vertical,.21f,.31f)+enter(travel.vertical,.48f,.77f);
+        float readability=enter(captionWidth,40,80)*std::lerp(dockFade,1.f,enter(grown,0,.12f));
+        if(renderingTaskbarPanel||desktopLaunch||cfg.preview){
+            launchParts[0]=artRect;
+            launchParts[1]=titleRect;launchParts[2]=artistRect;
+            launchParts[1].w=launchParts[2].w=std::max(0.f,captionWidth);
+            for(int i=0;i<3;++i)launchParts[3+i]={buttons.x+i*buttons.w/3,buttons.y,buttons.w/3,buttons.h};
+        }
+        if(transfer){
+            transfer->title=titleRect;transfer->artist=artistRect;
+            transfer->title.w=transfer->artist.w=captionWidth;
+            transfer->font=font;transfer->buttons=buttons;
+        }else layer(readability,[&]{
+            const float phase=nowArt.unit();
+            // Let the outgoing caption clear the stage before the next one arrives.
+            const float opacity=stageQueue?enter(phase,.36f,.95f):phase;
+            const float outgoing=stageQueue?1-enter(phase,0,.39f):1-phase;
+            auto titleBox=titleRect;auto byBox=artistRect;
+            titleBox.w=byBox.w=captionWidth;
+            if(previousCover&&previousCover!=current&&outgoing>.05f){
+                if(auto last=song(previousCover)){
+                    auto prevShift=-trackDirection*15*(1-outgoing);
+                    canvas.text((artistFirst?last->artist:last->title),titleBox.move(prevShift,0),font,ink.alpha(outgoing),760);
+                    canvas.text((artistFirst?last->title:last->artist),byBox.move(prevShift*.62f,0),14+1.5f*open,sub.alpha(outgoing),520);
+                }
+            }
+            auto& songTitle=node({together.temporary.contains(current)?A::FindRecording:(artistFirst?A::OpenArtist:A::OpenAlbum),current},titleBox,primaryText);
+            titleLine(songTitle,primaryText,titleBox.move(shift,0),font,mix(ink,theme.accent,songTitle.hover.unit()*.72f).alpha(opacity),700+int(60*open));
+            if(keyboard&&focus==songTitle.key)focusLayer(titleBox,9,theme.accent,2);
+            auto subtitle=mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset?
+                std::format(L"{:.2f}× · {} · {}",resolveSpeed(fx,mixState).ratio(),mixTitle(),secondaryText):secondaryText;
+            if(together.status.live)subtitle=roomCredit(playback.cursor,subtitle,false);
+            if(playing&&audio->transition)subtitle=L"Auto Remix · "+subtitle;
+            auto& by=node({together.temporary.contains(current)?A::FindRecording:(artistFirst?A::OpenAlbum:A::OpenArtist),current},byBox,subtitle);
+            auto byInk=mix(sub,theme.accent,by.hover.unit()).alpha(opacity);
+            auto activeSong=together.status.music.current();
+            if(together.status.live&&captionWidth<164&&activeSong&&!activeSong->addedBy.empty()){
+                // The compact dock has space for the contributor's name or
+                // the lead-in, but rarely both. Keep the full label in UIA.
+                auto compact=byBox.move(shift*.55f,0);
+                canvas.icon(ic::playlist_add,{compact.x,compact.y,16,compact.h},15,byInk,true);
+                compact.x+=19;compact.w=std::max(0.f,compact.w-19);
+                titleLine(by,activeSong->addedBy,compact,13.5f+open,byInk,620);
+            }else titleLine(by,subtitle,byBox.move(shift*.55f,0),14+1.5f*open,byInk,520);
+            if(keyboard&&focus==by.key)focusLayer(byBox,9,theme.accent,2);
+        });
+        layer(secondary*detail*enter(simple,.55f,1)*enter(w,97,198),[&]{
+            button({A::More,current},{titleRect.r()-40,titleRect.y+8,40,40},ic::more_horiz,L"Playback and song options",{},ink,23);
+        });
+        layer(secondary*detail*(1-enter(simple,0,.55f))*enter(w,97,198),[&]{
+            auto y=titleRect.y+7-4*compact;
+            bool remote=together.temporary.contains(current);
+            if(w>258)connected({titleRect.r()-86,y,86,42},{
+                {{remote?A::FindRecording:A::Like,current},remote?ic::search:ic::favorite,remote?L"Find recording":t->liked?L"Unlike":L"Like",t->liked,Tone::Track},
+                {{A::More,current},ic::more_vert,L"Current song options",false,Tone::Track}
+            });else button({A::More,current},{titleRect.r()-41,y,41,42},ic::more_vert,L"Current song options",theme.surface,ink);
+        });
+        if(!metrics.presents)startup::once(startup::log.labels);
+        float dockVisible=1-enter(std::lerp(travel.horizontal,1.f,grown),.07f,.31f);
+        if(!canvas.bigSur)layer(dockVisible,[&]{
+            const float cy=r.cy()+(docked.buttons.cy()-bottom.cy());
+            auto shiftControl=[&](int index){
+#if YADA_FULL
+                if(dest.page==Page::Osu)return (pulse.flight.at(index)-pulse.flight.at(9))*62.f;
+#endif
+                return 0.f;
+            };
+            Rect remix{r.r()-remixLeft,cy-20+shiftControl(7),remixWidth,40};
+            bool selected=dest.page==Page::Remix;
+            auto bg=selected?theme.accent:theme.surface.alpha(.6f);
+            auto fg=selected?theme.onAccent:ink;
+            if(remixWidth>40)pill({A::Nav,Id(Page::Remix)},remix,ic::graphic_eq,soundTitle,bg,fg,selected);
+            else button({A::Nav,Id(Page::Remix)},remix,ic::graphic_eq,fullEdition?L"Open Remix":L"Open equalizer",bg,fg,22,20,selected,selected);
+            Part tools[]{
+                {A::Lyrics,ic::lyrics,L"Lyrics",false,Tone::Track},
+                {{A::Expand,0,2},ic::keyboard_arrow_up,L"Expand player",false,Tone::Track}
+            };
+            tools[0].offsetY=shiftControl(8);
+            tools[1].offsetY=shiftControl(10);
+            connected({r.r()-92-helpSlot,cy-20,82,40},tools);
+            cornerButton({r.r()-50,cy-20+shiftControl(11),40,40});
+        });
+        if(!fullTray)layer(secondary*std::max(dockVisible+detail,enter(grown,0,.07f))*enter(sliderRect.w,46,112),[&]{seekBar(sliderRect);});
+        float timing=enter(buttons.y-sliderRect.b(),17,30);
+        layer(secondary*detail*timing*enter(sliderRect.w,147,205)*(1-enter(compact,0,.35f)),[&]{
+            float x=sliderRect.x,y=sliderRect.b();
+            canvas.text(timeText(scrub>=0?scrub:position),{x,y,62,21},12.5f,sub,620);
+            layer(1-simple,[&]{
+                Str formatLabel=t->format;
+                if(mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset)
+                    formatLabel=std::format(L"{:.2f}× · {}",resolveSpeed(fx,mixState).ratio(),mixTitle());
+                else if(t->hz&&sliderRect.w>237)formatLabel+=std::format(L"  ·  {:g} kHz",t->hz/1000.);
+#if YADA_FULL
+                const bool canVideo=t->music()&&videoStatus.trackId==current&&videoStatus.available&&!videoStatus.failed;
+                if(canVideo){
+                    float avail=std::max(0.f,sliderRect.w-96.f);
+                    float tagW=std::min(avail,canvas.text(formatLabel,{0,0,200,25},11,{},650)+16);
+                    float toggleW=!formatLabel.empty()&&avail>=tagW+82.f?76.f:0.f;
+                    if(toggleW>0){
+                        float total=tagW+6+toggleW;
+                        float left=sliderRect.cx()-total*.5f;
+                        Rect badge{left,y-1,tagW,23};
+                        canvas.box(badge,11.5f,ink.alpha(.07f));
+                        canvas.text(formatLabel,badge,11,sub,650,Mid);
+                        videoToggleControls({badge.r()+6,y-1,toggleW,23},ink,sub);
+                    }else{
+                        float w=avail>=50.f?std::min(76.f,avail):std::min(34.f,avail);
+                        videoToggleControls({sliderRect.cx()-w*.5f,y-1,w,23},ink,sub);
+                    }
+                }else
+#endif
+                {
+                    float tag=std::min(sliderRect.w-116.f,canvas.text(formatLabel,{0,0,200,25},11,{},650)+20);
+                    Rect badge{sliderRect.cx()-tag/2,y,tag,21};
+                    canvas.box(badge,11,ink.alpha(.07f));canvas.text(formatLabel,badge,11,sub,650,Mid);
+                }
+            });
+            canvas.text(timeText(length),{sliderRect.r()-62,y,62,21},12.5f,sub,620,Right);
+        });
+        if(!transfer)layer(enter(buttons.w,60,98),[&]{transport(buttons,nullptr,grown);});
+        if(!metrics.presents)startup::once(startup::log.controls);
+        const Part shuffle{A::Shuffle,ic::shuffle,L"Shuffle",playback.shuffled,Tone::Track};
+        const Part repeat{A::Repeat,playback.repeat==2?ic::repeat_one:ic::repeat,
+            playback.repeat==0?L"Repeat off":playback.repeat==1?L"Repeat all":L"Repeat one",playback.repeat!=0,Tone::Track};
+        layer(secondary*enter(compact,.82f,1),[&]{
+            canvas.text(timeText(scrub>=0?scrub:position),{sliderRect.x-43,sliderRect.y,43,sliderRect.h},12,sub,620);
+            canvas.text(timeText(length),{sliderRect.r(),sliderRect.y,43,sliderRect.h},12,sub,620,Right);
+            connected({buttons.x-53,buttons.y,46,46},{shuffle});
+            connected({buttons.r()+7,buttons.y,46,46},{repeat});
+        });
+        layer(secondary*detail*(1-simple)*enter(extra.w,163,228)*(1-enter(compact,0,.22f)),[&]{
+            auto group=extra.move(0,std::max(23*(1-detail),buttons.b()+9-extra.y));
+            canvas.box(group,canvas.bigSur?9:25,theme.surface.alpha(.58f));
+            connected(group.inset(4),{
+                shuffle,repeat,
+                {A::Lyrics,ic::lyrics,L"Lyrics",dest.page==Page::Lyrics,Tone::Track},
+                {{A::Nav,Id(Page::Remix)},ic::graphic_eq,soundTitle,dest.page==Page::Remix,Tone::Track}
+            });
         });
     });
     if(open>.86f){
         auto area=r;
-        if(big.landscape){
-            area.x=std::lerp(r.x,big.title.x-15,grown);
-            area.w=std::lerp(r.w,big.title.w+30,grown);
-        }
+        const float column=big.landscape?grown:grown*(1-upNext.lift.unit());
+        area.x=std::lerp(r.x,big.title.x-15,column);
+        area.w=std::lerp(r.w,big.title.w+30,column);
         float topY=pinnedSideQueue?qHeaderBottom:r.y+62;
         area.y=topY;
         area.h=std::max(61.f,r.b()-topY);
-        float hideTray=lines*(1-upNext.lift.unit());
+        const float hideTray=std::max(panelLyrics.reveal.unit(),enter(lyricMix,0,.36f))*(1-upNext.lift.unit());
         area=area.move(0,(1-enter(open,.86f,1))*65+hideTray*68);
-        if(hideTray<.999f)layer(secondary,[&]{queueSheet(area,firstControl,pinnedSideQueue);});
+        const float quiet=enter(grown,.32f,.94f)*(1-enter(lyricMix,0,.36f));
+        if(hideTray<.999f)layer(secondary,[&]{queueSheet(area,firstControl,pinnedSideQueue,quiet);});
         else upNext.travel=std::max(1.f,area.h-61);
+    }
+    if(airborne){
+        auto p=nowArt.unit();
+        auto card=playerStage::transfer(upNext.takeoff,crop,p);
+        upNext.incoming=card;
+        cover(current,card,std::lerp(std::min(upNext.takeoff.w*.22f,12.f),radius,p),true);
+    }
+    if(backCover.id){
+        const float phase=nowArt.unit();
+        const Rect start=backCover.from.w>0?backCover.from:crop;
+        const bool visibleTarget=backCover.target.w>0;
+        // A distant jump may put the old song outside the visible list.
+        // In that case recede locally without inventing a destination row.
+        const Rect end=visibleTarget?backCover.target:crop.center(crop.w*.78f,crop.h*.78f);
+        const float alpha=visibleTarget?1.f:1-enter(phase,0,.78f);
+        if(swiping&&swipe.step<0){
+            const auto flight=playerStage::returnSwipe(crop,end,swipe.distance,phase);
+            backCover.live=flight.photo;
+            const float corner=std::lerp(radius,visibleTarget?backCover.radius:radius,phase);
+            if(alpha>.001f){
+                canvas.mask(flight.mask,corner,alpha);
+                const float tintAlpha=.25f*swipe.distance*(1-flight.phase);
+                // Unwind the drag's parallax crop continuously as the
+                // returning image peels away from the sleeve.
+                const auto photo=mix(sleevePhoto(flight.photo,swipe.distance),flight.photo,flight.phase);
+                canvas.mask(flight.photo,corner*flight.phase);
+                cover(backCover.id,photo,0,true);
+                canvas.box(flight.photo,0,theme.bg.alpha(tintAlpha));
+                canvas.unmask();
+                canvas.unmask();
+            }
+        }else{
+            backCover.live=playerStage::transfer(end,start,1-phase);
+            if(alpha>.001f){
+                if(alpha<.999f)canvas.mask(backCover.live,0,alpha);
+                cover(backCover.id,backCover.live,std::lerp(radius,visibleTarget?backCover.radius:radius,phase),true);
+                if(alpha<.999f)canvas.unmask();
+            }
+        }
     }
     if(onCover)canvas.unmask();
     canvas.unmask();

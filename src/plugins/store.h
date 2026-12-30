@@ -42,7 +42,7 @@ struct Entry {
     Package offered,installed,prior;
     std::shared_ptr<Module> module;
     Values options;
-    bool enabled{},blocked{};
+    bool enabled{},blocked{},panelOnly{};
     std::string error,data;
     Str title,note,button;
     std::array<Str,8> commands{};

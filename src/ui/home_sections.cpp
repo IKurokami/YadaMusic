@@ -72,7 +72,14 @@ struct SectionGrid {
         return r;
     }
 };
-SectionGrid measureSection(Layout kind,int total,bool trackList,float w){
+SectionGrid measureSection(Layout kind,int total,bool trackList,float w,bool dense){
+    if(dense){
+        // Keep the text column usable alongside the 34-DIP cover and menu.
+        const int cols=std::min(total,std::clamp(int((w+3)/195),1,7));
+        const int limit=std::min(total,cols*4);
+        constexpr float stride=48;
+        return {Layout::Chart,cols,limit,w,stride,((limit+cols-1)/cols)*stride-3};
+    }
     float gap=3,unit=std::clamp(w*.079f,56.f,66.f);
     // A short personalized collection should use the whole row. Determine
     // the number of occupied slots before sizing the art and its hit area.
@@ -116,9 +123,10 @@ float App::homeSection(float x,float y,float w,size_t section){
     auto group=local?nullptr:&result.shelves[section];
     int total=local?int(quick.size()):int(std::min(group->count,result.rows.size()-group->first));
     if(!total)return y;
-    bool trackList=group&&group->trackList&&account.webSignedIn()&&!compactHome;
-    auto kind=local?(total>=3?Layout::Spotlight:Layout::Chart):trackList?Layout::Chart:layoutFor(result,section);
-    if(!local&&!trackList&&section>0&&total>=3){
+    const bool dense=compactHome&&!canvas.bigSur&&dest.page==Page::Home;
+    bool trackList=group&&group->trackList&&account.webSignedIn()&&!dense;
+    auto kind=dense?Layout::Chart:local?(total>=3?Layout::Spotlight:Layout::Chart):trackList?Layout::Chart:layoutFor(result,section);
+    if(!dense&&!local&&!trackList&&section>0&&total>=3){
         // Alternate within a run of like shelves. A run of three playlist
         // shelves should have a pocket on each side of the record sleeves.
         size_t run=1;
@@ -133,26 +141,27 @@ float App::homeSection(float x,float y,float w,size_t section){
         }
     }
     const dock::Span span(w,pageBounds(0).w-48,pageBounds(1).w-48,panel.active()&&!dockOrigin.w);
-    const auto wide=measureSection(kind,total,trackList,span.wide);
-    const auto side=span.t>0?measureSection(kind,total,trackList,span.side):wide;
+    const auto wide=measureSection(kind,total,trackList,span.wide,dense);
+    const auto side=span.t>0?measureSection(kind,total,trackList,span.side,dense):wide;
     kind=wide.kind;
     const auto& activeGrid=span.t<.5f?wide:side;
     const int cols=activeGrid.cols,limit=activeGrid.limit;
     const bool narrow=w<570;
     const float height=span.blend(wide.height,side.height);
-    float bottom=y+height+62;
+    float bottom=y+height+(dense?45:62);
     if(screen({x,y,w,bottom-y}).b()<scroller.y||screen({x,y,w,1}).y>scroller.b())return bottom;
     View name=local?L"Quick picks":View(group->title);
     bool more=limit<total||(group&&group->more.valid());
     {
-        auto headingMotion=motion({x,y,w,40});
-        canvas.text(name,{x+1,y,w-(more?98:0),40},narrow?19.f:21.f,theme.ink,730,Left,0,false,-.42f);
+        const float header=dense?32:40;
+        auto headingMotion=motion({x,y,w,header});
+        canvas.text(name,{x+1,y,w-(more?98:0),header},dense?17.f:narrow?19.f:21.f,theme.ink,730,Left,0,false,-.42f);
         if(more){
             Action show=local?Action{A::AllPicks}:Action{A::MusicShelf,section};
-            pill(show,{x+w-86,y+1,86,37},0,L"View all",theme.high,theme.ink,false,13.5f);
+            pill(show,{x+w-86,y+1,86,dense?30.f:37.f},0,L"View all",theme.high,theme.ink,false,13.5f);
         }
     }
-    y+=44;
+    y+=dense?35:44;
     for(int i=0;i<limit;++i){
         int slot=local?i:int(group->first)+i;
         auto e=local?nullptr:&result.rows[slot];
@@ -220,7 +229,7 @@ float App::homeSection(float x,float y,float w,size_t section){
         };
         auto playMark=[&](Rect mark){
             canvas.form(mark,theme.accent,Form::Cookie,.54f+.46f*h,-16+28*h);
-            canvas.play(mark.center(mark.w*.76f,mark.h*.76f),selected?morph.unit():0,theme.onAccent);
+            home::playBadge(canvas,mark,selected?morph.unit():0,theme.onAccent);
         };
         if(row){
             auto sb=screen(b);
@@ -251,9 +260,9 @@ float App::homeSection(float x,float y,float w,size_t section){
             }
             if(portrait(corners))continue;
             groupTile(b,corners,mix(theme.low,theme.tint,card.color.unit()),card,theme.ink);
-            float lead=!trackList&&kind==Layout::Chart?7.f+31*flow::smooth((b.w-268)/18):7.f;
+            float lead=dense?5.f:!trackList&&kind==Layout::Chart?7.f+31*flow::smooth((b.w-268)/18):7.f;
             if(lead>10)canvas.text(std::to_wstring(i+1),{b.x,b.y,lead,b.h},16,theme.accent,735,Mid);
-            float d=b.h-13;
+            float d=b.h-(dense?10:13);
             Rect art{b.x+lead,b.cy()-d*.5f,d,d};
             image(art,canvas.bigSur?7:12+h*9);
             if(selected||h>.002f){
@@ -261,9 +270,9 @@ float App::homeSection(float x,float y,float w,size_t section){
                 canvas.box(art,canvas.bigSur?7:12+h*9,Color::rgb(0x060510).alpha(.49f*a));
                 canvas.play(art.center(32,32),selected?morph.unit():0,Color::rgb(0xffffff).alpha(a));
             }
-            float tx=art.r()+12,tw=b.r()-tx-(playable?36:10);
-            titleLine(card,label,{tx,b.cy()-23,tw,24},15.5f,selected?theme.accent:theme.ink,660);
-            canvas.text(byline,{tx,b.cy()+1,tw,21},13.5f,theme.sub,510);
+            float tx=art.r()+(dense?8:12),tw=b.r()-tx-(playable?36:10);
+            titleLine(card,label,{tx,b.cy()-(dense?20:23),tw,dense?21.f:24.f},dense?14.f:15.5f,selected?theme.accent:theme.ink,660);
+            canvas.text(byline,{tx,b.cy()+1,tw,dense?18.f:21.f},dense?12.f:13.5f,theme.sub,510);
             menu(b.r()-2,b.cy(),theme.sub);
         }else if(kind==Layout::Folders){
             // Group folder cards horizontally while keeping each tab silhouette crisp.

@@ -18,6 +18,17 @@ using namespace pm;
 
 int main(){
     {
+        PlaybackQueue queue;
+        queue.queue={1,3,3,5};
+        const auto start=queue.orderVersion;
+        queue.select(1);
+        VERIFY(queue.orderVersion==start);
+        VERIFY(queue.move(0,3)&&queue.orderVersion!=start);
+        const auto moved=queue.orderVersion;
+        queue.erase(1);
+        VERIFY(queue.orderVersion!=moved);
+    }
+    {
         MusicUpdates waiting,changes;
         Track a;a.id=1;a.plays=3;a.last=42;
         Track b=a;b.id=2;b.liked=true;
@@ -245,6 +256,16 @@ int main(){
         // Grouping on a worker must use only the captured columns, preserve
         // library order for ties and keep duets in each artist's collection.
         using K=GroupRows::Kind;
+        Str parent;
+        for(View path:{L"C:\\test\\a.wav",L"C:\\a.wav",L"C:/Music/track.flac",L"test.wav",
+                       L"\\\\server\\share\\track.mp3",L"C:\\\\a.wav",L"test\\track.mp3"})
+            VERIFY(parentFolder(path,parent)==fs::path(path).parent_path().native());
+        GroupRows many(K::Folders,50000);
+        Track song;song.path=L"C:\\test\\track.flac";
+        for(int i=1;i<=50000;++i){song.id=i;many.add(song);}
+        auto all=many.finish(false);
+        VERIFY(all.groups.size()==1&&all.groups[0].ids.size()==50000&&
+               all.groups[0].ids.front()==1&&all.groups[0].ids.back()==50000);
         Track first,second,third;
         first.id=11;first.artist=L"Artist";first.title=L"Song";first.album=L"Set";
         first.path=L"C:\\test\\a.wav";first.credits={{L"A"},{L"B"},{L"A"}};

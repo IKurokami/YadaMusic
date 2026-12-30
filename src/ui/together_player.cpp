@@ -309,7 +309,8 @@ void App::followRoom(lan::Status& state){
         t.saved.emplace(Together::Suspended{std::move(playback),current,position,length,playing,mixState,mixUndo,fx,studioGlobal,studioUndo,
                                           std::move(radio),std::move(radioChips),automaticQueue,fetchingChips?0:filterSeed});
         cancelRadio();
-        playback={};playback.lookup=[this](Id id){return song(id);};
+        const auto version=t.saved->playback.orderVersion;
+        playback={};playback.orderVersion=version;playback.lookup=[this](Id id){return song(id);};
         audio->stop();recordPlay=readyToPlay=playPending=false;
         playing=false;current=0;mixState={};mixUndo.reset();studioGlobal=false;studioUndo.reset();
         playbackProblem.clear();scrub=-1;
@@ -318,6 +319,7 @@ void App::followRoom(lan::Status& state){
     prepareGuestOrder(m);
     bool changedOrder=first||t.published!=m.order;
     if(changedOrder){
+        ++playback.orderVersion;
         auto old=std::exchange(t.published,m.order);
         std::shared_ptr<Together::Incoming> retired;
         if(t.receiving&&t.receiving->order==m.order){
@@ -442,7 +444,9 @@ void App::restoreLocalPlayer(){
     if(!t.saved)return;
     auto saved=std::move(*t.saved);
     cancelMixDrag();leaveMix();t.saved.reset();
+    auto version=playback.orderVersion;
     playback=std::move(saved.playback);
+    playback.orderVersion=version+1;
     radio=std::move(saved.radio);radioChips=std::move(saved.chips);filterSeed=saved.seed;automaticQueue=saved.automatic;
     current=saved.current;position=saved.position;length=saved.length;
     mixState=saved.mix;mixUndo=saved.undo;fx=saved.fx;studioGlobal=saved.studioGlobal;studioUndo=saved.studioUndo;

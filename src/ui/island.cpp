@@ -224,7 +224,12 @@ void App::islandMotion(){
         if(auto upcoming=playback.next())next=playback.queue[*upcoming];
     }
     bool previewing=peek.key&&peek.root().action.type==A::Suggestion;
-    i.mode=IslandPriority{searchFocus||previewing||showSearch,clock<toastUntil&&!toast.empty(),importing>0||lookup,
+    // A cache hit must not briefly replace the song with a progress badge.
+    if(!lookup)i.loadingSince=0;
+    else if(!i.loadingSince)i.loadingSince=clock;
+    const bool showLoading=importing>0||(lookup&&clock-i.loadingSince>=.14);
+    if(lookup&&!showLoading)moving=true;
+    i.mode=IslandPriority{searchFocus||previewing||showSearch,clock<toastUntil&&!toast.empty(),showLoading,
           track&&clock<i.announceUntil,available(next),displayLyrics,playing&&track}.resolve();
     if((modal&&!previewing)||(dest.page==Page::Search&&!query.empty()&&!i.presenting()&&i.mode!=IslandMode::Notice))
         i.mode=IslandMode::Rest;
@@ -243,12 +248,44 @@ void App::islandMotion(){
     if(loadingOsu||pullOsu||pulse.flight.grabbed)i.mode=IslandMode::Track;
     moving|=loadingOsu;
 #endif
-    bool switched=before!=i.mode||i.preview!=next||i.lastTrack!=current||i.index!=line;
+    // Track announcements and ordinary playback share one visual identity.
+    // A hidden lyric tick or a queue edit shouldn't move the current caption.
+    using Mode=IslandMode;
+    auto kind=[](Mode m){return m==Mode::Track?Mode::Playback:m;};
+    auto mode=kind(i.mode);
+    bool switched=kind(before)!=mode||
+        (mode==Mode::Playback&&i.lastTrack!=current)||
+        (mode==Mode::Upcoming&&i.preview!=next)||
+        (mode==Mode::Lyric&&(i.lastTrack!=current||i.index!=line||i.caption.text!=lyrics.lines[line].text))||
+        (mode==Mode::Notice&&i.caption.text!=toast);
     if(switched){
-        if(!i.change.active())i.change.jump(0);
-        i.change.to(1);i.preview=next;i.lastTrack=current;i.index=line;
+        decltype(i.caption) incoming;
+        incoming.mode=mode;
+        if(mode==Mode::Playback||mode==Mode::Upcoming){
+            incoming.track=mode==Mode::Upcoming?next:current;
+            if(auto item=song(incoming.track)){
+                incoming.text=item->title;incoming.sub=item->artist;
+            }
+        }else if(mode==Mode::Lyric)incoming.text=lyrics.lines[line].text;
+        else if(mode==Mode::Notice)incoming.text=toast;
+        else if(mode==Mode::Loading)incoming.text=lookup?L"Finding lyrics…":L"Adding music…";
+        else if(mode==Mode::Rest)incoming.text=query.empty()?L"Search songs, artists, albums":query;
+        // Keep the dominant visible label on interruption. A reversal resumes
+        // at its current opacity instead of reintroducing it from zero.
+        float progress=i.change.unit();
+        float prior=i.outgoingWeight*(1-flow::smooth(progress/.72f));
+        float live=flow::smooth((progress-.22f)/.78f);
+        bool reverse=prior>0&&incoming.mode==i.outgoing.mode&&incoming.track==i.outgoing.track&&incoming.text==i.outgoing.text;
+        if(reverse||live>=prior){
+            i.outgoing=std::move(i.caption);i.outgoingWeight=live;
+        }else i.outgoingWeight=prior;
+        i.caption=std::move(incoming);
+        i.change.jump(reverse?.22f+.78f*prior:0);
+        i.change.to(1);
+        if(!i.geometry.placed||wasOpen||i.presenting()||expand.unit()>=.5f)i.change.jump(1);
         cachedFrame=false;
     }
+    i.preview=next;i.lastTrack=current;i.index=line;
     const bool compact=!i.presenting()&&i.mode!=IslandMode::Rest;
     float px=i.home.has(mx,my)?std::clamp((mx-i.home.cx())/i.home.w,-.5f,.5f):0;
     float py=i.home.has(mx,my)?std::clamp((my-i.home.cy())/i.home.h,-.5f,.5f):0;
@@ -263,7 +300,7 @@ void App::islandMotion(){
     // A hidden Island never draws the line transition. For the visible
     // nine-DIP slide settle within a tenth of a physical pixel.
     if(appleLyrics()||coverLyrics||immersive)i.change.jump(i.change.goal);
-    else tick(i.change,spatial,i.mode==IslandMode::Lyric?.01/scale:.00015);
+    else tick(i.change,{870,1},.005/scale);
     tick(i.yPull,spatial,.02);
     float strength=i.emphasis.unit();
     if(!reduce&&i.presenting()&&i.energyUntil>clock){i.phase+=dt*.96;moving=true;}
@@ -303,10 +340,13 @@ void App::islandMotion(){
         wanted.h=130.f+51.f*notice.options.unit();
     }
     // Preserve the island's position and velocity across expansion and dismissal.
-    moving|=i.geometry.follow(wanted,dt,{940,notice.reveal.goal>0?.74:.86},reduce);
+    moving|=i.geometry.follow(wanted,dt,{940,notice.reveal.goal>0?.9:1.},reduce);
     i.shell=i.geometry.get();
-    i.shell.x=std::clamp(i.shell.x,toolbar.minimum(),std::max(toolbar.minimum(),std::min(i.home.x+5,toolbar.laneEnd()-100)));
-    i.shell.w=std::clamp(i.shell.w,100.f,toolbar.laneEnd()-i.shell.x);
+    // Clamp to the actual window controls, never to the new page's target
+    // position. Both edges can now finish their spring across a pane change.
+    float limit=std::max(toolbar.minimum()+100,toolbar.right());
+    i.shell.x=std::clamp(i.shell.x,toolbar.minimum(),limit-100);
+    i.shell.w=std::clamp(i.shell.w,100.f,limit-i.shell.x);
     i.bar.x=i.shell.x;i.bar.y=i.shell.y;i.bar.w=i.shell.w;
     i.bar.h=std::min(i.shell.h,i.bar.h);
     if(pages.landing()&&!reduce){
@@ -332,7 +372,7 @@ void App::islandMotion(){
         }
     }
 }
-void App::drawIsland(){
+void App::drawIsland(float opacity){
     if(canvas.bigSur&&dest.page==Page::Plugins&&extensions.section!=plugins::Panel&&
        !expanded&&!island.presenting()&&!searchFocus&&!guide.active)return;
     auto& i=island;
@@ -410,34 +450,59 @@ void App::drawIsland(){
     auto tint=mix(theme.surface,theme.low,.10f*reveal);
     Lens lens{corner,reduce?0:i.lighting.unit(),float(i.phase),rhythm.unit(),mx,my};
     if(!stretching){
-        if(previewing)canvas.previewGlass(r,corner,theme,mx,my);
-        else if(canvas.bigSur&&!open&&!pages.landing()){
-            // Preserve the search contrast over scrolling covers and artist art.
-            canvas.box(r,corner,mix(theme.surface,theme.ink,.073f).alpha(canvas.solidMaterials?1.f:.89f));
+        lens.opacity=opacity;
+        if(previewing)canvas.previewGlass(r,corner,theme,mx,my,opacity);
+        else if(canvas.bigSur&&!pages.landing()){
+            if(reveal>0){
+                lens.opacity=opacity*reveal;
+                canvas.glass(r,tint.alpha(std::lerp(.26f,.57f,reveal)),lens);
+            }
+            canvas.box(r,corner,mix(theme.surface,theme.ink,.073f).alpha((1-reveal)*opacity*(canvas.solidMaterials?1.f:.89f)));
         }
         else if(!open){
-            islandGlass(r,corner);
+            if(opacity<1)canvas.panelGlass(r,corner,theme,mx,my,opacity);
+            else islandGlass(r,corner);
             if(!canvas.bigSur&&!canvas.solidMaterials&&scroll.get()>0)
-                canvas.box(r,corner,theme.surface.alpha(.58f*std::min(1.f,float(scroll.get())/36.f)));
+                canvas.box(r,corner,theme.surface.alpha(opacity*.58f*std::min(1.f,float(scroll.get())/36.f)));
         }
         else canvas.glass(r,tint.alpha(std::lerp(.26f,.57f,reveal)),lens);
         if(season::festive()){
             // Let the glass contour take over as the user pulls the island.
             if(!previewing&&!pages.landing()){
                 float fill=(1-reveal)*(1-islandPull.pressure.unit());
-                canvas.box(r,corner,theme.high.alpha(.62f*fill));
+                canvas.box(r,corner,theme.high.alpha(.62f*fill*opacity));
             }
         }
         if(keyboard&&focus==search.key)focusLayer(r,corner-.5f,theme.accent,2,-1.5f);
     }
     Canvas::GlassItems lit(canvas);
-    canvas.mask(stretching?islandPanel:r,corner,1-IslandMotion::ease(pull/.32f));
+    canvas.mask(stretching?islandPanel:r,corner,opacity*(1-IslandMotion::ease(pull/.32f)));
     Rect icon{top.x+9+emphasis*4,top.y,32,top.h};
     float volumeHint=islandPull.meter.unit();
     animatedIcon(search,ic::search,icon,23+2*emphasis,(open?theme.accent:theme.sub).alpha(1-volumeHint));
     if(volumeHint>0)canvas.icon(muted?ic::volume_off:ic::volume_up,icon,22,theme.ink.alpha(volumeHint),true);
     Rect area{top.x+48+emphasis*5,top.y,top.w-100-emphasis*8,top.h};
     bool context=!open&&i.mode!=IslandMode::Rest;
+    float captionProgress=i.change.unit();
+    float captionOpacity=flow::smooth((captionProgress-.22f)/.78f);
+    if(captionProgress<1&&!open&&!stretching){
+        auto& old=i.outgoing;
+        float opacityOut=i.outgoingWeight*(1-flow::smooth(captionProgress/.72f));
+        if(opacityOut>.001f&&!old.text.empty()){
+            auto block=area.move(-1,-captionProgress*10);
+            if(top.w>335)block.w-=44;
+            if(old.track){
+                canvas.mask(top,0,opacityOut);
+                if(song(old.track))cover(old.track,{block.x,block.cy()-17,34,34},10);
+                canvas.text(old.text,{block.x+42,block.cy()-19,block.w-42,21},14,theme.ink,700);
+                canvas.text(old.sub,{block.x+42,block.cy()+1,block.w-42,18},12,detailInk,550);
+                canvas.unmask();
+            }else{
+                float dx=old.mode==IslandMode::Rest?0:old.mode==IslandMode::Lyric?21:36;
+                canvas.text(old.text,{block.x+dx,block.y,block.w-dx,block.h},14,theme.sub.alpha(opacityOut),570);
+            }
+        }
+    }
     if(context){
         auto note=i.mode==IslandMode::Notice,busy=i.mode==IslandMode::Loading;
         bool coming=i.mode==IslandMode::Upcoming;
@@ -445,15 +510,16 @@ void App::drawIsland(){
         Id id=coming?i.preview:current;
         auto track=song(id);
         float left=top.x+47,right=top.r()-10;
-        float amount=i.change.unit();
         if(note||busy){
+            if(captionOpacity<1)canvas.mask(top,0,captionOpacity);
             float x=left;
             Rect badge{x,top.cy()-14,28,28};
-            canvas.organic(badge,note&&i.problem?theme.red:theme.tint,amount,busy&&!reduce?float(std::fmod(clock*75,360)):24*amount);
+            canvas.organic(badge,note&&i.problem?theme.red:theme.tint,captionProgress,busy&&!reduce?float(std::fmod(clock*75,360)):24*captionProgress);
             canvas.icon(busy?ic::cloud_download:i.problem?ic::error:ic::check,badge,17,note&&i.problem?theme.surface:theme.onTint,true);
             View label=note?View(toast):lookup?View(L"Finding lyrics…"):View(L"Adding music…");
-            canvas.text(label,{x+36,top.y+(1-amount)*9,right-x-66,top.h},13.5f,theme.ink,620,Left,0,true);
+            canvas.text(label,{x+36,top.y+(1-captionProgress)*9,right-x-66,top.h},13.5f,theme.ink,620,Left,0,true);
             if(note)button({A::DismissSearch,1},{right-29,top.cy()-17,34,34},ic::close,L"Dismiss notification",{},theme.sub,18);
+            if(captionOpacity<1)canvas.unmask();
             if(busy&&!reduce)moving=true;
         }else if(track){
             if(top.w>335){
@@ -486,7 +552,7 @@ void App::drawIsland(){
                 }
             }
             if(lyric&&i.index>=0){
-                i.activeLyric={left+21,top.y+(1-amount)*9,right-left-21,top.h};
+                i.activeLyric={left+21,top.y+(1-captionProgress)*9,right-left-21,top.h};
                 auto& line=lyrics.lines[i.index].text;
                 auto& n=node(A::IslandLyrics,{left,top.y,right-left,top.h},L"View synced lyrics");
                 // The hit area spans the whole middle of the pill. Keep feedback
@@ -498,6 +564,7 @@ void App::drawIsland(){
                 i.indicator={left,top.cy()-11,16,22};
                 i.renderedLine=i.index;
             }else if(!stretching||coming){
+                if(captionOpacity<1)canvas.mask(top,0,captionOpacity);
                 i.art={left,top.cy()-17,34,34};
 #if YADA_FULL
                 if(!reduce&&dest.page==Page::Osu&&id==pulse.track){
@@ -514,14 +581,16 @@ void App::drawIsland(){
                 auto& n=node(coming?A::ShowUpcoming:A::IslandLyrics,{left,top.y,right-left,top.h},label);
                 if(keyboard&&focus==n.key)focusLayer(r,corner,theme.accent,1.6f,2);
                 float x=left+42;
-                float offset=(1-amount)*8;
+                float offset=(1-captionProgress)*8;
                 canvas.text(track->title,{x,top.cy()-19+offset,right-x,21},14,mix(theme.ink,theme.accent,n.hover.unit()),700);
                 Str description=coming?std::format(L"Up next in {}s  ·  {}",std::max(1,int(std::ceil(remainingSeconds()))),track->artist):track->artist;
                 canvas.text(description,{x,top.cy()+1+offset,right-x,18},12,detailInk,550);
+                if(captionOpacity<1)canvas.unmask();
                 if(coming)i.indicator={x,top.b()-5,right-x,3};
             }
         }
     }else{
+        if(captionOpacity<1)canvas.mask(top,0,captionOpacity);
         area.w-=submit?41.f:query.empty()&&top.w>310?23.f:0.f;
         if(searchFocus){
             if(query.empty())canvas.text(area.w>285?L"Search YouTube Music or your library":L"Search music",area.move(2,0),15,detailInk,520);
@@ -536,6 +605,7 @@ void App::drawIsland(){
             canvas.box(hint,9,theme.ink.alpha(.06f));
             canvas.text(searchFocus?L"Esc":L"Ctrl K",hint,12,theme.sub,615,Mid);
         }
+        if(captionOpacity<1)canvas.unmask();
     }
 #if YADA_FULL
     if(canPulse()&&!pulse.preparing()&&!islandPull.shortcuts&&
@@ -661,19 +731,21 @@ void App::islandOverlay(){
     if(i.indicator.w<=0)return;
     Canvas::GlassItems lit(canvas);
     auto r=i.indicator;
+    float ink=flow::smooth((i.change.unit()-.22f)/.78f);
+    if(!i.presenting()&&!searchFocus)ink*=1-flow::smooth(expand.unit()*2);
     if(i.mode==IslandMode::Upcoming){
         float f=1-saturate(float(remainingSeconds()/leadTime));
-        canvas.box(r,2,theme.high);r.w*=f;canvas.box(r,2,theme.accent);return;
+        canvas.box(r,2,theme.high.alpha(ink));r.w*=f;canvas.box(r,2,theme.accent.alpha(ink));return;
     }
     if(i.mode!=IslandMode::Lyric||i.renderedLine<0||i.renderedLine>=int(lyrics.lines.size())||!active())return;
     auto& line=lyrics.lines[i.renderedLine];
     auto cursor=lyrics.playhead(lyricPosition(),active()->offset);
     if(cursor.displayed!=i.renderedLine)return;
-    canvas.sungText(line.text,i.activeLyric,14,570,mix(theme.sub,theme.ink,i.inkFocus),theme.accent,
+    canvas.sungText(line.text,i.activeLyric,14,570,mix(theme.sub,theme.ink,i.inkFocus).alpha(ink),theme.accent.alpha(ink),
         reduce?Karaoke{}:line.karaoke(cursor.seconds),false,Left,lyrics.japanese(line.text)?FuriganaFace:0);
     for(int strip=0;strip<3;strip++){
         float h=reduce?8.f:4+2*i.inkFocus+rhythm.unit()*(10+5*float(std::cos(clock*6+strip*2)));
-        canvas.box({r.x+strip*5,r.cy()-h*.5f,2.8f,h},2,theme.accent);
+        canvas.box({r.x+strip*5,r.cy()-h*.5f,2.8f,h},2,theme.accent.alpha(ink));
     }
 }
 void App::setFlight(Id id,Rect from){

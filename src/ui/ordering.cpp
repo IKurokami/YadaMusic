@@ -47,11 +47,13 @@ struct App::Ordering {
         case Tab::Albums:return t.album==term;
         case Tab::Artists:return t.hasArtist(term);
         case Tab::Genres:return t.genre==term;
-        case Tab::Folders:
+        case Tab::Folders:{
             if(t.online())return term==L"Streams";
             if(!folderPaths.empty())return t.path.size()>folderPaths.size()&&
                 !_wcsnicmp(t.path.c_str(),folderPaths.c_str(),folderPaths.size());
-            return fs::path(t.path).parent_path().native()==term;
+            Str storage;
+            return parentFolder(t.path,storage)==term;
+        }
         default:return true;
         }
     }
@@ -397,6 +399,7 @@ void App::toggleShuffle(){
     if(!playback.shuffled&&first<playback.queue.size()&&playback.queue.size()-first>=backgroundOrder){
         shuffleAsync(playback.queue,first,0,[this,first,publish](Ids order,Ids original){
             if(together.guest()||playback.shuffled||first!=playback.sourceStart()||playback.queue!=original)return;
+            ++playback.orderVersion;
             playback.original=std::move(original);playback.queue=std::move(order);
             playback.shuffled=true;
             publish();

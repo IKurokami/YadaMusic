@@ -24,6 +24,23 @@ template<> struct Native<DynamicTag> {
     };
 
     std::string query(std::string_view key){
+        if(key=="panel.ui")return "2";
+        if(key.starts_with("theme.")){
+            auto argb=[](Color color){
+                auto byte=[](float c){return uint32_t(std::lround(std::clamp(c,0.f,1.f)*255));};
+                return std::to_string((byte(color.a)<<24)|(byte(color.r)<<16)|(byte(color.g)<<8)|byte(color.b));
+            };
+            if(key=="theme.ink")return argb(app.theme.ink);
+            if(key=="theme.sub")return argb(app.theme.sub);
+            if(key=="theme.accent")return argb(app.theme.accent);
+            if(key=="theme.onAccent")return argb(app.theme.onAccent);
+            if(key=="theme.surface")return argb(app.theme.surface);
+            if(key=="theme.background")return argb(app.theme.bg);
+        }
+        if(paint&&key=="width")return std::to_string(paint->rect.w);
+        if(paint&&key=="height")return std::to_string(paint->rect.h);
+        if(paint&&key=="hover")return std::to_string(paint->hover);
+        if(paint&&key=="press")return std::to_string(paint->press);
         if(key=="panel")return app.dest.page==Page::Plugins&&app.extensions.section==Panel&&
             app.extensions.selected==entry.installed.id?"1":"0";
         if(key=="offline")return GetEnvironmentVariableW(L"YADAMUSIC_OFFLINE",nullptr,0)?"1":"0";
@@ -46,6 +63,8 @@ template<> struct Native<DynamicTag> {
             if(key=="track.artist")return utf8(t.artist);
             if(key=="track.album")return utf8(t.album);
             if(key=="track.videoId"&&t.music())return utf8(t.path.substr(4));
+            if(key=="track.cover"&&t.music()&&t.links().image.starts_with(L"https://"))
+                return utf8(artworkVariant(t.links().image,384));
             if(key=="track.artwork"&&t.music()&&t.links().image.starts_with(L"https://"))return utf8(t.links().image);
             if(key=="track.online")return t.online()?"1":"0";
         }
@@ -60,8 +79,10 @@ template<> struct Native<DynamicTag> {
     }
     bool send(std::string_view op,std::string key,std::string value,double n){
         if(!std::isfinite(n)||key.size()>256||value.size()>16384)return false;
-        if(event=="panel"&&panel&&panel->size()<160&&n>=0&&n<=65535&&
-           (op=="header"||op=="button"||op=="item"||op=="status"||op=="note")){
+        if(event=="panel"&&panel&&panel->size()<208&&n>=0&&n<=65535&&
+           (op=="header"||op=="button"||op=="item"||op=="status"||op=="note"||
+            op=="track.header"||op=="tool"||op=="tab"||op=="byline"||op=="post"||op=="post.expanded"||
+            op=="foot"||op=="section"||op=="paint.region"||op=="empty")){
             panel->push_back({std::string(op),wide(key),wide(value),int(n)});
             return true;
         }
@@ -79,6 +100,25 @@ template<> struct Native<DynamicTag> {
             app.scroll.jump(0);return true;
         }
         if(doc&&event=="views"){
+            // The released 1.0.0 presence module requested a navigation slot.
+            // Route that request to its Store page as well, without requiring an update.
+            if(op=="panel.available"||(op=="sidebar.audio"&&entry.installed.id=="native-discord"&&key=="presence")){
+                entry.panelOnly=true;
+                return true;
+            }
+            if(op.starts_with("sidebar.symbol.")){
+                static constexpr std::pair<std::string_view,wchar_t> symbols[]={
+                    {"comments",ic::subtitles},{"album",ic::album},{"audio",ic::headphones},
+                    {"radio",ic::radio},{"music",ic::music_note},{"lyrics",ic::lyrics},
+                    {"heart",ic::favorite},{"activity",ic::graphic_eq},{"folder",ic::folder},
+                    {"list",ic::queue_music},{"people",ic::people},{"clock",ic::access_time},
+                    {"search",ic::search},{"grid",ic::grid_view},{"settings",ic::settings},
+                    {"globe",ic::language},{"mic",ic::mic},{"cloud",ic::cloud},{"star",ic::star}
+                };
+                for(auto [name,icon]:symbols)if(op.substr(15)==name)
+                    return doc->sidebar().add({key,wide(value),icon,n!=0});
+                return false;
+            }
             if(op=="sidebar.add"||op=="sidebar.comments"||op=="sidebar.audio"){
                 auto icon=op=="sidebar.comments"?ic::subtitles:op=="sidebar.audio"?ic::headphones:ic::album;
                 return doc->sidebar().add({key,wide(value),icon,n!=0});
