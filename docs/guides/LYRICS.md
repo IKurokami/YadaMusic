@@ -6,6 +6,14 @@ Danh sách lời mặc định dùng giao diện **Apple Music**. Để đổi s
 
 Giao diện **Apple Music** hiển thị ảnh bìa, thời gian và lời trên nền lấy màu từ bài hát. Nút quay lại và bánh răng tự ẩn sau hai giây. Di chuột để hiện lại, bấm ảnh bìa để phát hoặc tạm dừng, kéo trên thanh thời gian để tua. Nhấn **F11** để bật hoặc tắt toàn màn hình.
 
+## Lời trong Mini Player
+
+Chọn một bài, nhấn **Ctrl+Shift+P** để mở Mini Player rồi bấm **micro** phía trên hoặc nhấn **Ctrl+L** trong cửa sổ nhỏ. Lời thay thế ảnh bìa phía trên các nút điều khiển. Bấm micro lần nữa để trở về màn hình trước. Bạn có thể chuyển qua lại giữa lời, hàng đợi và tìm kiếm mà không đổi chế độ hiển thị lời của cửa sổ chính.
+
+- Mini Player ưu tiên mốc thời gian của từng từ hoặc âm tiết. Với bài chỉ có mốc theo dòng, ứng dụng ước lượng thời lượng từng từ.
+- Cuộn để xem trước lời. Sau ba giây, lời tự trở về dòng đang phát. Bấm **Follow** để trở về ngay hoặc chọn một dòng có mốc thời gian để tua.
+- Lời văn bản thuần cho phép cuộn đọc. Chế độ giảm chuyển động vẫn đánh dấu dòng đang hát và tắt hiệu ứng quét chữ.
+
 ## Lời trong cột Now playing
 
 Mở rộng cửa sổ để thấy cột **Now playing**. Bấm **micro** bên cạnh nút hẹn giờ và hàng đợi để chuyển giữa ảnh bìa và lời. Khi xem lời, ảnh bìa thu nhỏ cùng các nút phát ở chân cột. Bấm **Lyrics ↗** ở đầu cột để mở danh sách lời theo giao diện đã chọn.

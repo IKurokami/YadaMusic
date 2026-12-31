@@ -67,11 +67,8 @@ inline float portraitStride(float available,int rows){
     return available/visible;
 }
 inline float artistHeight(Rect viewport){
-    // Leave the section title and two songs in view on a wide desktop.
-    // A height based only on the window can crop the portrait to a strip.
-    float normal=std::clamp(viewport.h*.54f,248.f,428.f);
-    float wide=std::min({viewport.w*.31f,viewport.h*.66f,viewport.h-188.f,576.f});
-    return std::max(normal,wide);
+    // Body only. Both themes paint the portrait under their own toolbar.
+    return std::clamp(std::min(viewport.w*.373f,viewport.h*.42f),213.f,364.f);
 }
 inline Sheet artistSheet(Rect window,Rect source,int count,float stride){
     // Keep the photograph at the top edge. The actions belong to the

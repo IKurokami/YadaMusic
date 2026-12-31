@@ -2,6 +2,10 @@
 // Plugin-provided content uses host navigation, metrics and accessibility.
 if(tab==ex::Panel&&e.active()&&e.module&&!storeView.safe){
     auto content=nativePanel(e.installed.id);
+    if(content.size()>=2&&content[0].kind=="pairing"&&content[1].kind=="pairing.network"){
+        #include "plugin_pairing.inl"
+        return;
+    }
     const float width=std::min(800.f,w),start=x+(w-width)/2;
     float cursor=start;
     auto flush=[&]{if(cursor>start){cursor=start;y+=50;}};

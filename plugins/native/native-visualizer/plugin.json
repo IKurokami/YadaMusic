@@ -1,0 +1,23 @@
+{
+  "id": "native-visualizer",
+  "name": "Yada Visualizer",
+  "version": "1.0.0",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "both",
+  "category": "Visuals",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "Choose a visualizer for Listen Together and Karaoke, or open a dedicated panel. Works offline with the player’s own audio.",
+  "changes": "Independent room effects with previews, four live views, color palettes and visual sensitivity.",
+  "permissions": ["native"],
+  "settings": [
+    {"key":"listen","label":"Listen Together","choices":["System","Orbit","Spectrum","Waveform","Particles"],"default":"Orbit"},
+    {"key":"karaoke","label":"Karaoke","choices":["System","Orbit","Spectrum","Waveform","Particles"],"default":"Waveform"},
+    {"key":"view","label":"Panel starting view","choices":["Orbit","Spectrum","Waveform","Particles"]},
+    {"key":"palette","label":"Color palette","choices":["Aurora","Sunset","Glacier","Theme"]},
+    {"key":"gain","label":"Visual sensitivity","choices":["Soft","Normal","Strong"],"default":"Normal","hint":"Only changes the visuals. Playback volume stays the same."}
+  ],
+  "effects": {},
+  "source": "built-in"
+}

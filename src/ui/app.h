@@ -1,6 +1,7 @@
 #pragma once
 #include "ui/ui.h"
 #include "plugins/store.h"
+#include "plugins/live.h"
 #include "ui/plugin_motion.h"
 #include "taskbar/client.h"
 #include "audio/vocals.h"
@@ -15,6 +16,7 @@
 #include "ui/rail.h"
 #include "ui/room_motion.h"
 #include "ui/row_motion.h"
+#include "ui/record_motion.h"
 #include "ui/queue_slice.h"
 #include "ui/queue_swipe.h"
 #include "ui/shortcut_motion.h"
@@ -88,7 +90,8 @@ struct CatalogPage {
         double arrived{};
     } season;
 #endif
-    struct Line {float y;size_t index;bool header;};
+    struct Line {float y;size_t index;bool header;bool cards{};};
+    static constexpr float cardBand=245.f;
     std::vector<Line> lines;
     std::vector<Carousel> shelves;
     SearchIndex search;
@@ -200,6 +203,36 @@ struct PageContent {
     std::vector<size_t> artistsByName;
     bool grouping{};
     double collectionSeconds=0;
+    struct ArtistDeck {
+        Id artist{},record{},checked{},mounted{},incoming{};
+        Str mountedImage,mountedTitle;
+        vinyl::Arm needle;
+        Rect platter;
+        bool accepts(float x,float y)const{
+            return visible&&platter.w>0&&std::hypot(x-platter.cx(),y-platter.cy())<=platter.w*.64f;
+        }
+        struct Handle {
+            Action song;
+            Rect origin;
+            Str title,photo;
+            Spring x,y,lift,magnet;
+            bool dropped{},returning{},landed{};
+            double released{};
+        } hand;
+        vinyl::Exchange exchange;
+        Spring touch,placement;
+        bool cued{};
+        size_t count{};
+        bool ownsTrack{},visible{};
+        double angle{},stamp{};
+        size_t trackSlot{};
+        Spring motor,arm,lift,sleeve,glide,impact,caption,lightX,lightY;
+    } turntable;
+    Ids artistAlbums;
+    bool artistDetailPage()const{
+        return dest.music?dest.music->query.page==yt::Page::Details&&dest.music->query.source.kind==yt::Kind::Channel:
+            dest.page==Page::Collection&&dest.tab==Tab::Artists&&!dest.playlist;
+    }
     Carousel picks;
     ScrollMotion scroll;
     Rect thumbRect{},scrollTrack{},scroller{};
@@ -295,6 +328,12 @@ class App final:public UI,private PageContent {
     bool nativeIslandLabel(std::string_view id,Str& text,Rect r,float opacity,int weight);
     void nativeVolume(float&);
     bool nativeEnabled{},nativeBusy{};
+    plugins::LiveState pluginLive;
+    void bindNativePlugins();
+    YadaLiveV1 pluginSnapshot(unsigned fields);
+    bool pluginControl(std::string_view owner,std::string_view command,std::string_view value);
+    void pluginClock();
+    void stopPluginLoop();
     bool resetRequested{};
     Str updateVersion;
     bool restartRequested{};
@@ -307,6 +346,8 @@ class App final:public UI,private PageContent {
     struct TaskbarPanel;
     std::unique_ptr<TaskbarPanel> taskbarPanel;
     void updateTaskbarPanel(bool dismiss=false);
+    void openMiniPlayer();
+    bool taskbarLyricsActive()const;
     bool renderingTaskbarPanel{};
     bool taskbarEnabled{};
     void syncTrayIcon();
@@ -390,6 +431,22 @@ class App final:public UI,private PageContent {
     void offerRadio();
     int tuning=-1;
     struct UpNext {
+        enum Tab {Upcoming,History,Find};
+        Tab tab=Upcoming;
+        bool restore{};
+        double positions[3]{};
+        Spring tabPosition,arrival{1},locate;
+        int direction=1;
+        NativeEdit* input{};
+        float textOffset{};
+        Str term;
+        Ids matches;
+        size_t scanned{};
+        uint64_t revision{};
+        int selection{};
+        Str feedback;
+        double feedbackUntil{};
+        void choose(Tab);
         Spring lift;
         ScrollMotion list,filters;
         Rect handle{},rows{},chips{};
@@ -420,6 +477,12 @@ class App final:public UI,private PageContent {
         void resetStage();
         const Pose* origin(int slot,Id id)const;
     } upNext;
+    Ids recentQueue;
+    uint64_t recentRevision{};
+    void updateQueueHistory();
+    void queueResults(Rect,Rect);
+    void replayQueued(Id);
+    Spring locateSong;
     // A collapsed dock has no sheet to draw. Carry the taskbar intent until it can.
     bool pendingTaskbarQueue{};
     Spring volumeWidth,volumeFill;
@@ -1319,6 +1382,11 @@ class App final:public UI,private PageContent {
     int sort=0,editIndex=0;
     bool descending=false;
     double toastUntil=0,stopAt=0,position=0,length=0,scrub=-1,lastSave=0;
+    void sleepTimer(unsigned minutes){
+        if(minutes){stopAt=now()+minutes*60;SetTimer(hwnd,4,minutes*60000,nullptr);}
+        else{stopAt=0;KillTimer(hwnd,4);}
+        request();
+    }
     int importing=0,added=0,skipped=0;
     bool playing=false,readyToPlay=false,textWaiting=false,lookup=false,syncSources=true;
     bool coverLyrics=false,lyricsNeedLength=false;
@@ -1655,12 +1723,21 @@ class App final:public UI,private PageContent {
     void artistCaption(Rect,View name,View info,ArtistColors);
     void artistButtons(Rect,std::span<const Part>,ArtistColors);
     float artistPage(View name);
+    float artistReleases(float y,int section=-2);
+    void artistRecord(Rect area,View name,ArtistColors colors,Control& control,Id coverId,View url,bool live);
+    bool validRecord(Action)const;
+    void movingRecord();
+    void recordLabel(Rect,Id,View,float);
     struct Drag {
         enum class Type {
             None,Pending,Ignore,PageScroll,PanelLyrics,MenuScroll,PreviewList,Carousel,Reorder,Shade,Back,Tabs,Artwork,Player,VideoSwitch,Island,
-            Rail,Drawer,Indicator,Overview,Quick,PanCards,RemoveCard,QueueSheet,QueueList,QueueChips,EffectsList,QueueOrder,QueueSwipe
+            Rail,Drawer,Indicator,Overview,Quick,PanCards,RemoveCard,QueueSheet,QueueList,QueueChips,EffectsList,QueueOrder,QueueSwipe,Tonearm,Record
         } type=Type::None,horizontal=Type::None,vertical=Type::None;
         bool active=false,interrupted=false,shadeWasOpen=false,pull=false;
+        Action record;
+        Rect recordFrom;
+        vinyl::Arm grip;
+        Id cueTrack{};
         float x{},y{},lastX{},lastY{},initial{};
         DWORD started{},timestamp{};
         double velocity{};

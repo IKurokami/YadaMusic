@@ -2,6 +2,7 @@
 
 ## Use the player
 
+- [Artist turntable and Mini Player](../README.md#whats-new-in-280) · [Remote](../plugins/native/native-remote) · [Scrobbler](../plugins/native/native-scrobbler) · [Visualizer](../plugins/native/native-visualizer) · [Plugin Studio](../plugins/STUDIO.md)
 - [Windows guide](https://yadamusic.pages.dev/guide) and [release history](../CHANGELOG.md)
 - [Listening rooms](guides/LISTEN_TOGETHER.md), [lyrics](guides/LYRICS.md) and [vocal reduction](Vocals.md)
 - [Remix](guides/REMIX.md), [deck export](deck-export.md) and [DDJ-FLX4](DDJ-FLX4.md)

@@ -823,6 +823,8 @@ void App::rebuild(){
     }
     retireGroups(groups);
     items.clear();groups.clear();artistsByName.clear();quick.clear();daily.clear();speedDial.clear();
+    artistAlbums.clear();
+    turntable.count=0;
     itemsRevision=0;
     if(!previewScope&&dest.page==Page::Tuner){stationRequest.request_stop();stationPreview.clear();}
     grouping=false;
@@ -855,6 +857,12 @@ void App::rebuild(){
             const auto& members=dest.playlist?lists[dest.title]:
                 tab!=Tab::Songs&&dest.members.empty()?all:dest.members;
             selectLibrary(Page::Collection,members,nullptr,tab,dest.title);
+        }
+        if(artistDetailPage()){
+            // Reuse the collection order. No scans or string allocation on scroll.
+            std::unordered_set<View> seen;
+            for(auto id:items)if(auto t=song(id);t&&!t->album.empty()&&seen.insert(t->album).second)
+                artistAlbums.push_back(id);
         }
     }else if(dest.page==Page::Daily&&!dest.members.empty()){
         selectLibrary(Page::Collection,dest.members);

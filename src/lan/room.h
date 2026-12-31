@@ -2,21 +2,13 @@
 #pragma once
 #include "audio/audio.h"
 #include "lan/timing.h"
+#include "lan/adapter.h"
 #include <map>
 #include <optional>
 #include <span>
 #include <string>
 
 namespace pm::lan {
-enum class Link { Lan, Tailscale, Radmin, Loopback };
-struct Network {
-    Link link{};
-    Str name,address;
-    unsigned index{},prefix{};
-    bool accepts(View peer)const;
-    bool operator==(const Network&)const=default;
-};
-std::vector<Network> networks(bool localOnly=false);
 constexpr unsigned maxPeople=16, maxQueue=10000, maxRequests=12, maxActivity=24, maxCollection=2500;
 struct Nearby {
     Str name,address,network;

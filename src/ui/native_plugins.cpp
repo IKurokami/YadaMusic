@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
+#include "ui/clipboard.h"
 #include "plugins/views.h"
 #include "plugins/market.h"
+#include "plugins/queue_access.h"
 #include "art.h"
+#include "../../plugins/native/native-visualizer/plugin.inl"
+#include "../../plugins/native/native-scrobbler/plugin.inl"
+#include "../../plugins/native/native-remote/plugin.inl"
 
 namespace pm::plugins {
 // Explicit allowlist. Never include native code discovered on disk or by
@@ -31,6 +36,21 @@ template<class F> void visit(App& app,Store& store,bool& busy,F callback){
 }
 }
 namespace pm {
+void App::bindNativePlugins(){
+    // Built-in modules use exactly the same event ABI as signed DLLs.
+    if(extensions.safe)return;
+    auto bind=[&](const char* id,YadaHandlerV1 handle){
+        auto entry=extensions.find(id);
+        if(!entry||!entry->active()||!entry->installed.digest.empty()||
+           entry->installed.source!="built-in"||!entry->installed.allows("native"))return;
+        entry->module=std::make_shared<plugins::Module>();
+        entry->module->handle=handle;
+        entry->module->directory=cfg.root/L"plugin-data"/id;
+    };
+    bind("native-visualizer",::yada::visualizer::handle);
+    bind("native-scrobbler",::yada::scrobbler::handle);
+    bind("native-remote",::yada::remote::handle);
+}
 bool App::nativeAction(Action& action){
     if(action.type==A::Plugin||action.type==A::SettingsSection)return false;
     bool consumed=false;

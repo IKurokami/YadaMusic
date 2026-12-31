@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Standalone support sources for editable copies of built-in plugins.
+531 RCDATA "@PROJECT_BINARY_DIR@/include/nlohmann/json.hpp"
+532 RCDATA "@PROJECT_SOURCE_DIR@/src/platform.h"
+533 RCDATA "@PROJECT_SOURCE_DIR@/src/http.h"
+534 RCDATA "@PROJECT_SOURCE_DIR@/src/http.cpp"
+535 RCDATA "@PROJECT_SOURCE_DIR@/src/vault.h"
+536 RCDATA "@PROJECT_SOURCE_DIR@/src/vault.cpp"
+537 RCDATA "@PROJECT_SOURCE_DIR@/src/lan/adapter.h"
+538 RCDATA "@PROJECT_SOURCE_DIR@/src/lan/network.cpp"
+539 RCDATA "@PROJECT_SOURCE_DIR@/third_party/qrcodegen/qrcodegen.hpp"
+540 RCDATA "@PROJECT_SOURCE_DIR@/third_party/qrcodegen/qrcodegen.cpp"

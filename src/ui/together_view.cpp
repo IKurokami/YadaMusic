@@ -3,6 +3,7 @@
 #include "ui/popover.h"
 #include "ui/room_motion.h"
 #include "ui/room_icons.h"
+#include "plugins/market.h"
 
 namespace pm {
 namespace {
@@ -453,11 +454,28 @@ void App::roomPlayer(Rect area,float s,float open){
         auto box=coverArea.inset(coverEdge*(.088f*(1-t.sleeve.get())+.10f*(1-open)-lift*.012f-punch*.5f))
                           .move(23*a*(1-fresh),0);
         if(fresh<1)canvas.mask(coverArea.inset(-edge*.22f),0,fresh);
-        if(canvas.bigSur){
+        // The host keeps the lyrics hit target, transitions and controls.
+        // Only the artwork layer is delegated to the selected renderer.
+        bool replaced=false;
+        if(nativeEnabled&&!nativeBusy&&!extensions.safe&&!previewScope){
+            bool singing=fullEdition&&room.live&&(m.karaoke.interactive||m.karaoke.singer);
+            for(auto& plugin:extensions.entries){
+                if(!plugin.active()||!plugin.module)continue;
+                auto& key=plugin.module->roomEffects[singing];
+                if(key.empty())continue;
+                auto& opts=plugin.installed.options;
+                auto option=std::ranges::find(opts,key,&plugins::Option::key);
+                if(option==opts.end()||plugin.option(*option)=="System")continue;
+                auto side=std::min(edge,box.w/.84f);
+                nativeRegion(plugin.installed.id,singing?L"room.karaoke":L"room.listen",box.center(side,side));
+                if(plugin.active()){replaced=true;break;}
+            }
+        }
+        if(!replaced&&canvas.bigSur){
             // Match the rectangular sleeve in the player and queue. Keep
             // the beat response in the scale, including on track changes.
             cover(current,box,std::min(13*a,box.w*.07f),true);
-        }else{
+        }else if(!replaced){
             // Build 64-point vertically mirrored NCS-style reactive wave rings.
             constexpr size_t pts=64;
             constexpr float pi=3.14159265358979323846f;

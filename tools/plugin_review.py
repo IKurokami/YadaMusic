@@ -14,7 +14,8 @@ REPO = OWNER + "/YadaMusic"
 ID = r"[a-z][a-z0-9-]{0,47}"
 VERSION = r"(?:0|[1-9][0-9]{0,5})"
 PERMS = set("theme player.layout track.read playback.control queue.read queue.control "
-            "lyrics.read library.read ui navigation audio storage overlay music.source window.read playlists.read library.control room.read local.textures".split())
+            "lyrics.read library.read ui navigation audio storage overlay music.source window.read playlists.read library.control room.read local.textures "
+            "audio.spectrum audio.beat track.palette stats.read remix.read remix.control playback.loop playback.speed".split())
 FIELDS = dict(name=72, author=39, description=360, category=24, license=40, changes=480)
 
 
@@ -137,7 +138,8 @@ def package(key, files, author, review):
             match=re.fullmatch(r"https://([a-z0-9.-]+\.[a-z]{2,})/[^ @#\\]*",row["url"])
             need(match and not match[1].endswith((".local",".localhost")), "Expected public HTTPS stream")
     if p["api"]<3:
-        need(not set(perms)&{"overlay","music.source","local.textures","playlists.read","library.control","window.read","room.read"}, "Requires API 3")
+        need(not set(perms)&{"overlay","music.source","local.textures","playlists.read","library.control","window.read","room.read",
+                            "audio.spectrum","audio.beat","track.palette","stats.read","remix.read","remix.control","playback.loop","playback.speed"}, "Requires API 3")
     if p["api"] == 3:
         need("main.lua" in files and 2 <= len(files) <= 25, "Missing entry point or too many files")
         bundle={}

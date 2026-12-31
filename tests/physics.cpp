@@ -20,6 +20,7 @@
 #endif
 #include "ui/rail.h"
 #include "ui/lift.h"
+#include "ui/record_motion.h"
 #include "ui/popover.h"
 #include "ui/row_motion.h"
 #include "ui/shortcut_motion.h"
@@ -664,7 +665,38 @@ void liftPaths(){
             VERIFY(!open.active()&&open.x==goal);
         }
     }
-    VERIFY(lift::artistHeight({0,0,534,395})==248);
+    // A frame-rate independent 33 1/3 RPM platter, with a fixed arm pivot.
+    for(int hz:{30,60,120,144}){
+        double angle=0;
+        for(int i=0;i<hz*9;++i)angle=vinyl::spin(angle,1./hz,1);
+        VERIFY(std::abs(std::cos(angle)-1)<.000001);
+        VERIFY(vinyl::spin(angle,.5,0)==angle);
+    }
+    for(int i=0;i<=100;++i){
+        auto t=i*.01f;
+        const auto degrees=vinyl::tracking(t);
+        VERIFY(std::abs(vinyl::groove(degrees)-t)<.00001f);
+        auto theta=degrees*vinyl::tau/360;
+        auto x=643-vinyl::tubeScale*(23*std::cos(theta)+1436*std::sin(theta));
+        auto y=-224+vinyl::tubeScale*(1436*std::cos(theta)-23*std::sin(theta));
+        VERIFY(std::abs(std::hypot(x,y)-std::lerp(444.f,225.f,t))<.01);
+    }
+    {
+        vinyl::Arm arm{111,97,.25f,5,40};
+        VERIFY(arm.hit(11,197,false));
+        VERIFY(!arm.hit(111,97,false)&&!arm.hit(11,157,false));
+        VERIFY(std::abs(arm.direction(11,197)-40)<.001f);
+        VERIFY(arm.pull(111,190,0)==0);
+        VERIFY(arm.pull(11,97,0)==vinyl::tracking(1));
+        vinyl::Exchange exchange;
+        exchange.select();VERIFY(exchange.active()&&exchange.away()==0);
+        exchange.advance(.77);VERIFY(exchange.away()==1);
+        exchange.advance(.3);
+        float distance=exchange.away();
+        exchange.select();VERIFY(std::abs(distance-exchange.away())<.00001f);
+        exchange.advance(2);VERIFY(!exchange.active()&&exchange.away()==0);
+    }
+    VERIFY(lift::artistHeight({0,0,534,395})==213);
     // Navigation changes the foreground, never the original long press.
     Rect songFrame{36,150,792,372},listing{140,18,584,650};
     for(bool back:{false,true}){
@@ -722,9 +754,10 @@ void liftPaths(){
     }
     for(Rect viewport:{Rect{0,0,1242,562},Rect{0,0,1860,855},Rect{0,0,3140,1270}}){
         float height=lift::artistHeight(viewport);
-        VERIFY(height>=viewport.h*.54f||height==576.f);
-        VERIFY(height>=std::min(viewport.w*.285f,576.f));
-        VERIFY(viewport.h-height>=188.f);
+        VERIFY(height>=213.f&&height<=364.f);
+        VERIFY(height<=viewport.h*.42f&&height<=viewport.w*.373f);
+        // Room for the toolbar, the album shelf and the section caption.
+        VERIFY(viewport.h-height>=66.f+245.f);
     }
     unsigned tested=0;
     for(auto view:{Rect{0,0,620,565},Rect{0,0,760,980},Rect{0,0,1248,760},Rect{0,0,1920,1080}}){

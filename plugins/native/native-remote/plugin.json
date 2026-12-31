@@ -1,0 +1,9 @@
+{
+  "id":"native-remote","name":"Yada Remote","version":"1.2.0","author":"IKurokami",
+  "api":2,"edition":"both","category":"Social","license":"GPL-3.0-only","review":0,
+  "description":"Control YadaMusic from your phone on a trusted local network. Start a session and scan the QR code.",
+  "changes":"Reorder upcoming songs, remove a single entry or play it now. Includes album artwork and longer queues.",
+  "permissions":["native"],"settings":[
+    {"key":"lyrics","type":"toggle","label":"Show lyrics on paired devices","choices":["Off","On"],"default":"On","hint":"Show synced lyrics and surrounding lines. Start a new remote session to apply changes."}
+  ],"effects":{},"source":"built-in"
+}

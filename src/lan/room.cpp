@@ -220,7 +220,7 @@ struct Player {
             auto n=samples.read(out,count);
             buffering=n<count;
         }
-        if(scope&&scope->active.load(std::memory_order_relaxed))scope->push(out,count);
+        if(scope)scope->push(out,count);
         float target=gain.load(std::memory_order_relaxed);
         for(unsigned i=0;i<count;++i){
             level+=std::clamp(target-level,-.003f,.003f);

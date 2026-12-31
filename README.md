@@ -1,17 +1,22 @@
 <div align="center">
   <h1>YadaMusic</h1>
   <p>Keep the song—or its music video—in view while you browse. Mix two tracks, follow synced lyrics, or invite friends to sing and talk together.</p>
-  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Full-2.7.1-Setup.exe">Windows Full (2.7.1)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Lite-2.7.1-Setup.exe">Windows Lite (2.7.1)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
-  <a href="media/v271-dense.png"><img src="media/v271-dense.png" width="100%" alt="Compact Home with twelve Quick picks in Material 3 Expressive"></a>
-  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-271">What’s new in 2.7.1</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="#set-up-windhawk">Windhawk setup</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Full-2.8.0-Setup.exe">Windows Full (2.8.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Lite-2.8.0-Setup.exe">Windows Lite (2.8.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
+  <a href="media/v280-artist.png"><img src="media/v280-artist.png" width="100%" alt="Sơn Tùng M-TP in the guest catalog with the Nơi Này Có Anh record on the turntable"></a>
+  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-280">What’s new in 2.8.0</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="#set-up-windhawk">Windhawk setup</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ## Plugin Store
 
-Press **Ctrl + Shift + P** or open **Plugins** in the sidebar. Read the permissions and code, select **Get** or **Install**, then confirm. Use **Installed** to disable, configure, roll back or uninstall. Choose **Refresh → Updates** to update a plugin independently of the player. C++ plugins run with your Windows permissions.
+In Windows 2.8.0, open **Plugins → Plugin Studio** to [edit, run and install a local Lua or C++ plugin](plugins/STUDIO.md).
+
+Open **Plugins** in the sidebar. Read the permissions and code, select **Get** or **Install**, then confirm. Use **Installed** to disable, configure, roll back or uninstall. Choose **Refresh → Updates** to update a plugin independently of the player. C++ plugins run with your Windows permissions.
 
 | Plugin | Edition | Getting started |
 | --- | --- | --- |
+| [Yada Remote](plugins/native/native-remote) | Full and Lite | Choose a trusted LAN adapter, select **Start remote** and scan the QR code on your phone. |
+| [Yada Scrobbler](plugins/native/native-scrobbler) | Full and Lite | Keep a local listening journal. Connect your own Last.fm or ListenBrainz account to sync new listens. |
+| [Yada Visualizer](plugins/native/native-visualizer) | Full and Lite | Choose a visualizer for Listen Together and, on Full, a separate one for Karaoke. |
 | [YouTube Comments](plugins/native/native-youtube-comments) | Full and Lite | Select a YouTube Music song and open Comments to read public threads. |
 | [Discord Rich Presence](plugins/native/native-discord) | Full and Lite | Open Discord Desktop and enable **Share activity** in the plugin settings. Enable **Cover art** for YouTube Music album covers. Local artwork stays on your device. |
 | [osu](plugins/native/native-osu) | Full | Install to restore the osu! sidebar and Pulse after upgrading from 2.6.0. |
@@ -35,16 +40,16 @@ Watch [Kuro Kami’s demos in the gallery](https://yadamusic.pages.dev/#videos) 
 
 ## Get YadaMusic
 
-**Windows 2.7.1 is now available (December 30, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/SHA256SUMS-Windows.txt).
+**Windows 2.8.0 is now available (December 31, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/SHA256SUMS-Windows.txt).
 
 | Platform | Download | What you get |
 | --- | --- | --- |
-| Windows x64 · **2.7.1 stable** | [Full Setup · 63.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Full-2.7.1-Setup.exe) · [Full ZIP · 67.4 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Full.zip) | Video, Remix, karaoke, kinetic lyrics, Furifont and optional osu! playback through Plugins. |
-| Windows x64 · **2.7.1 stable** | [Lite Setup · 13.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Lite-2.7.1-Setup.exe) · [Lite ZIP · 12.2 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Lite.zip) | Audio playback, word highlighting, a ten-band EQ and shared listening rooms. |
+| Windows x64 · **2.8.0 stable** | [Full Setup · 65.4 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Full-2.8.0-Setup.exe) · [Full ZIP · 69.3 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Full.zip) | Video, Remix, karaoke, kinetic lyrics, Furifont and optional osu! playback through Plugins. |
+| Windows x64 · **2.8.0 stable** | [Lite Setup · 15.4 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Lite-2.8.0-Setup.exe) · [Lite ZIP · 14.0 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Lite.zip) | Audio playback, word highlighting, a ten-band EQ and shared listening rooms. |
 | Android 8+ · **0.2.0 preview** | [APK · 4.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-Android-0.2.0-preview.apk) | A debug-signed test build with background playback, a local music scanner and Remix Studio. |
 | iOS & iPadOS 18+ · **0.2.0 preview** | [Simulator · 8.2 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-Simulator.zip) · [Xcode project](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-source.zip) | An unsigned Simulator app for Mac. To run it on an iPhone or iPad, build and sign the project in Xcode. |
 
-Download the SHA-256 checksums from the [Windows 2.7.1 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.7.1) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
+Download the SHA-256 checksums from the [Windows 2.8.0 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.8.0) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
 
 **On Windows**, run Setup for your edition or extract the entire portable ZIP into a new folder and open `YadaMusic.exe`. Choose **Settings → Library → Music folders** for local files or **Home** to browse YouTube Music. Guest browsing works without an account. Sign in for your personal library.
 
@@ -54,18 +59,18 @@ The [Windows installer build](installer/README.md) adds Start Menu shortcuts, Wi
 
 **On mobile**, play your own audio, make playlists, reorder the queue and follow line-timed LRC lyrics. Android can browse the online catalog as a guest. iOS can save YouTube Music links and open them again. Online playback opens outside the app. The mobile previews do not yet include account sync, shared rooms, DJ decks or Pulse. See the [Android guide](android/README.md) and [iPhone and iPad guide](ios/README.md).
 
-## What’s new in 2.7.1
+## What’s new in 2.8.0
 
-Switch to Compact Home without reloading the page. Swipe between songs in the expanded player and follow the cover as it moves into Up next. When lyrics are unavailable, Apple Lyrics shows the queue on the same background.
+**Play a record from an artist page.** Drag a song from the list onto the turntable. The old record slides back into its sleeve and the new one settles on the platter. Drag the tonearm across the grooves to seek.
 
-<a href="media/v271-queue.png"><img src="media/v271-queue.png" width="49%" alt="Up next in the expanded player"></a>
-<a href="media/v271-upnext.png"><img src="media/v271-upnext.png" width="49%" alt="Apple Lyrics with no lyrics available"></a>
+**Use Mini Player on its own.** With a track selected, press **Ctrl+Shift+P**. Open lyrics at the top for word highlighting when timing is available, set a sleep timer or search the queue without returning to the main window.
 
-Folder previews reopen where you left them. Taskbar Now Playing follows the desktop queue. Open **Plugins → Refresh → Updates** for YouTube Comments 1.1.0 with inline replies and sorting.
+**Try three new plugins.** Open **Plugins → Discover** and choose **Get**. Control the queue from your phone with Yada Remote, log listens with Yada Scrobbler or choose room effects with Yada Visualizer. All three ship with Full and Lite.
 
-<a href="media/v271-thread.png"><img src="media/v271-thread.png" width="49%" alt="YouTube Comments 1.1.0"></a>
+<a href="media/v280-plugins.png"><img src="media/v280-plugins.png" width="49%" alt="Plugin Store with all three new plugins"></a>
+<a href="media/v280-code.png"><img src="media/v280-code.png" width="49%" alt="Inspecting Yada Remote source files in the plugin viewer"></a>
 
-[Changelog](CHANGELOG.md) · [Documentation](docs/README.md) · [Native panels and sidebar symbols](plugins/PANEL-UI.md)
+[Changelog](CHANGELOG.md) · [Plugin Studio](plugins/STUDIO.md) · [Live SDK](plugins/sdk/LIVE.md) · [Yada Remote setup](plugins/native/native-remote)
 
 ## Set up Windhawk
 
@@ -111,6 +116,10 @@ Open an artist on the left while the current track stays on the right. Hold a so
 </p>
 
 - **Add to queue** puts songs below the playing track in the order you add them. **Play next** moves a selection to the front. After those songs finish, playback continues through **Autoplay** one track at a time. Hold and drag a row to change its position. Shuffle leaves queued songs in order.
+- On wide library lists, hover over a song to reveal **Play next** and **Add to queue** in place of its duration. With a song row focused, press **Ctrl+Enter** to play it next or **Ctrl+Shift+Enter** to add it to the queue. In **Yada Remote**, choose the placement above the search results before tapping the button beside a song.
+- Press **Q** to open the play queue. **Now playing** returns to the current occurrence after you scroll away. Open **Up next → History** to revisit recent songs without leaving the player. Each tab remembers its scroll position.
+- Open **Mini Player** from the play queue or press **Ctrl+Shift+P** with a track selected. The floating player works independently of Windhawk. Drag its top edge to move it. Search the local library with **Ctrl+F**, use the arrow keys and press **Enter** to play, **Ctrl+Enter** to play next or **Ctrl+Shift+Enter** to queue. Drag a queue row to reorder it. Press **Esc** to return to Up next or close the window.
+- In **Mini Player**, click the microphone at the top or press **Ctrl+L**. Lyrics take the place of the cover above the playback controls. Words light up in time with the vocals. The player estimates word timing from each line when word timestamps are missing. Scroll to preview another verse, click a timed line to seek, or choose **Follow** to resume automatic scrolling.
 - Choose a radio filter in **Up next** to refresh Autoplay from the playing track. The current song keeps playing. Earlier songs and manual picks keep their positions even if the new suggestions take a while to load.
 - **Local artist portraits** use `artist.jpg` next to a song or in the artist folder above an album. PNG and WebP work too.
 - **Settings → Themes → Motion and transparency** controls **Liquid Glass dimming** and Reduce motion. Hold the slider to preview the change in the Island player or search panel. The thumb shows the current percentage. At 0% the original colours are preserved. Higher values darken the sharp backdrop and brighten text, icons and buttons inside the glass.

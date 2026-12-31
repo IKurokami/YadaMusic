@@ -120,6 +120,19 @@ bool App::gestureStart(float x,float y){
     const bool inPlayer=current&&playerRect.has(x,y);
     if(islandStart(n,x,y))return true;
     if(islandPull.pinned)return false;
+    if(type==A::ArtistRecord&&!modal&&artistDetailPage()&&turntable.ownsTrack&&
+       turntable.checked==current&&current&&length>0&&!turntable.exchange.active()&&
+       turntable.needle.hit(x,y,touching)){
+        drag.type=T::Tonearm;drag.active=true;drag.cueTrack=current;
+        drag.x=x;drag.y=y;drag.grip=turntable.needle;
+        drag.initial=drag.grip.direction(x,y)-drag.grip.sweep;
+        turntable.placement.jump(drag.grip.sweep);
+        scroll.jump(scroll.get());
+        focus=n->key;keyboard=false;
+        if(!touching)SetCapture(hwnd);
+        request();
+        return true;
+    }
     auto& horizontal=drag.horizontal;
     auto& vertical=drag.vertical;
     // Resolve the topmost layer before looking at rectangles belonging to
@@ -234,6 +247,11 @@ bool App::gestureStart(float x,float y){
         drag.swipeTray=tray;
         if(closingRow)drag.interrupted=true;
     }
+    // The cover is a grip on touch screens. Leave the rest of the row
+    // available for normal finger scrolling. A mouse can grab the title too.
+    if(n&&!n->disabled&&(!touching||n->artwork.inset(-4).has(x,y))&&validRecord(target)){
+        drag.record=target;drag.recordFrom=n->artwork;
+    }
     if(horizontal==T::None&&vertical==T::None){
         // Sliding across a song on a short, non-scrolling page is still
         // a drag, not a click or a long press on the original song.
@@ -274,6 +292,8 @@ void App::cancelGesture(){
             if(pulse.warming)leavePulse(false);
 #endif
             islandPull.cancel();break;
+        case T::Tonearm:scrub=-1;break;
+        case T::Record:turntable.hand.returning=true;break;
         case T::Rail:finishRail(false);break;
         case T::Reorder:finishOrder(false);break;
         case T::QueueOrder:finishQueueHold(last,false);break;
@@ -355,7 +375,63 @@ bool App::directGesture(UINT msg,float x,float y,DWORD eventTime){
     bool end=msg==WM_LBUTTONUP;
     if(!end&&msg!=WM_MOUSEMOVE)return drag.active||drag.interrupted;
     float dx=x-drag.x,dy=y-drag.y;
+    if(drag.type==T::Tonearm){
+        if(!artistDetailPage()||current!=drag.cueTrack||!turntable.visible||
+           !turntable.ownsTrack||length<=0||!active()){
+            cancelGesture();return true;
+        }
+        if(std::hypot(dx,dy)>(touching?4.f:2.f))drag.orderMoved=true;
+        if(drag.orderMoved){
+            const float sweep=drag.grip.pull(x,y,drag.initial);
+            turntable.placement.to(sweep);
+            scrub=sweep>=vinyl::tracking(0)-2?length*vinyl::groove(sweep):-1;
+        }
+        if(end){
+            const double target=scrub;
+            const bool tap=!drag.orderMoved;
+            cancelGesture();
+            if(tap)performAction({A::ArtistRecord,turntable.artist});
+            else if(target>=0){
+                turntable.arm.jump(1);
+                turntable.glide.jump(target/length);
+                turntable.cued=!playing;
+                seek(target);
+            }
+        }
+        request();
+        return true;
+    }
     auto axis=gesture::direction(dx,dy,touching,end);
+    if(!drag.active&&drag.record&&axis!=gesture::Axis::Pending&&!drag.interrupted&&validRecord(drag.record)){
+        cancelPreviewDwell();
+        releaseCandidates(T::None);
+        scroll.jump(scroll.get());
+        auto& hand=turntable.hand;
+        hand={};hand.song=drag.record;hand.origin=drag.recordFrom;
+        if(hand.origin.w<=0)hand.origin={drag.x-20,drag.y-20,40,40};
+        hand.x.jump(hand.origin.cx());hand.y.jump(hand.origin.cy());
+        if(dest.music){
+            auto& row=dest.music->result->rows[hand.song.slot];
+            hand.title=row.title;hand.photo=row.image;
+        }else if(auto t=song(hand.song.arg))hand.title=t->title;
+        drag.type=T::Record;drag.active=true;pressed=hot=focus=0;
+        if(!touching&&GetCapture()!=hwnd)SetCapture(hwnd);
+        if(scroll.get()>1)scroll.to(0);
+    }
+    if(drag.type==T::Record){
+        auto& hand=turntable.hand;
+        drag.lastX=x;drag.lastY=y;
+        if(end){
+            const auto songAction=hand.song;
+            const bool accept=turntable.accepts(x,y)&&validRecord(songAction);
+            cancelGesture();
+            if(accept){
+                hand.returning=false;hand.dropped=true;hand.released=now();
+                if(songAction.arg!=current||!playing)performAction(songAction);
+            }
+        }
+        request();return true;
+    }
     // A stationary hold may already have lifted a tray row. Choose its
     // direction on the first real movement and lock it for this contact.
     if(drag.type==T::QueueOrder&&!drag.orderMoved&&axis!=gesture::Axis::Pending){

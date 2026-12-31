@@ -2,6 +2,7 @@
 // The default suite uses only synthetic lyrics. --live also compares a
 // public recording to the ytm-rs e7ccea1 reference without shipping lyrics.
 #include "lyric_source.h"
+#include "ui/mini_lyrics.h"
 #include "lyric_sources.h"
 #include "background_work.h"
 #include "audio/audio.h"
@@ -142,7 +143,9 @@ data: {"provider":"golyrics","results":{"lyrics":"<tt xmlns:ttm='urn:ttm'><body>
     auto& a=l.lines[0];auto& b=l.lines[1];
     VERIFY(a.tokens.size()==2&&a.tokens[1].backing&&!a.tokens[0].backing);
     VERIFY(nearValue(a.tokens[0].end,14.576)&&nearValue(a.tokens[1].end,13.5));
-    auto duet=a.karaoke(13.35);
+    std::vector<LyricCue> fallback;
+    auto duet=miniKaraoke(a,13.35,fallback);
+    VERIFY(duet.tokens.data()==a.tokens.data()&&fallback.empty());
     VERIFY(duet.ink(a.tokens[0]).visible()&&duet.ink(a.tokens[1]).visible());
     VERIFY(!a.karaoke(13.199).ink(a.tokens[1]).visible());
     auto half=duet.ink(a.tokens[1]);
@@ -164,6 +167,12 @@ data: {"provider":"golyrics","results":{"lyrics":"<tt xmlns:ttm='urn:ttm'><body>
     VERIFY(line.playhead(9.885).active==0&&line.playhead(9.884).active==-1&&line.at(18).active==-1);
     VERIFY(nearValue(initial.karaoke(10.165).ink(initial.tokens[0]).opacity,.802403));
     VERIFY(!initial.karaoke(10.01).ink(initial.tokens[1]).visible()&&initial.karaoke(10.435).ink(initial.tokens[2]).complete());
+    auto preview=miniKaraoke(initial,10.165,fallback);
+    VERIFY(preview.tokens.size()==3&&nearValue(preview.tokens.front().start,10));
+    VERIFY(preview.ink(preview.tokens.front()).visible()&&!preview.ink(preview.tokens[1]).visible());
+    VERIFY(nearValue(preview.tokens.back().end,initial.end)&&initial.end<18);
+    VERIFY(preview.tokens[1].start==preview.tokens[0].end&&preview.tokens.back().first==initial.tokens.back().first);
+    VERIFY(nearValue(initial.tokens[1].start,10.05)); // Never mutate the main player's line timing.
     VERIFY(!parseLyrics(L"Plain text").timed);
     auto portato=R"test(data: {"provider":"qq","results":{"lyrics":"{\"lyrics\":\"[1200,2500]La(1200,450) la(2100,450)\"}"}}
 

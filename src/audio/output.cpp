@@ -222,7 +222,7 @@ struct Audio::Endpoint {
         auto listen=[&](float* pcm,unsigned frames){
             audience.process(pcm,frames,local);
             a.broadcast.appliedMs.store(audience.ms(),std::memory_order_relaxed);
-            if(a.visualizer.active.load(std::memory_order_relaxed))a.visualizer.push(pcm,frames);
+            a.visualizer.push(pcm,frames);
         };
         if(!a.playing){
             if(pauseDrained)return;

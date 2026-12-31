@@ -59,13 +59,15 @@ void App::pluginCode(plugins::Entry& entry){
     canvas.text(wide(p.id+"   ›   "+file.name),{codeLeft+15,header,width-30,31},12,theme.sub,530);
     canvas.line(codeLeft,header+31,full.r(),header+31,1,lineColor);
     canvas.line(full.x,footer,full.r(),footer,1,lineColor);
-    canvas.icon(ic::lock,{full.x+9,footer,20,28},14,theme.sub);
-    canvas.text(L"Read only",{full.x+33,footer,85,28},12,theme.sub,550);
+    auto& copy=node(act(ex::EditCopy),{full.x+4,footer,142,28},L"Edit local copy");
+    state(copy,copy.bounds,6,blue);
+    canvas.icon(ic::edit,{full.x+9,footer,20,28},14,blue);
+    canvas.text(L"Edit local copy",{full.x+33,footer,108,28},12,blue,650);
     View language=file.group==1?L"PNG":file.group==2?L"Markdown":file.name.ends_with(".lua")?L"Lua":
                   file.name.ends_with(".json")?L"JSON":file.name=="CMakeLists.txt"?L"CMake":L"C++";
     auto status=std::to_wstring(currentFile+1)+L" / "+std::to_wstring(entries.size())+L"      "+Str(language);
     if(file.group!=1)status+=L"      UTF-8";
-    canvas.text(status,{full.x+120,footer,full.w-136,28},12,theme.sub,540,Right);
+    canvas.text(status,{full.x+150,footer,full.w-164,28},12,theme.sub,540,Right);
     scroller={codeLeft+1,header+32,width-1,std::max(1.f,footer-header-32)};
     rowsTop=scroller.y;canScroll=true;
     hitClip=scroller;canvas.clip(scroller);

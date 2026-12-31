@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "lan/network.h"
+#include "lan/adapter.h"
 #include <iphlpapi.h>
 #include <charconv>
 #include <cwctype>

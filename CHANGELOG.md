@@ -1,5 +1,29 @@
 # YadaMusic changelog
 
+## Windows v2.8.0 · December 31, 2026
+
+[Full Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Full-2.8.0-Setup.exe) · [Lite Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Lite-2.8.0-Setup.exe) · [Full ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Full.zip) · [Lite ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Lite.zip) · [SHA-256](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/SHA256SUMS-Windows.txt)
+
+### Artist pages and Mini Player
+
+- Drag a song onto the turntable to play it. The player returns the previous record to its sleeve, shows artwork on the new label and lets you drag the tonearm to seek. The artist header fades fully as you scroll.
+- Open Mini Player with **Ctrl+Shift+P**. Set a sleep timer, search the local library and reorder upcoming songs inside the window. Lyrics stay above playback controls and highlight each word when word timing is available. Both layouts hide the volume slider while lyrics are open.
+
+### Three optional plugins for Full and Lite
+
+Open **Plugins → Discover** and choose **Get**. The three new plugins are included in the Windows packages.
+
+- **Yada Remote 1.2.0** pairs a phone browser on a trusted LAN. Search the PC library or YouTube Music, add songs, drag to reorder, remove an entry or play it now. Swipe the cover to change tracks and tap timed lyrics to seek. Playback stays on the PC.
+- **Yada Scrobbler 1.1.0** keeps a local listening journal. Sync new plays to Last.fm with your own API credentials or connect ListenBrainz.
+- **Yada Visualizer 1.0.0** offers separate effects for Listen Together and Karaoke. Karaoke requires Full.
+
+### Plugin development
+
+Create, edit, run and install Lua or C++ projects in [Plugin Studio](plugins/STUDIO.md). The [live SDK](plugins/sdk/LIVE.md) adds access to live audio, room artwork, playback and deck controls. C++ builds require an x64 toolchain.
+
+![Artist page in guest mode](media/v280-artist.png)
+![Plugin Store](media/v280-plugins.png)
+
 ## Windows v2.7.1 · December 30, 2026
 
 [Full Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Full-2.7.1-Setup.exe) · [Lite Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Lite-2.7.1-Setup.exe) · [Full ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Full.zip) · [Lite ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/YadaMusic-Lite.zip) · [SHA-256](https://github.com/IKurokami/YadaMusic/releases/download/v2.7.1/SHA256SUMS-Windows.txt)

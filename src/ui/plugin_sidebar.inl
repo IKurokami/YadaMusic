@@ -37,7 +37,8 @@
         entry(action(ex::Categories),ic::grid_view,L"Categories",s.filter==ex::Categories);
         entry(action(ex::Installed),ic::download,L"Installed",s.filter==ex::Installed);
         entry(action(ex::Updates),ic::refresh,L"Updates",s.filter==ex::Updates);
-        entry(action(ex::Submit),ic::upload_file,L"Submit");
+        entry(action(ex::Studio),ic::edit_note,L"Studio");
+        if(y+pitch<canvas.h()-60)entry(action(ex::Submit),ic::upload_file,L"Submit");
         button({A::Nav,Id(Page::Settings)},{w*.5f-20,canvas.h()-60,40,40},ic::settings,L"Settings",{},theme.sub,21);
         return;
     }
@@ -80,7 +81,8 @@
     item(action(ex::Updates),ic::refresh,L"Updates",208,s.filter==ex::Updates);
     if(canvas.h()>446){
         canvas.text(L"Developer",{19,260,w-25,23},11.5f,theme.sub,650);
-        item(action(ex::Submit),ic::upload_file,L"Submit a plugin",286);
+        item(action(ex::Studio),ic::edit_note,L"Plugin Studio",286);
+        item(action(ex::Submit),ic::upload_file,L"Submit a plugin",320);
     }
     if(canvas.h()>450){
         auto& user=node({A::Nav,Id(Page::Accounts)},{10,canvas.h()-55,w-58,39},L"Account");

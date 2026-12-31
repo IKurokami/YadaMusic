@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "plugins/market.h"
+#include "plugins/studio.h"
 #include <nlohmann/json.hpp>
 #include <bcrypt.h>
 #include "http.h"
@@ -134,6 +135,15 @@ void authenticate(Package& p){
 void Store::prepareModules(const fs::path& root,bool install,std::stop_token stop){
     for(auto& e:entries){
         const auto& p=e.installed;
+        if(e.development){
+            if(safe){e.module.reset();continue;}
+            if(e.active()&&!e.module&&p.allows("native")&&!e.localBuild.empty())try{
+                e.module=studio::restore(root,p.id,e.localBuild,true).module;
+            }catch(...){
+                e.enabled=false;e.error="Local build missing or changed. Rebuild in Plugin Studio.";
+            }
+            continue;
+        }
         if(safe||!e.active())e.module.reset();
         if(safe||!p||p.digest.empty()||e.blocked||!p.compatible()||e.module||(!e.active()&&(!install||!e.error.empty())))continue;
         try{

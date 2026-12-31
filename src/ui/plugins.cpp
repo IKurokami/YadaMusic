@@ -2,6 +2,7 @@
 #include "ui/app.h"
 #include "http.h"
 #include "plugins/market.h"
+#include "plugins/studio.h"
 
 namespace pm {
 namespace {
@@ -17,11 +18,64 @@ void App::pluginAction(Action a){
         s.busy=true;
         files.enqueue([this]{
             plugins::Store state;state.load(cfg.root,cfg.safePlugins);
-            post([this,state=std::move(state)]()mutable{extensions=std::move(state);pluginsChanged();});
+            post([this,state=std::move(state)]()mutable{
+                if(dest.page==Page::Plugins)if(auto e=state.find(extensions.selected)){
+                    state.selected=extensions.selected;
+                    if(e->installed)state.section=Preferences;
+                }
+                extensions=std::move(state);pluginsChanged();
+            });
         });
         return;
     }
     if(s.busy){showToast(L"Please wait for the current change");return;}
+    if(op==plugins::Studio||op==EditCopy){
+        if(s.safe||cfg.preview){showToast(L"Studio is unavailable in safe mode or preview");return;}
+        auto item=op==EditCopy?s.find(s.selected):nullptr;
+        try{
+            studio::open(hwnd,cfg.root/L"PluginProjects",item?&item->display():nullptr,
+                [this](std::string id,Entry preview)->Str{
+                    auto& store=extensions;
+                    if(closing||store.safe||store.busy||nativeBusy)return L"Player busy. Try again.";
+                    auto old=store.find(id);
+                    if(store.blocked.contains(id)||(old&&!old->development))return L"Choose another project ID.";
+                    bool run=preview.active(),installing=!preview.localBuild.empty();
+                    bool saved=old&&!old->localBuild.empty();
+                    if(!run&&!old)return L"This project is not running.";
+                    if(!old&&std::ranges::count_if(store.entries,[](auto& row){return bool(row.installed);})>=32)
+                        return L"Remove another plugin first. The player supports 32 installed plugins.";
+                    if(old&&run){
+                        preview.options=old->options;preview.data=old->data;
+                        if(!installing)preview.localBuild=old->localBuild;
+                    }
+                    pluginStop();
+                    if(!run&&saved){old->enabled=false;old->module.reset();}
+                    else if(!run)store.entries.erase(store.entries.begin()+(old-store.entries.data()));
+                    else if(old)*old=std::move(preview);
+                    else store.entries.push_back(std::move(preview));
+                    store.selected.clear();store.confirm=Cancel;store.filter=Installed;store.section=Overview;
+                    store.category.clear();settingsQuery.clear();scroll.jump(0);
+                    pluginsChanged();
+                    if(run){
+                        auto added=store.find(id);
+                        if(!added||!added->active())return L"Plugin startup failed. Check Installed for details.";
+                        if(added->module){store.selected=id;store.section=Panel;}
+                    }
+                    if(installing||(!run&&saved)){
+                        auto snapshot=store.snapshot();
+                        files.enqueue([this,data=std::move(snapshot)]{
+                            try{plugins::save(cfg.root/L"plugins.json",data);}
+                            catch(...){post([this]{showToast(L"Could not save local plugin installation");});}
+                        });
+                    }
+                    request();
+                    if(installing)return L"Installed locally. Manage this build in Plugins > Installed.";
+                    if(!run)return saved?L"Local plugin stopped and disabled. Source files kept.":L"Preview stopped. Source files kept.";
+                    return L"Running in YadaMusic. Check Plugins > Installed. Stop or rebuild at any time.";
+                });
+        }catch(const std::exception& e){messageError(wide(e.what()));}
+        return;
+    }
     auto open=[&](Str url){openExternal(std::move(url),L"Could not open GitHub");};
     if(op==plugins::Command){if(a.slot>=0)pluginCommand(size_t(a.slot));return;}
     if(op==Submit)return open(Str(projectURL)+L"/tree/main/plugins");
@@ -153,7 +207,10 @@ void App::pluginAction(Action a){
             if(!copy.mutate(op,e?size_t(e-s.entries.data()):0,a.slot)){
                 messageError(op==SaveField?L"Use a single line of up to 512 UTF-8 bytes.":L"Check compatibility, safe mode and the 32-plugin limit.");return;
             }
-            if(op==Install||op==Rollback){copy.section=e&&e->display().allows("native")?Overview:Preferences;copy.file=copy.sheet=0;scroll.jump(0);}
+            if(op==Install||op==Rollback){
+                copy.section=e&&e->display().allows("native")&&e->display().id!="native-visualizer"?Overview:Preferences;
+                copy.file=copy.sheet=0;scroll.jump(0);
+            }
             if(op==Remove)scroll.jump(0);
             s.busy=true;
             auto& worker=op==Install?network:files;

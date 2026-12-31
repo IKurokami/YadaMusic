@@ -330,7 +330,7 @@ int App::run(HINSTANCE instance,int show){
     taskbar::DesktopHost taskbarHost;
 #if YADA_FULL
     if(!cfg.deckProject.empty()){
-        cfg.width=1536;cfg.height=864;cfg.dpi=120;cfg.hidden=cfg.preview=true;
+        cfg.width=1536;cfg.height=864;cfg.dpi=cfg.dpi==160||cfg.dpi==240?cfg.dpi:120;cfg.hidden=cfg.preview=true;
         cfg.report.clear();
         if(cfg.deckAudio)return renderDeckSet();
     }
@@ -713,12 +713,20 @@ int App::run(HINSTANCE instance,int show){
             // Avoid asking WARP to animate at 144-360 Hz during startup.
             // A new input still pre-empts this animation deadline in wait().
             // The drawer gets display cadence even while Home is still loading.
+            // A record exchange outlasts the 500 ms interaction window.
+            // Keep it on display cadence until the pickup has settled.
+            const bool vinylVisible=!reduce&&artistDetailPage()&&turntable.visible&&!expanded&&!modal;
+            const bool handlingVinyl=vinylVisible&&(turntable.exchange.active()||turntable.hand.song||
+                turntable.arm.active()||turntable.sleeve.active()||turntable.lift.active()||
+                drag.type==Drag::Type::Tonearm);
             double minimum=overlays&&!reduce&&!canvas.starting()&&stamp-pluginMotionAt<.35?0.:
                 desktopLaunch?1./120.:
                 guide.active&&!reduce&&!canvas.software?0.:
                 canvas.starting()&&!pulse.live()?(idle?1./30.:1./60.):
                 (pullRefresh.active()||islandPull.shown()||pages.landing())&&!reduce?(canvas.software?1./30.:1./120.):
                 roomInFlight()&&dialogs.front().animating()?0.:
+                handlingVinyl?(canvas.software?1./60.:0.):
+                vinylVisible&&idle&&turntable.motor.unit()>0?1./60.:
                 idle&&coverLyrics&&playbackOnly?1./60.:
                 playerPage&&!listeningIdle?playerPeriod:
                 idle&&playbackOnly&&cachedFrame?1./24.:
@@ -1236,6 +1244,10 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(deckKeyEvent(UINT(w),true,(l&(1u<<30))!=0)){if(!inputStamp)inputStamp=lastInteraction;return 0;}
 #endif
         if(w==VK_SPACE&&!editor.bound())if(auto n=byKey(focus);n&&n->action.type==A::Compare){compareMix(true);return 0;}
+        if(w==VK_RETURN&&(l&(1u<<30))&&!editor.bound()&&keyboard){
+            if(auto n=byKey(focus);n&&(n->action.type==A::AddNext||n->action.type==A::Append||
+               (n->action.type==A::Select&&GetKeyState(VK_CONTROL)<0)))return 0;
+        }
         if((w==VK_F11||w=='L'||(w=='T'&&GetKeyState(VK_CONTROL)<0))&&(l&(1u<<30)))return 0;
         showStageControls();
         if(!inputStamp)inputStamp=lastInteraction;
@@ -1307,6 +1319,17 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         case yearTimer:yearTick();break;
 #endif
         case plugins::tickTimer:pluginTick();break;
+        case plugins::heartbeatTimer:
+            if(nativeEnabled&&!closing&&!extensions.busy){
+                nativeEvent("heartbeat");
+                if(dest.page==Page::Plugins&&extensions.section==plugins::Panel&&
+                   pluginLive.heartbeats.contains(extensions.selected))request();
+            }
+            break;
+        case plugins::loopTimer:pluginClock();break;
+        case plugins::controllerTimer:
+            if(nativeEnabled&&!closing&&!extensions.busy)nativeEvent("controller");
+            break;
         case plugins::overlayTimer:overlayFrame();break;
         case memoryTimer:
             KillTimer(hwnd,w);trimPending=false;releaseIdle(underPressure);break;

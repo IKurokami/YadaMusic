@@ -2,11 +2,41 @@
 #include "ui/app.h"
 #include "ui/plugin_tree.h"
 #include "plugins/views.h"
+#include "plugins/market.h"
 #include "ui/sur.h"
 #include "plugins/runtime.h"
 
 namespace pm {
 static void pluginBadge(Canvas& canvas,const plugins::Package& package,Rect r){
+    if(package.id=="native-remote"){
+        canvas.gradient(r,r.w*.22f,Color::rgb(0x50d9ed),Color::rgb(0x1650df),true);
+        canvas.icon(ic::devices,r,r.w*.64f,Color::rgb(0xffffff),true);
+        return;
+    }
+    if(package.id=="native-scrobbler"){
+        canvas.gradient(r,r.w*.2f,Color::rgb(0x215769),Color::rgb(0x14172f),true);
+        auto color=Color::rgb(0x73efd0);
+        auto scale=std::min(r.w,r.h);
+        for(int i=0;i<24;++i){
+            float angle=i*.2617994f;
+            float dx=std::sin(angle)*scale,dy=-std::cos(angle)*scale;
+            canvas.line(r.cx()+dx*.31f,r.cy()+dy*.31f,r.cx()+dx*.39f,r.cy()+dy*.39f,
+                        scale*.038f,color.alpha(i<17?1.f:.32f));
+        }
+        for(int i=-2;i<=2;++i)
+            canvas.box(r.center(scale*.047f,scale*(.38f-.12f*std::abs(i))).move(i*scale*.084f,0),
+                       scale*.023f,Color::rgb(0xffffff));
+        return;
+    }
+    if(package.category=="Visuals"){
+        canvas.gradient(r,r.w*.2f,Color::rgb(0x5548c5),Color::rgb(0x101435),true);
+        for(int i=0;i<7;++i){
+            constexpr float heights[]={.19f,.35f,.55f,.28f,.63f,.39f,.22f};
+            auto bar=r.center(r.w*.065f,r.h*heights[i]).move((i-3)*r.w*.10f,0);
+            canvas.box(bar,bar.w/2,mix(Color::rgb(0x5df4ef),Color::rgb(0xff8acb),i/6.f));
+        }
+        return;
+    }
     if(package.category=="Social"||package.category=="Community"){
         bool social=package.category=="Social";
         canvas.gradient(r,r.w*.2f,Color::rgb(social?0x8090ff:0xff7464),Color::rgb(social?0x493dd3:0xde0631));
@@ -249,13 +279,21 @@ void App::pluginPage(float x,float& y,float w,View search){
             else if(key=="playback.control")explanation=L"Read progress and control playback";
             else if(key=="queue.control")explanation=L"Jump in the queue, shuffle and repeat";
             else if(key=="audio")explanation=L"Read and change volume and normalization";
+            else if(key=="audio.spectrum")explanation=L"Read frequency levels and a short waveform of the playing audio";
+            else if(key=="audio.beat")explanation=L"Read beat pulses from the playing audio";
+            else if(key=="track.palette")explanation=L"Read colors derived from the current artwork";
+            else if(key=="stats.read")explanation=L"Read your total song, play and like counts";
+            else if(key=="remix.read")explanation=L"Read DJ deck positions, tempo and mixer settings";
+            else if(key=="remix.control")explanation=L"Control the decks and mixer when you click a command";
+            else if(key=="playback.speed")explanation=L"Read and change the current song’s playback speed";
+            else if(key=="playback.loop")explanation=L"Read, start or stop a repeating section of the song";
             else if(key=="navigation")explanation=L"Open pages in YadaMusic";
             else if(key=="overlay")explanation=L"Draw over the player and read pointer gestures inside YadaMusic";
             else if(key=="local.textures")explanation=L"Load local PNG sheets in this plugin’s graphics folder";
             else if(key=="window.read")explanation=L"Read window size and foreground state";
             else if(key=="playlists.read")explanation=L"Read playlist names and song counts";
             else if(key=="library.control")explanation=L"Change likes and save bookmarks when you click a command";
-            else if(key=="room.read")explanation=L"Read whether you are in a listening room";
+            else if(key=="room.read")explanation=L"Read room status, the number of people and request count";
             else if(key=="music.source")explanation=L"Offer HTTPS audio streams for you to open";
             else if(key=="native")explanation=L"Full access through native C++ code";
             else explanation=L"Unknown permission";

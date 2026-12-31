@@ -1,4 +1,5 @@
 #include "ui/app.h"
+#include "ui/record_row.h"
 
 namespace pm {
 namespace {
@@ -47,15 +48,28 @@ void CatalogPage::index(){
     std::stable_sort(groups.begin(),groups.end(),[](auto& a,auto& b){return a.first<b.first;});
     size_t section=0;
     for(size_t i=0;i<result->rows.size();++i){
+        bool cardBandAdded=false;
         hasTracks|=result->rows[i].track();
         while(section<groups.size()&&groups[section].first<=i){
             auto& s=groups[section];
+            if(query.page==P::Details&&query.source.kind==K::Channel&&s.first==i&&s.count&&
+               s.count<=result->rows.size()-i&&(section+1==groups.size()||groups[section+1].first>=i+s.count)&&
+               std::ranges::all_of(std::span{result->rows}.subspan(i,s.count),[](const auto& row){
+                   return row.kind==K::Album||row.kind==K::Playlist||row.kind==K::Channel;
+               })){
+                lines.push_back({height,section,true,true});
+                height+=cardBand;cardBandAdded=true;
+                i+=s.count-1;
+                ++section;
+                break;
+            }
             if(!s.title.empty()&&s.title!=result->title&&
                (section==0||s.title!=groups[section-1].title)){
                 lines.push_back({height,section,true});height+=46;
             }
             ++section;
         }
+        if(cardBandAdded)continue;
         lines.push_back({height,i,false});height+=68;
     }
 }
@@ -228,11 +242,12 @@ void App::musicView(){
         }
     }else{
         float top=y;
-        auto begin=std::lower_bound(page.lines.begin(),page.lines.end(),scroll.get()+scroller.y-top-68,
+        auto begin=std::lower_bound(page.lines.begin(),page.lines.end(),scroll.get()+scroller.y-top-(artistDetail?CatalogPage::cardBand:68.f),
             [](const auto& line,float pos){return line.y<pos;});
         for(auto i=begin;i!=page.lines.end();++i){
             auto offset=top+i->y;
             if(offset-scroll.get()>scroller.b())break;
+            if(i->cards){artistReleases(offset,int(i->index));continue;}
             auto rowMotion=motion({x,offset,w,i->header?41.f:63.f});
             if(i->header){
                 auto& h=result.shelves[i->index];
@@ -268,8 +283,10 @@ void App::musicView(){
                 artistTile(n,box,e.title,e.subtitle.empty()?catalogKind(e.kind):View(e.subtitle),{id,e.image},false,corners);
                 continue;
             }
-            groupCell(box,outline,mix(theme.low.alpha(.65f),theme.tint,n.color.unit()),&n,theme.ink);
+            groupCell(box,outline,mix(theme.low.alpha(artistDetail?.12f:.65f),theme.tint,n.color.unit()),&n,theme.ink);
             Rect thumb{box.x+9,offset+9,44,44};
+            const float reveal=artistDetail&&e.track()&&!reduce&&box.w>380?
+                vinyl::revealRecord(canvas,n,thumb,theme.accent):0.f;
             n.artwork=screen(thumb).intersect(hitClip);
             if(!e.image.empty())albumCard(n,id,e.image,thumb,canvas.bigSur?6.f:11.f,0,true);
             else{canvas.box(thumb,canvas.bigSur?6:12,theme.tint);animatedIcon(n,e.track()?ic::music_note:ic::explore,thumb,22,theme.onTint);}
@@ -291,12 +308,12 @@ void App::musicView(){
             }else{
                 right-=42;animatedIcon(n,ic::chevron_right,{right,offset,42,63},22,theme.sub);
             }
-            titleLine(n,e.title,{box.x+66,offset+8,right-box.x-75,24},15.5f,selected?theme.onTint:theme.ink,660);
+            titleLine(n,e.title,{box.x+66+reveal,offset+8,right-box.x-75-reveal,24},15.5f,selected?theme.onTint:theme.ink,660);
             Str sub(catalogKind(e.kind));
             if(!e.artist.empty()&&e.artist!=e.title)sub+=L"  ·  "+e.artist;
             else if(!e.subtitle.empty()&&!e.subtitle.starts_with(sub))sub+=L"  ·  "+e.subtitle;
             if(!e.album.empty()&&e.album!=e.title&&p!=P::Details)sub+=L"  ·  "+e.album;
-            canvas.text(sub,{box.x+66,offset+33,right-box.x-75,21},13.5f,theme.sub,500);
+            canvas.text(sub,{box.x+66+reveal,offset+33,right-box.x-75-reveal,21},13.5f,theme.sub,500);
         }
         y=top+page.height;
     }

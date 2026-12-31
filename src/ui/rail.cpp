@@ -7,6 +7,26 @@
 
 namespace pm {
 namespace {
+bool pluginSymbol(Canvas& canvas,wchar_t glyph,Rect face,float size,Color ink){
+    const float x=face.cx(),y=face.cy(),s=size/20.f;
+    if(glyph==plugins::views::scrobbleSymbol){
+        // The journal's progress ring and three level marks at sidebar scale.
+        canvas.arc(x,y,8.55f*s,-1.57f,4.83f,1.65f*s,ink);
+        for(float a:{3.65f,4.16f})canvas.circle(x+8.55f*s*std::cos(a),y+8.55f*s*std::sin(a),s,ink);
+        for(int i=-1;i<=1;++i){
+            float h=(i?4.5f:9.f)*s;
+            canvas.box({x+(3*i-1)*s,y-h/2,2*s,h},s,ink);
+        }
+        return true;
+    }
+    if(glyph==plugins::views::waveSymbol){
+        // A continuous waveform, distinct from the Remix vertical sliders.
+        canvas.quadratic({x-9*s,y},{x-4.5f*s,y-14*s},{x,y},2*s,ink);
+        canvas.quadratic({x,y},{x+4.5f*s,y+14*s},{x+9*s,y},2*s,ink);
+        return true;
+    }
+    return false;
+}
 struct RailLink {
     Page page;
     wchar_t glyph;
@@ -85,6 +105,7 @@ void App::railSymbol(Rect face,wchar_t glyph,Color ink,Color accent,float size,f
     const float u=reduce||age<0?1.f:std::min(1.f,age/.44f);
     float weight=std::max(fill,selection);
     auto color=mix(ink,accent,fill*(1-selection));
+    if(pluginSymbol(canvas,glyph,face,size,color))return;
     if(!canvas.materialIcon(glyph,face,size,color,u,weight,angle))
         canvas.rotatingIcon(glyph,face,size,color,angle,weight>.5f);
 }
@@ -135,7 +156,10 @@ void App::nativeSidebar(int index,Rect r,bool compact){
         return;
     }
     canvas.box(face.inset(n.press.unit()),canvas.bigSur?8.f:14.f,fill);
-    animatedIcon(n,item->icon,compact?face:Rect{r.x+8,r.y,24,r.h},compact?20.f:18.f,ink,item->selected);
+    auto iconFace=compact?face:Rect{r.x+8,r.y,24,r.h};
+    auto iconSize=compact?20.f:18.f;
+    if(!pluginSymbol(canvas,item->icon,iconFace,iconSize,ink))
+        animatedIcon(n,item->icon,iconFace,iconSize,ink,item->selected);
     if(!compact)canvas.text(item->label,{r.x+39,r.y,r.w-44,r.h},13.5f,
         mix(theme.ink,theme.onAccent,highlight),item->selected?625:515);
     else if(stacked)canvas.text(item->label,{r.x,r.cy()+5,r.w,16},11,theme.ink,575,Mid);

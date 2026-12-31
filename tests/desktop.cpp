@@ -343,7 +343,7 @@ int wmain(int argc,wchar_t** argv)try{
             }
         }
         store.save({{L"autoplayRadio",L"0"},{L"syncSources",L"0"}});
-        if(folderExit)store.save({{L"interfaceStyle",L"0"}});
+        if(folderExit||lyricList)store.save({{L"interfaceStyle",L"0"}});
         if(lyricList){
             origin=std::make_unique<StreamOrigin>();
             store.save({{L"syncSources",L"1"},{L"lyricSource",L"embedded"},
@@ -2043,14 +2043,14 @@ int wmain(int argc,wchar_t** argv)try{
             double n{};check(range->get_CurrentValue(&n));return n;
         };
         constexpr auto mic=L"Show lyrics in Now Playing",art=L"Show artwork in Now Playing";
-        find(mic);Sleep(530);
+        find(mic);Sleep(530);find(L"Volume");
         auto left=bounds(mic),middle=bounds(L"Sleep timer"),right=bounds(L"Play queue");
         if(left.top!=middle.top||middle.top!=right.top||std::abs(middle.left-left.right)>5||
            std::abs(right.left-middle.right)>5)throw std::runtime_error("Now Playing tools split apart");
         expectHidden(L"Pulse · Play with Z / X  (Ctrl + G)");
         find(L"Expand Up next");
         invoke(mic);find(art);find(L"Second marker");Sleep(520);
-        expectHidden(L"Expand Up next");find(L"Volume");find(L"Repeat off");
+        expectHidden(L"Expand Up next");expectHidden(L"Volume");find(L"Repeat off");
         auto sleeve=bounds(L"Expand artwork");
         if(sleeve.top-left.bottom<400||sleeve.bottom-sleeve.top>55)
             throw std::runtime_error("Artwork still consumes the lyric area");
@@ -2063,7 +2063,7 @@ int wmain(int argc,wchar_t** argv)try{
         invoke(L"Play queue");find(L"Save as playlist");find(art);
         invoke(L"Play queue");find(L"Songs");find(art);
         invoke(L"Open lyrics list");find(L"Play on cover");expectHidden(L"Search music");
-        invoke(L"Lyrics list settings");invoke(L"Classic");find(L"Import LRC, TTML, SRT, VTT, QRC or text");
+        invoke(L"Lyrics options");invoke(L"Classic");find(L"Import lyrics");
         invoke(L"Lyrics sources");find(L"This song");find(L"Default");find(L"Local files");
         find(L"Lyrics.ovh");find(L"Unison");find(L"LRCLIB");find(L"Better Lyrics");
         invoke(L"Use default");find(L"Find lyrics");expectHidden(L"Second marker");
@@ -2084,11 +2084,11 @@ int wmain(int argc,wchar_t** argv)try{
         key(VK_F11);find(L"Play on cover");expectHidden(L"Collapse player");
         key(VK_ESCAPE);find(L"Play on cover");
         key(VK_END);find(L"Follow");invoke(L"Follow");
-        Sleep(2850);expectHidden(L"Lyrics list settings");expectHidden(L"Back");
-        key(VK_TAB);invoke(L"Lyrics list settings");invoke(L"Classic");
-        find(L"Import LRC, TTML, SRT, VTT, QRC or text");find(L"Search music");
+        Sleep(2850);expectHidden(L"Lyrics options");expectHidden(L"Back");
+        key(VK_TAB);invoke(L"Lyrics options");invoke(L"Classic");
+        find(L"Import lyrics");find(L"Search music");
         invoke(L"Back");find(art);find(L"Songs");
-        invoke(art);find(mic);find(L"Expand Up next");Sleep(480);
+        invoke(art);find(mic);find(L"Expand Up next");Sleep(480);find(L"Volume");
         if(!SetWindowPos(hwnd,nullptr,0,0,1030,565,SWP_NOMOVE|SWP_NOACTIVATE|SWP_NOZORDER))
             throw std::runtime_error("Cannot resize lyrics test");
         invoke(mic);find(L"End");Sleep(490);

@@ -10,7 +10,33 @@ int main(int argc,char** argv){
     Store bare;bare.merge(bundled());CHECK(!bare.find("native-osu"));
     Store s;s.merge(bundled());
     auto compiled=s.find("native-titlebar");
-    CHECK(s.entries.size()==1u+unsigned(compiled!=nullptr));
+    CHECK(s.entries.size()==4u+unsigned(compiled!=nullptr));
+    CHECK(s.find("native-remote")&&!s.find("native-remote")->active()&&
+          s.find("native-remote")->offered.bundle->files.contains("remote.html"));
+    {
+        auto demo=s;
+        auto sc=demo.find("native-scrobbler");
+        CHECK(sc&&!sc->active()&&sc->offered.compatible());
+        auto i=size_t(sc-demo.entries.data());
+        CHECK(demo.mutate(Install,i)&&sc->active()&&sc->installed.bundle->files.contains("journal.h"));
+        CHECK(sc->option(sc->installed.options[0])=="Off");
+        CHECK(demo.mutate(Remove,i)&&!sc->active());
+    }
+    {
+        auto demo=s;
+        auto v=demo.find("native-visualizer");
+        CHECK(v&&!v->active()&&v->offered.compatible());
+        auto i=size_t(v-demo.entries.data());
+        CHECK(demo.mutate(Install,i)&&v->active()&&v->installed.bundle->files.contains("README.md"));
+        CHECK(demo.mutate(Choose,i,2)&&demo.mutate(Choose,i,64+4));
+        Store restored;restored.merge(bundled());restored.restore(demo.snapshot());
+        auto p=restored.find("native-visualizer");
+        CHECK(p&&p->active()&&p->option(p->installed.options[0])=="Spectrum");
+        CHECK(p->option(p->installed.options[1])=="Particles");
+        CHECK(restored.mutate(Choose,i,0)&&p->option(p->installed.options[0])=="System");
+        CHECK(p->option(p->installed.options[1])=="Particles");
+        CHECK(demo.mutate(Toggle,i)&&!v->active()&&demo.mutate(Remove,i));
+    }
     if(compiled){
         auto demo=s;
         CHECK(!compiled->active()&&demo.mutate(Install,1)&&demo.entries[1].active());
@@ -161,6 +187,25 @@ int main(int argc,char** argv){
     CHECK(!run(pet,ctx).error.empty());
     ctx.event="command";pet.installed.permissions={"playback.control"};
     CHECK(run(pet,ctx).outputs.size()==1);
+    ctx.live.available=YADA_DECKS;ctx.live.decks[1].bpm=128;ctx.live.bands[0]=.5f;
+    ctx.live.people=3;ctx.live.plays=17;ctx.live.seed=123;ctx.live.beat=.25f;
+    pet.installed.source=R"(assert(not yada.spectrum and not yada.beat and not yada.waveform and
+        not yada.decks and not yada.palette and not yada.stats and not yada.people and not yada.loopStart)
+        emit("deck","A.play"))";
+    CHECK(!run(pet,ctx).error.empty());
+    pet.installed.permissions={"remix.control"};
+    CHECK(run(pet,ctx).outputs.size()==1);
+    pet.installed.permissions={"audio.spectrum","audio.beat","stats.read","room.read","track.palette",
+        "remix.read","remix.control","playback.speed","playback.loop","lyrics.read"};
+    pet.installed.source=R"(assert(#yada.spectrum==32 and #yada.waveform==128 and yada.spectrum[1]==.5)
+        assert(yada.beat==.25 and yada.stats.plays==17 and yada.people==3 and yada.palette.seed==123)
+        assert(yada.decks.B.bpm==128 and yada.lineIndex==0)
+        emit("speed",.8) emit("loop","2,4") emit("deck","B.level=65"))";
+    CHECK(run(pet,ctx).outputs.size()==3);
+    ctx.event="tick";CHECK(!run(pet,ctx).error.empty());ctx.event="command";
+    LiveState live;
+    CHECK(live.loopValid(1,2,3)&&!live.loopValid(1,1.1,3)&&!live.loopValid(-1,2,3)&&
+          !live.loopValid(1,4,3)&&!live.loopValid(1,NAN,3));
     pet.installed.permissions={"ui","window.read","playlists.read","audio","room.read","player.layout","library.control"};
     ctx.playlists={{"Test",5}};ctx.command=3;ctx.focused=true;ctx.room=true;
     pet.installed.source=R"(assert(yada.command==3 and yada.playlists[1].count==5 and yada.focused and yada.room)

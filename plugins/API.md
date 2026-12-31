@@ -1,5 +1,7 @@
 # Windows plugin API
 
+See the [live SDK](sdk/LIVE.md) for Windows 2.8 native snapshots, room visualizers, drawing, controller events and the corresponding Lua API 3 permissions.
+
 [Native panels and sidebar symbols](PANEL-UI.md) in Windows 2.7.1 add tabs, conversation rows, theme colors and custom drawing. Check `event.panelUI()` before using panel UI 2. ABI 1 remains compatible with 2.7.0.
 
 Read the [Store guide](README.md) for testing, submissions and publication. See [the parser](../src/plugins/store.cpp) and [review checks](../tools/plugin_review.py) for exact validation. Use UTF-8. JSON is limited to 16 KiB. Every Lua or Markdown file is limited to 32 KiB. API 3 allows 256 KiB for the assembled package, including encoded images. Earlier API versions accept 48 KiB.

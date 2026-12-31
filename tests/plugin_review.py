@@ -32,6 +32,15 @@ class Policy(unittest.TestCase):
         self.assertEqual(item["review"], 39)
         self.assertRaises(ValueError, r.update, target, self.entry())
 
+    def test_live_permissions(self):
+        permissions = ["audio.spectrum", "audio.beat", "track.palette", "stats.read",
+                       "remix.read", "remix.control", "playback.loop", "playback.speed"]
+        self.manifest["permissions"].extend(permissions)
+        self.manifest["events"] = ["remix", "room"]
+        self.assertTrue(set(permissions) <= set(self.entry()["permissions"]))
+        self.manifest["permissions"].append("native")
+        self.assertRaises(ValueError, self.entry)
+
     def test_new(self):
         self.manifest.update(id="fresh", author="guest")
         self.files["plugin.json"] = r.encode(self.manifest)

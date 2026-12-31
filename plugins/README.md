@@ -1,10 +1,14 @@
 # YadaMusic Plugin Store
 
+Use [Plugin Studio](STUDIO.md) to create, edit and install a project locally on Windows. [Yada Remote](native/native-remote) is a working example of a C++ plugin with a phone browser interface.
+
+Windows 2.8.0 adds [live audio, room artwork, playback and deck controls](sdk/LIVE.md). [Yada Visualizer](native/native-visualizer) uses these APIs on both editions, with a separate Karaoke setting on Full. [Yada Scrobbler](native/native-scrobbler) keeps a local journal on both editions, with optional Last.fm and ListenBrainz sync.
+
 [Native panels and sidebar symbols](PANEL-UI.md) in Windows 2.7.1 add tabs, conversation rows, theme colors and custom drawing. Check `event.panelUI()` before using panel UI 2. ABI 1 remains compatible with 2.7.0.
 
 [Design guide](DESIGN.md) · [Lua tutorial](PACKAGES.md) · [C++ SDK](MARKET.md) · [Offline kits](https://github.com/IKurokami/YadaMusic/tree/plugin-store)
 
-Open **Plugins** on the left of the player, use **Settings → Plugins** or press **Ctrl+Shift+P**. Discover and Categories work offline. Refresh checks the local PluginStore when present. Otherwise it checks both GitHub catalogs. Native modules are signed and downloaded individually when you confirm installation. Review the source and permissions before installing or updating.
+Open **Plugins** on the left of the player or use **Settings → Plugins**. Discover and Categories work offline. Refresh checks the local PluginStore when present. Otherwise it checks both GitHub catalogs. Remote, Scrobbler and Visualizer ship with both editions and can be enabled with **Get**. External native modules are signed and downloaded individually when you confirm installation. Review the source and permissions before installing or updating.
 
 In **Installed**, open the plugin's Settings to change values, restore defaults, disable, uninstall or return to the previous version. Rollback clears option overrides and keeps private plugin data. Uninstall removes the previous version, settings and data. Conflicting accents use the last active entry in catalog order. High contrast takes priority.
 

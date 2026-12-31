@@ -128,10 +128,39 @@ void App::library(){
         if(together.status.live){
             roomBadge({x,y,std::min(178.f,w*.46f),36},RoomEntry::Queue);
             canvas.text(info,{x+w*.49f,y,w*.51f,36},15,theme.sub,520,Right);y+=46;
-        }else{canvas.text(info,{x,y,w,24},15,theme.sub);y+=34;}
+        }else{
+            const bool label=w>510;
+            const float width=label?133.f:38.f;
+            const float historyWidth=label?108.f:38.f;
+            const auto historyBox=Rect{x+w-width-7-historyWidth,y,historyWidth,37};
+            canvas.text(info,{x,y,w-width-historyWidth-17,37},15,theme.sub,540);
+            if(label)pill({A::Nav,Id(Page::History)},historyBox,ic::history,L"History",theme.high,theme.ink,false,13.5f);
+            else button({A::Nav,Id(Page::History)},historyBox,ic::history,L"History",theme.high,theme.ink,19);
+            if(label)pill(A::MiniPlayer,{x+w-width,y,width,37},ic::open_in_new,L"Mini Player",theme.high,theme.ink,false,13.5f);
+            else button(A::MiniPlayer,{x+w-width,y,width,37},ic::open_in_new,L"Mini Player",theme.high,theme.ink,19);
+            y+=45;
+        }
         if(!upNext.open&&upNext.lift.unit()<.001f)y=queueFilters(x,y,w);
     }
     list(y,items,page==Page::Queue,page==Page::History);
+    if(page==Page::Queue&&current&&!previewScope){
+        auto viewport=scroller.intersect(pageContent());
+        auto stride=songStride();
+        auto top=y+queueSections(false).top(int(playback.cursor),stride)-scroll.get();
+        bool above=top+stride<=viewport.y;
+        bool away=(above||top>=viewport.b())&&reorder.from<0;
+        locateSong.to(away);tick(locateSong,{345,.91});
+        float phase=locateSong.unit();
+        if(phase>.02f){
+            auto b=Rect{viewport.cx()-76,viewport.b()-57+(1-phase)*10,152,40};
+            auto start=visible.size();
+            canvas.mask(b,20,phase);
+            pill(A::QueueLocate,b,above?ic::keyboard_arrow_up:ic::keyboard_arrow_down,L"Now playing",
+                 theme.accent,theme.onAccent,false,14);
+            canvas.unmask();
+            if(!away||phase<.55f)visible.resize(start);
+        }
+    }
 }
 void App::lyricView(){
     heading(L"Lyrics",ic::arrow_back);

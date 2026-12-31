@@ -159,6 +159,7 @@ void App::moveTo(size_t index,double from,bool playNow,bool loadDeckA){
         previousCover=current;
         trackDirection=index<playback.cursor?-1:1;
     }
+    if(drag.type==Drag::Type::Tonearm)cancelGesture();
     leaveMix(loadDeckA);playback.select(index);current=t->id;
     mixState=initialMix(current);mixUndo.reset();
 #if YADA_FULL
@@ -186,6 +187,9 @@ void App::markPlayed(){
         island.announceUntil=now()+2;SetTimer(hwnd,13,2010,nullptr);
     }
     ++t->plays;t->last=std::time(nullptr);
+    std::erase(recentQueue,current);
+    recentQueue.insert(recentQueue.begin(),current);
+    if(recentQueue.size()>100)recentQueue.resize(100);
 #if YADA_NEW_YEAR
     heardWelcome(*t);
 #endif
@@ -459,14 +463,14 @@ void App::chooseLyrics(Id id,LyricSource source){
     request();
 }
 void App::ensurePanelLyrics(){
-    if(!panelLyrics.enabled||!active()||textWaiting)return;
+    if((!panelLyrics.enabled&&!taskbarLyricsActive())||!active()||textWaiting||lookup)return;
     if(lyrics.lines.empty())readLines();
     else if(active()->music()&&lyrics.needsLookup())lookupMusicLyrics(*active());
 }
 void App::readLines(bool manual){
     lyricRequest.request_stop();lyricRequest=std::stop_source{};
     setLyrics({});textWaiting=lookup=lyricsNeedLength=false;lyricStatus.clear();
-    if(!manual&&trayActive&&!(taskbarPanel&&panelLyrics.enabled))return;
+    if(!manual&&trayActive&&!taskbarLyricsActive())return;
 #if YADA_FULL
     if(!manual&&canPulse())return;
 #endif
@@ -499,7 +503,7 @@ void App::readLines(bool manual){
                 }
                 if(lyrics.needsLookup()&&(source!=LyricSource::Auto||
                    (track->music()&&(manual||playing||coverLyrics||dest.page==Page::Lyrics||showPanelLyrics()||
-                    (taskbarPanel&&panelLyrics.enabled)))))
+                    taskbarLyricsActive()))))
                     lookupMusicLyrics(*track,manual);
             });
         },true);

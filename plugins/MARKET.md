@@ -56,6 +56,8 @@ Installation stages files under the profile before committing plugins.json. The 
 
 ## ABI 1
 
+Windows 2.8 appends optional snapshot and shape functions. Use [the size-checked C++ helpers](sdk/LIVE.md). The original event prefix and ABI number are unchanged.
+
 Include [yada_plugin.h](sdk/yada_plugin.h). Export YadaPluginV1 and check abi and size before reading fields. Keep DllMain trivial. Events are synchronous on the UI thread. Do not block, propagate exceptions, retain host pointers or call host functions from other threads. Stop and join owned workers at shutdown. Updates and settings changes can produce another shutdown and startup pair.
 
 - **startup** and **shutdown** manage module resources. Player notifications include track, page, playback, seek, volume, lyrics, audio, queue, liked, playlists, focus, blur and resize.

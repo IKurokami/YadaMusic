@@ -407,6 +407,18 @@ int wmain(int argc,wchar_t** argv) try {
         }
         vis.push(pcm.data(),1024);
         VERIFY(vis.bass.load()>.25f&&vis.bass.load()>vis.high.load()*2.f&&vis.energy.load()>.2f);
+        AudioScope plugin;
+        plugin.push(pcm.data(),1024);
+        VERIFY(plugin.energy==0.f);
+        plugin.requestPanel();
+        plugin.push(pcm.data(),1024);
+        VERIFY(plugin.beat>.1f&&plugin.wave[12]>.4f&&plugin.energy>.2f);
+        for(int i=0;i<14;++i)plugin.push(pcm.data(),1024);
+        plugin.clear();
+        plugin.push(pcm.data(),1024);
+        VERIFY(plugin.beat==0.f&&plugin.energy==0.f&&plugin.wave[12]==0.f);
+        plugin.active=true;plugin.push(pcm.data(),1024);
+        VERIFY(plugin.energy>.2f);
         for(size_t i=0;i<1024;++i){
             float s=float(.6*std::sin(tau*4000.0*double(i)/48000.0));
             pcm[2*i]=pcm[2*i+1]=s;

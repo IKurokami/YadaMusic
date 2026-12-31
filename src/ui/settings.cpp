@@ -23,7 +23,7 @@ constexpr View resetTitle=L"Delete all app data";
 constexpr View resetDetail=L"Sign out and reset YadaMusic on this PC";
 
 // The grooves and reflections are static. Only the short page entrance moves the record.
-void vinyl(Canvas& c,const Theme& theme,Rect disc,float enter){
+void settingsVinyl(Canvas& c,const Theme& theme,Rect disc,float enter){
     const auto ink=mix(Color::rgb(0x100e1b),theme.accent,.09f);
     const auto shine=mix(theme.alt,Color::rgb(0xffffff),.48f);
     float x=disc.cx(),y=disc.cy(),r=disc.w*.5f;
@@ -62,7 +62,7 @@ void App::accountCard(Rect card,bool compact){
     float size=std::min(card.h*1.45f,std::max(96.f,card.w-(who?495.f:402.f)));
     Rect record{card.r()-size*.95f,stacked?avatar.cy()-size*.5f:card.cy()-size*.47f,size,size};
     record.x+=38*(1-enter);
-    vinyl(canvas,theme,record,enter);
+    settingsVinyl(canvas,theme,record,enter);
     auto label=record.center(size*.34f,size*.34f);
     if(current)cover(current,label,label.w*.5f);
     else canvas.icon(ic::music_note,label,size*.215f,theme.onAlt,true);
@@ -691,7 +691,10 @@ void App::preferences(){
         });
         addRow(A::Dynamic,ic::palette,L"Album colours",L"Match the player to the current cover",
                L"Use colours from album art",L"dynamic palette color colour cover artwork",dynamic);
-        group(L"Motion and transparency",3);
+        group(L"Motion and transparency",4);
+        addRow({A::Nav,Id(Page::Plugins),1},ic::graphic_eq,L"Room visualizer",
+               fullEdition?L"Choose effects for Listen Together and Karaoke":L"Choose an effect for Listen Together",
+               L"Room visualizer",L"music spectrum waveform orbit particles listen together karaoke visualizer hiệu ứng");
         addRow(A::Reduced,ic::speed,L"Reduce motion",motionHint(),
                L"Reduce motion",L"animation accessibility transition speed",reduce);
         addRow(A::GlassEnabled,ic::bubble_chart,L"Liquid Glass",highContrast?L"Managed by Windows":L"Use translucent surfaces",

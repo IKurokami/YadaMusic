@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "plugins/store.h"
+#include "plugins/live.h"
 namespace pm::plugins {
 inline constexpr UINT_PTR tickTimer=0x5941;
 struct Song {
@@ -27,6 +28,9 @@ struct Frame {
     double clickX{},clickY{};
 };
 struct Context {
+    YadaLiveV1 live{};
+    int lineIndex=-1;
+    double lineTime{},lineEnd{};
     Frame frame;
     unsigned command{};
     bool focused{},muted{},glass{},apple{},room{},guest{},pausedOverlay{};

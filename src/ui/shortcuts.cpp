@@ -35,6 +35,8 @@ constexpr Section sections[]{
         {L"Open music files",{L"Ctrl",L"O"}},
         {L"Add a folder",{L"Ctrl",L"Shift",L"O"}},
         {L"New playlist",{L"Ctrl",L"N"}},
+        {L"Play focused song next",{L"Ctrl",L"Enter"}},
+        {L"Queue focused song",{L"Ctrl",L"Shift",L"Enter"}},
         {L"Like or unlike",{L"Ctrl",L"L"}},
         {L"Add bookmark",{L"Ctrl",L"B"}}
     }},
@@ -44,7 +46,8 @@ constexpr Section sections[]{
         {L"Mute or unmute",{L"M"}},
         {L"Show lyrics",{L"L"}},
         {L"Expand or collapse",{L"F"}},
-        {L"Full screen",{L"F11"}}
+        {L"Full screen",{L"F11"}},
+        {L"Open Mini Player",{L"Ctrl",L"Shift",L"P"}}
     }},
 #if YADA_FULL
     {ic::bolt,L"Pulse",{

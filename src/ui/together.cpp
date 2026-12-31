@@ -191,6 +191,7 @@ void App::leaveRoom(){
     t.presence.clear();t.feedback.clear();t.priorCover=t.rendered=0;t.lastSong=t.priorSong={};
     t.paletteReady=false;
     t.status={};t.invite.clear();t.copied=0;t.hosting=t.upcoming=t.manual=t.avatarOpen=false;
+    if(pluginHost||nativeEnabled)pluginEvent("room");
     t.shared=true;t.peoplePage=0;resetRoomOrder();
 #if YADA_FULL
     syncVocals();
@@ -266,7 +267,11 @@ void App::roomTick(){
             bool showTiming=visibleRoom||dialog()==Dialog::AudioDevices;
             if(dialog()==Dialog::VoiceLevels&&t.sharingMic)request();
             if(t.status.music.karaoke!=karaoke||(showTiming&&t.status.latency!=state.latency))request();
+            bool notifyPlugins=t.status.live!=state.live||t.status.people.size()!=state.people.size()||
+                t.status.requests.size()!=state.requests.size()||t.status.music.playing!=state.music.playing||
+                t.status.music.cursor!=state.music.cursor;
             t.status=std::move(state);
+            if(notifyPlugins&&(pluginHost||nativeEnabled))pluginEvent("room");
 #if YADA_FULL
             if(arrived)syncVocals();
 #endif

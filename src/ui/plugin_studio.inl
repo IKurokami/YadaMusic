@@ -169,7 +169,7 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
     if(e.blocked)prose(L"Withdrawn by the maintainer.");
     if(!p.compatible())prose(L"Unavailable for this version or edition.");
     if(!e.error.empty())prose(wide(e.error));
-    if(e.installed.review<0)prose(L"Local development preview");
+    if(e.installed.review<0)prose(e.localBuild.empty()?L"Local development preview":L"Installed locally from Plugin Studio");
     if(tab==ex::Preferences){
         if(!e.installed){prose(L"Install this plugin to change its settings.");return;}
         if(storeView.safe||e.blocked){
@@ -198,6 +198,37 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
             auto value=e.option(o);
             int selected=int(std::ranges::find(o.choices,value)-o.choices.begin());
             int n=int(o.choices.size());
+            if(e.active()&&e.module&&std::ranges::find(e.module->roomEffects,o.key)!=e.module->roomEffects.end()){
+                bool singing=e.module->roomEffects[1]==o.key;
+                if(singing&&!fullEdition)continue;
+                int cols=std::clamp(int(w/100.f),2,n);
+                if(cols<n){int lines=(n+cols-1)/cols;cols=(n+lines-1)/lines;}
+                float cell=(w+8)/cols;
+                auto settingTitle=wide(o.label);
+                canvas.text(settingTitle,{x,y,w,30},16,theme.ink,680);
+                y+=34;
+                for(int c=0;c<n;++c){
+                    Rect tile{x+(c%cols)*cell,y+(c/cols)*108.f,cell-8,100};
+                    if(!visibleAt(tile))continue;
+                    auto label=wide(o.choices[c]);
+                    auto& ctl=node(act(ex::Choose,base+c),tile,settingTitle+L" · "+label,c==selected);
+                    bool on=c==selected;
+                    canvas.box(tile,13,on?blue:theme.low);
+                    auto previewBox=Rect{tile.x+3,tile.y+3,tile.w-6,67};
+                    canvas.mask(previewBox,10);
+                    nativeRegion(e.installed.id,L"preview."+wide(o.key)+L"."+std::to_wstring(c),previewBox);
+                    canvas.unmask();
+                    if(on){
+                        auto mark=Rect{previewBox.r()-23,previewBox.y+4,19,19};
+                        canvas.circle(mark.cx(),mark.cy(),9.5f,blue);
+                        canvas.icon(ic::check,mark,14,theme.onAccent,true);
+                    }
+                    state(ctl,tile,13,theme.ink);
+                    canvas.text(label,{tile.x,tile.y+70,tile.w,28},13,on?theme.onAccent:theme.ink,on?690:550,Mid);
+                }
+                y+=108*((n+cols-1)/cols)+4;
+                continue;
+            }
             float height=o.hint.empty()?56.f:76.f;
             bool longRow=o.kind=="choice"&&(n>3||w<600);
             int columns=std::max(2,std::min(n,int(w/104)));

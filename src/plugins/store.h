@@ -42,8 +42,8 @@ struct Entry {
     Package offered,installed,prior;
     std::shared_ptr<Module> module;
     Values options;
-    bool enabled{},blocked{},panelOnly{};
-    std::string error,data;
+    bool enabled{},blocked{},panelOnly{},development{};
+    std::string error,data,localBuild;
     Str title,note,button;
     std::array<Str,8> commands{};
     std::optional<uint32_t> accent;
@@ -53,7 +53,7 @@ struct Entry {
     std::string option(const Option& o)const;
 };
 enum Operation {Browse,Installed,Updates,Details,Refresh,Install,Toggle,Remove,Rollback,
-    Configure,Source,Confirm,Cancel,Submit,AllOff,Command,Category,Report,ResetOptions,Overview,Preferences,Docs,Code,File,Choose,StationPlay,Gallery,PreviousFile,NextFile,RunCommand,SaveField,Tree,Categories,Panel,PanelAction};
+    Configure,Source,Confirm,Cancel,Submit,AllOff,Command,Category,Report,ResetOptions,Overview,Preferences,Docs,Code,File,Choose,StationPlay,Gallery,PreviousFile,NextFile,RunCommand,SaveField,Tree,Categories,Panel,PanelAction,Studio,EditCopy};
 struct PanelItem {
     std::string kind;
     Str label,body;

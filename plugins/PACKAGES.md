@@ -66,6 +66,8 @@ Include `guide.md` and other Markdown files for the Docs tab. The viewer renders
 
 ## Events and access
 
+Windows 2.8 adds [live fields and control commands](sdk/LIVE.md) to API 3. Declare only the permissions used by the script.
+
 Declare an `events` array for opt-in event names. An empty or absent list defaults to page, track, playback and lyrics. `startup`, `command`, explicitly requested `tick` and overlay frames have dedicated delivery. No ordering guarantee exists across track changes. The host can discard obsolete results. Refresh your display from snapshots.
 
 | Event or action | Permission | Behavior |

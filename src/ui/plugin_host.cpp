@@ -22,6 +22,24 @@ std::optional<double> numeric(std::string_view value){
     if(r.ec!=std::errc{}||r.ptr!=value.data()+value.size()||!std::isfinite(v))return {};
     return v;
 }
+unsigned liveFields(const plugins::Package& p){
+    if(p.api<3)return 0;
+    unsigned fields=0;
+    if(p.allows("audio.spectrum")||p.allows("audio.beat"))fields|=YADA_AUDIO;
+    if(p.allows("track.palette"))fields|=YADA_PALETTE;
+    if(p.allows("stats.read"))fields|=YADA_STATS;
+    if(p.allows("room.read"))fields|=YADA_ROOM;
+    if(p.allows("remix.read"))fields|=YADA_DECKS;
+    if(p.allows("playback.loop")||p.allows("playback.speed"))fields|=YADA_TRANSPORT;
+    return fields;
+}
+void currentLyric(plugins::Context& ctx,const Lyrics& lyrics,int offset){
+    auto index=lyrics.playhead(ctx.position,offset).anchor;
+    if(index<0||size_t(index)>=lyrics.lines.size())return;
+    auto& line=lyrics.lines[index];
+    ctx.lineIndex=index;ctx.lineTime=line.time;ctx.lineEnd=line.end;
+    ctx.line=utf8(View(line.text).substr(0,512));
+}
 }
 struct App::PluginHost {
     Worker worker;
@@ -46,6 +64,10 @@ struct App::PluginHost {
     std::set<std::string> warmed;
 };
 void App::pluginStop(){
+    stopPluginLoop();
+    if(hwnd)KillTimer(hwnd,plugins::controllerTimer);
+    if(hwnd)KillTimer(hwnd,plugins::heartbeatTimer);
+    pluginLive={};
     if(nativeEnabled)nativeEvent("shutdown");
     nativeUI.reset();
     nativeEnabled=overlays=false;
@@ -63,6 +85,7 @@ void App::pluginStop(){
 }
 void App::pluginsChanged(){
     if(!extensions.ready)return;
+    bindNativePlugins();
     if(extensions.section==plugins::Panel&&!extensions.module(extensions.selected))extensions.section=plugins::Overview;
     bool lua=false;
     for(auto& e:extensions.entries){
@@ -129,6 +152,14 @@ void App::overlayFrame(){
     ctx.playing=playing;ctx.position=position;ctx.duration=length;ctx.focused=GetForegroundWindow()==hwnd;
     ctx.normalized=fx.normalize;ctx.volume=volume;ctx.muted=muted;ctx.apple=canvas.bigSur;
     ctx.glass=glassEnabled;ctx.guest=together.guest();ctx.room=ctx.guest||together.hosting;
+    unsigned fields=0;
+    for(auto& layer:host->layers){
+        auto& p=layer->recipient.installed;
+        if(!extensions.active(p.id))continue;
+        fields|=liveFields(p);
+        if(p.allows("lyrics.read"))currentLyric(ctx,lyrics,active()?active()->offset:0);
+    }
+    if(fields)ctx.live=pluginSnapshot(fields);
     auto& f=ctx.frame;f.w=canvas.w();f.h=canvas.h();
     f.time=stamp-host->origin;f.dt=std::clamp(stamp-host->last,.001,.15);host->last=stamp;
     f.x=pluginPointerKnown?pluginX:mx;f.y=pluginPointerKnown?pluginY:my;
@@ -305,6 +336,8 @@ void App::pluginCommand(size_t i){
     if(e.active()&&!e.button.empty())pluginEvent("command",e.installed.id);
 }
 void App::pluginEvent(std::string_view event,std::string_view target,unsigned command){
+    if(event=="track"||(event=="room"&&together.guest()))stopPluginLoop();
+    if(event=="track"||event=="liked")pluginLive.statsUntil=0;
     if(!loaded||closing||extensions.safe)return;
     auto host=pluginHost;
     if(nativeEnabled)nativeEvent(event);
@@ -319,6 +352,7 @@ void App::pluginEvent(std::string_view event,std::string_view target,unsigned co
         return;
     }
     bool playlistRead=false,queueRead=false,libraryRead=false,lyricsRead=false,trackRead=false;
+    unsigned fields=0;
     std::vector<plugins::Entry> recipients;
     for(auto& e:extensions.entries){
         auto& p=e.installed;
@@ -328,6 +362,8 @@ void App::pluginEvent(std::string_view event,std::string_view target,unsigned co
         if((event=="audio"||event=="volume")&&!p.allows("audio"))continue;
         if(event=="queue"&&!p.allows("queue.read"))continue;
         if(event=="playlists"&&!p.allows("playlists.read"))continue;
+        if(event=="room"&&!p.allows("room.read"))continue;
+        if(event=="remix"&&!p.allows("remix.read"))continue;
         if((event=="seek"||event=="liked")&&!p.allows("track.read"))continue;
         if(event!="command"&&event!="startup"&&event!="tick"){
             if(p.bundle&&!p.bundle->events.empty()){
@@ -335,6 +371,7 @@ void App::pluginEvent(std::string_view event,std::string_view target,unsigned co
             }else if(event!="page"&&event!="track"&&event!="lyrics"&&event!="playback")continue;
         }
         playlistRead|=p.allows("playlists.read");
+        fields|=liveFields(p);
         queueRead|=p.allows("queue.read");libraryRead|=p.allows("library.read");
         lyricsRead|=p.allows("lyrics.read");trackRead|=p.allows("track.read");
         auto& copy=recipients.emplace_back();
@@ -345,6 +382,7 @@ void App::pluginEvent(std::string_view event,std::string_view target,unsigned co
     }
     if(recipients.empty())return;
     plugins::Context ctx;
+    if(fields)ctx.live=pluginSnapshot(fields);
     ctx.command=command;ctx.frame.w=canvas.w();ctx.frame.h=canvas.h();
     ctx.apple=canvas.bigSur;ctx.glass=glassEnabled;ctx.focused=GetForegroundWindow()==hwnd;
     ctx.guest=together.guest();ctx.room=ctx.guest||together.hosting;ctx.muted=muted;ctx.repeat=playback.repeat;
@@ -358,8 +396,7 @@ void App::pluginEvent(std::string_view event,std::string_view target,unsigned co
     ctx.page=pagesById[size_t(dest.page)];ctx.volume=volume;
     if(trackRead)if(auto t=active())ctx.track=metadata(*t);
     if(lyricsRead){
-        int anchor=lyrics.playhead(position,active()?active()->offset:0).anchor;
-        if(anchor>=0&&size_t(anchor)<lyrics.lines.size())ctx.line=utf8(View(lyrics.lines[anchor].text).substr(0,512));
+        currentLyric(ctx,lyrics,active()?active()->offset:0);
         for(auto& l:lyrics.lines){
             if(ctx.lyrics.size()>=128)break;
             ctx.lyrics.emplace_back(l.time,utf8(View(l.text).substr(0,512)));
@@ -431,6 +468,7 @@ void App::pluginEvent(std::string_view event,std::string_view target,unsigned co
                         else if(k=="next")skip(1);
                         else if(k=="previous")skip(-1);
                         else if(k=="seek"&&n)seek(*n);
+                        else if(k=="speed"||k=="loop"||k=="deck")pluginControl(id,k,v);
                         else if(k=="volume"&&n)setVolume(float(std::clamp(*n,0.,1.)));
                         else if(k=="normalize"&&(v=="on"||v=="off")){fx.normalize=v=="on";applyFx();}
                         else if(k=="shuffle")action(A::Shuffle);

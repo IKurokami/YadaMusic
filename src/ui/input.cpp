@@ -219,7 +219,8 @@ void App::key(UINT vk,bool ctrl,bool shift){
         return;
     }
     if(queueSwipe.motion.open()&&vk==VK_ESCAPE){queueSwipe.motion.close();request();return;}
-    if(drag.type==Drag::Type::Rail||drag.type==Drag::Type::Shade||drag.type==Drag::Type::QueueSwipe||drag.hold.from>=0){
+    if(drag.type==Drag::Type::Record||drag.type==Drag::Type::Tonearm||drag.type==Drag::Type::Rail||drag.type==Drag::Type::Shade||
+       drag.type==Drag::Type::QueueSwipe||drag.hold.from>=0){
         if(vk==VK_ESCAPE)cancelGesture();
         return;
     }
@@ -308,6 +309,7 @@ void App::key(UINT vk,bool ctrl,bool shift){
         roomAction({A::Listen,Together::Return});return;
     }
     if(ctrl&&!modal&&!typing&&!searchFocus&&!drag.active){
+        if(shift&&vk=='P'&&!pages.active()&&!shade.active){action(A::MiniPlayer);return;}
         if(vk=='T'){action(A::Listen);return;}
 #if YADA_FULL
         if(vk=='G'&&!pages.active()&&!shade.active&&canPulse()){openPulse();return;}
@@ -401,6 +403,11 @@ void App::key(UINT vk,bool ctrl,bool shift){
         request();return;
     }
     if(auto n=byKey(focus);n&&keyboard){
+        if(vk==VK_RETURN&&ctrl&&!modal&&!drag.active&&!n->disabled&&n->action.type==A::Select&&
+           !together.guest()&&!roomSearch()&&!pages.active()&&!shade.active){
+            action({shift?A::Append:A::AddNext,n->action.arg,-1-n->action.slot});
+            return;
+        }
         if(n->action.type==A::VideoMode&&!ctrl&&(vk==VK_LEFT||vk==VK_RIGHT)){
             action({A::VideoMode,vk==VK_LEFT?1u:2u});return;
         }

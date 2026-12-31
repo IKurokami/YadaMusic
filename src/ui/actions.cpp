@@ -266,6 +266,17 @@ void App::performAction(Action a){
     case A::CloseControls:toggleControls(false);break;
     case A::PanelSettings:openPanelSettings();break;
     case A::Drawer:toggleDrawer(!pages.menu);break;
+    case A::MiniPlayer:openMiniPlayer();break;
+    case A::QueueTab:
+        if(a.arg==UpNext::History)updateQueueHistory();
+        upNext.choose(UpNext::Tab(a.arg));break;
+    case A::QueueReplay:replayQueued(id);break;
+    case A::QueueLocate:
+        if(a.arg)upNext.list.to(queueSections(true).top(int(playback.cursor),62));
+        else if(dest.page==Page::Queue)
+            setScroll(rowsTop-pageContent().y+queueSections(false).top(int(playback.cursor),songStride())-
+                      std::max(0.f,(scroller.intersect(pageContent()).h-songStride())*.4f));
+        break;
     case A::QueueSheet:toggleUpNext(!upNext.open);break;
     case A::QueueSwipe:
         if(queueSwipe.motion.open()&&queueSwipe.matches(a,queueSwipe.tray))
@@ -315,6 +326,10 @@ void App::performAction(Action a){
         if(Page(id)==Page::Plugins){
             compareMix(false);
             extensions.selected.clear();extensions.section=plugins::Overview;extensions.confirm=plugins::Cancel;
+            if(a.slot==1){
+                extensions.selected="native-visualizer";
+                if(auto e=extensions.find(extensions.selected);e&&e->installed)extensions.section=plugins::Preferences;
+            }
             settingsQuery.clear();
         }
         if(Page(id)==Page::Settings&&dest.page==Page::Settings){
@@ -441,6 +456,13 @@ void App::performAction(Action a){
             pendingSort.reset();dest.tab=Tab(id);pageRows={};libraryDirty=true;
         }
         scroll.jump(0);break;
+    case A::ArtistRecord:
+        if(artistDetailPage()&&turntable.artist==a.arg){
+            if(!reduce)turntable.impact.v=17;
+            if(turntable.ownsTrack&&turntable.checked==current&&current)play();
+            else performAction(dest.music?A::MusicPlay:A::PlayAll);
+        }
+        break;
     case A::Play:play();break;
     case A::Previous:skip(-1);break;
     case A::Next:skip(1);break;
@@ -480,7 +502,7 @@ void App::performAction(Action a){
             else std::erase(list,id);
             saveList(filter);showToast(std::format(L"{}  ·  {} songs",filter,list.size()),1.4);break;
         }
-        if(auto source=byKey(focus);source&&id!=current&&source->bounds.w>0&&source->bounds.h>=40){
+        if(auto source=byKey(focus);source&&!turntable.hand.dropped&&id!=current&&source->bounds.w>0&&source->bounds.h>=40){
             auto b=source->bounds;
             flyFrom=source->artwork.w>0?source->artwork:Rect{b.x+9,b.cy()-22,44,44};
             setFlight(id,flyFrom);
@@ -724,6 +746,11 @@ void App::performAction(Action a){
             });
         }break;
     case A::AddNext:case A::Append:
+        if(id&&a.slot<0){
+            // A direct library action must not close search or restart playback.
+            if(t&&!modal&&!roomSearch()&&!together.guest())queueCollection({id},a.type==A::AddNext);
+            break;
+        }
         hide();
         if(!id&&selected&&roomSearch()){
             together.placement=a.type==A::AddNext?lan::Placement::Next:lan::Placement::End;
@@ -880,9 +907,9 @@ void App::performAction(Action a){
         }break;
     case A::Timer:
         if(!id)show(Dialog::Timer);
-        else{stopAt=now()+id*60;SetTimer(hwnd,4,UINT(id*60000),nullptr);hide();showToast(std::format(L"Sleep timer set for {} minutes",id));}
+        else{sleepTimer(unsigned(id));hide();showToast(std::format(L"Sleep timer set for {} minutes",id));}
         break;
-    case A::ResetTimer:stopAt=0;KillTimer(hwnd,4);hide();break;
+    case A::ResetTimer:sleepTimer(0);hide();break;
     case A::CycleTheme:themeMode=id?int(id-1):(dark?1:2);updateTheme();break;
     case A::InterfaceStyle:
         if(id>1)break;
@@ -937,7 +964,7 @@ void App::performAction(Action a){
         if(dialog()!=Dialog::ConfirmClear)show(Dialog::ConfirmClear);
         else{
             invalidateOrder();
-            ++historyRevision;
+            ++historyRevision;recentQueue.clear();recentRevision=0;
             libraryOrder.clearHistory();
             files.enqueue([this]{store.clearHistory();});hide();libraryDirty=true;
         }break;

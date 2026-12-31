@@ -6,7 +6,7 @@ struct App::TaskbarPanel final: UI {
     App& app;
     taskbar::Anchor anchor{};
     taskbar::Edge edge;
-    enum : UINT_PTR { Dwell=81,Leave,FollowLyrics };
+    enum : UINT_PTR { Dwell=81,Leave,FollowLyrics,Feedback,Countdown };
     Cadence pacing;
     bool dismissed{},over{},dead{},drawing{},mounted{},wakePending{};
     Spring reveal{};
@@ -24,6 +24,10 @@ struct App::TaskbarPanel final: UI {
     taskbar::Label titleLabel,artistLabel;
     ID3D11Device* device{};
     UpNext queue;
+    std::optional<UpNext::Tab> returnToQueue;
+    bool miniLyrics{};
+    NativeEdit finder;
+    bool floating{};
     PanelLyricView lines;
     std::array<Rect,6> parts{};
     unsigned lyricRevision{};
@@ -64,7 +68,7 @@ struct App::TaskbarPanel final: UI {
         wc.lpfnWndProc=procedure;wc.lpszClassName=L"YadaMusic.NowPlaying.Edge";
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
-        return CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_NOREDIRECTIONBITMAP,
+        return CreateWindowExW(WS_EX_TOOLWINDOW|(floating?0:WS_EX_NOACTIVATE)|WS_EX_NOREDIRECTIONBITMAP,
             wc.lpszClassName,L"YadaMusic Now playing",WS_POPUP,0,0,0,0,nullptr,nullptr,wc.hInstance,this)!=nullptr;
     }
     void collapse(){
@@ -92,6 +96,7 @@ struct App::TaskbarPanel final: UI {
         return mounted&&GetCursorPos(&pt)&&PtInRect(&edge.bounds,pt);
     }
     void checkLeave(){
+        if(floating||(queue.tab==UpNext::Find&&GetForegroundWindow()==hwnd))return;
         if(dismissed||!mounted||pressed||GetCapture()==hwnd)return;
         POINT pt{};
         if(cursorInside(pt)){
@@ -136,12 +141,13 @@ struct App::TaskbarPanel final: UI {
         else SetTimer(hwnd,Dwell,210,nullptr);
     }
     void wake(){wakePending=true;}
-    bool queueWanted()const{return app.upNext.open||app.pendingTaskbarQueue;}
+    bool queueWanted()const{return floating?queue.open:app.upNext.open||app.pendingTaskbarQueue;}
     void setQueue(bool show,bool publish){
+        if(!show){queue.choose(UpNext::Upcoming);finder.release();}
         queue.open=show;
         queue.lift.to(show);
         if(show){queue.recenter=true;rows={};}
-        if(!publish)return;
+        if(!publish||floating)return;
         // Keep one intent, but independent viewports, scroll bounds and springs.
         if(show&&!app.expanded&&!app.sidePlayer(app.dest.page)){
             app.pendingTaskbarQueue=true;
@@ -211,6 +217,27 @@ struct App::TaskbarPanel final: UI {
         check(c.context()->CreateImageBrush(surface.bitmap.Get(),&brush,nullptr,&playerBrush));
         pacing.refresh(hwnd,true);
     }
+    void openFloating(){
+        floating=true;
+        if(!create())return retire();
+        MONITORINFO info{sizeof(info)};
+        if(!GetMonitorInfoW(MonitorFromWindow(app.hwnd,MONITOR_DEFAULTTONEAREST),&info))return retire();
+        auto area=info.rcWork;
+        anchor.dpi=GetDpiForWindow(app.hwnd);
+        anchor.bounds={area.right-250,area.bottom,area.right-12,area.bottom+44};
+        if(!edge.place(area,anchor))return retire();
+        edge.padding=0;
+        auto& r=edge.bounds;
+        OffsetRect(&r,-std::min(16L,r.left-area.left),-std::min(16L,r.top-area.top));
+        if(!SetWindowPos(hwnd,HWND_TOPMOST,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE))return retire();
+        prepare();
+        if(!chain)return retire();
+        lines.reveal.jump(0);
+        mounted=true;queue.open=true;queue.recenter=true;queue.lift.jump(0);queue.lift.to(1);
+        reveal.jump(1);stamp=now()-1./pacing.frequency();
+        paint();
+        if(!dead&&!app.cfg.hidden)ShowWindow(hwnd,SW_SHOWNORMAL);
+    }
     unsigned tries{};
     void open(){
         if(dead||dismissed||mounted)return;
@@ -244,8 +271,9 @@ struct App::TaskbarPanel final: UI {
         swap(app.panel,side);swap(app.expand,expandedSize);swap(app.expanded,full);
         swap(app.stage.reveal,lyricsStage);swap(app.coverLyrics,coverMode);
         swap(app.upNext,queue);swap(app.trayRows,rows);
-        // Only geometry and gesture state belong to this surface. The
-        // persisted enabled flag stays on the player throughout the draw.
+        // The floating player uses the original artwork/lyrics layout with
+        // its own toggle. Hover previews follow the main window preference.
+        if(floating)swap(app.panelLyrics.enabled,miniLyrics);
         swap(static_cast<PanelLyricView&>(app.panelLyrics),lines);
         swap(app.launchParts,parts);
         swap(app.playerRect,bounds);swap(app.artRect,art);swap(app.artSwipe,swipe);
@@ -271,6 +299,93 @@ struct App::TaskbarPanel final: UI {
         Lens lens{App::paneRadius,app.reduce?0.f:1.f,0,0,app.mx,app.my};
         lens.material=Lens::Material::Taskbar;
         c.glass(paneBounds,mix(colors.surface,colors.player,.34f).alpha(desktop.target?.56f:.82f),lens);
+    }
+    enum class Sheet {Closed,Timer,Song,Sound};
+    Sheet sheet=Sheet::Closed;
+    Spring sheetLift;
+    Id optionsTrack{};
+    void localSheet(Sheet next){
+        sheet=next;
+        sheetLift.to(next!=Sheet::Closed);
+        if(next==Sheet::Timer&&app.stopAt>0)SetTimer(hwnd,Countdown,1000,nullptr);
+        else KillTimer(hwnd,Countdown);
+        wake();
+    }
+    void renderSheet(Rect pane){
+        auto& a=app;
+        a.tick(sheetLift,{315,.92});
+        if(sheet==Sheet::Closed)return;
+        auto& c=a.canvas;
+        const auto& palette=a.theme;
+        const auto p=sheetLift.unit();
+        a.blockBelow();
+        a.node(A::Cancel,pane,L"Dismiss menu");
+        c.box(pane,0,Color::rgb(0x05060a).alpha(.42f*p));
+        const bool timer=sheet==Sheet::Timer;
+        const bool running=a.stopAt>0;
+        const bool sound=sheet==Sheet::Sound;
+        const bool canEdit=!timer&&!a.together.guest()&&!a.modal&&a.available(optionsTrack);
+        float height=sound?360.f:timer?(running?245.f:198.f):(canEdit?314.f:220.f);
+        Rect card{pane.x+12,pane.b()-height-12+36*(1-p),pane.w-24,height};
+        const auto radius=c.bigSur?18.f:26.f;
+        c.box(card.move(0,4).inset(-4),radius+3,Color::rgb(0).alpha(.15f*p));
+        c.box(card,radius,palette.surface);
+        c.box(card,radius,palette.ink.alpha(.11f),1);
+        a.node(A::Text,card,L"");
+        a.button(A::Cancel,{card.r()-48,card.y+10,36,36},ic::close,L"Close menu",palette.high,palette.ink,18);
+        auto trackInfo=timer?nullptr:a.song(optionsTrack);
+        const float x=card.x+16,w=card.w-32;
+        c.text(sound?L"Equalizer":timer?L"Sleep timer":L"Song options",{x+2,card.y+12,w-40,29},19,palette.ink,730);
+        if(sound){
+#if YADA_FULL
+            const auto eq=a.mixState.settings(a.fx.studio).eq;
+            const auto scopeName=a.editingGlobal()?L"Default":L"This song";
+#else
+            const auto& eq=a.fx.studio.eq;
+            const auto scopeName=L"Default";
+#endif
+            constexpr View names[]={L"Flat",L"Rock",L"Pop",L"Hip hop",L"Jazz",L"Classical",L"Electronic",L"Bass"};
+            static_assert(std::size(names)==std::size(StudioEq::curves));
+            c.text(std::format(L"{}  ·  {}",scopeName,eq.enabled?L"On":L"Off"),
+                {x+2,card.y+40,w-19,24},14,palette.sub,590);
+            a.pill(A::ToggleEQ,{x,card.y+74,w,40},ic::equalizer,eq.enabled?L"Turn off":L"Turn on",
+                   palette.high,palette.ink);
+            const float width=(w-8)/2;
+            for(unsigned i=0;i<std::size(names);++i){
+                const bool activePreset=eq.enabled&&eq.preset==int(i);
+                a.pill({A::Preset,i},{x+(i%2)*(width+8),card.y+121+(i/2)*44.f,width,38},0,names[i],
+                       activePreset?palette.accent:palette.high,activePreset?palette.onAccent:palette.ink,activePreset);
+            }
+            a.pill({A::Nav,Id(Page::Remix),-1},{x,card.y+300,w,41},ic::open_in_new,L"More in YadaMusic",
+                   palette.high,palette.ink);
+            return;
+        }
+        auto subtitle=timer?(running?L"Stops in "+timeText(std::max(0.,a.stopAt-now())):Str(L"Stop playback after")):
+            (trackInfo?trackInfo->title:Str{});
+        c.text(subtitle,{x+2,card.y+40,w-19,24},14,running&&timer?palette.accent:palette.sub,590);
+        if(timer){
+            int i=0;
+            for(int m:{10,15,30,45,60}){
+                const int count=i<3?3:2;
+                const float width=(w-7*(count-1))/count;
+                Rect tile{x+(width+7)*(i<3?i:i-3),card.y+(i<3?78.f:129.f),width,44};
+                a.pill({A::Timer,Id(m)},tile,0,std::format(L"{} min",m),palette.high,palette.ink,false,14);
+                ++i;
+            }
+            if(running)a.pill(A::ResetTimer,{x,card.y+181,w,44},ic::timer_off,L"Cancel timer",palette.red.alpha(.13f),palette.red);
+        }else{
+            float y=card.y+73;
+            auto item=[&](Action command,wchar_t icon,View text){
+                a.pill(command,{x,y,w,42},icon,text,palette.high,palette.ink);y+=47;
+            };
+            if(canEdit){
+                item({A::AddNext,optionsTrack},ic::playlist_add,L"Play next");
+                item({A::Append,optionsTrack},ic::queue_music,L"Add to queue");
+            }
+            item({A::Like,optionsTrack},ic::favorite,trackInfo&&trackInfo->liked?L"Unlike":L"Like");
+            item(A::Timer,ic::bedtime,L"Sleep timer");
+            item({A::More,optionsTrack,-1},ic::open_in_new,L"More in YadaMusic");
+        }
     }
     void renderPlayer(taskbar::Flight* transfer){
         auto& a=app;
@@ -301,7 +416,7 @@ struct App::TaskbarPanel final: UI {
             a.canvas.advancePanelFrame();
             a.theme=a.desired;
             a.advanceLyricClock();
-        }
+        }else if(a.panelLyrics.enabled&&a.lyricClock.wall<a.clock)a.advanceLyricClock();
         if(a.recordFrame)a.recordFrame=false;
         a.amplitude.to(a.playing&&!a.reduce&&a.scrub<0);a.tick(a.amplitude,slowEffect);
         a.volumeFill.to(a.muted?0:a.volume);
@@ -310,6 +425,7 @@ struct App::TaskbarPanel final: UI {
         if(!queueDrag)a.tick(a.upNext.lift,{345,.89});
         if(!coverDrag)a.tick(a.artSwipe,{420,.91});
         a.moving|=a.upNext.list.advanceTo(a.clock);
+        a.moving|=a.trayRows.advance(a.dt,a.reduce);
         a.moving|=a.upNext.filters.advanceTo(a.clock);
         a.moving|=a.panelLyrics.scroll.advanceTo(a.clock);
         a.panelLyrics.reveal.to(a.panelLyrics.enabled);a.tick(a.panelLyrics.reveal,spatial);
@@ -323,7 +439,12 @@ struct App::TaskbarPanel final: UI {
         const Rect r=a.playerRect;
         a.hitClip=r;
         a.player({0,r.b()-96,r.w,96},r,r,transfer);
-        if(!transfer)a.paintEnd();
+        if(!a.upNext.feedback.empty()&&a.clock<a.upNext.feedbackUntil){
+            Rect note{r.cx()-119,r.b()-56,238,38};
+            a.canvas.box(note,19,a.theme.tint);
+            a.canvas.text(a.upNext.feedback,note.inset(6),13,a.theme.onTint,630,Mid);
+        }
+        if(!transfer){renderSheet(r);a.paintEnd();}
     }
 
     void sleeve(float p){
@@ -417,20 +538,20 @@ struct App::TaskbarPanel final: UI {
         // space while the actual player travels behind it from the taskbar.
         constexpr float r=App::paneRadius;
         groups::Corners corners{{r,r},{r,r}};
-        if(edge.ny()>0)corners.bottom={0,0};
+        if(!floating&&edge.ny()>0)corners.bottom={0,0};
         if(edge.ny()<0)corners.top={0,0};
         if(edge.nx()>0)corners.top.trailing=corners.bottom.trailing=0;
         if(edge.nx()<0)corners.top.leading=corners.bottom.leading=0;
         dc->SetTarget(output.Get());dc->BeginDraw();dc->Clear(D2D1::ColorF(0,0.f));
         try{
             if(p>.0001f){
-                c.fadeMask(mask,horizontal);
+                if(!floating)c.fadeMask(mask,horizontal);
                 c.mask(page,corners);
                 playerBrush->SetTransform(D2D1::Matrix3x2F::Translation(x,y));
                 dc->FillRectangle(page.raw(),playerBrush.Get());
-                c.unmask();c.unmask();
+                c.unmask();if(!floating)c.unmask();
             }
-            sleeve(p);
+            if(!floating)sleeve(p);
             if(transfer){
                 exchange();
                 try{movingControls(*transfer);}catch(...){exchange();throw;}
@@ -476,7 +597,7 @@ struct App::TaskbarPanel final: UI {
         auto tint=app.theme.panel;
         dc->Clear(D2D1::ColorF(tint.r,tint.g,tint.b,1));
         taskbar::Flight geometry(anchor,edge.bounds,edge.density,reveal.unit(),!app.active()->artist.empty(),mini);
-        auto transfer=geometry.p<.9995f?&geometry:nullptr;
+        auto transfer=!floating&&geometry.p<.9995f?&geometry:nullptr;
         exchange();
         try{renderPlayer(transfer);}catch(...){exchange();dc->EndDraw();throw;}
         exchange();
@@ -491,9 +612,10 @@ struct App::TaskbarPanel final: UI {
         check(chain->Present(0,0));
         // Sweeping ink needs frame updates but should not force an idle
         // hover panel to render at the monitor's maximum refresh rate.
-        const bool singing=app.panelLyrics.enabled&&app.lyrics.timed&&app.playing&&!reduce;
+        const bool singing=lines.bounds.h>0&&app.lyrics.timed&&app.playing&&!reduce;
         const bool motion=reveal.active()||pressed||queue.lift.active()||queue.list.active()||
-            queue.filters.active()||lines.reveal.active()||lines.scroll.active()||(moving&&!singing);
+            queue.filters.active()||queue.arrival.active()||queue.tabPosition.active()||queue.locate.active()||
+            lines.reveal.active()||lines.scroll.active()||(moving&&!singing);
         animating=motion;
         wasPlaying=app.playing;
         paintedRevision=app.invalidation;
@@ -518,6 +640,37 @@ struct App::TaskbarPanel final: UI {
         };
         save(.56f,L"-opening");
         save(1,L"");
+        if(edge.side==taskbar::Edge::Bottom&&fs::is_directory(dir/L"mini-tools")){
+            const auto savedFloating=floating;
+            floating=true;
+            const auto click=[&](Action target){
+                auto it=std::ranges::find_if(visible,[&](auto n){return n->action==target;});
+                if(it==visible.end())throw std::runtime_error("Missing Mini Player control");
+                const auto r=(*it)->bounds;
+                input(WM_MOUSEMOVE,r.cx(),r.cy());
+                input(WM_LBUTTONDOWN,r.cx(),r.cy());
+                input(WM_LBUTTONUP,r.cx(),r.cy());
+                sheetLift.jump(sheet!=Sheet::Closed);
+            };
+            if(app.canvas.bigSur&&std::ranges::any_of(visible,[](auto n){return n->action.type==A::Shortcuts;}))
+                throw std::runtime_error("Mini Player exposed keyboard shortcuts");
+            click(A::Timer);save(1,L"-timer");
+            click({A::Timer,15});save(1,L"-set");
+            if(std::abs(app.stopAt-now()-900)>5)throw std::runtime_error("Mini timer not set");
+            click(A::Timer);save(1,L"-countdown");
+            click({A::Timer,30});save(1,L"-changed");
+            if(std::abs(app.stopAt-now()-1800)>5)throw std::runtime_error("Mini timer not changed");
+            click(A::Timer);save(1,L"-timer-open");
+            click(A::ResetTimer);save(1,L"-cancelled");
+            if(app.stopAt||app.modal||sheet!=Sheet::Closed)throw std::runtime_error("Mini timer not cancelled");
+            action({A::More,app.current});sheetLift.jump(1);save(1,L"-options");
+            action({A::Nav,Id(Page::Remix)});save(1,L"-equalizer");
+            click({A::Preset,2});save(1,L"-pop");
+            if(app.modal||sheet!=Sheet::Sound)throw std::runtime_error("Mini equalizer escaped panel");
+            action(A::Cancel);sheetLift.jump(0);queue.feedback.clear();
+            floating=savedFloating;
+            save(1,L"-tools-tested");
+        }
         if(app.lyrics.rich&&fs::is_directory(dir/L"lyrics")){
             // Offline --snapshot check. Exercise both toggle directions on
             // the same panel, without interacting with the Windows taskbar.
@@ -583,6 +736,46 @@ struct App::TaskbarPanel final: UI {
         if(!queue.open||!queueWanted())throw std::runtime_error("Taskbar queue did not reach player");
         queue.lift.jump(1);
         save(1,L"-queue");
+        if(edge.side==taskbar::Edge::Bottom&&fs::is_directory(dir/L"queue-tabs")){
+            auto select=[&](UpNext::Tab tab){
+                action({A::QueueTab,Id(tab)});queue.arrival.jump(1);queue.tabPosition.jump(tab);
+            };
+            select(UpNext::History);save(1,L"-history");
+            select(UpNext::Find);save(1,L"-find");
+            if(!finder.bound())throw std::runtime_error("Missing Mini Player search");
+            if(!queue.matches.empty()){
+                auto id=queue.matches.front();
+                auto testTitle=app.song(id)->title;
+                finder.replace(testTitle);
+                save(1,L"-filtered");
+                if(queue.matches.empty()||queue.matches.front()!=id)
+                    throw std::runtime_error("Mini Player search lost its first match");
+            }
+            if(fs::is_directory(dir/L"mini-lyrics")){
+                const bool preference=app.panelLyrics.enabled;
+                floating=true;
+                action({A::PanelLyrics});
+                if(queue.open||!miniLyrics)throw std::runtime_error("Mini Player microphone did not open lyrics");
+                queue.lift.jump(0);lines.reveal.jump(1);
+                if(app.lyrics.timed&&!app.lyrics.lines.empty()){
+                    auto& line=app.lyrics.lines[std::min<size_t>(3,app.lyrics.lines.size()-1)];
+                    const auto lead=(app.active()->offset+app.lyrics.offset)*.001+app.lyrics.lead();
+                    seekPreview=std::max(0.,std::lerp(line.time,line.end,.24)-lead);
+                    save(1,L"-early");
+                    seekPreview=std::max(0.,std::lerp(line.time,line.end,.72)-lead);
+                }
+                save(1,L"-words");
+                if(finder.bound()||lines.bounds.h<50||lines.bounds.y>90||app.panelLyrics.enabled!=preference)
+                    throw std::runtime_error("Mini Player lyrics failed to open independently");
+                seekPreview=-1;
+                action({A::PanelLyrics});
+                if(!queue.open||queue.tab!=UpNext::Find||!finder.bound()||miniLyrics)
+                    throw std::runtime_error("Mini Player microphone did not restore search");
+                floating=false;queue.lift.jump(1);lines.reveal.jump(preference);
+            }
+            select(UpNext::Upcoming);save(1,L"-back");
+            if(finder.bound())throw std::runtime_error("Mini Player search retained input");
+        }
         app.toggleUpNext(false);
         save(1,L"-queue-closing");
         if(queue.open||queue.lift.goal!=0)throw std::runtime_error("Taskbar did not follow player queue");
@@ -600,42 +793,152 @@ struct App::TaskbarPanel final: UI {
         if(app.closing||!app.active())return;
         switch(a.type){
         case A::None:case A::Text:return;
+        case A::Cancel:localSheet(Sheet::Closed);break;
+        case A::Timer:case A::ResetTimer:{
+            if(a.type==A::Timer&&!a.arg){localSheet(Sheet::Timer);return;}
+            const auto minutes=unsigned(a.arg);
+            app.sleepTimer(minutes);
+            localSheet(Sheet::Closed);
+            queue.feedback=minutes?std::format(L"Sleep timer · {} min",minutes):Str(L"Sleep timer cancelled");
+            queue.feedbackUntil=now()+1.5;SetTimer(hwnd,Feedback,1510,nullptr);
+            break;
+        }
+        case A::More:
+            optionsTrack=a.arg?a.arg:app.current;
+            if(a.slot==-1){localSheet(Sheet::Closed);return showMain({A::More,optionsTrack});}
+            localSheet(Sheet::Song);return;
+        case A::Lyrics:return action(A::PanelLyrics);
+        case A::ToggleEQ:case A::Preset:
+            app.remixAction(a);
+            break;
         case A::Expand:
             if(a.arg==1){collapse();return;}
             return showMain(a);
         case A::QueueSheet:
             setQueue(!queue.open,true);break;
+        case A::Nav:
+            if(a.arg==Id(Page::Queue)){setQueue(!queue.open,true);break;}
+            if(a.arg==Id(Page::Remix)&&a.slot!=-1){localSheet(Sheet::Sound);return;}
+            localSheet(Sheet::Closed);
+            return showMain(a);
+        case A::QueueTab:
+            if(a.arg!=UpNext::Find){
+                finder.release();
+                if(!floating)SetWindowLongPtrW(hwnd,GWL_EXSTYLE,GetWindowLongPtrW(hwnd,GWL_EXSTYLE)|WS_EX_NOACTIVATE);
+            }
+            if(a.arg==UpNext::History)app.updateQueueHistory();
+            queue.choose(UpNext::Tab(a.arg));
+            if(a.arg!=UpNext::Find)break;
+            a.arg=0;
+            [[fallthrough]];
+        case A::QueueFind:
+            queue.input=&finder;
+            finder.changed=[this]{wake();};
+            if(!floating)SetWindowLongPtrW(hwnd,GWL_EXSTYLE,GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&~WS_EX_NOACTIVATE);
+            if(IsWindowVisible(hwnd))SetForegroundWindow(hwnd);
+            finder.bind(hwnd,3,queue.term,false);
+            if(a.arg){finder.select(0,finder.contents.size());finder.replace(L"");}
+            finder.focus();break;
+        case A::QueueLocate:queue.list.to(app.queueSections(true).top(int(app.playback.cursor),62));break;
+        case A::QueueReplay:
+            if(!app.modal&&!app.together.guest())app.replayQueued(a.arg);
+            break;
+        case A::AddNext:case A::Append:
+            localSheet(Sheet::Closed);
+            if(!app.modal&&!app.together.guest()&&app.available(a.arg)){
+                app.queueCollection({a.arg},a.type==A::AddNext);
+                queue.feedback=a.type==A::AddNext?L"Playing next":L"Added to queue";
+                queue.feedbackUntil=now()+1.5;SetTimer(hwnd,Feedback,1510,nullptr);
+            }
+            break;
+        case A::QueueRaise:case A::QueueDrop:{
+            auto& p=app.playback;
+            const auto from=size_t(a.slot);
+            if(app.modal||app.shuffling||app.finishingQueue||!app.musicBatches.empty()||app.together.guest()||
+               from>=p.queue.size()||from==p.cursor||p.queue[from]!=a.arg)break;
+            if(a.type==A::QueueDrop)changeRow(from,SIZE_MAX);
+            else if(auto to=p.nextPosition(from))changeRow(from,*to);
+            break;
+        }
         case A::QueueScroll:
             queue.filters.to(queue.filters.goal()+a.slot*queue.filters.page()*.75);break;
         case A::PanelLyrics:
-            setQueue(false,true);
             lines.manualUntil=0;
-            app.action(a);
+            if(floating){
+                if(queue.open)returnToQueue=queue.tab;
+                miniLyrics=queue.open||!miniLyrics;
+                if(miniLyrics){
+                    setQueue(false,true);
+                    app.ensurePanelLyrics();
+                }else if(returnToQueue){
+                    auto tab=*returnToQueue;
+                    returnToQueue.reset();
+                    setQueue(true,true);
+                    queue.recenter=false;
+                    return action({A::QueueTab,Id(tab)});
+                }
+            }else{
+                setQueue(false,true);
+                app.action(a);
+            }
             break;
         case A::Continue:lines.manualUntil=0;break;
-        case A::SeekLyric:lines.manualUntil=0;app.action(a);break;
+        case A::SeekLyric:
+            if(track==app.current&&lyricRevision==app.lyricRevision){lines.manualUntil=0;app.action(a);}
+            break;
         case A::Play:case A::Next:case A::Previous:
             app.handle(mediaMessage,a.type==A::Next?3:a.type==A::Previous?4:(app.playing||app.playPending)?2:1,0);
             break;
         case A::Like:case A::Shuffle:case A::Repeat:case A::Jump:case A::QueueFilter:
         case A::VideoMode:case A::Mute:
-            app.action(a);break;
+            localSheet(Sheet::Closed);app.action(a);break;
         default:return showMain(a);
         }
         app.request();wake();
     }
     void context(Action a)override{
-        if(a.type==A::Jump)showMain({A::More,a.arg});
-        else showMain({A::More,app.current});
+        if(sheet==Sheet::Closed)action({A::More,a.type==A::Jump?a.arg:app.current});
     }
     void adjust(Action a,double value,bool final)override{
         if(a.type==A::Seek){
+            lines.manualUntil=0;
             seekPreview=final?-1:value;
             if(final)app.handle(mediaMessage,6,LPARAM(value*1000));
         }else if(a.type==A::Volume)app.setVolume(float(value));
         wake();
     }
     void dragThumb(int,float)override{}
+    void changeRow(size_t from,size_t to){
+        const auto before=app.queueSections(true);
+        const int cursor=int(app.playback.cursor);
+        if(to==SIZE_MAX)app.removeQueued(from);
+        else if(!app.changeRoomQueue(from,to))return;
+        int first=int(from)-(int(from)>cursor);
+        int last=to==SIZE_MAX?-1:int(to)-(to>app.playback.cursor);
+        rows.edit(first,last,reduce);
+        if(!reduce)rows.moveDivider(before,app.queueSections(true),first,last,62);
+    }
+    struct DragSong {
+        size_t cursor{},slot{},target{};
+        uint64_t version{};
+        float start{};
+        bool active{};
+    };
+    std::optional<DragSong> dragSong;
+    void dropSong(bool commit){
+        if(!dragSong)return;
+        auto d=*dragSong;dragSong.reset();
+        if(!d.active)return;
+        pressed=0;
+        for(auto& entry:rows.offsets)entry.second.to(0);
+        rows.emphasis.to(0);
+        auto& p=app.playback;
+        if(commit&&d.target!=d.slot&&d.version==p.orderVersion&&d.cursor==p.cursor&&
+           d.target<p.queue.size()&&d.slot<p.queue.size()&&!app.modal&&!app.together.guest()&&
+           !app.shuffling&&!app.finishingQueue&&app.musicBatches.empty())changeRow(d.slot,d.target);
+        if(GetCapture()==hwnd)ReleaseCapture();
+        wake();
+    }
     float startX{},startY{};
     void input(UINT msg,float x,float y){
         if(!mounted||dead||dismissed)return;
@@ -645,7 +948,40 @@ struct App::TaskbarPanel final: UI {
             wake();return;
         }
         if(!over){over=true;KillTimer(hwnd,Leave);reveal.to(1);}
-        if(msg==WM_LBUTTONDOWN){startX=x;startY=y;dragLift=queue.lift.get();}
+        if(msg==WM_LBUTTONDOWN){
+            startX=x;startY=y;dragLift=queue.lift.get();
+            if(auto row=at(x,y);row&&row->action.type==A::Jump&&queue.open&&!app.together.guest()){
+                auto& p=app.playback;
+                size_t i=size_t(row->action.slot);
+                if(i!=p.cursor&&i<p.queue.size()&&p.queue[i]==row->action.arg)
+                    dragSong=DragSong{p.cursor,i,i,p.orderVersion,y-queue.rows.y+queue.list.get()};
+            }
+        }
+        if(dragSong&&(msg==WM_MOUSEMOVE||msg==WM_LBUTTONUP)){
+            auto& d=*dragSong;
+            if(msg==WM_LBUTTONUP){
+                bool active=d.active;dropSong(true);if(active)return;
+            }else if(d.active||std::abs(y-startY)>5){
+                d.active=true;
+                auto& p=app.playback;
+                if(p.cursor!=d.cursor||p.orderVersion!=d.version||!queue.open||queue.tab!=UpNext::Upcoming){
+                    dropSong(false);return;
+                }
+                const auto sections=app.queueSections(true);
+                int from=int(d.slot)-(d.slot>d.cursor);
+                auto dy=std::clamp(y,queue.rows.y,queue.rows.b())-queue.rows.y+queue.list.get()-d.start;
+                int to=std::clamp(int(std::floor(sections.contentY(sections.top(from,62)+dy+31,62)/62)),0,int(p.queue.size())-2);
+                d.target=QueueSlice{p.queue.size(),p.cursor,false,p.repeat}.target(from,to);
+                rows.raised=from;rows.emphasis.jump(1);
+                for(int i=rows.first;i<rows.end;++i){
+                    auto& offset=rows.offsets[i];
+                    if(i==from){offset.jump(dy/62);continue;}
+                    float goal=(sections.top(int(movedIndex(i,from,to)),62)-sections.top(i,62))/62;
+                    if(reduce)offset.jump(goal);else offset.to(goal);
+                }
+                wake();return;
+            }
+        }
         auto held=byKey(pressed);
         if(held&&msg==WM_MOUSEMOVE){
             if(held->action.type==A::QueueSheet&&std::abs(startY-y)>5)queueDrag=true;
@@ -676,16 +1012,54 @@ struct App::TaskbarPanel final: UI {
             auto x=pt.x/scale-edge.dx(reveal.unit()),y=pt.y/scale-edge.dy(reveal.unit());
             return x<0||y<0||x>=edge.width||y>=edge.height?HTTRANSPARENT:HTCLIENT;
         }
-        case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
+        case WM_MOUSEACTIVATE:return floating?MA_ACTIVATE:MA_NOACTIVATE;
+        case WM_ACTIVATE:
+            if(!floating&&LOWORD(w)==WA_INACTIVE&&!over)SetTimer(hwnd,Leave,310,nullptr);
+            break;
+        case WM_COMMAND:
+            if(finder.bound()&&HWND(l)==finder.handle()&&HIWORD(w)==EN_CHANGE)finder.update(true);
+            return 0;
+        case WM_NOTIFY:
+            if(finder.bound()&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==finder.handle())finder.update(false);
+            return 0;
+        case NativeEdit::command:case WM_KEYDOWN:
+            if(sheet!=Sheet::Closed){
+                if(w==VK_ESCAPE)localSheet(Sheet::Closed);
+                return 0;
+            }
+            if(w==VK_ESCAPE&&dragSong){dropSong(false);return 0;}
+            if(w==VK_ESCAPE){
+                if(queue.tab!=UpNext::Upcoming)action({A::QueueTab,UpNext::Upcoming});
+                else collapse();
+            }else if(w=='L'&&msg==WM_KEYDOWN&&GetKeyState(VK_CONTROL)<0){
+                if(!(l&(1LL<<30)))action({A::PanelLyrics});
+            }else if(w=='F'&&(msg==NativeEdit::command||GetKeyState(VK_CONTROL)<0)){
+                if(!queue.open)setQueue(true,true);
+                action({A::QueueTab,UpNext::Find});
+            }else if(finder.bound()&&!finder.composing()&&!queue.matches.empty()){
+                int last=int(queue.matches.size())-1;
+                if(w==VK_UP||w==VK_DOWN){
+                    queue.selection=std::clamp(queue.selection+(w==VK_DOWN?1:-1),0,last);
+                    auto y=queue.selection*62.;
+                    queue.list.to(std::max(0.,std::min(y,std::max(queue.list.goal(),y+62-queue.list.page()))));
+                }else if(w==VK_RETURN&&msg==NativeEdit::command&&queue.selection<=last&&finder.contents==queue.term)
+                    action({LOWORD(l)?(HIWORD(l)?A::Append:A::AddNext):A::QueueReplay,queue.matches[queue.selection],-1});
+            }
+            wake();return 0;
         case WM_ERASEBKGND:return 1;
         case WM_CLOSE:case WM_DISPLAYCHANGE:case WM_CANCELMODE:retire();return 0;
         case WM_TIMER:
             KillTimer(hwnd,w);
+            if(w==Countdown){
+                if(sheet==Sheet::Timer&&app.stopAt>0)SetTimer(hwnd,Countdown,1000,nullptr);
+                wake();return 0;
+            }
             if(w==Dwell){open();return 0;}
             if(w==Leave)checkLeave();
-            if(w==Leave||w==FollowLyrics||w==7)wake();
+            if(w==Leave||w==FollowLyrics||w==7||w==Feedback)wake();
             return 0;
         case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:{
+            if(sheet!=Sheet::Closed)return 0;
             POINT pt{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&pt);
             float x=pt.x/scale-edge.dx(reveal.unit()),y=pt.y/scale-edge.dy(reveal.unit());
             INPUT_MESSAGE_SOURCE source{};GetCurrentInputMessageSource(&source);
@@ -699,24 +1073,44 @@ struct App::TaskbarPanel final: UI {
             if(queue.open){
                 if(queue.chips.has(x,y))queue.filters.wheel(-delta*58,fine);
                 else queue.list.wheel(-delta*102,fine);
-            }else if(app.panelLyrics.enabled&&lines.bounds.has(x,y)){
+            }else if(lines.bounds.has(x,y)){
                 lines.manualUntil=now()+3;lines.scroll.wheel(-delta*85,fine);
                 SetTimer(hwnd,FollowLyrics,3010,nullptr);
             }else app.setVolume(std::clamp(app.volume+delta*.035f,0.f,1.f));
             wake();return 0;
         }
         case WM_CAPTURECHANGED:
+            dropSong(false);
             pressed=0;seekPreview=-1;queueDrag=coverDrag=false;queue.lift.to(queue.open);swipe.to(0);wake();
             if(!over&&!anchor.inside)SetTimer(hwnd,Leave,205,nullptr);
             return 0;
         case WM_MOUSEMOVE:case WM_MOUSELEAVE:case WM_LBUTTONDOWN:case WM_LBUTTONUP:case WM_RBUTTONUP:
+            if(floating&&msg==WM_LBUTTONDOWN&&GET_Y_LPARAM(l)<13*scale){
+                SendMessageW(hwnd,WM_NCLBUTTONDOWN,HTCAPTION,0);
+                GetWindowRect(hwnd,&edge.bounds);return 0;
+            }
             input(msg,GET_X_LPARAM(l)/scale-edge.dx(reveal.unit()),GET_Y_LPARAM(l)/scale-edge.dy(reveal.unit()));
             return 0;
         }
         return DefWindowProcW(hwnd,msg,w,l);
     }
 };
+bool App::taskbarLyricsActive()const{
+    if(!taskbarPanel||taskbarPanel->dead)return false;
+    return taskbarPanel->floating&&!renderingTaskbarPanel?taskbarPanel->miniLyrics:panelLyrics.enabled;
+}
+void App::openMiniPlayer(){
+    if(!active()){showToast(L"Choose a song first");return;}
+    if(taskbarPanel&&taskbarPanel->drawing)return;
+    if(taskbarPanel&&taskbarPanel->floating&&!taskbarPanel->dead){
+        taskbarPanel->collapse();return;
+    }
+    taskbarPanel=std::make_unique<TaskbarPanel>(*this);
+    try{taskbarPanel->openFloating();}catch(...){taskbarPanel->retire();}
+    if(taskbarPanel->dead){taskbarPanel.reset();showToast(L"Mini Player is unavailable");}
+}
 void App::updateTaskbarPanel(bool dismiss){
+    if(taskbarPanel&&taskbarPanel->floating&&!taskbarPanel->dead&&!closing)return;
     if(dismiss||!taskbarPlayer.visible()||(taskbarPanel&&taskbarPanel->dead)){
         if(taskbarPanel&&taskbarPanel->drawing)return;
         if(taskbarPanel){

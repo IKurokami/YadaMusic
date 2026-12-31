@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <stdint.h>
+#include "yada_live.h"
 
 // Windows x64, default alignment. All pointers are borrowed for one call.
 // Never retain the context or invoke the host from a background thread.
@@ -21,6 +22,10 @@ typedef struct YadaEventV1 {
     double seconds;
     // Optional tail. Check size before use. The host pins the module until return.
     int (*background)(void* context,YadaJobV1 job,void* data);
+    // Optional since 2.8. Check size through each member before use.
+    int (*snapshot)(void*,uint32_t fields,YadaLiveV1* out);
+    int (*shape)(void*,uint32_t kind,float x,float y,float w,float h,
+                 float size,uint32_t argb,uint32_t endArgb);
 } YadaEventV1;
 typedef void (*YadaHandlerV1)(const YadaEventV1*);
 #if !defined(YADA_HOST)

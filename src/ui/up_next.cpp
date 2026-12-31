@@ -30,6 +30,7 @@ void App::UpNext::beginStage(Id current,int index,bool animate){
 }
 
 void App::toggleUpNext(bool show){
+    if(!show)upNext.choose(UpNext::Upcoming);
     pendingTaskbarQueue=false;
     if(upNext.open&&!show)showStageControls();
     upNext.open=show;
@@ -107,6 +108,106 @@ void App::queueDivider(Rect r){
     canvas.text(label,{r.x+34,r.y,150,r.h},13,theme.sub,670);
     if(r.w>206)canvas.line(r.x+172,r.cy(),r.r()-12,r.cy(),1,theme.sub.alpha(.22f));
 }
+void App::UpNext::choose(Tab next){
+    if(next==tab||next>Find)return;
+    positions[tab]=list.get();
+    direction=next>tab?1:-1;
+    tab=next;tabPosition.to(next);arrival.jump(0);arrival.to(1);
+    list.stop();restore=true;chips={};rows={};
+    if(tab==Upcoming)recenter=false;
+}
+void App::updateQueueHistory(){
+    if(recentRevision==trackRevision)return;
+    // Merge the session order (including plays within the same second)
+    // with the 100 most recent library entries. Never infer plays from queue slots.
+    std::erase_if(recentQueue,[&](Id id){auto t=song(id);return !t||!t->last;});
+    std::vector<std::pair<int64_t,Id>> past;
+    for(auto id:all)if(auto t=song(id);t&&t->last)past.emplace_back(t->last,id);
+    auto n=std::min<size_t>(100,past.size());
+    std::partial_sort(past.begin(),past.begin()+n,past.end(),std::greater<>{});
+    for(size_t i=0;i<n&&recentQueue.size()<100;++i)
+        if(std::ranges::find(recentQueue,past[i].second)==recentQueue.end())recentQueue.push_back(past[i].second);
+    recentRevision=trackRevision;
+}
+void App::replayQueued(Id id){
+    if(!available(id)||together.guest()||shuffling||finishingQueue||!musicBatches.empty())return;
+    const auto slot=playback.queue.empty()?0:playback.cursor+1;
+    queueCollection({id},true);
+    if(slot<playback.queue.size()&&playback.queue[slot]==id)moveTo(slot,0,true);
+}
+void App::queueResults(Rect view,Rect settingsButton){
+    auto& tray=upNext;
+    const bool find=tray.tab==UpNext::Find&&tray.input;
+    if(find){
+        auto& queryField=*tray.input;
+        Rect box{view.x,view.y,view.w,37};
+        auto& field=node(A::QueueFind,box,L"Search library");
+        canvas.box(box,12,theme.high);
+        canvas.icon(ic::search,{box.x+4,box.y,32,37},19,theme.sub);
+        Rect line{box.x+36,box.y+2,box.w-75,33};
+        if(queryField.contents.empty())canvas.text(L"Songs, artists, albums",line,14,theme.sub,500);
+        if(queryField.bound()){
+            auto caretX=canvas.edit(queryField.contents,line,theme.ink,theme.accent.alpha(.28f),theme.accent,
+                queryField.lo,queryField.hi,queryField.active,queryField.composing(),GetFocus()==queryField.handle(),tray.textOffset);
+            auto pos=screen(line);
+            queryField.place({LONG(pos.x*scale),LONG((pos.cy()-11)*scale),LONG(pos.r()*scale),LONG((pos.cy()+12)*scale)},scale,caretX);
+        }
+        if(!queryField.contents.empty())button({A::QueueFind,1},{box.r()-37,box.y,37,37},ic::close,L"Clear search",{},theme.sub,17);
+        field.hideTooltip=true;
+        view.y+=45;view.h=std::max(1.f,view.h-45);
+        if(tray.revision!=trackRevision||tray.term!=queryField.contents){
+            tray.term=queryField.contents;tray.revision=trackRevision;
+            tray.matches.clear();tray.scanned=0;tray.selection=0;tray.list.jump(0);tray.positions[tray.tab]=0;
+        }
+        if(tray.scanned<all.size()&&tray.matches.size()<100){
+            const auto key=searchKey(trim(tray.term));
+            auto end=std::min(tray.scanned+2048,all.size());
+            while(tray.scanned<end&&tray.matches.size()<100){
+                auto id=all[tray.scanned++];auto t=song(id);
+                if(t&&(key.empty()||t->folded.contains(key)))tray.matches.push_back(id);
+            }
+            moving|=tray.scanned<all.size()&&tray.matches.size()<100;
+        }
+    }else updateQueueHistory();
+    const auto& ids=find?tray.matches:recentQueue;
+    auto& list=tray.list;
+    constexpr float pitch=62;
+    const int skip=!find&&!ids.empty()&&ids.front()==current?1:0;
+    const auto count=int(ids.size())-skip;
+    list.bounds(count*pitch-view.h,view.h,reduce);
+    if(tray.restore){list.jump(tray.positions[tray.tab]);tray.restore=false;}
+    auto saved=hitClip;
+    hitClip=tray.rows=view.intersect(saved);
+    canvas.clip(view);
+    if(!count){
+        auto hint=find?(tray.scanned<all.size()?L"Searching…":L"No songs found"):L"Your listening history will appear here";
+        canvas.text(hint,view,14,theme.sub,540,Mid);
+    }
+    int first=std::max(0,int(list.get()/pitch));
+    for(int i=first;i<count&&i<=first+int(view.h/pitch)+1;i++){
+        auto id=ids[i+skip];auto t=song(id);if(!t)continue;
+        auto row=playerStage::queueRow({view.x,view.y+i*pitch-list.get(),view.w,pitch-3},settingsButton);
+        auto& n=node({A::QueueReplay,id,i},row,L"Play "+t->title+L" now");
+        bool blocked=together.guest()||shuffling||finishingQueue||!musicBatches.empty();
+        n.disabled=blocked;
+        auto bg=find&&i==tray.selection?theme.tint:theme.low;
+        canvas.box(row,12,mix(bg,theme.high,n.hover.unit()));
+        state(n,row,12,theme.ink);
+        Rect art{row.x+7,row.y+7,45,45};
+        albumCard(n,id,{},art,9,0);
+        float tools=row.w>=272?84.f:42.f;
+        float width=row.w-71-tools;
+        titleLine(n,t->title,{art.r()+10,row.y+7,width,23},14.5f,theme.ink,640);
+        canvas.text(t->artist,{art.r()+10,row.y+30,width,21},13,theme.sub,500);
+        if(tools>42)button({A::AddNext,id,-1-i},{row.r()-84,row.cy()-20,40,40},ic::playlist_play,
+                           L"Play next, "+t->title,{},theme.accent,21).disabled=together.guest();
+        button({A::Append,id,-1-i},{row.r()-43,row.cy()-20,40,40},ic::add,
+               L"Add to queue, "+t->title,{},theme.accent,22).disabled=together.guest();
+    }
+    if(auto thumb=scrollThumb(list,view.h,view.h,23.f,14.f);thumb.max>0)
+        canvas.box({view.r()-3,view.y+thumb.offset,3,thumb.size},2,theme.sub.alpha(.46f));
+    canvas.unclip();hitClip=saved;
+}
 void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer,float minimal){
     auto& tray=upNext;
     float u=tray.lift.unit();
@@ -145,14 +246,15 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer,float minim
             if(b.intersect(hitClip).w>0)b.h=std::clamp(body.y-b.y,0.f,b.h);
         }
     }
-    float helpSlot=shared?0.f:pin?48*(1-flow::smooth(u/.2f))*(1-minimal):48*(1-flow::smooth((quiet-.35f)/.65f));
+    const bool hideShortcut=renderingTaskbarPanel&&canvas.bigSur;
+    float helpSlot=(shared||hideShortcut)?0.f:pin?48*(1-flow::smooth(u/.2f))*(1-minimal):48*(1-flow::smooth((quiet-.35f)/.65f));
     auto handle=tray.handle=Rect{sheet.x,sheet.y,body.r()-helpSlot-sheet.x,shared?37+10*u:61-24*quiet}.intersect(hitClip);
     auto& grip=node(A::QueueSheet,handle,tray.open?L"Collapse Up next":L"Expand Up next",tray.open);
     if(shared){
         // The preview heading is also the open list's handle.
         auto ink=mix(theme.sub,theme.ink,std::max(u,grip.hover.unit()));
         const bool hasNext=playback.cursor+1<playback.queue.size();
-        auto label=hasNext||tray.open?L"Up next":extendingRadio?L"Finding songs…":L"Play queue";
+        auto label=tray.open?L"Play queue":hasNext?L"Up next":extendingRadio?L"Finding songs…":L"Play queue";
         canvas.text(label,{handle.x+6+7*u,handle.y,handle.w-54,handle.h},14+5*u,ink,650+int(60*u));
         canvas.rotatingIcon(ic::keyboard_arrow_up,{handle.r()-43,handle.y,34,handle.h},20,
                             ink.alpha(std::max(u,grip.hover.unit())),180*u);
@@ -214,13 +316,13 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer,float minim
         }
         Rect caption{body.x+13,body.y+12,body.w-26-helpSlot,39};
         animatedIcon(grip,ic::queue_music,{caption.x,caption.y,32,39},21,theme.accent,true);
-        canvas.text(L"Up next",{caption.x+35,caption.y,90,39},15.5f,theme.ink,710);
-        auto subtitle=tray.open?(together.guest()?std::format(L"{} / {}",playback.cursor+1,playback.queue.size()):
-            std::format(L"{} queued",playback.pending())):
+        canvas.text(tray.open?L"Play queue":L"Up next",{caption.x+35,caption.y,103,39},15.5f,theme.ink,710);
+        auto subtitle=tray.open?std::format(L"{} / {}",playback.cursor+1,playback.queue.size()):
             upcoming?upcoming->title:extendingRadio?Str(L"Finding songs…"):Str(L"End of queue");
-        canvas.text(subtitle,{caption.x+113,caption.y,caption.w-148,39},13,theme.sub,540,tray.open?Right:Left);
+        const auto inset=tray.open?138.f:113.f;
+        canvas.text(subtitle,{caption.x+inset,caption.y,caption.w-inset-35,39},13,theme.sub,540,tray.open?Right:Left);
         canvas.rotatingIcon(ic::keyboard_arrow_up,{caption.r()-31,caption.y,31,39},22,theme.accent,180*u);
-        if(!pin&&quiet<.46f)cornerButton({body.r()-48,body.y+8,40,40});
+        if(!pin&&!hideShortcut&&quiet<.46f)cornerButton({body.r()-48,body.y+8,40,40});
         if(quiet>0)canvas.unmask();
     }
     if(shared||(u>.001f&&quiet<.57f)){
@@ -247,6 +349,49 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer,float minim
             }
             y+=75;
         }
+        const float stripReveal=flow::smooth((u-.48f)/.52f);
+        const float tabHeight=stripReveal*46;
+        tick(tray.arrival,{315,.96});tick(tray.tabPosition,{390,.88});
+        if(stripReveal>.001f){
+            Rect strip{x,y,w,37};
+            const int count=renderingTaskbarPanel?3:2;
+            const auto anchor=queueSections(true).top(int(playback.cursor),62);
+            const bool away=tray.tab==UpNext::Upcoming&&
+                std::abs(tray.list.get()-std::min<double>(anchor,tray.list.maximum()))>61;
+            tray.locate.to(away);tick(tray.locate,{380,.93});
+            const auto locate=tray.locate.unit();
+            const float width=(w-43*locate-6)/count;
+            auto old=visible.size();
+            {
+                home::CellFade fade(canvas,strip,stripReveal);
+                canvas.box({x,y,w-43*locate,37},18.5f,theme.low);
+                canvas.box({x+3+width*tray.tabPosition.get(),y+3,width,31},16,theme.high);
+                constexpr View names[]={L"Up next",L"History",L"Search"};
+                for(int i=0;i<count;++i){
+                    Rect cell{x+3+width*i,y+1,width,35};
+                    auto& tab=node({A::QueueTab,Id(i)},cell,names[i],tray.tab==i);
+                    state(tab,cell,17,theme.ink);
+                    canvas.text(names[i],cell,width<82?12.5f:14.f,tray.tab==i?theme.ink:theme.sub,tray.tab==i?690:540,Mid);
+                }
+                if(locate>.05f){
+                    auto icon=tray.list.get()>anchor?ic::keyboard_arrow_up:ic::keyboard_arrow_down;
+                    button({A::QueueLocate,1},{x+w-37,y+5*(1-locate),37,37},icon,L"Back to now playing",
+                        theme.tint.alpha(locate),theme.onTint.alpha(locate),22).disabled=!away;
+                }
+            }
+            if(stripReveal<.86f)visible.resize(old);
+            y+=tabHeight;
+        }
+        if(tray.tab!=UpNext::Upcoming&&stripReveal>.001f){
+            auto view=Rect{x,y,w,std::max(1.f,(shared?area.b():body.b())-y)};
+            const float reveal=tray.arrival.unit();
+            {
+                home::CellFade fade(canvas,view,stripReveal*reveal);
+                queueResults(view.move((1-reveal)*tray.direction*18,0),settingsButton);
+            }
+            if(quiet>0)canvas.unmask();
+            finish();return;
+        }
         if(!shared)y=queueFilters(x,y,w);
         else if(!radioChips.empty()){
             float show=flow::smooth((u-.33f)/.67f);
@@ -269,8 +414,9 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer,float minim
         int count=std::max(0,int(playback.queue.size())-1);
         int cursor=int(playback.cursor);
         auto sections=queueSections(true);
-        const auto viewport=shared?std::max(1.f,area.h-47-(radioChips.empty()?0:48)):view.h;
+        const auto viewport=shared?std::max(1.f,area.h-47-46-(radioChips.empty()?0:48)):view.h;
         list.bounds(std::max(0.f,sections.top(count,step)+10-viewport),viewport,reduce);
+        if(tray.restore){list.jump(tray.positions[UpNext::Upcoming]);tray.restore=false;}
         if((tray.recenter||(shared&&u==0&&!tray.open))&&!list.held()){
             auto target=cursor*step;
             if(shared||u<.85f||std::abs(target-list.get())>2*view.h)list.jump(target);
@@ -375,7 +521,9 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer,float minim
                 }
                 if(row.b()<view.y||row.y>view.b()||(!landing&&appear<=.001f))return;
                 if(!leaving)row=playerStage::queueRow(row,settingsButton);
-                home::CellFade fade(canvas,clip,appear*windowAlpha);
+                const auto entering=tray.arrival.unit();
+                row.x-=(1-entering)*18;
+                home::CellFade fade(canvas,clip,appear*windowAlpha*entering);
                 auto rowMotion=motion(row,u,float(rowIndex-first+1),flow::Axis::Y,shared||held>=0);
                 QueueReveal swipe(*this,row,id,i,true,!leaving);
                 bool earlier=i<cursor;
@@ -422,10 +570,18 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer,float minim
                     canvas.box(art,canvas.bigSur?6:12,Color::rgb(0x000000).alpha(.46f));
                     animatedIcon(n,ic::history,art,21,Color::rgb(0xffffff));
                 }
-                float timeSpace=flow::smooth((row.w-210)/52)*unfold;
+                const bool tools=renderingTaskbarPanel&&tray.open&&!together.guest()&&u>.95f;
+                float timeSpace=tools?0:flow::smooth((row.w-210)/52)*unfold;
+                if(tools){
+                    bool locked=shuffling||finishingQueue||!musicBatches.empty();
+                    connected({row.r()-85,row.cy()-20,82,40},{
+                        {{A::QueueRaise,id,i},ic::playlist_play,L"Play next",false,Tone::Row,false,1,locked||i==cursor+1},
+                        {{A::QueueDrop,id,i},ic::close,L"Remove from queue",false,Tone::Row,false,1,locked}
+                    });
+                }
                 const float rightCredit=preview&&body.w-12>320?row.w*.32f:0;
                 const float left=art.r()+11;
-                const float captionWidth=std::max(1.f,row.r()-left-std::lerp(14.f+rightCredit,10.f,unfold)-51*timeSpace);
+                const float captionWidth=std::max(1.f,row.r()-left-std::lerp(14.f+rightCredit,10.f,unfold)-51*timeSpace-(tools?83:0));
                 auto title=Rect{left,std::lerp(row.cy()-12,row.y+7,unfold),captionWidth,24};
                 titleLine(n,track->title,title,15-.5f*unfold,
                           mix(ink,theme.accent,n.hover.unit()*(1-unfold)),620+int(30*unfold));

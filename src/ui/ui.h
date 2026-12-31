@@ -39,6 +39,7 @@ enum class Act {
 #endif
 #endif
     InterfaceStyle,UpdateReady,RestartUpdate,Plugin,NativeAccessory,AppleLyricSize,LyricSection,
+    MiniPlayer,QueueLocate,QueueTab,QueueReplay,QueueFind,QueueRaise,QueueDrop,ArtistRecord,
 };
 using A=Act;
 struct Action {

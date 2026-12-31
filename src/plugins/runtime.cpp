@@ -54,6 +54,45 @@ int emit(lua_State* L){
 void put(lua_State* L,const char* k,const std::string& v){lua_pushlstring(L,v.data(),v.size());lua_setfield(L,-2,k);}
 void number(lua_State* L,const char* k,double v){lua_pushnumber(L,v);lua_setfield(L,-2,k);}
 void flag(lua_State* L,const char* k,bool v){lua_pushboolean(L,v);lua_setfield(L,-2,k);}
+void liveData(lua_State* L,const Package& p,const YadaLiveV1& data){
+    // Context is shared by one batch. Filter every field for this recipient.
+    if(p.allows("audio.spectrum")){
+        auto values=[&](const char* key,const auto& samples){
+            lua_createtable(L,int(std::size(samples)),0);int i=0;
+            for(float v:samples){lua_pushnumber(L,v);lua_rawseti(L,-2,++i);}
+            lua_setfield(L,-2,key);
+        };
+        values("spectrum",data.bands);values("waveform",data.wave);
+        number(L,"bass",data.bass);number(L,"mid",data.mid);number(L,"high",data.high);number(L,"energy",data.energy);
+    }
+    if(p.allows("audio.beat"))number(L,"beat",data.beat);
+    if(p.allows("track.palette")){
+        lua_newtable(L);
+        number(L,"seed",data.seed);number(L,"accent",data.accent);
+        number(L,"background",data.background);number(L,"foreground",data.foreground);
+        lua_setfield(L,-2,"palette");
+    }
+    if(p.allows("stats.read")){
+        lua_newtable(L);number(L,"plays",double(data.plays));number(L,"songs",double(data.songs));
+        number(L,"liked",double(data.liked));lua_setfield(L,-2,"stats");
+    }
+    if(p.allows("room.read")){
+        flag(L,"roomLive",data.live!=0);number(L,"people",data.people);number(L,"requests",data.requests);
+    }
+    if(p.allows("playback.speed"))number(L,"speed",data.speed);
+    if(p.allows("playback.loop")){number(L,"loopStart",data.loopStart);number(L,"loopEnd",data.loopEnd);}
+    if(p.allows("remix.read")&&(data.available&YADA_DECKS)){
+        lua_newtable(L);number(L,"cross",data.cross);
+        for(int i=0;i<2;++i){
+            auto& d=data.decks[i];lua_newtable(L);
+            flag(L,"loaded",d.loaded!=0);flag(L,"playing",d.playing!=0);flag(L,"loop",d.loop!=0);
+            number(L,"position",d.position);number(L,"bpm",d.bpm);number(L,"level",d.level);
+            number(L,"low",d.low);number(L,"mid",d.mid);number(L,"high",d.high);number(L,"filter",d.filter);
+            lua_setfield(L,-2,i?"B":"A");
+        }
+        lua_setfield(L,-2,"decks");
+    }
+}
 void song(lua_State* L,const Song& t){
     lua_newtable(L);
     put(L,"title",t.title);put(L,"artist",t.artist);put(L,"album",t.album);
@@ -170,6 +209,7 @@ int dispatch(lua_State* L){
         lua_setfield(L,-2,"memory");
     }
     flag(L,"full",c.full);
+    if(p.api>=3)liveData(L,p,c.live);
     lua_newtable(L);
     for(auto& o:p.options){
         put(L,o.key.c_str(),e.option(o));
@@ -203,6 +243,7 @@ int dispatch(lua_State* L){
     }
     if(p.allows("library.read")){number(L,"libraryCount",double(c.libraryCount));songs(L,"library",c.library);}
     if(p.allows("lyrics.read")){
+        number(L,"lineIndex",c.lineIndex+1);number(L,"lineStart",c.lineTime);number(L,"lineEnd",c.lineEnd);
         put(L,"line",c.line);lua_newtable(L);
         int i=0;
         for(auto& line:c.lyrics){
@@ -223,6 +264,9 @@ bool permitted(const Package& p,std::string_view k,bool command){
     if(k=="accent")return p.allows("theme");
     if(k=="save")return command&&p.allows("storage");
     if(!command)return false;
+    if(k=="speed")return p.api>=3&&p.allows("playback.speed");
+    if(k=="loop")return p.api>=3&&p.allows("playback.loop");
+    if(k=="deck")return p.api>=3&&p.allows("remix.control");
     if(k=="play"||k=="pause"||k=="seek"||k=="next"||k=="previous")return p.allows("playback.control");
     if(k=="navigate")return p.allows("navigation");
     if(k=="volume"||k=="normalize")return p.allows("audio");

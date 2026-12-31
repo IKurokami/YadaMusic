@@ -2,6 +2,7 @@
 #include "ui/app.h"
 #include "ui/apple_frame.h"
 #include "lyric_regions.h"
+#include "ui/mini_lyrics.h"
 
 namespace pm {
 bool App::appleLyrics()const{
@@ -19,6 +20,7 @@ bool App::showPanelLyrics()const{
 void App::lyricColumn(Rect area,float center,float font,bool side){
     auto track=active();
     if(!track||area.h<1||area.w<1)return;
+    const bool miniLyrics=side&&renderingTaskbarPanel;
     auto ink=side?theme.onTint:Color::rgb(0xffffff);
     if(lyrics.lines.empty()){
         bool waiting=textWaiting||lookup;
@@ -110,7 +112,7 @@ void App::lyricColumn(Rect area,float center,float font,bool side){
             bool focused=keyboard&&focus==n.key;
             if(focused)focusLayer(target,11,ink.alpha(.8f),1.5f,1);
             float hint=n.hover.unit()*(side?1.f:stage.controls.unit());
-            float dim=side?(i<head.anchor?.42f:.62f):(i<head.anchor?.26f:.32f);
+            float dim=miniLyrics?(i<head.anchor?.32f:.46f):side?(i<head.anchor?.42f:.62f):(i<head.anchor?.26f:.32f);
             if(manual)dim=std::max(dim,.64f);
             opacity=std::lerp(dim,.97f,std::max({n.color.unit(),hint*.76f,focused?1.f:0.f}));
         }else node({A::Text,Id(i),int(side)},target,lyrics.lines[i].text);
@@ -129,7 +131,9 @@ void App::lyricColumn(Rect area,float center,float font,bool side){
         if(sweep){
             auto layout=canvas.typeset(line.text,width,box.h,row.font,weight,Left,row.face,true,spacing);
             // The playback clock in render() already advances the sweep.
-            paintKaraoke(canvas.context(),layout,box,ink.alpha(opacity),line.karaoke(head.seconds));
+            std::vector<LyricCue> estimated;
+            auto timing=miniLyrics?miniKaraoke(line,head.seconds,estimated):line.karaoke(head.seconds);
+            paintKaraoke(canvas.context(),layout,box,ink.alpha(opacity),timing);
         }
         if(top||bottom)canvas.unmask();
         y+=row.height+gap;

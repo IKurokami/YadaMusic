@@ -68,6 +68,16 @@ Các bài hát được nhóm theo từng mục. Cuối mỗi hàng trong playli
 
 Giữ **Artists** rồi chọn một nghệ sĩ. Ảnh chân dung tràn viền phía trên và mờ dần xuống danh sách bài hát. Tên và thông tin nằm trực tiếp trên ảnh. Bấm **Shuffle** ở giữa để phát ngẫu nhiên. Nếu có mũi tên cạnh **Top songs** hoặc **Albums**, bấm vào đó để duyệt thêm ngay trong bản xem trước. **View artist** mở trang nghệ sĩ với các mục đã tải. Nền trang lấy màu từ ảnh và giữ tông màu đó khi bạn cuộn xuống.
 
+Trên trang nghệ sĩ có bài hát, rê chuột lên đầu đĩa để xem bìa album. Bấm vào bìa hoặc đĩa để phát. Nếu đang nghe một bài trong trang, bấm lần nữa để tạm dừng hoặc phát tiếp. Khi chọn bài khác, máy nhấc kim, cất đĩa cũ vào bìa rồi đặt đĩa mới lên mâm. Nhạc bắt đầu ngay khi chọn bài.
+
+Để đặt đĩa lên mâm, kéo một dòng bài hát bằng chuột hoặc kéo từ ảnh bìa trên màn hình cảm ứng. Trang sẽ cuộn lên nếu đầu đĩa đang khuất. Khi viền mâm sáng và hiện **Release to play**, thả để phát. Thả bên ngoài hoặc bấm **Esc** để hủy. Nhãn giữa đĩa dùng ảnh bìa, tên bài và màu riêng cho từng bài.
+
+Khi đã mở một bài có thời lượng xác định, giữ thân hoặc đầu cần kim và kéo theo vòng cung. Kéo về phía tâm đĩa để tua tới, kéo ra mép để tua ngược. Xem thời gian trên đầu đĩa rồi thả để xác nhận. Bấm **Esc** để hủy. Nếu bài đang tạm dừng, sau khi tua bạn vẫn cần bấm phát để nghe. Với chế độ giảm chuyển động, bạn vẫn có thể kéo kim và xem thời gian, còn đĩa đứng yên và đèn báo trạng thái phát.
+
+Dùng mũi tên ở mục **Albums** để duyệt ngang và bấm vào bìa để mở album. Bạn vẫn có thể phát từng bài hoặc thêm bài vào hàng đợi trong danh sách bên dưới.
+
+Trong **Mini Player** (Ctrl + Shift + P), bấm biểu tượng đồng hồ để hẹn dừng sau 10, 15, 30, 45 hoặc 60 phút. Mở lại bảng để xem thời gian còn lại, đổi mốc hoặc chọn **Cancel timer**. Nút ba chấm mở tùy chọn bài hát. Nút chỉnh âm mở **Equalizer** với tám cấu hình. Chọn **More in YadaMusic** nếu muốn chỉnh chi tiết trong cửa sổ chính.
+
 Khi một bài có nhiều nghệ sĩ, bấm tên họ trong trình phát hoặc chọn **View artist** từ menu bài hát. Các nghệ sĩ nằm chung trong một danh sách. Trong bản xem trước, bấm thẻ tên nghệ sĩ để mở lưới chân dung. Dùng phím mũi tên để di chuyển, **Enter** để mở một nghệ sĩ và **Esc** để quay lại nhóm.
 
 Với nhạc YouTube Music, ứng dụng dùng mã kênh của từng người để tải ảnh cho các thẻ đang hiện. Ứng dụng ưu tiên ảnh đại diện riêng nếu kênh cung cấp, sau đó dùng ảnh đầu trang của kênh.

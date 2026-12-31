@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "plugins/market.h"
+#include "plugins/studio.h"
 #include <nlohmann/json.hpp>
 #include <charconv>
 #include <fstream>
@@ -110,7 +111,7 @@ void unpack(Package& p,const Json& j){
     Json info=j;info.erase("files");info.erase("review");
     b->files.emplace("plugin.json",info.dump(2));p.bundle=std::move(b);
 }
-Package parse(const Json& j,bool local=false){
+Package parseFields(const Json& j,bool local){
     Package p;
     p.id=field(j,"id",48);require(validId(p.id));
     p.name=field(j,"name",72);p.author=field(j,"author",39);
@@ -125,7 +126,8 @@ Package parse(const Json& j,bool local=false){
     p.edition=field(j,"edition");require(p.edition=="both"||p.edition=="full"||p.edition=="lite");
     p.permissions=j.at("permissions").get<std::vector<std::string>>();
     static const std::set<std::string> allowed={"theme","player.layout","track.read","playback.control",
-        "queue.read","queue.control","lyrics.read","library.read","ui","navigation","audio","storage","native","overlay","music.source","playlists.read","library.control","window.read","room.read","local.textures"};
+        "queue.read","queue.control","lyrics.read","library.read","ui","navigation","audio","storage","native","overlay","music.source","playlists.read","library.control","window.read","room.read","local.textures",
+        "audio.spectrum","audio.beat","track.palette","stats.read","remix.read","remix.control","playback.loop","playback.speed"};
     require(p.permissions.size()<=allowed.size());
     for(auto& k:p.permissions)require(allowed.contains(k));
     const auto& settings=j.at("settings");require(settings.is_array()&&settings.size()<=48);
@@ -174,6 +176,10 @@ Package parse(const Json& j,bool local=false){
             }else rgb(v);
         }
     }
+    return p;
+}
+Package parse(const Json& j,bool local=false){
+    auto p=parseFields(j,local);
     if(p.api==3)unpack(p,j);
     else if(p.api==2){
         p.source=j.at("source").get<std::string>();
@@ -206,6 +212,22 @@ Package parse(const Json& j,bool local=false){
     }
     return p;
 }
+}
+// Called only by the explicit Studio build command. Never used by Store restore,
+// catalog parsing, package downloads or startup module discovery.
+Package studioPackage(std::string_view manifest,bool cpp){
+    auto j=decode(manifest);
+    auto p=parseFields(j,true);
+    require(p.id.starts_with("dev-")&&p.review==-1&&p.compatible()&&!j.contains("signature"));
+    if(cpp){
+        require(p.api==2&&p.allows("native"));
+        p.source="plugin.cpp";
+    }else{
+        require(p.api==3&&!p.allows("native")&&manifest.size()<=262144);
+        unpack(p,j);
+    }
+    p.manifest=j.dump();
+    return p;
 }
 bool Package::allows(std::string_view permission)const{return std::ranges::find(permissions,permission)!=permissions.end();}
 bool Package::compatible()const{return api<=apiLevel()&&(edition=="both"||edition==(YADA_FULL?"full":"lite"));}
@@ -265,12 +287,15 @@ void Store::merge(std::string_view catalog){
 }
 std::string Store::snapshot()const{
     auto items=Json::array();
-    for(auto& e:entries)if(e.installed){
+    for(auto& e:entries)if(e.installed&&!e.development){
         Json item={{"package",decode(e.installed.manifest)},{"enabled",e.enabled},{"options",e.options},{"data",e.data}};
         if(e.prior)item["prior"]=decode(e.prior.manifest);
         items.push_back(std::move(item));
     }
-    return Json{{"schema",1},{"installed",items}}.dump();
+    Json state={{"schema",1},{"installed",items}};
+    for(auto& e:entries)if(e.development&&e.installed&&!e.localBuild.empty())
+        state["studio"].push_back({{"id",e.installed.id},{"build",e.localBuild},{"enabled",e.enabled},{"options",e.options},{"data",e.data}});
+    return state.dump();
 }
 void Store::restore(std::string_view serialized){
     auto state=decode(serialized);
@@ -444,6 +469,21 @@ void Store::load(const fs::path& root,bool safeMode){
                 status=L"Plugin Store · refresh to check GitHub";
             }
         }catch(...){status=L"Using available plugins · check package signatures and versions";}
+        if(!saved.empty()){
+            auto state=decode(saved);
+            if(state.contains("studio")&&state["studio"].is_array()&&state["studio"].size()<=32)
+                for(auto& item:state["studio"])try{
+                    auto id=field(item,"id",48);
+                    if(find(id)||blocked.contains(id)||std::ranges::count_if(entries,[](auto& e){return bool(e.installed);})>=32)continue;
+                    auto project=studio::restore(root,id,field(item,"build",64),false);
+                    project.enabled=item.at("enabled").get<bool>();
+                    project.options=item.at("options").get<Values>();
+                    project.data=item.value("data",std::string{});
+                    require(project.data.size()<=2048&&project.options.size()<=48);
+                    for(auto& [key,val]:project.options)require(validId(key)&&val.size()<=512&&val.find_first_of("\r\n")==val.npos);
+                    entries.push_back(std::move(project));
+                }catch(...){status=L"Local build unavailable. Rebuild in Plugin Studio.";}
+        }
         if(safe)status=L"Safe mode · plugins are disabled";
         else {prepareModules(root,false);collectPackages(root,*this);}
     }catch(...){

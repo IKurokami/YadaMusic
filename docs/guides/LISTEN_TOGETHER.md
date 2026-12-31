@@ -14,6 +14,10 @@ Listen together uses the same player, queue, music search, lyrics and Remix cont
 
 The host starts as the current singer. A turn identifies who plans to sing. It gives no extra playback rights and never switches on a microphone.
 
+### Choose the artwork effect
+
+On Windows 2.8, open **Settings → Themes → Room visualizer**. Install **Yada Visualizer** once. In its Settings, choose a preview under **Listen Together** or **Karaoke** (Full). Each room type remembers its own effect. **System** uses the original artwork style. The change is local to this device and the artwork still opens lyrics.
+
 ### Register a song or duet
 
 1. Select **Register a song**. Choose **Solo** to put your name on a song, **Open duet** to invite a partner, or **Music only** to add a track without reserving a turn. Choose the placement and recording. When the host reviews requests, the singing choice stays with the request.

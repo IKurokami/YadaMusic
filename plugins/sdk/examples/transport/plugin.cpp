@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "yada_plugin.h"
+#include <cstddef>
 #include <string_view>
 
 void YadaPluginV1(const YadaEventV1* e){
-    if(!e||e->abi!=1||e->size<sizeof(*e))return;
+    if(!e||e->abi!=1||e->size<offsetof(YadaEventV1,background))return;
     std::string_view event=e->event;
     if(event=="views"){
         char side[16]{};

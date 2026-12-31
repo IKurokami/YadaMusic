@@ -278,8 +278,8 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
     if(lines>0){
         float x=side.x+20,w=side.w-40,y=side.b()-146;
         normal.album=mix(normal.album,{x,y,46,46},lines);
-        normal.title=mix(normal.title,{x+79,y-1,w-79,25},lines);
-        normal.byline=mix(normal.byline,{x+79,y+24,w-79,22},lines);
+        normal.title=mix(normal.title,{x+60,y-1,w-60,25},lines);
+        normal.byline=mix(normal.byline,{x+60,y+24,w-60,22},lines);
         normal.font=std::lerp(normal.font,18.f,lines);
         normal.seek=mix(normal.seek,{x+43,y+51,w-86,30},lines);
         normal.buttons=mix(normal.buttons,{x+53,y+85,w-106,46},lines);
@@ -389,16 +389,18 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
         float top=r.y+16-11*(1-open);
         float dockedHeader=hasCaption?open:0.f;
         bool switchable=split>.5f&&(renderingTaskbarPanel||dest.page!=Page::Lyrics);
+        const bool miniTabs=renderingTaskbarPanel&&upNext.open;
+        const bool showWords=!miniTabs&&panelLyrics.enabled;
         const Part tools[]{
-            {A::PanelLyrics,ic::mic,panelLyrics.enabled?L"Show artwork in Now Playing":L"Show lyrics in Now Playing",panelLyrics.enabled,Tone::Track},
+            {A::PanelLyrics,ic::mic,showWords?L"Show artwork in Now Playing":L"Show lyrics in Now Playing",showWords,Tone::Track},
             {A::Timer,stopAt?ic::bedtime:ic::timer,L"Sleep timer",stopAt>0,Tone::Track},
-            {{A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue",dest.page==Page::Queue,Tone::Track}
+            {{A::Nav,Id(Page::Queue)},ic::queue_music,L"Play queue",renderingTaskbarPanel?miniTabs:dest.page==Page::Queue,Tone::Track}
         };
         auto group=std::span(tools).subspan(switchable?0:1);
         float width=44.f*group.size();
         float labelInset=std::lerp(63.f,20.f,dockedHeader);
         Rect label{r.x+labelInset,top,r.w-labelInset-25-width,38};
-        if(switchable&&panelLyrics.enabled){
+        if(switchable&&showWords){
             if(together.status.live){
                 roomBadge({label.x,top,label.w-43,38},RoomEntry::Player);
                 label={label.r()-38,top,38,38};
@@ -520,12 +522,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
         if(lyricMix<.65f||stage.controls.unit()<.45f)visible.resize(count);
     }
     canvas.mask(r,corners);
-    if(lines>.82f&&!onCover){
-        // The compact sleeve leaves a 33-DIP gap before the lyric credits.
-        // Keep the volume control here when its full-height rail folds away.
-        recessedVolume({artRect.r()+3,artRect.y,26,artRect.h},enter(lines,.82f,1));
-    }
-    if(!onCover&&dissolve>.001f){
+    if(!onCover&&dissolve>.001f&&lines<=.01f){
         // Recessed vertical volume groove tucked inside the video frame edge.
         float vTop=r.y+66.f;
         float vBottom=std::max(vTop+76.f,normal.title.y-18.f);

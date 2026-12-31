@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(YadaMusic VERSION 2.7.1 LANGUAGES C CXX RC)
+project(YadaMusic VERSION 2.8.0 LANGUAGES C CXX RC)
 if(NOT MSVC OR NOT WIN32)
     message(FATAL_ERROR "YadaMusic requires MSVC and the Windows SDK")
 endif()
@@ -371,20 +371,38 @@ if(YADA_STORE_PUBLIC_KEY)
         message(FATAL_ERROR "Invalid YADA_STORE_PUBLIC_KEY")
     endif()
 endif()
-add_library(community STATIC src/plugins/market.cpp src/plugins/store.cpp src/plugins/runtime.cpp "${PROJECT_BINARY_DIR}/builtin.cpp")
+add_library(community STATIC src/plugins/market.cpp src/plugins/store.cpp src/plugins/runtime.cpp src/plugins/studio.cpp "${PROJECT_BINARY_DIR}/builtin.cpp")
 target_include_directories(community PUBLIC src)
 target_compile_definitions(community PRIVATE YADA_FULL=$<BOOL:${YADA_LYRIC_EFFECTS}>)
 target_compile_definitions(community PRIVATE YADA_STORE_PUBLIC_KEY="${YADA_STORE_PUBLIC_KEY}")
 target_link_libraries(community PRIVATE transport bcrypt yada_lua nlohmann_json::nlohmann_json)
 target_link_libraries(desktop PUBLIC community)
-target_sources(desktop PRIVATE src/ui/native_views.cpp src/plugins/views.cpp)
+add_library(yada_qr STATIC third_party/qrcodegen/qrcodegen.cpp)
+target_link_libraries(desktop PRIVATE yada_qr)
+target_sources(desktop PRIVATE src/ui/native_views.cpp src/plugins/views.cpp src/ui/plugin_editor.cpp)
 add_executable(plugin_views_test tests/plugin_views.cpp src/plugins/views.cpp)
 target_link_libraries(plugin_views_test PRIVATE graphics)
 add_test(NAME plugin_views COMMAND plugin_views_test)
-target_sources(desktop PRIVATE src/ui/plugins.cpp src/ui/plugin_page.cpp src/ui/plugin_host.cpp src/ui/native_plugins.cpp src/taskbar/client.cpp)
+target_sources(desktop PRIVATE src/ui/plugins.cpp src/ui/plugin_page.cpp src/ui/plugin_host.cpp src/ui/plugin_live.cpp src/ui/native_plugins.cpp src/taskbar/client.cpp)
 add_executable(plugin_test tests/plugins.cpp)
 target_link_libraries(plugin_test PRIVATE community)
 add_test(NAME plugins COMMAND plugin_test)
+add_executable(plugin_sdk_test tests/plugin_sdk.cpp)
+target_include_directories(plugin_sdk_test PRIVATE src)
+add_test(NAME plugin_sdk COMMAND plugin_sdk_test)
+add_executable(scrobbler_test tests/scrobbler.cpp)
+target_link_libraries(scrobbler_test PRIVATE transport nlohmann_json::nlohmann_json bcrypt shell32)
+add_test(NAME scrobbler COMMAND scrobbler_test)
+configure_file(src/plugins/studio.rc.in studio.rc @ONLY)
+set_property(SOURCE "${PROJECT_BINARY_DIR}/studio.rc" PROPERTY OBJECT_DEPENDS
+    "${PROJECT_BINARY_DIR}/include/nlohmann/json.hpp"
+    "${PROJECT_SOURCE_DIR}/src/platform.h" "${PROJECT_SOURCE_DIR}/src/http.h" "${PROJECT_SOURCE_DIR}/src/http.cpp"
+    "${PROJECT_SOURCE_DIR}/src/vault.h" "${PROJECT_SOURCE_DIR}/src/vault.cpp"
+    "${PROJECT_SOURCE_DIR}/src/lan/adapter.h" "${PROJECT_SOURCE_DIR}/src/lan/network.cpp"
+    "${PROJECT_SOURCE_DIR}/third_party/qrcodegen/qrcodegen.hpp" "${PROJECT_SOURCE_DIR}/third_party/qrcodegen/qrcodegen.cpp")
+add_executable(local_plugins_test tests/local_plugins.cpp "${PROJECT_BINARY_DIR}/studio.rc")
+target_link_libraries(local_plugins_test PRIVATE community listening innertube ws2_32 iphlpapi bcrypt)
+add_test(NAME local_plugins COMMAND local_plugins_test)
 add_executable(plugin_market_test EXCLUDE_FROM_ALL tests/plugin_market.cpp)
 target_link_libraries(plugin_market_test PRIVATE community)
 if(YADA_LYRIC_EFFECTS)
@@ -399,6 +417,8 @@ else()
     set(setup_edition lite)
 endif()
 set_property(SOURCE src/YadaMusic.rc PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/turntable.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/tonearm.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/YadaMusic.ico"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/home-material-${setup_edition}-light.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/home-material-${setup_edition}-dark.png"
@@ -408,7 +428,7 @@ set_property(SOURCE src/YadaMusic.rc PROPERTY OBJECT_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/setup-dark.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/setup-apple-${setup_edition}-light.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/setup-apple-${setup_edition}-dark.png")
-add_executable(YadaMusic WIN32 src/main.cpp src/entry.cpp src/YadaMusic.rc src/app.manifest)
+add_executable(YadaMusic WIN32 src/main.cpp src/entry.cpp src/YadaMusic.rc src/app.manifest "${PROJECT_BINARY_DIR}/studio.rc")
 include(cmake/Notices.cmake)
 target_link_libraries(YadaMusic PRIVATE desktop wtsapi32 delayimp)
 # The FFmpeg SDK exports functions only. Match its pinned import names

@@ -10,6 +10,8 @@
 
 namespace pm { enum class Act; }
 namespace pm::plugins::views {
+// Private drawing IDs. These symbols are paths, never font lookups.
+inline constexpr wchar_t scrobbleSymbol=0xf801,waveSymbol=0xf802;
 using Name=std::string_view;
 enum class Edge { Leading, Trailing };
 struct Element {

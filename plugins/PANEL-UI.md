@@ -24,7 +24,8 @@ if (event.name() == "activate" && event.target() == "thread")
 
 Supported symbols are comments, album, audio, radio, music, lyrics, heart,
 activity, folder, list, people, clock, search, grid, settings, globe, mic,
-cloud and star. Unknown names return false. The raw operation is
+cloud and star. Windows 2.8 adds scrobble (listening ring), wave (continuous waveform) and devices (remote control).
+Unknown names return false. The raw operation is
 `sidebar.symbol.<name>`. The other fields are key, label and selected.
 
 ## Content
@@ -57,6 +58,19 @@ event.post(author, avatar, time, body, metric, replyCaption, replyId, foldId, ex
   Toggle expanded on that action and retain it per post in the current view.
 * Keep network work in event.work. Update the model and call wake when ready.
   Never retain the event or its context past the call.
+
+## Remote pairing
+
+Send `pairing` with a title, an optional error message and a bit mask, then
+`pairing.network` with the adapter name and address. The flags are running
+(1), connected (2), code hidden (4), loopback only (8) and multiple adapters
+(16). While the code is visible, send `pairing.code` with a browser address
+and PIN and draw the QR code in the `pair` paint region.
+
+Panel actions 1 through 6 start, stop, refresh adapters, change adapter,
+toggle code visibility and copy the browser address. Action 9 opens settings.
+Use `e.send("clipboard.copy",address)` during a panel action. Keep the
+session key and PIN out of the copied address.
 
 ## Custom drawing
 

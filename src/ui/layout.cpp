@@ -133,7 +133,7 @@ void App::render(){
     }
     if(pullRefresh.active())advanceRefresh();
     if(panelLyrics.bounds.h>0)moving|=panelLyrics.scroll.advanceTo(clock);
-    if(dest.page==Page::Home)moving|=picks.advance(clock);
+    if(dest.page==Page::Home||artistDetailPage())moving|=picks.advance(clock);
     if(dest.music)for(auto& row:dest.music->shelves)moving|=row.advance(clock);
     controlMotion();reorderMotion();
     if(modal)moving|=menuScroll().advanceTo(clock);
@@ -216,7 +216,8 @@ void App::render(){
     if(dest.page==Page::Settings&&dest.settings==SettingsTab::About&&!expanded)stable=false;
     const bool liveLyrics=(((dest.page==Page::Lyrics&&!expanded)||showPanelLyrics())&&lyrics.timed)||coverLyrics;
     if(overlays&&(peek.key||pullRefresh.active()))stable=false;
-    if(liveLyrics||stage.reveal.active()||videoShowing()||videoAspect.active())stable=false;
+    if(liveLyrics||stage.reveal.active()||videoShowing()||videoAspect.active()||
+       (artistDetailPage()&&turntable.visible&&playing&&turntable.ownsTrack))stable=false;
     if(together.notices.shown||together.notices.preview||together.notices.hover.active()||
        together.notices.reveal.active())stable=false;
     bool reuse=stable&&!invalidated&&(lifting?peek.cached:cachedFrame)&&canvas.stored()&&cachedSecond==int(position);
@@ -679,7 +680,7 @@ void App::composePage(){
     // toolbar is composed separately and keeps the top hit targets.
     if(continuousPage()){
         hitClip=pageContent();
-        if(!canvas.bigSur)motionTop=surface.y;
+        if(!canvas.bigSur||artistDetailPage())motionTop=surface.y;
         translate(0,-scroll.get());
     }
     if(nativeEnabled&&!previewScope)nativeLayout(mainRect);
@@ -688,6 +689,17 @@ void App::composePage(){
     auto refreshPhase=pullRefresh.phase(clock);
     if(!season::festive()&&!reduce&&refreshPhase>=2.16f)canvas.revealPageText(refreshPhase-3.015f);
     body();
+    if(artistDetailPage()){
+        if(!previewScope&&turntable.hand.song) movingRecord();
+        // Fade the complete artist scene up to the physical top edge. The
+        // search bar's hit margin is not a second scrolling viewport.
+        const auto bodyHeight=lift::artistHeight(mainRect);
+        const auto ramp=flow::smooth((float(scroll.get())/bodyHeight-.3f)/.48f);
+        const auto depth=pageContent().y-surface.y;
+        auto tint=theme.surface.alpha(.12f+.88f*ramp);
+        canvas.gradient({surface.x,surface.y,surface.w,depth*.62f},0,tint,tint.alpha(.88f),true);
+        canvas.gradient({surface.x,surface.y+depth*.62f,surface.w,depth*.75f},0,tint.alpha(.88f),tint.alpha(0),true);
+    }
     if(continuousPage()&&!canScroll){
         translate();
         scroll.jump(0);
@@ -915,7 +927,7 @@ void App::layout(){
         if(dest.page==Page::Osu)alpha-=pulse.frame;
         if(pullRefresh.active()&&!reduce)alpha*=1-flow::smooth(pullRefresh.drop.unit()*2);
 #endif
-        if(alpha>0){
+        if(alpha>0&&!artistDetailPage()){
             // A single fade let scrolling titles show through the fixed title.
             // Hold a translucent tint through the text baseline, then taper
             // smoothly below the toolbar instead of cutting the list there.
@@ -1036,7 +1048,7 @@ void App::musicBar(){
     auto finishBar=[&]{
         if(nativeUI)nativeAccessories(x,right,search,cy);
         const float room=search.x-x-10;
-        if(mac&&!barTitle.empty()&&room>34){
+        if((mac||artistDetailPage())&&!barTitle.empty()&&room>34){
             float size=room<100?16.f:room<150?18.f:21.f;
             Rect rect{x+2,cy-20,room-2,40};
             if(!nativeUI||!nativeTitle(rect,barTitle,size))canvas.text(barTitle,rect,size,theme.ink,720,Left,0,false,-.35f);

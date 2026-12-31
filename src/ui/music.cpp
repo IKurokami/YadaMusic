@@ -564,7 +564,7 @@ void App::playMusic(size_t index,StartMode mode,bool toggle){
     };
     prepareMusic(page->result,first,end,index,MusicIntent::Play,
         [this,origin,singleStation,mode,random,started=std::move(started)](Ids ids,size_t at)mutable{
-            if(origin.w>0)setFlight(ids[at],origin);
+            if(origin.w>0&&!turntable.hand.dropped)setFlight(ids[at],origin);
             if(singleStation){startRadio(ids[at]);return;}
             if(together.guest()&&mode!=StartMode::Single&&suggestCollection(std::move(ids),random))return;
             start(std::move(ids),at,random,std::move(started),trackRevision);
