@@ -1,0 +1,3 @@
+fd28bb60e8f1b3c9130ddecbf1d32f9d8b1f88e00863c4ee8ed5241ed256c403  native-remote.zip
+b22f8d6aec2ef0d4a0d51db98b93af1411a3adfa2a7bceebe7fd41bba366aba5  native-scrobbler.zip
+0d66cd3c5557765a79a142bf739dca3eda28376fc2264d655de99e9064c5611e  native-visualizer.zip
