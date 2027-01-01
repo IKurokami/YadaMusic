@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "../../sdk/yada.hpp"
 #include "server.h"
-#include "../../../third_party/qrcodegen/qrcodegen.hpp"
+#include "qrcodegen.hpp"
 #include <nlohmann/json.hpp>
 #include <cmath>
 

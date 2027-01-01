@@ -351,10 +351,10 @@ void App::islandPlayer(){
         if(u>0){
             size=std::lerp(size,artist?.97f*meta:meta,u);
             Rect to{rail.x,rail.cy()+meta*(artist?1.54f:.38f),rail.w,meta*1.16f};
-            float measured=std::min(to.w,canvas.text(text,to,size,{},weight,Left,0,false,space));
+            float measured=std::min(to.w,canvas.text(text,to,size,{},weight,Left,artist?0:canvas.typography.song,false,space));
             name=mix(name,to.center(measured,to.h),u);
         }
-        canvas.text(text,name,size,ink.alpha(reveal),weight,Left,0,false,space);
+        canvas.text(text,name,size,ink.alpha(reveal),weight,Left,artist?0:canvas.typography.song,false,space);
     };
     credit(false);credit(true);
     double pos=scrub>=0?scrub:position;

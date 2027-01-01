@@ -7,7 +7,6 @@
 #include <ranges>
 
 namespace pm::plugins {
-std::shared_ptr<const Bundle> nativeSources(std::string_view id);
 namespace {
 using Json=nlohmann::json;
 void require(bool b){if(!b)throw std::runtime_error("Invalid plugin data");}
@@ -130,6 +129,12 @@ Package parseFields(const Json& j,bool local){
         "audio.spectrum","audio.beat","track.palette","stats.read","remix.read","remix.control","playback.loop","playback.speed"};
     require(p.permissions.size()<=allowed.size());
     for(auto& k:p.permissions)require(allowed.contains(k));
+    if(j.contains("services")){
+        p.services=j.at("services").get<std::vector<std::string>>();
+        require(p.allows("native")&&p.services.size()<=8);
+        std::set<std::string> names;
+        for(auto& service:p.services)require(validId(service)&&names.insert(service).second);
+    }
     const auto& settings=j.at("settings");require(settings.is_array()&&settings.size()<=48);
     std::set<std::string> keys;
     for(auto& item:settings){
@@ -155,11 +160,11 @@ Package parseFields(const Json& j,bool local){
             }
             if(item.contains("group"))o.group=field(item,"group",48);
             if(item.contains("hint"))o.hint=field(item,"hint",160);
-            require(o.kind=="text"||o.kind=="choice"||o.kind=="range"||o.kind=="color"||o.kind=="toggle");
+            require((o.kind=="font"&&p.id=="native-fonts"&&p.allows("native"))||o.kind=="text"||o.kind=="choice"||o.kind=="range"||o.kind=="color"||o.kind=="toggle");
             if(o.kind=="toggle")require(o.choices.size()==2);
             if(o.kind=="color")for(auto& v:o.choices)rgb(v);
         }
-        require(o.kind=="text"?o.choices.size()==1:o.choices.size()>=2);
+        require((o.kind=="text"||o.kind=="font")?o.choices.size()==1:o.choices.size()>=2);
         for(auto& v:o.choices)require(!v.empty()&&v.size()<=64&&v.find('\0')==v.npos);
         p.options.push_back(std::move(o));
     }
@@ -189,6 +194,12 @@ Package parse(const Json& j,bool local=false){
     if(p.id.starts_with("native-")&&j.contains("signature")){
         require(local&&p.allows("native")&&p.api==2&&p.manifest.size()<=262144);
         authenticate(p);
+        if(p.id=="native-fonts"){
+            constexpr std::string_view roles[]{"interface","headings","songs","lyrics"};
+            require(p.options.size()==std::size(roles));
+            for(size_t i=0;i<std::size(roles);++i)
+                require(p.options[i].kind=="font"&&p.options[i].key==roles[i]);
+        }
         auto project=std::make_shared<Bundle>();
         project->files=j.at("project").get<Values>();
         require(!project->files.empty()&&project->files.size()<=64&&project->files.contains(p.source));
@@ -203,13 +214,33 @@ Package parse(const Json& j,bool local=false){
         return p;
     }
     require(p.manifest.size()<=(p.api==3?262144:49152));
-    // A remote document can never register a native handler. Restored
-    // native packages must match the manifest compiled into this binary.
-    if(p.allows("native")||p.id.starts_with("native-")){
-        require(p.allows("native")&&p.id.starts_with("native-")&&
-            std::ranges::any_of(decode(nativeManifest()),[&](const auto& manifest){return j==manifest;}));
-        p.bundle=nativeSources(p.id);
-    }
+    require(!p.allows("native")&&!p.id.starts_with("native-")&&!j.contains("signature"));
+    return p;
+}
+constexpr const char* listingKeys[]={"id","name","author","version","description","changes",
+    "category","edition","license","api","permissions","review"};
+Json listing(const Json& item){
+    Json fields;
+    for(auto key:listingKeys)fields[key]=item.at(key);
+    if(item.contains("services"))fields["services"]=item.at("services");
+    return fields;
+}
+bool hashName(std::string_view s){
+    return s.size()==64&&s.find_first_not_of("0123456789abcdef")==s.npos;
+}
+Package offer(const Json& item){
+    auto fields=listing(item);
+    require(item.size()==fields.size()+3);
+    fields["settings"]=Json::array();fields["effects"]=Json::object();
+    auto p=parseFields(fields,false);
+    require(p.id.starts_with("native-")==p.allows("native")&&!p.id.starts_with("dev-"));
+    require(!p.allows("native")||p.api==2);
+    p.object=field(item,"object",64);require(hashName(p.object));
+    require(item.at("bytes").is_number_unsigned()&&item.at("bytes")>0&&item.at("bytes")<=(1025ull<<20));
+    require(item.at("count").is_number_unsigned()&&item.at("count")>0&&item.at("count")<=128);
+    p.bytes=item.at("bytes").get<uint64_t>();
+    p.fileCount=item.at("count").get<unsigned>();
+    p.manifest=item.dump();
     return p;
 }
 }
@@ -230,17 +261,82 @@ Package studioPackage(std::string_view manifest,bool cpp){
     return p;
 }
 bool Package::allows(std::string_view permission)const{return std::ranges::find(permissions,permission)!=permissions.end();}
-bool Package::compatible()const{return api<=apiLevel()&&(edition=="both"||edition==(YADA_FULL?"full":"lite"));}
-bool Entry::update()const{return installed&&offered&&version(offered.version)>version(installed.version);}
-bool Entry::active()const{return enabled&&!blocked&&installed&&installed.compatible()&&error.empty();}
+bool Package::compatible()const{
+    if(api>apiLevel()||(edition!="both"&&edition!=(YADA_FULL?"full":"lite")))return false;
+    for(auto& name:services)
+        if(name!="catalog-v1"&&name!="mix-v1"&&name!="fonts-v1"&&name!="data-v1"&&name!="surface-v1")return false;
+    return true;
+}
+bool Entry::update()const{return installed&&offered&&(legacy||version(offered.version)>version(installed.version));}
+bool Entry::active()const{return enabled&&!blocked&&!legacy&&installed&&installed.object.empty()&&installed.compatible()&&error.empty();}
 std::string Entry::option(const Option& o)const{
     auto it=options.find(o.key);
-    return it!=options.end()&&(o.kind=="text"||std::ranges::find(o.choices,it->second)!=o.choices.end())?it->second:(o.initial.empty()?o.choices.front():o.initial);
+    return it!=options.end()&&(o.kind=="text"||o.kind=="font"||std::ranges::find(o.choices,it->second)!=o.choices.end())?it->second:(o.initial.empty()?o.choices.front():o.initial);
 }
 Entry* Store::find(std::string_view id){
     for(auto& e:entries)if(e.display().id==id)return &e;
     return nullptr;
 }
+// Production refresh accepts only a signed metadata directory. All sources,
+// assets, scripts and DLLs remain on the Store until an explicit installation.
+void Store::mergeIndex(std::string_view raw){
+    require(!raw.empty()&&raw.size()<=catalogLimit);
+    auto data=decode(raw);
+    require(data.is_object()&&data.size()==5&&data.at("schema")==2);
+    auto identity=verifyDocument(raw);
+    require(data.at("revision").is_number_unsigned()&&data.at("revision")>0&&data.at("revision")<=UINT32_MAX);
+    auto seq=data.at("revision").get<unsigned>();
+    if(seq==revision&&!indexIdentity.empty()){require(indexIdentity==identity);return;}
+    require(seq>revision||indexIdentity.empty());
+    const auto& list=data.at("plugins");
+    require(list.is_array()&&list.size()<=256);
+    auto denied=data.at("blocked").get<std::set<std::string>>();
+    require(denied.size()<=512);
+    for(auto& id:denied)require(validId(id));
+    std::vector<Entry> next;
+    std::set<std::string> ids;
+    for(auto& item:list){
+        auto p=offer(item);
+        require(ids.insert(p.id).second);
+        Entry e;
+        if(auto old=find(p.id)){
+            require(!old->development);
+            for(auto existing:{&old->offered,&old->installed})if(*existing){
+                require(existing->author==p.author);
+                if(existing==&old->installed&&old->legacy)continue;
+                require(version(p.version)>=version(existing->version));
+                if(p.version==existing->version){
+                    auto sha=existing->object.empty()?sha256(existing->manifest):existing->object;
+                    require(sha==p.object);
+                }
+            }
+            e=*old;
+        }
+        e.offered=std::move(p);next.push_back(std::move(e));
+    }
+    for(auto& old:entries)if(old.installed&&!ids.contains(old.installed.id)){
+        next.push_back(old);next.back().offered={};
+    }
+    for(auto& e:next){
+        e.blocked=denied.contains(e.display().id);
+        if(e.blocked){e.enabled=false;e.module.reset();}
+    }
+    entries=std::move(next);revision=seq;blocked=std::move(denied);indexIdentity=std::move(identity);
+    confirm=Cancel;
+    if(!find(selected))selected.clear();
+}
+void Store::resolve(Entry& e,std::stop_token stop)const{
+    require(e.installing&&!safe&&!e.blocked&&e.installed&&e.installed.compatible());
+    if(e.installed.object.empty())return; // explicit legacy offline kit
+    auto raw=object(e.installed.object,262144,stop);
+    auto item=decode(raw);
+    require(item.dump()==raw&&listing(item)==listing(decode(e.installed.manifest)));
+    auto p=parse(item,true);
+    require(p.compatible()&&p.review>=0&&(!p.allows("native")||!p.digest.empty()));
+    e.installed=std::move(p);
+    std::erase_if(e.options,[&](auto& v){return std::ranges::find(e.installed.options,v.first,&Option::key)==e.installed.options.end();});
+}
+// Schema 1 is only for explicitly supplied legacy Lua kits and Studio tests.
 void Store::merge(std::string_view catalog){
     require(catalog.size()<=catalogLimit);
     auto data=decode(catalog);
@@ -266,13 +362,6 @@ void Store::merge(std::string_view catalog){
         }
         e.offered=std::move(p);next.push_back(std::move(e));
     }
-    for(auto& manifest:decode(nativeManifest())){
-        auto native=parse(manifest);
-        require(native.allows("native")&&ids.insert(native.id).second);
-        Entry builtin;
-        if(auto old=find(native.id))builtin=*old;
-        builtin.offered=std::move(native);next.push_back(std::move(builtin));
-    }
     for(auto& old:entries)if(!old.offered.digest.empty()&&ids.insert(old.offered.id).second)
         next.push_back(old);
     for(auto& old:entries)if(old.installed&&!ids.contains(old.installed.id)){
@@ -288,6 +377,7 @@ void Store::merge(std::string_view catalog){
 std::string Store::snapshot()const{
     auto items=Json::array();
     for(auto& e:entries)if(e.installed&&!e.development){
+        require(e.installed.object.empty()||e.legacy);
         Json item={{"package",decode(e.installed.manifest)},{"enabled",e.enabled},{"options",e.options},{"data",e.data}};
         if(e.prior)item["prior"]=decode(e.prior.manifest);
         items.push_back(std::move(item));
@@ -307,25 +397,33 @@ void Store::restore(std::string_view serialized){
         auto id=field(record,"id",48);
         require(ids.insert(id).second);
         if(blocked.contains(id)&&record.value("review",-1)==0&&!find(id))continue;
-        if(id.starts_with("native-")&&!record.contains("signature")){
-            // Never activate changed native code on behalf of a previous install.
-            auto available=find(id);
-            if(!available||record!=decode(available->offered.manifest))continue;
-        }
+        bool legacy=id.starts_with("native-")&&!record.contains("signature");
         Package p;
-        try{p=parse(record,true);}
-        catch(...){if(id.starts_with("native-"))continue;throw;}
+        if(legacy){
+            // Preserve settings for the user's explicit reinstall or removal,
+            // never turn an old built-in registration into runnable native code.
+            auto row=find(id);
+            if(!row||!row->offered||!row->offered.allows("native"))continue;
+            p=row->offered;p.object.clear();
+            p.manifest=Json{{"id",id},{"legacy",true}}.dump();
+        }else{
+            try{p=parse(record,true);}
+            catch(...){if(id.starts_with("native-"))continue;throw;}
+        }
         auto e=find(p.id);
         if(!e){entries.emplace_back();e=&entries.back();}
         if(e->offered)require(e->offered.author==p.author);
         e->blocked=blocked.contains(p.id);
+        e->legacy=legacy;
         e->installed=std::move(p);
+        if(!legacy&&e->offered&&version(e->offered.version)<version(e->installed.version))e->offered={};
         e->options=item.at("options").get<Values>();
         e->data=item.value("data",std::string{});
-        require(e->data.size()<=2048&&e->options.size()<=48);
+        require(e->data.size()<=(id=="native-smart-mix"?65536u:2048u)&&e->options.size()<=48);
         for(auto& [k,v]:e->options)require(validId(k)&&v.size()<=512&&v.find_first_of("\r\n")==v.npos);
-        e->enabled=!e->blocked&&item.at("enabled").get<bool>();
-        if(item.contains("prior")){
+        e->enabled=!legacy&&!e->blocked&&item.at("enabled").get<bool>();
+        if(legacy)e->error="Download the standalone plugin to use your previous settings.";
+        if(!legacy&&item.contains("prior")){
             e->prior=parse(item.at("prior"),true);
             require(e->prior.id==e->installed.id&&e->prior.author==e->installed.author);
         }
@@ -336,6 +434,9 @@ bool Store::mutate(Operation op,size_t index,int choice){
     if(index>=entries.size())return false;
     auto& e=entries[index];
     if(op==Remove&&e.installed){
+        removals.push_back({e.installed.id,e.installed.digest,e.prior.digest,e.localBuild});
+        e.legacy=e.installing=false;e.localBuild.clear();e.commands={};e.title.clear();e.note.clear();e.button.clear();e.accent.reset();
+        draft.clear();
         e.module.reset();e.installed={};e.prior={};e.options.clear();e.enabled=false;e.error.clear();e.data.clear();
         if(!e.offered)entries.erase(entries.begin()+index);
         selected.clear();return true;
@@ -343,19 +444,22 @@ bool Store::mutate(Operation op,size_t index,int choice){
     if(e.blocked||safe)return false;
     if(op==Install&&e.offered&&e.offered.compatible()&&(!e.installed||e.update())){
         if(!e.installed&&std::ranges::count_if(entries,[](auto& row){return bool(row.installed);})>=32)return false;
-        if(!e.installed)e.enabled=true;
-        e.prior=std::move(e.installed);e.installed=e.offered;
-        std::erase_if(e.options,[&](auto& v){return std::ranges::find(e.installed.options,v.first,&Option::key)==e.installed.options.end();});
+        if(!e.installed||e.legacy)e.enabled=true;
+        e.prior=e.legacy?Package{}:std::move(e.installed);
+        e.legacy=false;e.installing=true;e.installed=e.offered;
+        if(e.installed.object.empty())std::erase_if(e.options,[&](auto& v){return std::ranges::find(e.installed.options,v.first,&Option::key)==e.installed.options.end();});
     }else if(op==Rollback&&e.prior&&e.prior.compatible()){
         e.installed=std::exchange(e.prior,{});e.options.clear();
-    }else if(op==Toggle&&e.installed&&e.installed.compatible())e.enabled=!e.enabled;
+    }else if(op==Toggle&&!e.legacy&&e.installed&&e.installed.compatible())e.enabled=!e.enabled;
     else if(op==ResetOptions&&e.installed)e.options.clear();
     else if(op==SaveField&&e.installed&&choice>=0&&size_t(choice)<e.installed.options.size()){
         auto& o=e.installed.options[choice];
-        if(o.kind!="text"||draft.size()>512)return false;
+        if((o.kind!="text"&&o.kind!="font")||draft.size()>512)return false;
         auto value=utf8(draft);
         if(value.size()>512||value.find_first_of("\r\n")!=value.npos)return false;
-        e.options[o.key]=std::move(value);draft.clear();
+        if(o.kind=="font"&&value.empty())e.options.erase(o.key);
+        else e.options[o.key]=std::move(value);
+        draft.clear();
     }
     else if(op==Choose&&e.installed&&choice>=0&&size_t(choice/64)<e.installed.options.size()){
         auto& o=e.installed.options[choice/64];
@@ -406,10 +510,25 @@ void save(const fs::path& path,const std::string& data){
     auto tmp=path;tmp+=L".tmp";
     std::ofstream out(tmp,std::ios::binary|std::ios::trunc);
     out.write(data.data(),data.size());out.close();
-    if(!out||!MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))
+    if(!out||!MoveFileExW(tmp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){
+        std::error_code ec;
+        if(fs::is_regular_file(fs::symlink_status(tmp,ec)))fs::remove(tmp,ec);
         throw std::runtime_error("Could not save plugins");
+    }
+}
+void Store::refresh(const fs::path& root,std::stop_token stop){
+    if(!market.empty()){refreshMarket();return;}
+    auto raw=fetch("index.json",catalogLimit,stop);
+    mergeIndex(raw);
+    save(root/L"plugin-index.json",raw);
+    status=L"GitHub catalog updated · review updates before downloading";
 }
 void Store::refreshMarket(){
+    if(fs::exists(market/L"index.json")){
+        mergeIndex(fetch("index.json",catalogLimit,{}));
+        status=L"Local Store · signed offline catalog";
+        return;
+    }
     const auto lua=read(market/L"lua.json",catalogLimit);
     if(!lua.empty()&&decode(lua).at("revision").get<unsigned>()>revision)merge(lua);
     const auto raw=read(market/L"catalog.json",8*catalogLimit);
@@ -446,29 +565,27 @@ void Store::mergeMarket(std::string_view raw){
 }
 void Store::load(const fs::path& root,bool safeMode){
     safe=safeMode;
-    market=exeDir()/L"PluginStore";
+    if(market.empty())market=exeDir()/L"PluginStore";
     try{
-        merge(bundled());
-        auto cache=read(root/L"plugin-catalog.json",catalogLimit);
-        if(!cache.empty()&&decode(cache).at("revision").get<unsigned>()>revision)merge(cache);
-        // Seed the embedded offers before restoring installed modules. An
-        // independent update can be newer than the player's entire catalog.
-        const bool local=fs::exists(market);
-        if(!local&&!bundledMarket().empty())mergeMarket(bundledMarket());
+        const bool local=fs::exists(market/L"index.json")||fs::exists(market/L"catalog.json")||fs::exists(market/L"lua.json");
+        if(!local)market.clear();
+        status=L"Plugin Store · refresh to check GitHub";
+        if(local){
+            try{refreshMarket();}catch(...){status=L"Invalid local Store · check the offline kit";}
+        }else{
+            if(!bundled().empty())mergeIndex(bundled());
+            try{
+                auto cache=read(root/L"plugin-index.json",catalogLimit);
+                if(!cache.empty()&&decode(cache).at("revision").get<unsigned>()>=revision)mergeIndex(cache);
+            }catch(...){status=L"Saved catalog rejected · refresh to check GitHub";}
+        }
+        // Older builds cached complete projects and images outside the install record.
+        for(auto name:{L"plugin-catalog.json",L"plugin-market.json",L"plugin-catalog.json.tmp",L"plugin-market.json.tmp"}){
+            std::error_code ec;
+            if(fs::is_regular_file(fs::symlink_status(root/name,ec)))fs::remove(root/name,ec);
+        }
         auto saved=read(root/L"plugins.json",10*catalogLimit);
         if(!saved.empty())restore(saved);
-        status=L"Offline catalog · refresh to check GitHub";
-        try{
-            if(local)refreshMarket();
-            else{
-                market.clear();
-                for(auto& e:entries)if(e.installed&&!e.installed.digest.empty()&&e.offered&&
-                    version(e.offered.version)<version(e.installed.version))e.offered=e.installed;
-                auto savedMarket=read(root/L"plugin-market.json",8*catalogLimit);
-                if(!savedMarket.empty())mergeMarket(savedMarket);
-                status=L"Plugin Store · refresh to check GitHub";
-            }
-        }catch(...){status=L"Using available plugins · check package signatures and versions";}
         if(!saved.empty()){
             auto state=decode(saved);
             if(state.contains("studio")&&state["studio"].is_array()&&state["studio"].size()<=32)

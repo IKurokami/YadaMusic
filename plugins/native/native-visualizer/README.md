@@ -8,4 +8,4 @@ Open Visualizer in the sidebar to use the dedicated panel. Its tabs change only 
 
 The panel uses the player's own audio before output volume. It never opens a microphone, reads system audio or contacts a service. Reduce Motion keeps the scene still. Analysis expires automatically when the panel is out of view.
 
-Built into YadaMusic for Windows Full and Lite. Disable or remove it from Installed. No external DLL is required.
+Download the signed DLL from Plugins on Windows Full or Lite. Disable keeps preferences and unloads the module. Remove deletes the installed copy and preferences for this profile.

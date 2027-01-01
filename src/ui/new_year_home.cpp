@@ -219,7 +219,8 @@ float App::newYearHome(float x,float y,float w){
     loadYearMix();
     const auto& s=dest.music->season;
     const auto& mixIds=yearMix();
-    bool fetching=!dest.music->local&&(dest.music->busy||accountBusy||s.pending);
+    // Refreshing an existing catalog must not replace the seasonal action.
+    const bool fetching=!dest.music->local&&(s.pending||(!dest.music->received&&(dest.music->busy||accountBusy)));
     bool compact=w<695;
     float h=std::clamp(mainRect.h*.4f,220.f,263.f);
     Rect banner{x-8,y-7,w+16,h};

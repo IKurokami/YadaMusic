@@ -1,4 +1,7 @@
 #include "ui/windows.h.inl"
+#if YADA_FULL
+#include "ui/performance_actions.h"
+#endif
 #include <shellapi.h>
 #include <shlobj.h>
 #include <roapi.h>
@@ -104,6 +107,45 @@ static Config parse(){
 }
 void App::validateScenario(){
     static int i=0;
+#if YADA_FULL
+    // Explicit opt-in only for the isolated, muted integration fixture.
+    if(cfg.hidden&&cfg.muted&&cfg.previousLibrary.empty()&&cfg.page==Page::Remix&&
+       fs::exists(cfg.root/L"test-performance.flag")){
+        if(!active()||!loaded)return;
+        auto& session=decks.session;
+        if(session.busy)return;
+        switch(i++){
+        case 0:
+            chooseAutoMix(AutoRemix::Off);syncDecks();
+            if(fs::exists(cfg.root/L"reopen-take.flag")){
+                performanceAction({A::Deck,performance::PageExport});
+                deckAdjust({A::DeckValue,Decks::InTrim},.25,true);
+                deckAdjust({A::DeckValue,Decks::OutTrim},.75,true);
+                performanceAction({A::Deck,performance::SetCut});
+                performanceAction({A::Deck,Decks::Format});
+                performanceAction({A::Deck,Decks::Render});
+                i=10;break;
+            }
+            performanceAction({A::Deck,performance::PageStems});
+            performanceAction({A::Deck,Decks::Prepare,0});break;
+        case 1:
+            if(decks.deck[0].prepared.empty()){PostMessageW(hwnd,WM_CLOSE,0,0);break;}
+            performanceAction({A::Deck,Decks::Record});
+            if(!playing)deckAction({A::Deck,Decks::Start,0});
+            break;
+        case 2:deckAction({A::Deck,Decks::Start,1});break;
+        case 3:performanceAction({A::Deck,Decks::StemSolo,0});break;
+        case 4:deckAdjust({A::DeckValue,Decks::Cross},67,true);break;
+        case 5:performanceAction({A::Deck,Decks::StemSolo,0});break;
+        case 6:performanceAction({A::Deck,Decks::Trick,0});break;
+        case 7:performanceAction({A::Deck,Decks::Slice+1,0});break;
+        case 8:tickTake(true);if(playing)play();break;
+        case 9:performanceAction({A::Deck,Decks::Render});break;
+        default:PostMessageW(hwnd,WM_CLOSE,0,0);break;
+        }
+        return;
+    }
+#endif
     if(!inputStamp)inputStamp=now();
     switch(i++%16){
     case 0:go(Page::Library);break;

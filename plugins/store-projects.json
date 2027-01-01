@@ -1,0 +1,20 @@
+{
+  "build": [
+    "native-spotify",
+    "native-remote",
+    "native-scrobbler",
+    "native-visualizer",
+    "native-fonts",
+    "native-smart-mix",
+    "native-titlebar",
+    "native-osu"
+  ],
+  "reuse": {
+    "native-osu": [
+      "YadaOsu.exe",
+      "pulse_aria.dll",
+      "Realm-LICENSE",
+      "Realm-NOTICES"
+    ]
+  }
+}

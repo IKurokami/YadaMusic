@@ -135,6 +135,10 @@ Bản nháp chỉ tồn tại trong phiên chạy hiện tại. Khi làm khách 
 
 ## Xuất video bàn DJ
 
+Trên **Full 2.8.1**, vào **Remix → Decks → Manual** để chuẩn bị stem và ghi bản phối bằng **Record**. Bấm **Stop → Export** để cắt và xuất MP4, WAV hoặc FLAC ngay trong ứng dụng. Xem [hướng dẫn thu, chơi pad và xuất video](../PerformanceStudio.md).
+
+### Dựng từ kịch bản bằng dòng lệnh
+
 YadaMusic có thể chạy một phiên phối đã chuẩn bị sẵn, xuất âm thanh và vẽ từng khung hình 1920 × 1080 từ cùng một lịch điều khiển. [Hướng dẫn xuất video](../deck-export.md) mô tả định dạng dự án, cách đưa các lớp âm thanh vào hai deck và cách tạo MP4 bằng FFmpeg. Tính năng này chạy từ dòng lệnh. Việc tách giọng, căn tốc độ và cắt các đoạn nhạc cần được thực hiện trước khi xuất.
 
 ## Phạm vi hỗ trợ

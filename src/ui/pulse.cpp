@@ -471,7 +471,7 @@ void App::preparePulse(bool warm){
                 auto renderer=std::make_shared<osu::Aria>();
                 if(!provider)throw osu::ComponentError("Enable the osu plugin first.");
                 renderer->lease=provider;
-                if(renderer->init(map,w,h,provider->directory)&&!token.stop_requested()&&renderer->frame(ms,renderer->pixels)){
+                if(renderer->init(map,w,h,provider->surface,token)&&!token.stop_requested()&&renderer->frame(ms,renderer->pixels,token)){
                     renderer->presented=ms;
                     renderer->fresh=true;
                     aria=std::move(renderer);

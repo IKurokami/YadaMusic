@@ -1,0 +1,23 @@
+{
+  "id": "native-fonts",
+  "name": "Yada Fonts",
+  "version": "1.1.0",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "both",
+  "category": "Appearance",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "Choose fonts installed on this PC for the interface, headings, song titles and lyrics. Search and preview each family in Settings.",
+  "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+  "permissions": ["native"],
+  "settings": [
+    {"key":"interface","label":"Interface","type":"font","choices":["Default"]},
+    {"key":"headings","label":"Headings","type":"font","choices":["Default"]},
+    {"key":"songs","label":"Song titles","type":"font","choices":["Default"]},
+    {"key":"lyrics","label":"Lyrics","type":"font","choices":["Default"]}
+  ],
+  "effects": {},
+  "services": ["fonts-v1"],
+  "source": "plugin.cpp"
+}

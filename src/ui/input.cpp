@@ -83,6 +83,7 @@ Str& App::field(){
     if(dialog()==Dialog::Together)return editIndex?together.invite:together.name;
     if(dialog()==Dialog::Edit)return editIndex==0?title:editIndex==1?artist:album;
     if(!modal&&(dest.page==Page::Settings||dest.page==Page::Plugins)){
+        if(smart&&dest.page==Page::Plugins&&editIndex>=150&&editIndex<160)return smartField(editIndex);
         if(editIndex>=200&&dest.page==Page::Plugins&&!extensions.selected.empty())return extensions.draft;
         return settingsQuery;
     }
@@ -92,7 +93,7 @@ void App::focusField(bool selectAll){
     if(!typing&&!searchFocus)return;
     const int id=searchFocus?1:!modal&&(dest.page==Page::Settings||dest.page==Page::Plugins)?2:10+int(dialog())*4+editIndex;
     editor.changed=[this]{textChanged();};
-    editor.scrollKeys=dialog()==Dialog::Shortcuts;
+    editor.scrollKeys=dialog()==Dialog::Shortcuts||dialog()==Dialog::FontPicker;
     if(!editor.bound())textOffset=0;
     editor.bind(hwnd,id,field(),selectAll);
     editor.focus();
@@ -114,7 +115,9 @@ void App::textChanged(){
         if(searchFocus&&canvas.starting())graphicsIdleAt=now()+graphicsQuietPeriod;
         if(searchFocus&&!cfg.report.empty()){startup::once(startup::log.text);++startup::log.textChanges;}
         if(dialog()==Dialog::Shortcuts||dialog()==Dialog::DeckLibrary)menuScroll().jump(0);
-        if(!modal&&(dest.page==Page::Settings||dest.page==Page::Plugins)&&editIndex<200)scroll.jump(0);
+        if(dialog()==Dialog::FontPicker)fontChoices();
+        if(smart&&!modal&&dest.page==Page::Plugins&&editIndex>=150&&editIndex<160)smartAction(3);
+        if(!modal&&(dest.page==Page::Settings||dest.page==Page::Plugins)&&editIndex<150)scroll.jump(0);
         if(dialog()==Dialog::Together&&editIndex==0)together.editedName=true;
         if(searchFocus){
             island.dirty=true;island.energyUntil=now()+2.5;
@@ -244,6 +247,10 @@ void App::key(UINT vk,bool ctrl,bool shift){
         }
         if(!modal&&!immersive&&!coverLyrics&&!filter.empty()&&dest.page==Page::Library&&!searchFocus&&!shade.active&&!pages.active()&&!drag.active)action(A::ClearFilter);
         else back();return;
+    }
+    if(dialog()==Dialog::FontPicker&&fontKey(vk))return;
+    if(dialog()==Dialog::MixChoice&&(vk==VK_DOWN||vk==VK_UP||vk==VK_HOME||vk==VK_END||vk==VK_RETURN)){
+        smartAction(-int(vk));return;
     }
     // The search HWND, composition and navigation belong to the shell.
     // Only operations that address library rows require the full index.

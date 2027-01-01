@@ -57,6 +57,7 @@ bool App::deckPointer(UINT msg,float x,float y){
             decks.tabs.tab=0;
             SetTimer(hwnd,D::resetTimer,D::resetDelay,nullptr);
         }
+        if(a.arg==D::Jog)decks.session.scratchSpeed=(i?m.speed.ratio():resolveSpeed(fx,mixState).ratio())*m.multiplier(i);
         c.origin=deckPosition(i);c.pads=p.pads;c.unit=m.beat(i);c.power=m.fxOn;c.route=m.route;
         focus=hit->key;scroll.jump(scroll.get());
         if(!touching&&!cfg.hidden)SetCapture(hwnd);
@@ -123,6 +124,8 @@ void App::endDeckContact(bool commit){
                 d.in=start;p.seconds=(end-start)/speed;deckSeek(i,start);p.loop=++decks.loopSeq;
             }
             d.adjustEnd=0;
+        }else if(scratch&&commit&&decks.session.slip[i]&&playing){
+            deckSeek(i,c.origin+(now()-c.down)*decks.session.scratchSpeed);
         }else if(!c.bend&&(scratch||(commit&&to>=0&&to!=c.origin)))deckSeek(i,commit?to:c.origin);
         publishDecks();
     }else if(c.audition){
@@ -199,6 +202,7 @@ void App::toggleLocalMic(bool room){
     request();
 }
 void App::clearDecks(bool retiring){
+    tickTake(true);
     ++matchRevision;
     deckKeys.held.clear();
     KillTimer(hwnd,D::resetTimer);
@@ -221,6 +225,7 @@ void App::clearDecks(bool retiring){
     decks.mix={};decks.engaged=false;decks.browse=0;
 }
 void App::scanDeck(int i){
+    decks.mix.side[i].parts={};
     auto& d=decks.deck[i];
     auto track=song(d.id);
     audio->deckTrace[i].store(nullptr);
@@ -267,7 +272,7 @@ void App::scanDeck(int i){
         if(SUCCEEDED(hr))MFShutdown();
         if(!cancel.stop_requested())post([this,i,cancel,grid,peaks,duration,envelope=std::move(envelope)]()mutable{
             if(cancel.stop_requested())return;
-            auto& item=decks.deck[i];item.scanning=false;item.grid=grid;item.peaks=peaks;
+            auto& item=decks.deck[i];item.scanning=false;if(item.beats.empty())item.grid=grid;item.peaks=peaks;
             item.envelope=std::move(envelope);
             if(auto track=song(item.id);track&&duration>0&&track->duration<=0){
                 track->duration=duration;invalidateOrder(3);
@@ -378,7 +383,10 @@ void App::publishDecks(){
     m.side[0].bpm=decks.deck[0].bpm()*resolveSpeed(fx,mixState).ratio();
     m.side[1].bpm=decks.deck[1].bpm()*m.speed.ratio();
     m.speed.key=m.side[1].key;
+    if(decks.session.open)for(auto& side:m.side)if(!side.parts.fx)side.parts.fx=-1;
+    for(int i=0;i<2;++i)m.side[i].parts.bpm=std::clamp(decks.deck[i].bpm()>0?decks.deck[i].bpm():120.,40.,240.);
     audio->perform(std::make_shared<DjMix>(m));request();
+    if(pluginHost||nativeEnabled)pluginEvent("remix");
 }
 double App::deckPosition(int i)const{
     const auto& m=decks.mix;
@@ -396,6 +404,21 @@ void App::deckSeek(int i,double value){
     publishDecks();
 }
 void App::deckAdjust(Action a,double value,bool final){
+    if(a.arg==D::InTrim||a.arg==D::OutTrim){
+        auto& take=decks.session;
+        if(together.guest()||fx.automatic.mode||take.busy||take.tape||take.samples<2400)return;
+        auto sample=std::llround(value*48000.);
+        if(a.arg==D::InTrim)take.in=std::clamp(sample,0LL,(take.cutEnd?take.cutFirst:take.out)-2400);
+        else take.out=std::clamp(sample,(take.cutEnd?take.cutEnd:take.in)+2400,take.samples);
+        request();return;
+    }
+    if(a.arg>=D::StemGain&&a.arg<D::StemGain+4){
+        if(!together.guest()&&!fx.automatic.mode&&a.slot>=0&&a.slot<2){
+            decks.mix.side[a.slot].parts.gain[a.arg-D::StemGain]=std::clamp(int(std::round(value)),0,125);
+            publishDecks();
+        }
+        return;
+    }
     auto& automatic=fx.automatic;
     if(automatic.mode){
         if(together.guest())return;
@@ -463,6 +486,7 @@ void App::chooseAutoMix(AutoRemix::Mode mode){
     applyFx();persist();
 }
 void App::deckAction(Action a,bool readShift){
+    if(a.arg>=D::ShowLive){performanceAction(a);return;}
     if((!active()&&(readShift||a.arg!=D::LoadA))||a.slot<0||a.slot>1)return;
     if(together.guest()){roomNotice(L"The host controls the decks. Use Studio for shared sound.");return;}
     auto& automatic=fx.automatic;
@@ -476,6 +500,9 @@ void App::deckAction(Action a,bool readShift){
         applyFx();persist();return;
     }
     if(automatic.mode&&a.arg!=D::LoadA)return;
+    if(decks.session.tape&&(a.arg==D::LoadA||a.arg==D::LoadB)){
+        showToast(L"Stop the take before replacing a deck");return;
+    }
     int i=a.slot;
     auto& m=decks.mix;auto& d=decks.deck[i];auto& other=decks.deck[1-i];auto& p=m.side[i];
     if(i&&!song(d.id)&&a.arg!=D::Division&&a.arg!=D::LoadB){showToast(L"Select a song to load Deck B");return;}

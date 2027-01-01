@@ -4,7 +4,7 @@ Install the plugin and open Scrobbler from the sidebar. The journal starts local
 
 ## Connect Last.fm
 
-If you previously installed the 1.0 development plugin, install 1.1 from Plugins again. YadaMusic requires a fresh opt-in for a changed built-in manifest. This keeps your existing journal and ListenBrainz queue.
+If an older player included Scrobbler, confirm the new download once. The DLL uses the data-v1 service to open the previous journal at plugin-data/native-scrobbler/journal.dat. Disabling preserves the journal and queue. Removing deletes the local journal, queued submissions, local account data and settings. It cannot retract submissions already sent to a service.
 
 1. Open Scrobbler → Account. Use your [Last.fm API account](https://www.last.fm/api/accounts) or choose Create API account. This build has no bundled API key.
 2. Copy the API key, then choose Paste API key. Repeat with Paste shared secret. Only use these buttons for the credentials of your own Last.fm application.

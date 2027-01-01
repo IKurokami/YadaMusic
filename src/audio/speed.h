@@ -19,6 +19,8 @@ class PlaybackReader final : public Reader {
     unsigned render(float* dest,unsigned frames);
     void configure(PlaybackSpeed value);
 public:
+    std::unique_ptr<performance::Parts> parts;
+    std::optional<performance::Controls> controls;
     RemixProcessor remix;
     std::function<void(double,const float*,unsigned)> monitor;
     // Replay the preview through the normal decode path, once, from frame zero.

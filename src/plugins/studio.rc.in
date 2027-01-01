@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Standalone support sources for editable copies of built-in plugins.
+// Standalone support sources for editable projects.
 531 RCDATA "@PROJECT_BINARY_DIR@/include/nlohmann/json.hpp"
 532 RCDATA "@PROJECT_SOURCE_DIR@/src/platform.h"
 533 RCDATA "@PROJECT_SOURCE_DIR@/src/http.h"
@@ -10,3 +10,6 @@
 538 RCDATA "@PROJECT_SOURCE_DIR@/src/lan/network.cpp"
 539 RCDATA "@PROJECT_SOURCE_DIR@/third_party/qrcodegen/qrcodegen.hpp"
 540 RCDATA "@PROJECT_SOURCE_DIR@/third_party/qrcodegen/qrcodegen.cpp"
+541 RCDATA "@PROJECT_SOURCE_DIR@/assets/studio-icons.png"
+542 RCDATA "@PROJECT_SOURCE_DIR@/src/models/track.h"
+543 RCDATA "@PROJECT_SOURCE_DIR@/src/models/track.cpp"

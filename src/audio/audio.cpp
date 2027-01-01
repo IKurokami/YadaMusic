@@ -310,6 +310,8 @@ void Audio::decode(){
                 }
                 auto aux=auxiliary&&auxiliary->done.load(std::memory_order_acquire)?auxiliary->reader.get():nullptr;
                 auto attachTrace=[&](PlaybackReader& reader,int side){
+                    reader.controls=live&&(!live->side[side].parts.file.empty()||live->side[side].parts.fx)
+                        ?std::optional(live->side[side].parts):std::nullopt;
                     auto trace=deckTrace[side].load(std::memory_order_acquire);
                     reader.trace=trace&&trace->id==reader.source.id?std::move(trace):nullptr;
                 };

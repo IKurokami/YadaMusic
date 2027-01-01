@@ -1,6 +1,15 @@
 #include "ui/app.h"
+#include "ui/clipboard.h"
 #include "ui/music_site.h"
 
+namespace pm::spotifyui {
+yt::Entry mergedRow(int slot);
+yt::Shelf mergedShelf(size_t index,std::shared_ptr<yt::Result>& outResult);
+yt::Entry activeSpotifyRow(int slot);
+bool activeForCatalogPage(int ytPage);
+int searchSource();
+void setSearchSource(int mode);
+}
 namespace pm {
 namespace {
 yt::Entry metadata(const Track* t){
@@ -118,20 +127,89 @@ void App::musicAction(Action a){
     auto page=dest.music;
     auto selected=song(a.arg);
     auto entry=[&]()->yt::Entry{
-        if(!page||a.slot<0||size_t(a.slot)>=page->result->rows.size())return {};
-        return page->result->rows[a.slot];
+        const bool pureSpotify=spotifyRailOpen()||
+            (dest.page==Page::Search&&spotify.searchMode)||
+            (dest.page==Page::Search&&spotifyActive()&&page&&!page->local&&spotifyui::searchSource()==0)||
+            (dest.page==Page::Liked&&spotify.likedMode)||
+            (dest.page==Page::Playlists&&spotify.playlistsMode)||
+            (dest.page==Page::Library&&spotify.libraryMode)||
+            (page&&spotifyui::activeForCatalogPage(int(page->query.page)));
+        if(pureSpotify&&a.slot>=0){
+            auto sr=spotifyui::activeSpotifyRow(a.slot);
+            if(!sr.id.empty())return sr;
+        }
+        if(page&&a.slot>=0&&size_t(a.slot)<page->result->rows.size())
+            return page->result->rows[a.slot];
+        if(page&&page->query.page==P::Details&&page->query.source.kind==yt::Kind::Channel&&a.slot>=0){
+            auto sr=spotifyui::activeSpotifyRow(a.slot);
+            if(!sr.id.empty())return sr;
+        }
+        if(dest.page==Page::Home&&a.slot>=0){
+            auto mr=spotifyui::mergedRow(a.slot);
+            if(!mr.id.empty())return mr;
+        }
+        return {};
+    };
+    auto handleSpotifyRow=[&](const yt::Entry& row,bool copyLinkOnly)->bool{
+        if(!row.id.starts_with(L"sp:"))return false;
+        std::string uri=utf8(row.id.substr(3));
+        if(copyLinkOnly){
+            auto url=::yada::spotify::spotifyOpenUrl(uri);
+            if(!url.empty()){
+                copyClipboardText(hwnd,wide(url));
+                showToast(L"Copied Spotify link");
+            }else showToast(L"No Spotify link available");
+            return true;
+        }
+        if(uri.starts_with("spotify:track:")){
+            ::yada::spotify::SpotifyItem item;
+            item.uri=uri;
+            item.id=::yada::spotify::spotifyIdFromUri(uri);
+            item.kind=::yada::spotify::SpotifyKind::Track;
+            item.title=utf8(row.title);
+            item.artists=utf8(row.artist);
+            item.album=utf8(row.album);
+            item.imageUrl=utf8(row.image);
+            item.durationMs=uint64_t(std::max(0,row.seconds))*1000ull;
+            spotifyPlayItem(item);
+            return true;
+        }
+        if(uri.starts_with("spotify:collection:")){
+            dest.music.reset();
+            action({A::Nav,Id(Page::Liked)});
+            spotify.likedMode=true;
+            spotifyFetchLiked();
+            return true;
+        }
+        auto dk=spotifyui::DetailKind::Playlist;
+        if(uri.starts_with("spotify:album:"))dk=spotifyui::DetailKind::Album;
+        else if(uri.starts_with("spotify:artist:"))dk=spotifyui::DetailKind::Artist;
+        else if(uri.starts_with("spotify:genre:")||uri.starts_with("spotify:section:"))dk=spotifyui::DetailKind::Browse;
+        spotifyFetchDetail(dk,uri,utf8(row.title),utf8(row.image));
+        return true;
     };
     switch(a.type){
     case A::Catalog:
+        spotify.homeMode=false;
         if(page&&page->query.page==P(a.arg)&&!page->addSong){hide();setScroll(0);}
         else if(P(a.arg)==P::Discover){hide();go(Page::Home);}
         else openMusic({P(a.arg)});
         break;
-    case A::LibrarySource:case A::SearchSource:
+    case A::LibrarySource:case A::SearchSource:{
+        bool clearedSpotify=false;
+        if(a.type==A::SearchSource){
+            if(spotify.searchMode){spotify.searchMode=false;clearedSpotify=true;}
+            spotifyui::setSearchSource(a.arg!=0?3:1);
+        }
+        if(a.type==A::LibrarySource){
+            if(dest.page==Page::Home&&spotify.homeMode){spotify.homeMode=false;clearedSpotify=true;}
+            if(dest.page==Page::Liked&&spotify.likedMode){spotify.likedMode=false;clearedSpotify=true;}
+            if(dest.page==Page::Playlists&&spotify.playlistsMode){spotify.playlistsMode=false;clearedSpotify=true;}
+        }
         if(page&&(a.type==A::LibrarySource?
             (accountSection(dest.page)==page->query.page||(dest.page==Page::Home&&account.signedIn()&&page->query.page==P::Discover)):
             page->query.page==P::Search)){
-            if(page->local==(a.arg!=0)){setScroll(0);break;}
+            if(!clearedSpotify&&page->local==(a.arg!=0)){setScroll(0);break;}
             page->local=a.arg!=0;
             if(page->local){pageRequest.request_stop();page->busy=false;loading={};}
             else if(!page->received)loadMusic();
@@ -143,6 +221,7 @@ void App::musicAction(Action a){
                 tabArrival.jump(0);tabArrival.to(1);
             }
         }break;
+    }
     case A::MusicFilter:
         if(page&&page->query.page==P::Search&&a.arg<=Id(yt::Filter::Featured)){
             if(page->query.filter==yt::Filter(a.arg)&&page->received){setScroll(0);break;}
@@ -158,11 +237,17 @@ void App::musicAction(Action a){
         if(page&&!page->result->correctedQuery.empty())submitSearch(page->result->correctedQuery);
         break;
     case A::MusicRow:{
-        auto row=entry();if(!row.valid())break;
+        auto row=entry();
+        if(handleSpotifyRow(row,false))break;
+        if(!row.valid())break;
         if(roomSearch()&&row.track()){
             if(stableId(L"ytm:"+row.id)==a.arg)pickRoomSong(rememberMusic(row));
-        }else if(row.track())playMusic(size_t(a.slot));
-        else openMusic({row.kind==yt::Kind::Radio?P::Radio:P::Details,{},row},page->addSong);
+        }else if(row.track()){
+            if(dest.page==Page::Search&&spotifyActive()&&page&&!page->local&&spotifyui::searchSource()==0){
+                Id id=rememberMusic(row);
+                if(id)start({id},0,false,{},trackRevision);
+            }else playMusic(size_t(a.slot));
+        }else openMusic({row.kind==yt::Kind::Radio?P::Radio:P::Details,{},row},page->addSong);
         break;
     }
     case A::MusicScroll:
@@ -188,27 +273,38 @@ void App::musicAction(Action a){
             a.arg==Id(P::Albums)?L"https://music.youtube.com/library/albums":
             a.arg==Id(P::History)?L"https://music.youtube.com/history":L"https://music.youtube.com/downloads");
         break;
-    case A::MusicShelf:
-        if(page&&a.arg<page->result->shelves.size()){
-            auto& shelf=page->result->shelves[a.arg];
+    case A::MusicShelf:{
+        if(page){
+            std::shared_ptr<yt::Result> src=page->result;
+            yt::Shelf shelf;
+            if(a.arg<page->result->shelves.size()){
+                shelf=page->result->shelves[a.arg];
+            }else if(dest.page==Page::Home){
+                shelf=spotifyui::mergedShelf(a.arg,src);
+            }else break;
+            if(!src)break;
             if(shelf.more.kind==yt::Kind::Playlist&&shelf.more.id==L"LM"&&account.signedIn()){
                 openMusic({P::Likes});break;
             }
-            if(!shelf.more.valid()&&shelf.first>=page->result->rows.size())break;
+            if(!shelf.more.valid()&&shelf.first>=src->rows.size())break;
             auto allRows=std::make_shared<CatalogPage>();
             allRows->query={P::Details,{},shelf.more};
-            *allRows->result=page->result->section(shelf);
+            *allRows->result=src->section(shelf);
             allRows->received=!shelf.more.valid();
             allRows->index();
             hide();
             open({Page::Music,Tab::Songs,shelf.title,{},false,std::move(allRows)});
         }break;
-    case A::MusicMore:
-        if(auto row=entry();row.track()&&row.valid()){
+    }
+    case A::MusicMore:{
+        auto row=entry();
+        if(handleSpotifyRow(row,true))break;
+        if(row.track()&&row.valid()){
             chosen=rememberMusic(row);
             if(dirtyMusic.size()>64)pruneMusic();
             if(chosen)show(Dialog::More);
         }break;
+    }
     case A::MusicRefresh:if(canRefresh())refreshMusic();break;
     case A::MusicContinue:if(page)loadMusic(true,true);break;
     case A::MusicRadio:case A::MusicRelated:{
@@ -219,6 +315,7 @@ void App::musicAction(Action a){
     case A::MusicCopyLink:{
         // Never substitute the surrounding page for an unavailable row.
         auto target=a.arg?metadata(selected):a.slot<0&&page?page->query.source:entry();
+        if(handleSpotifyRow(target,true))break;
         hide();
         copyMusicLink(target);
         break;
@@ -226,8 +323,11 @@ void App::musicAction(Action a){
     case A::MusicPlay:case A::MusicShuffle:
         if(page){
             auto it=std::ranges::find_if(page->result->rows,[](auto& v){return v.track();});
-            if(it!=page->result->rows.end())playMusic(size_t(it-page->result->rows.begin()),
-                a.type==A::MusicShuffle?StartMode::Shuffle:StartMode::All,false);
+            if(it!=page->result->rows.end()){
+                if(handleSpotifyRow(*it,false))break;
+                playMusic(size_t(it-page->result->rows.begin()),
+                    a.type==A::MusicShuffle?StartMode::Shuffle:StartMode::All,false);
+            }
         }break;
     case A::MusicQuality:
         if(primedGeneration)releasePrime();

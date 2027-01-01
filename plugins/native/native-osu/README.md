@@ -6,6 +6,10 @@ Open Plugins (Ctrl+Shift+P), search for osu and choose Install or Get. Review th
 
 F5 rescans the library. Select a local song and a difficulty or pull down on the Island to enter Pulse. The player remembers the filters and the previous difficulty for each song. Safe mode skips plugins.
 
+## Installation and removal
+
+Version 1.3.0 requires the surface-v1 service in the new Store client. A dedicated YadaPulse.exe process owns the renderer DLL and exits when Pulse closes. Uninstall removes the installed binaries, receipts, rollback version and cached osu index. Your existing osu installation, charts, audio and regular music library are never part of the package. If upgrading from an older kit, update the plugin before opening Pulse.
+
 ## Implementation
 
 The signed package includes the V1 sidebar and Island adapter, YadaOsu.exe, pulse_aria.dll and license notices. Full supplies the page, queue and animation hooks. Before enabling, the Store verifies the signed metadata and each file. Native modules have your Windows account's privileges.

@@ -239,6 +239,13 @@ public:
         void init(Canvas&,UINT,UINT,float);
         void exchange(Canvas&)noexcept;
     };
+    // Positive IDs are bundled faces. Stable negative IDs reference Windows
+    // families and are also used by the layout cache and picker previews.
+    static constexpr int DefaultFace=-1;
+    struct Typography {int ui{},heading{},song{},lyrics{};} typography;
+    std::vector<Str> systemFamilies;
+    void loadSystemFamilies();
+    int installedFace(View name)const;
     bool hasLyricFont(int selection);
     int lyricFace(View text,View language,int selection,bool japanese);
     float w()const{return width*96.f/dpi;}

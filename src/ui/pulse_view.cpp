@@ -540,7 +540,7 @@ void App::ariaFrame(Rect r,double ms){
         bool ok=false;
         try{
             if(resize)target->lease=renderer->lease;
-            ok=(!resize||target->init(renderer->map,w,h,std::static_pointer_cast<plugins::Module>(renderer->lease)->directory))&&!token.stop_requested()&&target->frame(ms,next);
+            ok=(!resize||target->init(renderer->map,w,h,std::static_pointer_cast<plugins::Module>(renderer->lease)->surface,token))&&!token.stop_requested()&&target->frame(ms,next,token);
         }catch(...){}
         if(token.stop_requested())return;
         post([this,token,renderer,target,next=std::move(next),ms,ok]()mutable{

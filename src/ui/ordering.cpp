@@ -98,6 +98,7 @@ struct App::Ordering {
 };
 
 void App::invalidateOrder(int column){
+    if(smart)smartInvalidate();
     if(column<0){
         groupMembers.reset();localSuggestions.reset();island.dirty=true;
     }

@@ -1,28 +1,32 @@
 <div align="center">
   <h1>YadaMusic</h1>
   <p>Keep the song—or its music video—in view while you browse. Mix two tracks, follow synced lyrics, or invite friends to sing and talk together.</p>
-  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Full-2.8.0-Setup.exe">Windows Full (2.8.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Lite-2.8.0-Setup.exe">Windows Lite (2.8.0)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
+  <p><strong><a href="https://yadamusic.pages.dev/">Explore YadaMusic</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/YadaMusic-Full-2.8.1-Setup.exe">Windows Full (2.8.1)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/YadaMusic-Lite-2.8.1-Setup.exe">Windows Lite (2.8.1)</a> &nbsp; · &nbsp; <a href="https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0">Android &amp; iOS preview</a></strong></p>
   <a href="media/v280-artist.png"><img src="media/v280-artist.png" width="100%" alt="Sơn Tùng M-TP in the guest catalog with the Nơi Này Có Anh record on the turntable"></a>
-  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-280">What’s new in 2.8.0</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="#set-up-windhawk">Windhawk setup</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
+  <p><a href="https://yadamusic.pages.dev/features">See the gallery</a> &nbsp; · &nbsp; <a href="#whats-new-in-281">What’s new in 2.8.1</a> &nbsp; · &nbsp; <a href="https://yadamusic.pages.dev/guide">User guide</a> &nbsp; · &nbsp; <a href="#set-up-windhawk">Windhawk setup</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Changelog</a></p>
 </div>
 
 ## Plugin Store
 
-In Windows 2.8.0, open **Plugins → Plugin Studio** to [edit, run and install a local Lua or C++ plugin](plugins/STUDIO.md).
+Open **Plugins → Discover**. Both editions include an offline catalog. **Refresh catalog** checks the signed index on GitHub. Select **Get** to inspect a plugin’s size, permissions and source. Only **Download and enable** fetches the selected package. Native plugins run with your Windows permissions.
 
-Open **Plugins** in the sidebar. Read the permissions and code, select **Get** or **Install**, then confirm. Use **Installed** to disable, configure, roll back or uninstall. Choose **Refresh → Updates** to update a plugin independently of the player. C++ plugins run with your Windows permissions.
+Under **Installed**, disable a plugin to keep its files and settings, or uninstall it to remove both installed versions, preferences, private data and saved sessions from this profile. Locked files are retried after release or at the next startup. Your music, Studio projects and separately downloaded kits stay in place.
 
-| Plugin | Edition | Getting started |
-| --- | --- | --- |
-| [Yada Remote](plugins/native/native-remote) | Full and Lite | Choose a trusted LAN adapter, select **Start remote** and scan the QR code on your phone. |
-| [Yada Scrobbler](plugins/native/native-scrobbler) | Full and Lite | Keep a local listening journal. Connect your own Last.fm or ListenBrainz account to sync new listens. |
-| [Yada Visualizer](plugins/native/native-visualizer) | Full and Lite | Choose a visualizer for Listen Together and, on Full, a separate one for Karaoke. |
-| [YouTube Comments](plugins/native/native-youtube-comments) | Full and Lite | Select a YouTube Music song and open Comments to read public threads. |
-| [Discord Rich Presence](plugins/native/native-discord) | Full and Lite | Open Discord Desktop and enable **Share activity** in the plugin settings. Enable **Cover art** for YouTube Music album covers. Local artwork stays on your device. |
-| [osu](plugins/native/native-osu) | Full | Install to restore the osu! sidebar and Pulse after upgrading from 2.6.0. |
-| [B-2 Spirit](plugins/entries/b2-spirit) | Full | Install the included Lua package. Move the pointer, scroll and refresh Home. |
+| Plugin | Version | Edition | What it does |
+|---|---|---|---|
+| [Discord Rich Presence](plugins/native/native-discord) | 1.0.1 | Full + Lite | Share listening status with Discord. |
+| [Spotify](plugins/native/native-spotify) | 0.5.0 | Full + Lite | Browse Spotify and play local or YouTube Music matches. |
+| [Titlebar Volume](plugins/native/native-titlebar) | 1.1.0 | Full + Lite | Check volume and toggle mute in the titlebar. |
+| [Yada Fonts](plugins/native/native-fonts) | 1.1.0 | Full + Lite | Preview fonts for the interface, headings, songs and lyrics. |
+| [Yada Remote](plugins/native/native-remote) | 1.3.0 | Full + Lite | Pair a browser on your local network to control playback. |
+| [Yada Scrobbler](plugins/native/native-scrobbler) | 1.2.0 | Full + Lite | Keep a journal and optionally sync with Last.fm or ListenBrainz. |
+| [Yada Smart Mix](plugins/native/native-smart-mix) | 1.1.0 | Full + Lite | Build live playlists with rules and listening history. |
+| [Yada Visualizer](plugins/native/native-visualizer) | 1.1.0 | Full + Lite | Choose room effects. Karaoke requires Full. |
+| [YouTube Comments](plugins/native/native-youtube-comments) | 1.1.0 | Full + Lite | Read comments on supported YouTube tracks. |
+| [B-2 Spirit](plugins/entries/b2-spirit) | 1.1.0 | Full | Add an animated companion and refresh motion. |
+| [osu](plugins/native/native-osu) | 1.3.0 | Full | Browse local beatmaps and use Pulse. |
 
-[Download individual plugins](https://github.com/IKurokami/YadaMusic/tree/plugin-store) · [Design a plugin](plugins/DESIGN.md) · [API reference](plugins/API.md) · [Submit for review](plugins/README.md#submit-a-plugin) · [Builds and checks](https://github.com/IKurokami/YadaMusic/actions/workflows/windows.yml)
+[Store and offline kits](https://github.com/IKurokami/YadaMusic/tree/plugin-store) · [Installation and updates](plugins/README.md) · [Tiếng Việt](plugins/VI.md) · [Plugin Studio](plugins/STUDIO.md) · [Develop a plugin](plugins/DEVELOPMENT.md) · [API reference](plugins/API.md)
 
 ## YadaMusic in action
 
@@ -40,16 +44,16 @@ Watch [Kuro Kami’s demos in the gallery](https://yadamusic.pages.dev/#videos) 
 
 ## Get YadaMusic
 
-**Windows 2.8.0 is now available (December 31, 2026).** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/SHA256SUMS-Windows.txt).
+**Windows 2.8.1** [Check the SHA-256 sums](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/SHA256SUMS-Windows.txt).
 
 | Platform | Download | What you get |
 | --- | --- | --- |
-| Windows x64 · **2.8.0 stable** | [Full Setup · 65.4 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Full-2.8.0-Setup.exe) · [Full ZIP · 69.3 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Full.zip) | Video, Remix, karaoke, kinetic lyrics, Furifont and optional osu! playback through Plugins. |
-| Windows x64 · **2.8.0 stable** | [Lite Setup · 15.4 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Lite-2.8.0-Setup.exe) · [Lite ZIP · 14.0 MiB](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Lite.zip) | Audio playback, word highlighting, a ten-band EQ and shared listening rooms. |
+| Windows x64 · **2.8.1** | [Full Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/YadaMusic-Full-2.8.1-Setup.exe) · [Full ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/YadaMusic-Full.zip) | Video, Remix, karaoke, kinetic lyrics, Furifont and optional osu! playback through Plugins. |
+| Windows x64 · **2.8.1** | [Lite Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/YadaMusic-Lite-2.8.1-Setup.exe) · [Lite ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/YadaMusic-Lite.zip) | Audio playback, word highlighting, a ten-band EQ and shared listening rooms. |
 | Android 8+ · **0.2.0 preview** | [APK · 4.7 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-Android-0.2.0-preview.apk) | A debug-signed test build with background playback, a local music scanner and Remix Studio. |
 | iOS & iPadOS 18+ · **0.2.0 preview** | [Simulator · 8.2 MiB](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-Simulator.zip) · [Xcode project](https://github.com/IKurokami/YadaMusic/releases/download/mobile-v0.2.0/YadaMusic-iOS-0.2.0-source.zip) | An unsigned Simulator app for Mac. To run it on an iPhone or iPad, build and sign the project in Xcode. |
 
-Download the SHA-256 checksums from the [Windows 2.8.0 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.8.0) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
+Download the SHA-256 checksums from the [Windows 2.8.1 release](https://github.com/IKurokami/YadaMusic/releases/tag/v2.8.1) or the [mobile prerelease](https://github.com/IKurokami/YadaMusic/releases/tag/mobile-v0.2.0). [Earlier versions](https://github.com/IKurokami/YadaMusic/releases) are still available.
 
 **On Windows**, run Setup for your edition or extract the entire portable ZIP into a new folder and open `YadaMusic.exe`. Choose **Settings → Library → Music folders** for local files or **Home** to browse YouTube Music. Guest browsing works without an account. Sign in for your personal library.
 
@@ -59,18 +63,14 @@ The [Windows installer build](installer/README.md) adds Start Menu shortcuts, Wi
 
 **On mobile**, play your own audio, make playlists, reorder the queue and follow line-timed LRC lyrics. Android can browse the online catalog as a guest. iOS can save YouTube Music links and open them again. Online playback opens outside the app. The mobile previews do not yet include account sync, shared rooms, DJ decks or Pulse. See the [Android guide](android/README.md) and [iPhone and iPad guide](ios/README.md).
 
-## What’s new in 2.8.0
+## What’s new in 2.8.1
 
-**Play a record from an artist page.** Drag a song from the list onto the turntable. The old record slides back into its sleeve and the new one settles on the platter. Drag the tonearm across the grooves to seek.
+- **Keep your place while browsing.** YouTube Music and Spotify share a floating loading indicator above the player. The indicator never adds a row to the list. Reduce motion keeps it still.
+- **Choose what to install.** The [Plugin Store](#plugin-store) offers 11 optional packages on Full and nine on Lite. Updates download separately from the player. You can roll back one version offline.
+- **Browse Spotify.** Version 0.5.0 keeps the same playback behavior as 0.2.0. YadaMusic looks for a local file or a YouTube Music match. The recording may differ. Use **Open in Spotify** to listen through Spotify.
+- **Record a mix on Full.** Open **Remix → Decks → Manual** to record both decks and export WAV, FLAC or video. For stem separation and export, install [uv](https://docs.astral.sh/uv/) and run `.\studio\prepare-performance.ps1` from your writable Full folder. The optional Python environment and models download separately. [Performance Studio guide](docs/PerformanceStudio.md)
 
-**Use Mini Player on its own.** With a track selected, press **Ctrl+Shift+P**. Open lyrics at the top for word highlighting when timing is available, set a sleep timer or search the queue without returning to the main window.
-
-**Try three new plugins.** Open **Plugins → Discover** and choose **Get**. Control the queue from your phone with Yada Remote, log listens with Yada Scrobbler or choose room effects with Yada Visualizer. All three ship with Full and Lite.
-
-<a href="media/v280-plugins.png"><img src="media/v280-plugins.png" width="49%" alt="Plugin Store with all three new plugins"></a>
-<a href="media/v280-code.png"><img src="media/v280-code.png" width="49%" alt="Inspecting Yada Remote source files in the plugin viewer"></a>
-
-[Changelog](CHANGELOG.md) · [Plugin Studio](plugins/STUDIO.md) · [Live SDK](plugins/sdk/LIVE.md) · [Yada Remote setup](plugins/native/native-remote)
+[Changelog](CHANGELOG.md) · [User guide](docs/README.md)
 
 ## Set up Windhawk
 
@@ -204,6 +204,8 @@ To repeat tests or package the configured edition, run the following commands in
 ctest --test-dir out --output-on-failure
 cmake --build out --target portable
 ```
+
+To check the floating status independently, build `provider_notice_test` and `catalog_layout_test` and run `ctest --test-dir out -R "^(provider_notice|catalog_layout)$" --output-on-failure`. The tests use a hidden rendering target and synthetic catalog data. They compare pixels outside the status, control rectangles and scroll bounds as requests start and finish.
 
 Build the [Android preview](android/README.md#build) with JDK 17 and the Gradle wrapper. On macOS, use Xcode 26.1 or later and run `sh ios/check.sh` for the [iOS checks](ios/README.md).
 

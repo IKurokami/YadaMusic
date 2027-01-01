@@ -312,6 +312,7 @@ struct Audio::Endpoint {
             }
             float target=a.volume.load(std::memory_order_relaxed);
 #if !defined(YADA_AUDIO_ONLY)
+            a.capture.submit(b.samples.data()+2*offset,n);
             if(route.stream&&route.cue)fifo.push(route,b.cue.data()+offset,n);
             split=b.splitCue&&!route.cue;
 #else

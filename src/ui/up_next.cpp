@@ -197,7 +197,7 @@ void App::queueResults(Rect view,Rect settingsButton){
         albumCard(n,id,{},art,9,0);
         float tools=row.w>=272?84.f:42.f;
         float width=row.w-71-tools;
-        titleLine(n,t->title,{art.r()+10,row.y+7,width,23},14.5f,theme.ink,640);
+        titleLine(n,t->title,{art.r()+10,row.y+7,width,23},14.5f,theme.ink,640,canvas.typography.song);
         canvas.text(t->artist,{art.r()+10,row.y+30,width,21},13,theme.sub,500);
         if(tools>42)button({A::AddNext,id,-1-i},{row.r()-84,row.cy()-20,40,40},ic::playlist_play,
                            L"Play next, "+t->title,{},theme.accent,21).disabled=together.guest();
@@ -306,7 +306,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer,float minim
                 cover(id,art,canvas.bigSur?6.f:size*.22f);
                 const float left=art.r()+11;
                 const float bylineWidth=head.w>320?row.w*.32f:0;
-                titleLine(n,track->title,{left,row.y,row.r()-left-bylineWidth-14,pitch},15,mix(theme.ink,theme.accent,n.hover.unit()),620);
+                titleLine(n,track->title,{left,row.y,row.r()-left-bylineWidth-14,pitch},15,mix(theme.ink,theme.accent,n.hover.unit()),620,canvas.typography.song);
                 if(bylineWidth>0)canvas.text(track->artist,{row.r()-bylineWidth,row.y,bylineWidth,pitch},13.5f,theme.sub,500,Right);
                 if(show<.999f)canvas.unmask();
                 if(keyboard&&focus==n.key)focusLayer(row,8,theme.accent,2);
@@ -339,7 +339,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer,float minim
                 bool wide=w>=358;
                 auto controls=wide?129.f:82.f;
                 auto captionWidth=w-81-controls;
-                canvas.text(t->title,{x+66,y+9,captionWidth,25},15,theme.onTint,690);
+                canvas.text(t->title,{x+66,y+9,captionWidth,25},15,theme.onTint,690,Left,canvas.typography.song);
                 canvas.text(roomCredit(playback.cursor,t->artist),{x+66,y+33,captionWidth,22},13,theme.onTint.alpha(.78f),520);
                 Rect buttons{nowRow.r()-controls-9,y+11,controls,43};
                 Part playToggle{A::Play,ic::play_arrow,playing?L"Pause":L"Play",playing,Tone::Play};
@@ -584,7 +584,7 @@ void App::queueSheet(Rect area,size_t firstControl,bool pinnedPlayer,float minim
                 const float captionWidth=std::max(1.f,row.r()-left-std::lerp(14.f+rightCredit,10.f,unfold)-51*timeSpace-(tools?83:0));
                 auto title=Rect{left,std::lerp(row.cy()-12,row.y+7,unfold),captionWidth,24};
                 titleLine(n,track->title,title,15-.5f*unfold,
-                          mix(ink,theme.accent,n.hover.unit()*(1-unfold)),620+int(30*unfold));
+                          mix(ink,theme.accent,n.hover.unit()*(1-unfold)),620+int(30*unfold),canvas.typography.song);
                 // The collapsed preview draws the artist directly.
                 View by=track->artist;
                 if(together.status.live||(unfold>0&&!earlier&&size_t(i)<playback.sourceStart())){

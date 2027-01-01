@@ -250,7 +250,8 @@ int wmain(int argc,wchar_t** argv)try{
         };
         auto installed=apply(plugins::Install);
         if(pulseRepair){
-            for(auto file:{L"YadaOsu.exe",L"pulse_aria.dll"}){
+            for(auto file:{L"YadaOsu.exe",L"pulse_aria.dll",L"YadaPulse.exe"}){
+                if(file==std::wstring_view(L"YadaPulse.exe")&&!fs::exists(installed/file))continue;
                 fs::remove(installed/file);
                 plugins::Store check;check.load(profile,false);
                 if(check.active("native-osu"))throw std::runtime_error("Missing payload accepted");

@@ -21,12 +21,15 @@ set(CMAKE_CXX_STANDARD 23)
 add_library(YadaOsuModule MODULE plugin.cpp)
 target_include_directories(YadaOsuModule PRIVATE ../../sdk)
 add_executable(YadaOsu index.cpp)
+add_executable(YadaPulse worker.cpp)
+target_compile_options(YadaPulse PRIVATE /EHsc /utf-8 /permissive-)
+target_compile_definitions(YadaPulse PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE _WIN32_WINNT=0x0A00)
 target_compile_options(YadaOsu PRIVATE /EHsc /utf-8 /permissive-)
 target_compile_definitions(YadaOsu PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 target_link_libraries(YadaOsu PRIVATE Realm::Storage nlohmann_json::nlohmann_json shell32 advapi32 ole32)
 set(pack "${YADA_OUTPUT_DIR}/plugins/native-osu")
 set_target_properties(YadaOsuModule PROPERTIES OUTPUT_NAME plugin RUNTIME_OUTPUT_DIRECTORY "${pack}" LIBRARY_OUTPUT_DIRECTORY "${pack}")
-set_target_properties(YadaOsu PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${pack}")
+set_target_properties(YadaOsu YadaPulse PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${pack}")
 find_program(OSU_CARGO cargo REQUIRED)
 set(aria_dir "${PROJECT_SOURCE_DIR}/src/osu/aria")
 set(aria_build "${CMAKE_BINARY_DIR}/aria-target")
@@ -44,10 +47,10 @@ add_custom_command(OUTPUT "${archive}" "${pack}/plugin.json"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${yada_realm_SOURCE_DIR}/LICENSE" "${pack}/Realm-LICENSE"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${yada_realm_SOURCE_DIR}/THIRD-PARTY-NOTICES" "${pack}/Realm-NOTICES"
     COMMAND "${CMAKE_COMMAND}" -E tar cf "${archive}" --format=zip --
-        plugins/native-osu/plugin.dll plugins/native-osu/YadaOsu.exe plugins/native-osu/pulse_aria.dll plugins/native-osu/plugin.json
+        plugins/native-osu/plugin.dll plugins/native-osu/YadaOsu.exe plugins/native-osu/YadaPulse.exe plugins/native-osu/pulse_aria.dll plugins/native-osu/plugin.json
         plugins/native-osu/Realm-LICENSE plugins/native-osu/Realm-NOTICES
     WORKING_DIRECTORY "${YADA_OUTPUT_DIR}"
-    DEPENDS YadaOsu YadaOsuModule "${pack}/pulse_aria.dll" plugin.json VERBATIM)
+    DEPENDS YadaOsu YadaPulse YadaOsuModule "${pack}/pulse_aria.dll" plugin.json VERBATIM)
 add_custom_target(osu_plugin ALL DEPENDS "${archive}" "${pack}/plugin.json")
 # Include the upstream notices in Settings > About with other Full licenses.
 set(YADA_REALM_NOTICES "${yada_realm_SOURCE_DIR}/LICENSE" "${yada_realm_SOURCE_DIR}/THIRD-PARTY-NOTICES" PARENT_SCOPE)

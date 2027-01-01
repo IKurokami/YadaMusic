@@ -89,7 +89,7 @@ void App::show(Dialog d,Control* previewButton){
     if(!resumeShortcuts)input.clear();
     caret=input.size();selectText=false;editIndex=0;
     request();
-    if(d==Dialog::VersionName||d==Dialog::NewList||d==Dialog::OnlineList||d==Dialog::Shortcuts||d==Dialog::DeckLibrary)typing=true;
+    if(d==Dialog::VersionName||d==Dialog::NewList||d==Dialog::OnlineList||d==Dialog::Shortcuts||d==Dialog::DeckLibrary||d==Dialog::FontPicker)typing=true;
     if(d==Dialog::Edit&&song(chosen)){
         auto& t=*song(chosen);title=t.title;artist=t.artist;album=t.album;
         typing=true;caret=title.size();
@@ -167,7 +167,6 @@ void App::action(Action a){
         }
     }
     if(a.type==A::NativeAccessory){if(nativeEnabled)nativeActivate(a.arg);return;}
-    if(nativeEnabled&&nativeAction(a))return;
     if(cfg.report.empty())return performAction(a);
     // Time commands separately from delivery, layout and presentation.
     // Only record enum values, never a track ID, label or search text.
@@ -230,6 +229,9 @@ void App::performAction(Action a){
     if(pages.recent&&a.type==A::Nav)toggleOverview(false);
     if((a.type>=A::Catalog&&a.type<=A::LibrarySource)||a.type==A::SearchSource){
         musicAction(a);request();return;
+    }
+    if(a.type==A::Spotify){
+        spotifyAction(a);request();return;
     }
     auto id=a.arg;
     auto t=song(id);
@@ -443,7 +445,7 @@ void App::performAction(Action a){
             if(typing){focusField();editor.replace(L"");}
             break;
         }
-        if(dialog()==Dialog::Shortcuts||dialog()==Dialog::DeckLibrary){typing=true;focusField();}
+        if(dialog()==Dialog::Shortcuts||dialog()==Dialog::DeckLibrary||dialog()==Dialog::FontPicker){typing=true;focusField();}
         else if(!searchFocus)action(A::Search);
         editor.replace(L"");break;
     case A::Tab:
@@ -701,7 +703,8 @@ void App::performAction(Action a){
             groupMembers=std::move(members);
         }
         else if(dest.page==Page::Playlists){
-            if(lists.contains(g.title))open({Page::Collection,Tab::Songs,g.title,{},true});
+            if(g.smartId){Destination next{Page::Collection,Tab::Songs,g.title};next.smartId=g.smartId;open(std::move(next));}
+            else if(lists.contains(g.title))open({Page::Collection,Tab::Songs,g.title,{},true});
         }else open({Page::Collection,Tab::Songs,g.title,g.ids});
     }break;
     case A::OpenAlbum:case A::OpenArtist:case A::ChooseArtist:{
@@ -875,6 +878,7 @@ void App::performAction(Action a){
     }break;
     case A::Edit:show(Dialog::Edit);break;
     case A::Field:
+        if(smart&&!modal&&dest.page==Page::Plugins&&id>=150&&id<160)editor.release();
         if(!modal&&id==99&&dest.page==Page::Plugins){
             extensions.selected.clear();extensions.section=plugins::Overview;extensions.confirm=plugins::Cancel;scroll.jump(0);
         }
@@ -966,7 +970,7 @@ void App::performAction(Action a){
             invalidateOrder();
             ++historyRevision;recentQueue.clear();recentRevision=0;
             libraryOrder.clearHistory();
-            files.enqueue([this]{store.clearHistory();});hide();libraryDirty=true;
+            files.enqueue([this]{store.clearHistory();});if(smart)smartActivity({},false);hide();libraryDirty=true;
         }break;
     case A::Service:show(Dialog::Source);typing=true;break;
     case A::StreamPlay:streamLink();break;

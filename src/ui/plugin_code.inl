@@ -27,7 +27,8 @@ void App::pluginCode(plugins::Entry& entry){
     if(rail){
         int fileCounts[4]{};
         for(auto& row:entries)++fileCounts[row.group];
-        canvas.icon(ic::folder_open,{full.x+6,full.y+4,34,34},18,theme.sub);
+        if(!studioIcons::draw(canvas,{full.x+6,full.y+4,34,34},studioIcons::Project,22))
+            canvas.icon(ic::folder_open,{full.x+6,full.y+4,34,34},18,theme.sub);
         canvas.text(wide(p.name),{full.x+46,full.y,rail-54,42},15,theme.ink,720);
         #include "plugin_tree.inl"
         canvas.line(codeLeft,full.y,codeLeft,footer,1,lineColor);
@@ -47,8 +48,8 @@ void App::pluginCode(plugins::Entry& entry){
             auto cursor=storeMotionState.files.update({r.x+3,r.y,r.w-6,2},dt,reduce||previewScope,moving);
             canvas.box(cursor,1,blue);
         }
-        canvas.icon(entries[i].group==3?ic::tune:entries[i].group==1?ic::grid_view:ic::lyrics,
-                    {left+5,r.y,24,39},15,entries[i].group==3?theme.sub:blue);
+        if(!studioIcons::draw(canvas,{left+5,r.y,24,39},studioIcons::file(name)))
+            canvas.icon(ic::lyrics,{left+5,r.y,24,39},15,theme.sub);
         canvas.text(name,{left+31,r.y,tabW-38,39},12.5f,i==currentFile?theme.ink:theme.sub,560);
         left+=tabW;
     }
@@ -63,8 +64,7 @@ void App::pluginCode(plugins::Entry& entry){
     state(copy,copy.bounds,6,blue);
     canvas.icon(ic::edit,{full.x+9,footer,20,28},14,blue);
     canvas.text(L"Edit local copy",{full.x+33,footer,108,28},12,blue,650);
-    View language=file.group==1?L"PNG":file.group==2?L"Markdown":file.name.ends_with(".lua")?L"Lua":
-                  file.name.ends_with(".json")?L"JSON":file.name=="CMakeLists.txt"?L"CMake":L"C++";
+    View language=studioIcons::language(wide(file.name));
     auto status=std::to_wstring(currentFile+1)+L" / "+std::to_wstring(entries.size())+L"      "+Str(language);
     if(file.group!=1)status+=L"      UTF-8";
     canvas.text(status,{full.x+150,footer,full.w-164,28},12,theme.sub,540,Right);

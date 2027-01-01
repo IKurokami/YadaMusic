@@ -152,7 +152,15 @@ void App::beatStrip(Rect r){
                 if(h>0)canvas.box({x,row.cy()-h*.5f,std::max(1.f,width-.65f),h},.6f,color.alpha(x<row.cx()?.44f:.80f));
             }
         }
-        if(lane.bpm>0){
+        if(!d.tapped&&!d.beats.empty()){
+            const auto end=lane.at(row.w*.5/pixels);
+            auto it=std::lower_bound(d.beats.begin(),d.beats.end(),lane.at(-row.w*.5/pixels));
+            for(;it!=d.beats.end()&&*it<=end;++it){
+                float x=row.cx()+float((*it-lane.time)*pixels/lane.rate);
+                bool bar=std::binary_search(d.downbeats.begin(),d.downbeats.end(),*it);
+                canvas.line(x,row.y,x,row.b(),bar?2.3f:1.f,bar?color:theme.ink.alpha(.68f));
+            }
+        }else if(lane.bpm>0){
             double beat=lane.period()*pixels,origin=row.cx()+lane.nearest()*pixels;
             for(double x=origin-std::floor((origin-row.x)/beat)*beat;x<row.r();x+=beat){
                 auto at=lane.at((x-row.cx())/pixels);
@@ -196,7 +204,7 @@ void App::deckSurface(float x,float& y,float w){
     const float barH=tight?34.f:42.f;
     const float tabW=std::min(114.f,(w-128)/3);
     const float left=x+w-3*tabW;
-    canvas.text(L"Auto Remix",{x+6,y,w-3*tabW-8,barH},tight?16.f:19.f,theme.ink,730);
+    canvas.text(automatic.mode?L"Auto Remix":L"Manual",{x+6,y,w-3*tabW-8,barH},tight?16.f:19.f,theme.ink,730);
     auto& feedback=decks.tabs;
     auto& contact=decks.contact;
     constexpr View labels[]{L"Manual",L"Mashup",L"Vinahouse"};
@@ -306,7 +314,7 @@ void App::deckSurface(float x,float& y,float w){
     float vinaAmount=feedback.vinahouse.unit();
     float deckHeight=std::clamp(scroller.h-strip-barH-18,436.f,645.f);
     float zoom=std::clamp((scroller.h-strip-barH-18)/deckHeight,.83f,1.f);
-    float manualHeight=strip+6+(w>=940?deckHeight*zoom:w>=638?deckHeight*2+6:deckHeight*3+12)+9+48+53;
+    float manualHeight=performancePanel(x,top,w,false)+strip+6+(w>=940?deckHeight*zoom:w>=638?deckHeight*2+6:deckHeight*3+12)+9+48+53;
     float autoHeight=(stackAuto?368.f:184.f)+78+105+(stackAuto?50*flow::smooth(vinaAmount):0);
     float panelHeight=std::lerp(manualHeight,autoHeight,automaticAmount);
     if(feedback.automatic.active()||feedback.vinahouse.active())panelHeight=std::round(panelHeight*2)*.5f;
@@ -444,6 +452,7 @@ void App::deckSurface(float x,float& y,float w){
             enabled?theme.tint:theme.low,enabled?theme.onTint:theme.ink);
     });
     deckPanel(false,[&](float y){
+        y+=performancePanel(x,y,w,true);
         float h=deckHeight;
         // The physical deck, mixer and deck take 34 %, 32 %, 34 % of the face.
         // Below the minimum pad width, move whole modules, never individual keys.

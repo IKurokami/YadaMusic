@@ -1,0 +1,21 @@
+{
+  "id": "native-spotify",
+  "name": "Spotify",
+  "version": "0.5.0",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "both",
+  "category": "Music",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "Browse Spotify playlists, search and your library. Playback uses local files or YouTube Music matches. This plugin does not stream Spotify audio.",
+  "changes": "Version 0.5.0 keeps the existing catalog, session and playback behavior. Install, disable or remove the plugin independently.",
+  "permissions": ["native"],
+  "settings": [
+    {"key":"client-token","type":"toggle","label":"Use client token","choices":["Off","On"],"default":"On","hint":"Fetch Spotify's protobuf client-token header for Pathfinder and spclient requests.","group":"Backend"},
+    {"key":"language","type":"choice","label":"API language","choices":["en","vi"],"default":"en","hint":"Accept-Language header sent with Spotify metadata requests.","group":"Backend"}
+  ],
+  "effects": {},
+  "services": ["catalog-v1", "data-v1"],
+  "source": "plugin.cpp"
+}

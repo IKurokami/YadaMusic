@@ -12,6 +12,23 @@ CTestTestfile.cmake
 Testing/
 _deps/
 
+# Retired Lottie pack. Keep the five clips used by tools/media_icons.py.
+/assets/useanimations.bin
+/third_party/useanimations/README.md
+/third_party/useanimations/*.json
+!/third_party/useanimations/heart.json
+!/third_party/useanimations/play-pause.json
+!/third_party/useanimations/repeat.json
+!/third_party/useanimations/shuffle.json
+!/third_party/useanimations/skip-forward.json
+
+# Local screenshots superseded by the versioned images in media/
+/media/karaoke-room.png
+/media/remix-decks.png
+/media/remix-keys.png
+/media/remix-studio-blend.png
+/media/remix-studio.png
+
 # Compiled binaries, objects, and debug symbols
 *.obj
 *.o
@@ -58,13 +75,17 @@ target/
 /tools/*
 !/tools/pack-icon.ps1
 !/tools/media_icons.py
-!/tools/compile_icons.cjs
 !/tools/material_symbols.py
 !/tools/build.cmd
 !/tools/compile.cmd
 !/tools/render_decks.py
+!/tools/performance.py
+!/tools/phrase_warp.py
+!/tools/prepare-performance.ps1
+!/docs/PerformanceStudio.md
 !/tools/plugin_review.py
 !/tools/plugin_market.py
+!/tools/plugin_store.py
 !/tools/build-ffmpeg.sh
 
 # Logs, profiling, and temporary files
@@ -76,6 +97,22 @@ target/
 *.bak
 *.swp
 *~
+
+# Local output from the startup probes and lyric preview
+/lite.jsonl
+/full.jsonl
+/handoff.jsonl
+/*-control.jsonl
+/timings.csv
+/images.json
+/trace-[0-9]*/
+/lyric-sheet.png
+
+# Patch backups and macOS metadata
+*.orig
+*.rej
+.DS_Store
+._*
 
 # Visual Studio / IDEs / Editors
 .vs/
@@ -107,3 +144,90 @@ $RECYCLE.BIN/
 # Environment and local secrets
 .env
 .env.*
+
+# Generated build metadata and local developer caches
+build.ninja
+.ninja_deps
+.ninja_log
+compile_commands.json
+CPackConfig.cmake
+CPackSourceConfig.cmake
+_CPack_Packages/
+vcpkg_installed/
+node_modules/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.wrangler/
+/website/
+
+# Local libraries and transient SQLite files
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Local player profiles, account sessions and crash dumps
+*.db
+google.dat
+session.dat
+*-session.dat
+google.dat.*.part
+session.dat.*.part
+*-session.dat.*.part
+room.*.bgra
+*.dmp
+*.mdmp
+
+# Embedded browser profiles and local plugin state
+YouTubeMusic.WebView2/
+Portato.WebView2/
+*.exe.WebView2/
+journal.dat
+/plugins.json
+plugin-catalog.json
+plugin-market.json
+plugin-index.json
+PluginCleanup/
+PluginPackages/
+plugin-data/
+start-in-tray
+
+# Cached vocal data and downloaded separation models
+**/cache/vocal-*.sse
+**/cache/better-*.json
+**/sing/Kim_Vocal_2.onnx
+**/sing/UVR_MDXNET_KARA_2.onnx
+
+# Local signing keys and packaged installers
+YadaMusic-Signing/
+windows-v1.xml
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.msi
+*.msix
+*.msixbundle
+*.appx
+*.appxbundle
+*.aab
+*.ipa
+
+# Local packages created by the desktop and mobile workflows
+/artifacts/YadaMusic-*.zip
+/YadaMusic-Full*.zip
+/YadaMusic-Lite*.zip
+/YadaMusic-Android-*.apk
+/YadaMusic-iOS-*-Simulator.zip
+/ios/YadaMusic-iOS-*-Simulator.zip
+/SHA256SUMS-Windows.txt

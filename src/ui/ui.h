@@ -39,7 +39,7 @@ enum class Act {
 #endif
 #endif
     InterfaceStyle,UpdateReady,RestartUpdate,Plugin,NativeAccessory,AppleLyricSize,LyricSection,
-    MiniPlayer,QueueLocate,QueueTab,QueueReplay,QueueFind,QueueRaise,QueueDrop,ArtistRecord,
+    MiniPlayer,QueueLocate,QueueTab,QueueReplay,QueueFind,QueueRaise,QueueDrop,ArtistRecord,Spotify,
 };
 using A=Act;
 struct Action {
@@ -186,7 +186,7 @@ protected:
     }
     Control& node(Action action,Rect bounds,View name,bool selected=false);
     void followPointer(Control&,Rect);
-    void titleLine(Control&,View,Rect,float font,Color,int weight);
+    void titleLine(Control&,View,Rect,float font,Color,int weight,int face=0);
     void toggle(Rect r,Control& n);
     void groupCell(Rect,groups::Ends,Color,Control* control=nullptr,Color ink={},bool vertical=true);
     void groupTile(Rect,groups::Corners,Color,Control&,Color ink);

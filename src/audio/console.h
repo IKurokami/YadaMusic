@@ -31,6 +31,7 @@ public:
 // Transient performance state. A song version and shared room settings never
 // carry a local path or cause another listener to open a second decoder.
 struct Performance {
+    performance::Controls parts;
     DjStrip strip;
     double bpm{};
     unsigned loop{};

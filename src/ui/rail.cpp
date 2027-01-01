@@ -25,6 +25,14 @@ bool pluginSymbol(Canvas& canvas,wchar_t glyph,Rect face,float size,Color ink){
         canvas.quadratic({x,y},{x+4.5f*s,y+14*s},{x+9*s,y},2*s,ink);
         return true;
     }
+    if(glyph==plugins::views::spotifySymbol){
+        // Crisp three-arc mark drawn as paths (zero font dependency).
+        canvas.arc(x,y,8.3f*s,-1.57f,6.2832f,1.45f*s,ink);
+        canvas.quadratic({x-4.8f*s,y-2.5f*s},{x+.2f*s,y-4.7f*s},{x+5.1f*s,y-1.7f*s},1.55f*s,ink);
+        canvas.quadratic({x-4.0f*s,y+.7f*s},{x+.1f*s,y-1.2f*s},{x+4.1f*s,y+1.4f*s},1.35f*s,ink);
+        canvas.quadratic({x-3.1f*s,y+3.6f*s},{x,y+2.2f*s},{x+3.1f*s,y+4.2f*s},1.15f*s,ink);
+        return true;
+    }
     return false;
 }
 struct RailLink {
@@ -133,7 +141,8 @@ void App::nativeSidebar(int index,Rect r,bool compact){
         }
         const float age=splash.age(clock),out=splash.retreat(clock);
         const float amount=reduce?n.hover.unit():smooth(age/.095f)*(1-smooth(out*1.6f));
-        const auto accent=item->icon==ic::subtitles?Color::rgb(dark?0xff8787:0xbf192b):
+        const auto accent=item->icon==plugins::views::spotifySymbol?Color::rgb(dark?0x1ed760:0x138a3e):
+                          item->icon==ic::subtitles?Color::rgb(dark?0xff8787:0xbf192b):
                           item->icon==ic::album?Color::rgb(dark?0xff91cb:0xaa1863):theme.accent;
         const float room=std::clamp((r.h-42)/12,0.f,1.f);
         const float t=age<0?1.f:std::min(1.f,age/.38f);
@@ -342,20 +351,23 @@ void App::railLayer(){
 
 void App::navigation(){
     const rail::Track track(canvas.w(),canvas.h(),canvas.bigSur,nativeSidebarCount());
+    const bool showSpotify=spotifyRailOpen();
     const bool showStore=dest.page==Page::Plugins&&extensions.section!=plugins::Panel;
+    const bool showAlt=showSpotify||showStore;
     const auto prior=pose;
     const auto clip=hitClip.intersect({0,0,track.w,canvas.h()});
-    auto layer=[&](bool pluginsPane){
-        float dx=storeRail.offset(pluginsPane,track.w);
+    auto layer=[&](bool altPane){
+        float dx=storeRail.offset(altPane,track.w);
         if(std::abs(dx)>=track.w)return;
         auto first=visible.size();
-        scope=pluginsPane?93:1;
+        scope=altPane?93:1;
         // The two panels share one clip. Offset hit rectangles exactly once
         // after drawing, since some controls paint from their own bounds.
         if(dx)canvas.translate(prior.dx+dx,prior.dy,prior.scale);
-        if(pluginsPane)pluginRail(track.w);else musicRail(track);
+        if(altPane){if(showSpotify)spotifyRail(track.w);else pluginRail(track.w);}
+        else musicRail(track);
         if(dx)canvas.translate(prior.dx,prior.dy,prior.scale);
-        if(pluginsPane!=showStore)visible.resize(first);
+        if(altPane!=showAlt)visible.resize(first);
         else if(dx){
             for(size_t i=first;i<visible.size();++i){
                 auto& control=*visible[i];
@@ -370,9 +382,9 @@ void App::navigation(){
     };
     if(storeRail.position.active()){
         canvas.clip({0,0,track.w,canvas.h()});
-        layer(!showStore);layer(showStore);
+        layer(!showAlt);layer(showAlt);
         canvas.unclip();
-    }else layer(showStore);
+    }else layer(showAlt);
     scope=1;
 }
 void App::pluginRail(float w){
@@ -384,7 +396,7 @@ void App::musicRail(const rail::Track& track){
         // Direct library destinations share the existing library tab actions.
         // Derive pitch from available height so the account stays pinned.
         const int extra=nativeSidebarCount();
-        float pitch=std::clamp((canvas.h()-88)/(18.f+extra),extra?17.f:21.f,36.f);
+        float pitch=std::clamp((canvas.h()-88)/(18.f+extra),extra?16.f:21.f,36.f);
         float y=64;
         float slide=0;
 #if YADA_FULL

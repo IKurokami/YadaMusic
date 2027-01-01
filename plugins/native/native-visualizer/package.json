@@ -1,0 +1,12 @@
+{
+  "project": [
+    "plugin.cpp",
+    "plugin.json",
+    "plugin.inl",
+    "README.md",
+    "package.json"
+  ],
+  "payload": [
+    "plugin.dll"
+  ]
+}

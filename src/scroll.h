@@ -12,8 +12,10 @@ private:
     Mode mode=Mode::Rest;
     Spring raw;
     double pending{},remaining{},limit{},viewport=1,previousTime{};
-    static constexpr double wheelDrag=9.4,attack=54.0,coastDrag=4.4;
-    static constexpr Token edgeToken{360,1},followToken{340,.88},fineToken{9400,1};
+    static constexpr double scrollBounce=-.15;
+    static constexpr double scrollDamping=1.-scrollBounce; // Overdamped (>1): velvet settle, zero overshoot.
+    static constexpr double wheelDrag=8.6,attack=42.0,coastDrag=3.9;
+    static constexpr Token edgeToken{310,scrollDamping},followToken{310,scrollDamping},fineToken{8200,scrollDamping};
     bool reduced=false;
     double clamp(double p)const{return std::clamp(p,0.,limit);}
     double extent()const{return std::clamp(viewport*.205,32.,118.);}

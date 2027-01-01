@@ -425,7 +425,29 @@ int wmain()try{
         auto resume=db.resume();
         VERIFY(resume.track.id==r.tracks.back().id&&resume.track.plays==24&&resume.settings.at(L"test")==L"Nhạc");
         VERIFY(!db.resume(1).track.id&&!db.resume(30000).track.id);
+        db.recordMix({resume.track.id},0,1700000000,false);
+        db.recordMix({resume.track.id},0,1800000000,false);
+        db.recordMix({resume.track.id},2025,0,true);
+        db.recordMix({resume.track.id},2025,0,false);
+        db.recordMix({resume.track.id},2026,0,true);
+        auto facts=db.mixHistory(2026).at(resume.track.id);
+        VERIFY(facts.added==1700000000&&facts.nights==2&&facts.priorYear==2);
+        VERIFY(db.mixHistory(2027).at(resume.track.id).priorYear==1);
         db.clearHistory();
+        auto clearedFacts=db.mixHistory(2026).at(resume.track.id);
+        VERIFY(clearedFacts.added==facts.added&&!clearedFacts.nights&&!clearedFacts.priorYear);
+        db.save({{L"osuMap:42",L"7"},{L"osuAudio",L"private path"},{L"osuLastSong",L"5"},
+                 {L"osuOther",L"keep"},{L"ordinary",L"preserve"}});
+        db.beginPluginErase("native-osu");
+        db.finishPluginErase("native-osu",true); // interrupted before profile commit
+        VERIFY(db.resume().settings.at(L"osuMap:42")==L"7");
+        db.beginPluginErase("native-osu");db.finishPluginErase("native-osu",false);
+        auto prefs=db.resume().settings;
+        VERIFY(!prefs.contains(L"osuMap:42")&&!prefs.contains(L"osuLastSong")&&!prefs.contains(L"osuAudio"));
+        VERIFY(!prefs.contains(L"erasePlugin.native-osu")&&prefs.at(L"osuOther")==L"keep"&&prefs.at(L"ordinary")==L"preserve");
+        VERIFY(!db.mixHistory(2026).empty());
+        db.beginPluginErase("native-smart-mix");db.finishPluginErase("native-smart-mix",false);
+        VERIFY(db.mixHistory(2026).empty()&&!db.resume().settings.contains(L"erasePlugin.native-smart-mix"));
         auto cleared=db.resume();
         VERIFY(!cleared.track.plays&&!cleared.track.last&&cleared.track.liked&&cleared.track.title==resume.track.title);
         db.put({resume.track});

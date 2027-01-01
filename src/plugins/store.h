@@ -26,6 +26,10 @@ struct Bundle {
 struct Module;
 struct Package {
     std::string digest; // signed native package identity
+    std::string object; // SHA-256 of the manifest in a metadata-only offer
+    uint64_t bytes{};
+    unsigned fileCount{};
+    std::vector<std::string> services;
     std::shared_ptr<const Bundle> bundle;
     std::string id,name,author,version,description,category,license,changes,edition;
     std::string source,manifest;
@@ -42,22 +46,28 @@ struct Entry {
     Package offered,installed,prior;
     std::shared_ptr<Module> module;
     Values options;
-    bool enabled{},blocked{},panelOnly{},development{};
+    bool enabled{},blocked{},panelOnly{},development{},legacy{},installing{};
     std::string error,data,localBuild;
     Str title,note,button;
     std::array<Str,8> commands{};
     std::optional<uint32_t> accent;
-    const Package& display()const{return offered?offered:installed;}
+    const Package& display()const{
+        if(installed&&!legacy&&(!offered||installed.version==offered.version))return installed;
+        return offered?offered:installed;
+    }
     bool update()const;
     bool active()const;
     std::string option(const Option& o)const;
 };
 enum Operation {Browse,Installed,Updates,Details,Refresh,Install,Toggle,Remove,Rollback,
-    Configure,Source,Confirm,Cancel,Submit,AllOff,Command,Category,Report,ResetOptions,Overview,Preferences,Docs,Code,File,Choose,StationPlay,Gallery,PreviousFile,NextFile,RunCommand,SaveField,Tree,Categories,Panel,PanelAction,Studio,EditCopy};
+    Configure,Source,Confirm,Cancel,Submit,AllOff,Command,Category,Report,ResetOptions,Overview,Preferences,Docs,Code,File,Choose,StationPlay,Gallery,PreviousFile,NextFile,RunCommand,SaveField,Tree,Categories,Panel,PanelAction,Studio,EditCopy,OpenFont,PickFont,Smart};
 struct PanelItem {
     std::string kind;
     Str label,body;
     int slot{};
+};
+struct Removal {
+    std::string id,current,prior,localBuild;
 };
 struct Store {
     std::vector<Entry> entries;
@@ -65,10 +75,19 @@ struct Store {
     unsigned revision{};
     bool ready{},busy{},safe{};
     fs::path market;
+    std::vector<Removal> removals;
+    // Receives the relative path of each actual Store read. No tokens or URLs.
+    std::function<void(std::string_view)> onRequest;
+    void refresh(const fs::path& root,std::stop_token stop={});
+    std::string fetch(std::string_view path,size_t limit,std::stop_token stop)const;
+    std::string object(std::string_view sha,size_t limit,std::stop_token stop)const;
+    void resolve(Entry& entry,std::stop_token stop)const;
+    void mergeIndex(std::string_view raw);
+    std::string indexIdentity;
     void refreshMarket();
     void mergeMarket(std::string_view raw);
     void commit(const fs::path& root,std::stop_token stop={});
-    void prepareModules(const fs::path& root,bool install,std::stop_token stop={});
+    void prepareModules(const fs::path& root,bool strict,std::stop_token stop={});
     std::shared_ptr<Module> module(std::string_view id){
         auto e=find(id);
         return !safe&&e&&e->active()?e->module:nullptr;
@@ -95,8 +114,7 @@ struct Store {
 };
 constexpr size_t catalogLimit=2*1024*1024;
 std::string_view bundled();
-std::string_view bundledMarket();
-std::string_view nativeManifest();
+
 unsigned apiLevel();
 void save(const fs::path& root,const std::string& data);
 std::string read(const fs::path& path,size_t limit);

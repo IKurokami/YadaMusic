@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
 #include "ui/plugin_tree.h"
+#include "art.h"
 #include "plugins/views.h"
 #include "plugins/market.h"
 #include "ui/sur.h"
@@ -8,6 +9,25 @@
 
 namespace pm {
 static void pluginBadge(Canvas& canvas,const plugins::Package& package,Rect r){
+    if(package.id=="native-spotify"){
+        canvas.gradient(r,r.w*.22f,Color::rgb(0x1ed760),Color::rgb(0x0b6b2f),true);
+        const float cx=r.cx(),cy=r.cy(),s=std::min(r.w,r.h)/20.f;
+        const auto ink=Color::rgb(0xffffff);
+        canvas.quadratic({cx-4.8f*s,cy-2.6f*s},{cx+.2f*s,cy-4.8f*s},{cx+5.1f*s,cy-1.7f*s},1.75f*s,ink);
+        canvas.quadratic({cx-4.0f*s,cy+.6f*s},{cx+.1f*s,cy-1.3f*s},{cx+4.1f*s,cy+1.4f*s},1.55f*s,ink);
+        canvas.quadratic({cx-3.1f*s,cy+3.6f*s},{cx,cy+2.1f*s},{cx+3.1f*s,cy+4.1f*s},1.3f*s,ink);
+        return;
+    }
+    if(package.id=="native-smart-mix"){
+        canvas.gradient(r,r.w*.22f,Color::rgb(0x9980ff),Color::rgb(0x4020b6),true);
+        canvas.icon(ic::tune,r,r.w*.65f,Color::rgb(0xffffff),true);
+        return;
+    }
+    if(package.id=="native-fonts"){
+        canvas.gradient(r,r.w*.22f,Color::rgb(0xff9569),Color::rgb(0xc22c71),true);
+        canvas.text(L"Aa",r,r.w*.57f,Color::rgb(0xffffff),620,Mid,SerifFace);
+        return;
+    }
     if(package.id=="native-remote"){
         canvas.gradient(r,r.w*.22f,Color::rgb(0x50d9ed),Color::rgb(0x1650df),true);
         canvas.icon(ic::devices,r,r.w*.64f,Color::rgb(0xffffff),true);
@@ -195,7 +215,18 @@ void App::storeRefresh(Action act,Rect r,Color base,Color ink){
     canvas.rotatingIcon(ic::refresh,r,canvas.bigSur?19:18,ink,turn);
 }
 
+bool studioIcons::draw(Canvas& canvas,Rect area,Icon index,float size){
+    constexpr size_t key=0x5941444153544943ull;
+    if(!canvas.hasSprite(key)){
+        auto sheet=decodeArtwork(png(),columns*cell);
+        if(sheet.width!=columns*cell||sheet.height!=rows*cell)return false;
+        canvas.uploadSprite(key,std::move(sheet));
+    }
+    return canvas.sprite(key,area.center(size,size),columns,rows,index,1.f);
+}
+
 #include "plugin_code.inl"
+#include "font_settings.inl"
 #include "plugin_studio.inl"
 void App::pluginStore(){
     if(extensions.section==plugins::Code&&extensions.confirm==plugins::Cancel){
@@ -314,17 +345,22 @@ void App::pluginPage(float x,float& y,float w,View search){
         y+=73;
         if(s.confirm!=ext::Cancel){
             const bool removing=s.confirm==ext::Remove;
-            line(removing?L"Remove plugin and its settings?":L"Review access",33,true);
+            line(removing?L"Remove plugin and its data?":L"Review access",33,true);
+            if(removing)paragraph(e.development?
+                L"The installed build and its settings will be deleted. Your source project stays in Plugin Studio.":
+                L"This deletes the installed files, previous version, local settings and plugin data for this profile. This cannot be undone.");
+            else if(p.bytes)paragraph(std::format(L"{} KB · {}",(p.bytes+1023)/1024,
+                s.market.empty()?L"Download from GitHub after confirmation":L"Install from your local offline kit"));
             if(!removing){
                 if(p.allows("native"))paragraph(L"Native C++ runs with full access to the player and your Windows account. Enable only trusted packages.");
                 paragraph(wide(p.description));
                 access(p,e.installed?&e.installed:nullptr);
                 paragraph(L"Only install plugins you trust. You can disable a plugin at any time.");
-                if(p.allows("native"))item(ext::Code,L"View plugin source");
+                if(p.allows("native")&&p.bundle)item(ext::Code,L"View plugin source");
                 else if(p.review>=0)item(ext::Source,L"View source on GitHub");
             }
             item(ext::Confirm,removing?L"Remove plugin":s.confirm==ext::Rollback?L"Restore previous version":
-                 e.installed?L"Install update":L"Install and enable",!removing,0,removing);
+                 e.installed&&!e.legacy?L"Install update":p.bytes&&s.market.empty()?L"Download and enable":L"Install and enable",!removing,0,removing);
             item(ext::Cancel,L"Cancel");
             return;
         }

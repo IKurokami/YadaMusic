@@ -87,20 +87,80 @@ Control& UI::node(Action act,Rect r,View name,bool selected){
     }
     return n;
 }
+namespace {
+// Deterministic per-card physical hash (mass, responsiveness, parallax bias) from control key.
+uint64_t splitMix64(uint64_t x){
+    x+=0x9e3779b97f4a7c15ull;
+    x=(x^(x>>30))*0xbf58476d1ce4e5b9ull;
+    x=(x^(x>>27))*0x94d049bb133111ebull;
+    return x^(x>>31);
+}
+float cardUnit(int key,uint64_t salt){
+    return float(splitMix64(uint64_t(uint32_t(key))^salt)&0xffffull)/65535.f;
+}
+struct NeighborField {
+    int key=0;
+    float cx=0,cy=0,radius=260.f;
+    float strength=0,dirX=0,dirY=0;
+    double stamp=-10.;
+};
+static NeighborField gNeighborField;
+}
 void UI::followPointer(Control& n,Rect r){
     r=screen(r);
-    bool inside=!reduce&&!touching&&r.has(mx,my)&&!modal;
-    n.tiltX.to(inside?std::clamp(2*(mx-r.cx())/r.w,-1.f,1.f):0);
-    n.tiltY.to(inside?std::clamp(2*(my-r.cy())/r.h,-1.f,1.f):0);
-    tick(n.tiltX,{510,.88},.002);tick(n.tiltY,{510,.88},.002);
+    const bool activeInput=!reduce&&!touching&&!modal&&!previewScope;
+    const bool inside=activeInput&&r.has(mx,my);
+    // Distinct per-card physics: lighter cards feel crisper, heavier cards feel grounded,
+    // all using negative bounce (-0.15 -> overdamped 1.15) for silky zero-overshoot settle.
+    const float mass=0.78f+0.54f*cardUnit(n.key,0x51a7f319u);
+    const float stiffness=460.f/mass;
+    constexpr double kNegBounce=-0.15;
+    const Token cardToken{double(stiffness),1.0-kNegBounce};
+    float targetX=0.f,targetY=0.f;
+    if(inside){
+        targetX=std::clamp(2*(mx-r.cx())/std::max(1.f,r.w),-1.f,1.f);
+        targetY=std::clamp(2*(my-r.cy())/std::max(1.f,r.h),-1.f,1.f);
+        const float pressBoost=(pressed==n.key)?0.55f:0.f;
+        gNeighborField.key=n.key;
+        gNeighborField.cx=r.cx();
+        gNeighborField.cy=r.cy();
+        gNeighborField.radius=std::clamp(std::max(r.w,r.h)*2.6f,200.f,460.f);
+        gNeighborField.strength=std::clamp(0.45f+pressBoost+0.25f*n.hover.unit(),0.f,1.2f);
+        gNeighborField.dirX=targetX;
+        gNeighborField.dirY=targetY;
+        gNeighborField.stamp=clock;
+    }else if(activeInput&&gNeighborField.key!=0&&gNeighborField.key!=n.key){
+        const double age=clock-gNeighborField.stamp;
+        if(age>=0.&&age<0.28){
+            const float fade=float(std::clamp(1.0-age/0.28,0.0,1.0));
+            const float vx=r.cx()-gNeighborField.cx;
+            const float vy=r.cy()-gNeighborField.cy;
+            const float dist=std::hypot(vx,vy);
+            if(dist>1.f&&dist<gNeighborField.radius){
+                const float falloff=1.f-dist/gNeighborField.radius;
+                const float w=falloff*falloff*fade*gNeighborField.strength/mass;
+                const float nx=vx/dist,ny=vy/dist;
+                // Coupled magnetic push + directional shear from the hovered/pressed neighbor.
+                targetX=std::clamp(nx*0.36f*w+gNeighborField.dirX*0.20f*w,-0.72f,0.72f);
+                targetY=std::clamp(ny*0.36f*w+gNeighborField.dirY*0.20f*w,-0.72f,0.72f);
+            }
+        }else if(hot==0&&age>=0.28){
+            gNeighborField.key=0;
+            gNeighborField.strength=0.f;
+        }
+    }
+    n.tiltX.to(targetX);
+    n.tiltY.to(targetY);
+    tick(n.tiltX,cardToken,.002);
+    tick(n.tiltY,cardToken,.002);
 }
-void UI::titleLine(Control& n,View text,Rect box,float font,Color ink,int weight){
+void UI::titleLine(Control& n,View text,Rect box,float font,Color ink,int weight,int face){
     if(!n.caption.w){n.caption=screen(box);n.captionSize=font*pose.scale;n.captionWeight=weight;}
     // Long metadata stays still while browsing. Hover to read the hidden
     // portion without growing the card or shifting the neighbouring controls.
     double elapsed=clock-hoverStart-.6;
     if(!reduce&&!touching&&n.key==hot&&elapsed>0&&box.w>40){
-        float width=canvas.text(text,{0,0,32000,box.h},font,{},weight)+3;
+        float width=canvas.text(text,{0,0,32000,box.h},font,{},weight,Left,face)+3;
         if(width>box.w+3){
             float overflow=width-box.w;
             double duration=std::clamp(double(overflow/45),.85,18.);
@@ -108,11 +168,11 @@ void UI::titleLine(Control& n,View text,Rect box,float font,Color ink,int weight
             float pos=float(std::clamp(std::min(phase,duration*2+1-phase)/duration,0.,1.));
             float offset=overflow*pos*pos*(3-2*pos);
             canvas.clip(box);
-            canvas.text(text,{box.x-offset,box.y,width,box.h},font,ink,weight);
+            canvas.text(text,{box.x-offset,box.y,width,box.h},font,ink,weight,Left,face);
             canvas.unclip();moving=true;return;
         }
     }
-    canvas.text(text,box,font,ink,weight);
+    canvas.text(text,box,font,ink,weight,Left,face);
 }
 void UI::toggle(Rect r,Control& n){
     if(nativeUI&&!previewScope)if(auto el=nativeUI->find(n.key)){
@@ -153,6 +213,14 @@ void UI::state(Control& n,Rect r,float radius,Color c,bool overlay){
 }
 void UI::animatedIcon(const Control& n,wchar_t glyph,Rect b,float size,Color ink,bool filled){
     if(!glyph)return;
+    if(glyph==0xf803){
+        const float cx=b.cx(),cy=b.cy(),s=size/20.f;
+        canvas.arc(cx,cy,8.3f*s,-1.57f,6.2832f,1.45f*s,ink);
+        canvas.quadratic({cx-4.8f*s,cy-2.5f*s},{cx+.2f*s,cy-4.7f*s},{cx+5.1f*s,cy-1.7f*s},1.55f*s,ink);
+        canvas.quadratic({cx-4.0f*s,cy+.7f*s},{cx+.1f*s,cy-1.2f*s},{cx+4.1f*s,cy+1.4f*s},1.35f*s,ink);
+        canvas.quadratic({cx-3.1f*s,cy+3.6f*s},{cx,cy+2.2f*s},{cx+3.1f*s,cy+4.2f*s},1.15f*s,ink);
+        return;
+    }
     if(glyph==ic::favorite&&n.action.type==A::Like){
         if(!canvas.bigSur){
             float t=n.select.unit();

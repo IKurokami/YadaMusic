@@ -111,6 +111,13 @@ void App::overlay(DialogLayer& layer,size_t level){
     // level keeps its own control identities as children open and close.
     if(!exit)blockBelow();
     scope=40+int(level);
+    if(showing==Dialog::FontPicker||showing==Dialog::MixChoice){
+        if(showing==Dialog::MixChoice)smartMenu(layer,active);
+        else fontMenu(layer,active);
+        if(exit)visible.resize(priorCount);
+        else if(sheet.unit()<.36f)visible.clear();
+        return;
+    }
     if(showing==Dialog::Endpoint&&guide.active){
         devicePanel(layer,dialogSource);
         if(exit)visible.resize(priorCount);

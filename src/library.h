@@ -9,11 +9,14 @@
 #include <deque>
 #include <condition_variable>
 #include <unordered_set>
+#include <unordered_map>
 
 struct sqlite3;
 namespace pm {
 using Settings=std::map<Str,Str>;
 using Lists=std::map<Str,Ids>;
+struct MixActivity {int64_t added{};unsigned nights{},priorYear{};};
+using MixHistory=std::unordered_map<Id,MixActivity>;
 using Paths=std::vector<fs::path>;
 using Call=std::function<void()>;
 class Worker {
@@ -127,6 +130,12 @@ public:
     void remove(Id id);
     void removeLocal(const Ids& ids);
     void clearHistory();
+    void recordMix(const Ids&,int year,int64_t added,bool night);
+    MixHistory mixHistory(int year);
+    void removeMixHistory();
+    void beginPluginErase(std::string_view id);
+    void finishPluginErase(std::string_view id,bool installed);
+    static bool osuPreference(View key);
     void save(const Settings&);
     enum class Cleanup {Immediate,Deferred};
     void playlist(const Str& name,const Ids& ids,bool erase=false,const std::vector<Track>& metadata={},

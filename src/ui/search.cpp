@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ui/app.h"
 #include "ui/search_title.h"
+#include "plugins/views.h"
+
+namespace pm::spotifyui {
+int searchSource();
+uint8_t sourceBadgeForSlot(int slot);
+int feedInserting(int domain);
+float feedInsertProgress(int domain, double dt, bool reduce, bool& outAnimating);
+float searchInsertFactor(int slot, int inserting, float baseT);
+}
 
 namespace pm {
 namespace {
@@ -19,7 +28,9 @@ Str byline(const yt::Entry& e){
 float App::searchHeading(bool local){
     float x=mainRect.x+24,y=pageContent().y+19,w=mainRect.w-48;
     bool stack=w<471,miniSource=w<576&&!stack;
-    float sources=std::min(w-3,miniSource?209.f:268.f);
+    bool spSearch=spotifyActive()&&spotify.searchMode&&!local;
+    const int srcMode=spotifyActive()?(local?3:spSearch?2:spotifyui::searchSource()):1;
+    float sources=std::min(w-3,spotifyActive()?(miniSource?312.f:448.f):(miniSource?209.f:268.f));
     auto target=Rect{x+2,y,stack?w-3:w-sources-16,43};
     float size=w>636?31.f:26.f;
     auto& i=island;
@@ -30,14 +41,21 @@ float App::searchHeading(bool local){
     if(!i.title.flying)canvas.text(i.submitted.empty()?View(L"Search"):View(i.submitted),
         target,size,theme.ink,725,Left,0,false,-size*.015f);
     if(stack)y+=48;
-    if(dest.music)connected({stack?x:x+w-sources,y+2,sources,40},{
+    if(spotifyActive()){
+        connected({stack?x:x+w-sources,y+2,sources,40},{
+            {{A::Spotify,Id(105),0},miniSource?wchar_t{}:ic::auto_awesome,L"All",srcMode==0,Tone::Surface,true,0.72f},
+            {{A::Spotify,Id(105),1},miniSource?wchar_t{}:ic::play_circle,miniSource?L"YTM":L"YouTube Music",srcMode==1,Tone::Surface,true,1.25f},
+            {{A::Spotify,Id(105),2},miniSource?wchar_t{}:plugins::views::spotifySymbol,L"Spotify",srcMode==2,Tone::Surface,true,0.88f},
+            {{A::Spotify,Id(105),3},miniSource?wchar_t{}:ic::library_music,L"Library",srcMode==3,Tone::Surface,true,0.84f}
+        },false,miniSource?11.5f:13.f);
+    }else if(dest.music)connected({stack?x:x+w-sources,y+2,sources,40},{
         {{A::SearchSource,0},miniSource?wchar_t{}:ic::play_circle,L"YouTube Music",!local,Tone::Surface,true,1.5f},
         {{A::SearchSource,1},miniSource?wchar_t{}:ic::library_music,L"Library",local,Tone::Surface,true}
     },false,miniSource?12.5f:13.5f);
     if(local)barTools=Tools::Sort;
     y+=56;
     if(roomSearch())return roomSearchTools(x,y,w);
-    if(local)return y;
+    if(local||spSearch)return y;
     auto& page=*dest.music;
     auto category=page.query.filter;
     auto resolved=page.result->appliedFilter.value_or(category);
@@ -136,7 +154,10 @@ void App::searchHero(Rect r,size_t index,bool local,groups::Corners corners){
     auto stamp=Rect{r.x+pad-1,r.y+(dense?13:21),22,24};
     canvas.rotatingIcon(local?ic::library_music:ic::auto_awesome,stamp,20,ink,-15*hotness,true);
     float tw=photo.x-r.x-pad-std::max(14.f,d*.132f);
-    canvas.text(local?L"In your library":L"Top result",{stamp.r()+6,stamp.y,tw-23,24},13,ink,660);
+    const uint8_t srcBadge=(!local&&spotifyActive()&&spotifyui::searchSource()==0)?spotifyui::sourceBadgeForSlot(slot):uint8_t(0);
+    View topLabel=local?L"In your library":srcBadge==3?L"Top result  ·  YTM & Spotify":
+        srcBadge==2?L"Top result  ·  Spotify":L"Top result";
+    canvas.text(topLabel,{stamp.r()+6,stamp.y,tw-23,24},13,ink,660);
     float h=dense?37.f:43.f;
     float actionTop=r.b()-h-(dense?14:20);
     float titleTop=stamp.b()+4,room=actionTop-titleTop-30;
@@ -202,6 +223,15 @@ void App::searchTrack(Rect r,size_t index,int rank,groups::Ends outline){
         right-=57;
         canvas.text(timeText(entry.seconds),{right,r.y,47,r.h},13,theme.sub,550,Right);
     }
+    const uint8_t srcBadge=(spotifyActive()&&spotifyui::searchSource()==0)?spotifyui::sourceBadgeForSlot(slot):uint8_t(0);
+    if((srcBadge==2||srcBadge==3)&&r.w>480){
+        right-=24;
+        Rect mark{right,r.cy()-9,18,18};
+        Color bg=srcBadge==3?theme.accent.alpha(.18f):theme.ink.alpha(.08f);
+        canvas.circle(mark.cx(),mark.cy(),9,bg);
+        canvas.icon(plugins::views::spotifySymbol,mark,12.5f,srcBadge==3?theme.accent:theme.sub,true);
+        right-=4;
+    }
     auto x=photo.r()+12+hover;
     titleLine(n,entry.title,{x,r.cy()-23,right-x-9,24},15.5f,ink,665);
     auto sub=byline(entry);
@@ -254,6 +284,12 @@ void App::searchTile(Rect r,size_t index,groups::Corners corners){
         canvas.box(time,8,Color::rgb(0).alpha(.77f));
         canvas.text(timeText(e.seconds),time,12.5f,Color::rgb(0xffffff),595,Mid);
     }
+    const uint8_t srcBadge=(spotifyActive()&&spotifyui::searchSource()==0)?spotifyui::sourceBadgeForSlot(slot):uint8_t(0);
+    if(!video&&(srcBadge==2||srcBadge==3)){
+        Rect badge{source.x+7,source.y+7,22,22};
+        canvas.circle(badge.cx(),badge.cy(),11,srcBadge==3?theme.accent.alpha(.90f):Color::rgb(0x0b0e14).alpha(.72f));
+        canvas.icon(plugins::views::spotifySymbol,badge,13.5f,srcBadge==3?theme.onAccent:Color::rgb(0xffffff),true);
+    }
     auto width=inner.w-(video?40:2);
     Rect caption{inner.x+1,source.b()+7,width,22};
     canvas.text(e.title,caption,15.5f,ink,680);
@@ -276,11 +312,18 @@ float App::searchResults(float x,float y,float w){
         y+=76;
     }
     auto& hits=search.featured;
+    const bool spCombined=spotifyActive()&&spotifyui::searchSource()==0;
+    bool spInsertMoving=false;
+    const int spInserting=spCombined?spotifyui::feedInserting(1):0;
+    const float spBaseT=spCombined&&spInserting?spotifyui::feedInsertProgress(1,0,reduce,spInsertMoving):1.f;
+    auto slotReveal=[&](int slot,float base){
+        return spInserting?std::min(base,spotifyui::searchInsertFactor(slot,spInserting,spBaseT)):base;
+    };
     if(!hits.empty()){
         SearchLead lead(w,hits.size()-1);
         Rect r{x,y,lead.width,lead.height};
         if(visibleAt(y,r.h)){
-            auto animation=motion(r,arrivals[0].unit());
+            auto animation=motion(r,slotReveal(int(hits[0]),arrivals[0].unit()));
             groups::Corners heroCorners=hits.size()==1?groups::Corners{{28,28},{28,28}}:
                 lead.split?groups::Corners{{28,7},{28,7}}:groups::Corners{{28,28},{7,7}};
             searchHero(r,hits[0],false,heroCorners);
@@ -290,7 +333,7 @@ float App::searchResults(float x,float y,float w){
         for(size_t j=1;j<hits.size();++j){
             Rect line{left,top,w+x-left,65};
             if(visibleAt(top,65)){
-                auto animation=motion(line,arrivals[j].unit());
+                auto animation=motion(line,slotReveal(int(hits[j]),arrivals[j].unit()));
                 searchTrack(line,hits[j],int(j),groups::ends(int(j-1),int(hits.size()-1),22,6));
             }
             top+=68;
@@ -372,12 +415,17 @@ float App::searchGroup(size_t g,float x,float y,float w){
         }
         auto first=std::max(0,int((scroller.y-offsetY-y)/step));
         auto last=std::min(lines,int((std::min(scroller.b()-offsetY-y,full)-1)/step)+1);
+        const bool spCombined=spotifyActive()&&spotifyui::searchSource()==0;
+        bool dummyAnim=false;
+        const int spInserting=spCombined?spotifyui::feedInserting(1):0;
+        const float spBaseT=spCombined&&spInserting?spotifyui::feedInsertProgress(1,0,reduce,dummyAnim):1.f;
         for(int line=first;line<last;++line){
             for(int col=0;col<cols;++col){
                 auto j=line*cols+col;
                 if(j>=count)break;
                 Rect tile{x+stride*col,y+line*step,width,height};
-                auto progress=std::min(line<compact?1.f:u,arrivals[std::min(size_t(j+1),arrivals.size()-1)].unit());
+                float baseProg=std::min(line<compact?1.f:u,arrivals[std::min(size_t(j+1),arrivals.size()-1)].unit());
+                float progress=spInserting?std::min(baseProg,spotifyui::searchInsertFactor(int(group[j]),spInserting,spBaseT)):baseProg;
                 auto animation=motion(tile,progress,float(j-compact*cols));
                 if(songs){
                     auto inColumn=std::min(u>0?lines:compact,(count-col+cols-1)/cols);

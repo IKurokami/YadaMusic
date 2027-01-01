@@ -1,5 +1,19 @@
 # YadaMusic changelog
 
+## Windows v2.8.1 · January 1, 2027
+
+[Full Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/YadaMusic-Full-2.8.1-Setup.exe) · [Lite Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/YadaMusic-Lite-2.8.1-Setup.exe) · [Full ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/YadaMusic-Full.zip) · [Lite ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/YadaMusic-Lite.zip) · [SHA-256](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.1/SHA256SUMS-Windows.txt)
+
+- **Catalog loading** appears in a floating status above the player. YouTube Music and Spotify share one indicator, keeping results, controls and scroll position in place during refresh. Reduce motion suppresses the spin and completion animation.
+- **[Plugin Store](plugins/README.md)** lists 11 signed, on-demand downloads on Full and nine on Lite. Review the package before confirming, disable it without another download, roll back one version offline or uninstall it with its private settings, sessions and data. A locked file is retried later.
+- **[Spotify 0.5.0](plugins/native/native-spotify)** adds an optional catalog. Playback still uses local files or YouTube Music matches. Use Open in Spotify for playback through Spotify.
+- **Plugin development** adds a [catalog service API](plugins/API.md) and reviewed packages with source archives and offline kits.
+- **Performance Studio setup** ships the scripts in Full. Install the optional Python environment and six model files with `.\studio\prepare-performance.ps1`.
+- **Manual decks on Full** gain Voice, Drums, Bass and Music faders, solo, mute, swaps, tone, echo, sidechain and vocal chop. Prepare local files on demand with HTDemucs or HTDemucs FT. Reuse cached stems and beat analysis on subsequent takes.
+- **Live performance** adds eight slices, roll, backspin, brake, echo, gate and slip jog. Beat This! supplies beat and downbeat markers. Key estimates, Camelot labels and suggested energy changes help plan transitions.
+- **Recording and export** save the stereo master and deck movements. Reopen takes, trim, remove one interior segment and export WAV, FLAC or a rendered two-deck MP4 from the [manual controls](docs/PerformanceStudio.md).
+- **Resource use** keeps separation and encoding outside the player process. A bounded queue moves recording writes off the audio callback. Video rendering reads automation incrementally.
+
 ## Windows v2.8.0 · December 31, 2026
 
 [Full Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Full-2.8.0-Setup.exe) · [Lite Setup](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Lite-2.8.0-Setup.exe) · [Full ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Full.zip) · [Lite ZIP](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/YadaMusic-Lite.zip) · [SHA-256](https://github.com/IKurokami/YadaMusic/releases/download/v2.8.0/SHA256SUMS-Windows.txt)

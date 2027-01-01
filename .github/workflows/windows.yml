@@ -75,8 +75,9 @@ jobs:
           if "${{ matrix.edition }}"=="Full" set FULL=ON
           if "${{ matrix.edition }}"=="Full" set EXTRA=osu_plugin osu_library_test
           cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DYADA_LYRIC_EFFECTS=%FULL% -DYADA_BUILD_OSU_PLUGIN=%FULL% || exit /b 1
-          cmake --build out --parallel 4 --target YadaMusic geometry_test physics_test plugin_views_test plugin_test plugin_market_test %EXTRA% || exit /b 1
-          ctest --test-dir out -R "^(plugins|plugin_views|geometry|interactions|osu_library)$" --output-on-failure || exit /b 1
+          cmake --build out --parallel 4 --target YadaMusic provider_notice_test catalog_layout_test geometry_test physics_test plugin_views_test plugin_test plugin_market_test store_lifecycle_test plugin_sdk_test local_plugins_test spotify_test scrobbler_test %EXTRA% || exit /b 1
+          ctest --test-dir out -R "^(provider_notice|catalog_layout|plugins|plugin_sdk|plugin_views|local_plugins|spotify|scrobbler|geometry|interactions|osu_library)$" --output-on-failure || exit /b 1
+          out\store_lifecycle_test.exe --online || exit /b 1
           cpack --config out/CPackConfig.cmake -C Release -B artifacts
       - uses: actions/upload-artifact@v4
         with:

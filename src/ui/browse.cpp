@@ -30,7 +30,10 @@ void App::body(){
     case Page::Tuner:tuner();break;
     case Page::Music:musicView();break;
     case Page::Liked:case Page::Playlists:case Page::Search:
-        if(dest.music&&!dest.music->local)musicView();else library();break;
+        if((dest.page==Page::Search&&spotify.searchMode&&spotifyActive())||
+           (dest.page==Page::Liked&&spotify.likedMode&&spotifyActive())||
+           (dest.page==Page::Playlists&&spotify.playlistsMode&&spotifyActive())||
+           (dest.music&&!dest.music->local))musicView();else library();break;
     case Page::Accounts:accounts();break;
     default:library();break;
     }
@@ -197,7 +200,7 @@ void App::row(Rect r,Id id,size_t index,bool inQueue,bool history,float progress
     }
     x+=2*n.hover.unit()-n.press.unit();
     auto by=inQueue?roomCredit(index,t.artist):artistSong&&t.artist==dest.title?t.album:t.artist;
-    titleLine(n,t.title,{x,r.cy()-(by.empty()?12.f:23.f),right-x-9,24},15.5f,selected?theme.onTint:theme.ink,660);
+    titleLine(n,t.title,{x,r.cy()-(by.empty()?12.f:23.f),right-x-9,24},15.5f,selected?theme.onTint:theme.ink,660,canvas.typography.song);
     if(queueRow&&!together.guest()&&index>playback.cursor&&index<playback.sourceStart())
         by=by.empty()?L"Queued":L"Queued · "+by;
     if(inQueue&&together.status.live)n.status=by;
@@ -293,7 +296,7 @@ void App::collections(float y){
         Rect art{r.x+pad,r.y+pad,artSide,artSide};
         if(!folderTile)art=art.inset(2*p);
         n.artwork=screen(art).intersect(hitClip);
-        auto playlist=dest.page==Page::Playlists?lists.find(g.title):lists.end();
+        auto playlist=dest.page==Page::Playlists&&!g.smartId?lists.find(g.title):lists.end();
         const auto& ids=playlist!=lists.end()?playlist->second:g.ids;
         bool liftingFolder=n.key==peek.key&&!peek.parent&&peek.stack.size()==1&&
             peek.stack.back().kind==PreviewKind::Folder&&folderTile;
@@ -343,11 +346,17 @@ void App::collections(float y){
         }else if(!ids.empty())albumCard(n,ids.front(),{},art,rad,0);else{
             canvas.box(art,rad,theme.tint);animatedIcon(n,dest.tab==Tab::Folders?ic::folder:ic::queue_music,art,54,theme.onTint);
         }
+        if(g.smartId){
+            auto badge=Rect{art.x+7,art.y+7,27,27};
+            canvas.box(badge,13.5f,Color::rgb(0x5942ce));
+            canvas.icon(ic::tune,badge,18,Color::rgb(0xffffff));
+        }
         if(sleeves){
             auto albumArtist=dest.tab==Tab::Albums&&!ids.empty()?song(ids.front()):nullptr;
             auto detail=albumArtist?albumArtist->artist:std::format(L"{} {}",ids.size(),ids.size()==1?L"song":L"songs");
             canvas.box(art,rad,Color::rgb(0).alpha(.18f*n.hover.unit()));
             titleLine(n,collectionName,{r.x,art.b()+5,d,21},14,theme.ink,590);
+            if(g.smartId)detail=L"Smart Mix · "+detail;
             canvas.text(detail,{r.x,art.b()+25,d,19},13,theme.sub,450);
             continue;
         }
@@ -356,7 +365,7 @@ void App::collections(float y){
         Rect caption{r.x+pad+2,r.y+pad+artSide+7,artSide-4,22};
         if(liftingFolder)n.caption=screen(caption);
         else titleLine(n,label,caption,15.5f,theme.ink,670);
-        canvas.text(std::format(L"{} {}",ids.size(),ids.size()==1?L"song":L"songs"),{r.x+pad+2,r.y+pad+artSide+30,artSide-4,20},13,theme.sub);
+        canvas.text((g.smartId?L"Smart Mix · ":L"")+std::format(L"{} {}",ids.size(),ids.size()==1?L"song":L"songs"),{r.x+pad+2,r.y+pad+artSide+30,artSide-4,20},13,theme.sub);
     }
     endScroll(y+((total+col-1)/col)*stride);
 }

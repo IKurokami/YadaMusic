@@ -1,12 +1,44 @@
 #include "ui/app.h"
+#include "plugins/views.h"
+
+namespace pm::spotifyui {
+bool historySpotify();
+void setInlineDispatch(int mode);
+}
 namespace pm {
 float App::librarySources(float x,float y,float w){
-    if(!dest.music||!accountSection(dest.page))return y;
-    bool local=dest.music->local;
-    connected({x,y,std::min(w,354.f),41},{
-        {{A::LibrarySource,0},ic::play_circle,L"YouTube Music",!local,Tone::Surface,true,1.08f},
-        {{A::LibrarySource,1},ic::library_music,L"On this device",local,Tone::Surface,true}
-    },false,w<355?13.f:14.f);
+    if(dest.page==Page::Library){
+        if(!spotifyActive())return y;
+        connected({x,y,std::min(w,312.f),41},{
+            {{A::Spotify,Id(spotifyui::Op::LibrarySource),0},ic::library_music,L"On this device",!spotify.libraryMode,Tone::Surface,true},
+            {{A::Spotify,Id(spotifyui::Op::LibrarySource),1},plugins::views::spotifySymbol,L"Spotify",spotify.libraryMode,Tone::Surface,true}
+        },false,w<340?12.5f:13.5f);
+        return y+55;
+    }
+    if(dest.page==Page::History){
+        if(!spotifyActive())return y;
+        connected({x,y,std::min(w,312.f),41},{
+            {{A::Spotify,Id(107),0},ic::history,L"On this device",!spotifyui::historySpotify(),Tone::Surface,true},
+            {{A::Spotify,Id(107),1},plugins::views::spotifySymbol,L"Spotify",spotifyui::historySpotify(),Tone::Surface,true}
+        },false,w<340?12.5f:13.5f);
+        return y+55;
+    }
+    if(!dest.music&&!spotifyActive())return y;
+    if(!accountSection(dest.page))return y;
+    bool spOn=(dest.page==Page::Liked?spotify.likedMode:spotify.playlistsMode)&&spotifyActive();
+    bool local=!spOn&&(!dest.music||dest.music->local);
+    if(spotifyActive()){
+        connected({x,y,std::min(w,460.f),41},{
+            {{A::LibrarySource,0},ic::play_circle,L"YouTube Music",!local&&!spOn,Tone::Surface,true,1.15f},
+            {{A::Spotify,Id(dest.page==Page::Liked?spotifyui::Op::LikedSource:spotifyui::Op::PlaylistsSource),1},plugins::views::spotifySymbol,L"Spotify",spOn,Tone::Surface,true,0.95f},
+            {{A::LibrarySource,1},ic::library_music,L"On this device",local,Tone::Surface,true,1.05f}
+        },false,w<420?12.f:13.f);
+    }else if(dest.music){
+        connected({x,y,std::min(w,354.f),41},{
+            {{A::LibrarySource,0},ic::play_circle,L"YouTube Music",!local,Tone::Surface,true,1.08f},
+            {{A::LibrarySource,1},ic::library_music,L"On this device",local,Tone::Surface,true}
+        },false,w<355?13.f:14.f);
+    }
     return y+55;
 }
 float App::collectionIntro(float x,float y,float w){
@@ -85,6 +117,19 @@ void App::library(){
     barTools=Tools::Library;
     y=pageContent().y+(canvas.bigSur?10.f:60.f);
     y=librarySources(x,y,w);
+    if(page==Page::Library&&spotify.libraryMode&&spotifyActive()){
+        beginScroll(y);
+        spotifyInlineLibrary(x,y,w);
+        endScroll(y+10);
+        return;
+    }
+    if(page==Page::History&&spotifyui::historySpotify()&&spotifyActive()){
+        beginScroll(y);
+        spotifyui::setInlineDispatch(1);
+        spotifyInlineLibrary(x,y,w);
+        endScroll(y+10);
+        return;
+    }
     if(page==Page::Library&&!librarySidebar){
         constexpr View names[]={L"Songs",L"Albums",L"Artists",L"Folders",L"Genres"};
         constexpr wchar_t icons[]={ic::music_note,ic::album,ic::artist,ic::folder,ic::piano};
@@ -107,6 +152,7 @@ void App::library(){
         else if(page==Page::Queue)empty(ic::queue_music,L"Your queue is empty",L"Play a song or add one from your library.",{A::Nav,Id(Page::Library)},L"Open library");
         else if(page==Page::History)empty(ic::history,L"No listening history",L"Songs you play will appear here.");
         else if(page==Page::Duplicates)empty(ic::check_circle,L"No duplicates",L"No songs share a title and artist.");
+        else if(dest.smartId&&smart)empty(ic::tune,L"No matching songs",L"Change your rules or add music to your library.",{A::Plugin,plugins::Smart,2},L"Edit Smart Mix");
         else if(dest.playlist)empty(ic::queue_music,L"Start your playlist",L"Pick songs from your library.",A::AddList,L"Add songs");
         else empty(ic::library_music,L"Add your music",L"Drop a folder here or choose files from your PC.",A::Import,L"Add music");
         return;

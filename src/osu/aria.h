@@ -3,18 +3,11 @@
 #include "osu/library.h"
 #include "osu/component.h"
 #include "canvas.h"
-#include <mutex>
-#include <set>
+#include "plugins/surface.h"
 namespace pm::osu {
 // The Rust renderer is created, used and normally retired on the Pulse worker.
 // Only the UI thread owns the presentation bitmap and queue state.
 struct Aria {
-    using Create=void* (*)(const char*,const char*,uint32_t,uint32_t);
-    using Render=bool (*)(void*,double,uint8_t*,size_t);
-    using Destroy=void (*)(void*);
-    void* player{};
-    Render render{};
-    Destroy destroy{};
     Difficulty map;
     UINT width{},height{};
     double presented=-1,resizeTime{};
@@ -24,50 +17,18 @@ struct Aria {
     Pixels pixels;
 
 
+    // Destroy the process before releasing the verified package lease.
     std::shared_ptr<void> lease;
-    ~Aria(){if(player)destroy(player);}
-    Aria()=default;
-    Aria(const Aria&)=delete;
-    Aria& operator=(const Aria&)=delete;
-
-    bool init(const Difficulty& choice,UINT w,UINT h,const fs::path& provider){
-        if(!w||!h||uint64_t(w)*h>33554432)return false;
-        struct Api { Create create; Render frame; Destroy release; };
-        const Api api=[&]{
-            auto path=provider/L"pulse_aria.dll";
-            auto dll=LoadLibraryExW(path.c_str(),nullptr,
-                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
-            if(!dll){
-                auto code=GetLastError();
-                std::error_code ec;
-                if(!fs::exists(path,ec)&&!ec)
-                    throw ComponentError("Missing pulse_aria.dll. Reinstall the osu plugin.");
-                throw ComponentError(std::format("Cannot load pulse_aria.dll (Windows {}).",code));
-            }
-            Api a{reinterpret_cast<Create>(GetProcAddress(dll,"pulse_create")),
-                  reinterpret_cast<Render>(GetProcAddress(dll,"pulse_frame")),
-                  reinterpret_cast<Destroy>(GetProcAddress(dll,"pulse_destroy"))};
-            if(!a.create||!a.frame||!a.release){
-                FreeLibrary(dll);
-                throw ComponentError("Incompatible pulse_aria.dll. Update the osu plugin.");
-            }
-            // Aria uses process-wide graphics and Rayon worker callbacks.
-            // Keep one reference per verified package until process exit.
-            static std::mutex mutex;
-            static std::set<HMODULE> loaded;
-            std::lock_guard guard(mutex);
-            if(!loaded.insert(dll).second)FreeLibrary(dll);
-            return a;
-        }();
-        render=api.frame;destroy=api.release;
+    plugins::Surface surface;
+    bool init(const Difficulty& choice,UINT w,UINT h,const fs::path& worker,std::stop_token stop={}){
+        if(worker.empty())throw ComponentError("Update the osu plugin to use the isolated Pulse renderer.");
         map=choice;width=w;height=h;
-        player=api.create(utf8(map.chart).c_str(),utf8(map.background).c_str(),w,h);
-        return player!=nullptr;
+        return surface.open(worker,utf8(map.chart),utf8(map.background),w,h,stop);
     }
-    bool frame(double ms,Pixels& data){
+    bool frame(double ms,Pixels& data,std::stop_token stop={}){
         data.width=width;data.height=height;
         data.data.resize(size_t(width)*height);
-        return player&&render(player,ms,reinterpret_cast<uint8_t*>(data.data.data()),4*data.data.size());
+        return surface.render(ms,data.data.data(),4*data.data.size(),stop);
     }
     void present(Canvas& canvas,Rect r){
         auto dc=canvas.context();

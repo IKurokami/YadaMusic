@@ -63,7 +63,8 @@ struct App::PluginHost {
     std::map<std::string,size_t> imageKeys;
     std::set<std::string> warmed;
 };
-void App::pluginStop(){
+void App::pluginStop(plugins::Store* next){
+    retireCatalog(next);
     stopPluginLoop();
     if(hwnd)KillTimer(hwnd,plugins::controllerTimer);
     if(hwnd)KillTimer(hwnd,plugins::heartbeatTimer);
@@ -86,6 +87,8 @@ void App::pluginStop(){
 void App::pluginsChanged(){
     if(!extensions.ready)return;
     bindNativePlugins();
+    applyFonts();
+    smartChanged();
     if(extensions.section==plugins::Panel&&!extensions.module(extensions.selected))extensions.section=plugins::Overview;
     bool lua=false;
     for(auto& e:extensions.entries){

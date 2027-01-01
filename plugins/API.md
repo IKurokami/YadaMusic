@@ -55,24 +55,8 @@ The [runtime](../src/plugins/runtime.cpp) caps the Lua allocator at 2 MiB per in
 
 ## Native extensions
 
-The [C++ view API](NATIVE-VIEWS.md) adds titlebar accessories, queries, styling, custom painting and click handling to both Windows editions. The [Titlebar Volume source](native/native-titlebar/plugin.inl) is an opt-in build example.
+Native packages use API 2 metadata, `native` permission and the Windows x64 ABI 1 entry point `YadaPluginV1`. [Titlebar Volume](native/native-titlebar/plugin.cpp) demonstrates event handling and [view registration](NATIVE-VIEWS.md). Use [panel UI](PANEL-UI.md) for settings or content and [live operations](sdk/LIVE.md) for audio, playback and room events. Each call has a bounded lifetime. Copy borrowed data before returning and keep blocking work off the UI thread.
 
-For separately built C++ plugins see the [Windows Store SDK](MARKET.md). The following instructions apply to built-in modules only. Only application maintainers should integrate trusted native code. A compiled extension has the app's privileges, including access to private `App` state through friendship. Memory corruption and hangs can affect the whole player. Never compile an unreviewed submission. No remote catalog or Lua script can register a new native module.
+Windows 2.8.1 supports optional service contracts for provider-owned data, catalog requests, font roles, smart playlist selection and supervised render workers. See [the provider contracts](DEVELOPMENT.md#implement-a-provider) and [public C headers](sdk/yada_providers.h). The manifest names required services. An incompatible host refuses activation.
 
-1. Place the manifest and `plugin.inl` under `plugins/native/native-<id>`. Use API 2, the `native` permission and `"source": "built-in"`. Supply the normal fields and set review to the reviewed PR number. Bump the manifest version on code changes to require fresh user activation.
-2. Add the directory to the explicit list in [Community.cmake](../cmake/Community.cmake). Include the reviewed specialization of `pm::plugins::Native<Tag>` in [native_plugins.cpp](../src/ui/native_plugins.cpp) and add its type to `Modules`. The static `id` must match the manifest.
-3. Use the optional static callbacks below. Keep them fast on the UI thread. Guard Full-only features with `YADA_FULL`. Never retain an Entry reference across a callback or block rendering. Release resources at shutdown. Callback recursion is suppressed.
-4. Rebuild [the player](../README.md) and run `plugin_test` for both editions. Native changes ship only in application builds. Older native manifests are skipped when the compiled manifest changes.
-
-```cpp
-static void event(App&, const Entry&, std::string_view); // includes startup and shutdown
-static bool action(App&, const Entry&, Action&);          // true consumes the action
-static void message(App&, const Entry&, UINT, WPARAM, LPARAM);
-static void source(App&, const Entry&, const Track&, pm::Source&); // assign a resolver or stream
-static void theme(App&, const Entry&, Theme&);             // before palette animation
-static void layout(App&, const Entry&, Rect&);             // content area before body
-static void paint(App&, const Entry&);                    // draw with the app canvas
-static void volume(App&, const Entry&, float&);           // before clamping
-```
-
-Full supports the optional external [osu module](native/native-osu/README.md). Native plugins start disabled until explicitly installed. A module can use the existing resolver contract to bind a provider, or draw new components on the player canvas. Keep the window observer synchronous, never retain message pointers and avoid work on every pointer event. The Store and Settings section actions bypass the native action filter for recovery. This is a source API tied to each app build. Separate signed DLLs use the public V1 ABI instead of this private interface.
+[Build and distribute a plugin](MARKET.md) separately from the player. Only reviewed signed native packages belong in the public Store. Native code can access your Windows account. A signature verifies the publisher and integrity of the package. It cannot prevent a trusted module from hanging the player or accessing personal files. Use a disposable profile when developing.

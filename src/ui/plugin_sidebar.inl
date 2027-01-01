@@ -60,7 +60,8 @@
         int currentFile=s.file;
         const Rect tree{0,82,w,canvas.h()-96};
         item(A::Back,ic::chevron_left,backTitle,11);
-        canvas.text(wide(p.name),{18,47,w-30,32},15,theme.ink,700);
+        studioIcons::draw(canvas,{14,47,24,32},studioIcons::Project,22);
+        canvas.text(wide(p.name),{45,47,w-57,32},15,theme.ink,700);
         #include "plugin_tree.inl"
         return;
     }

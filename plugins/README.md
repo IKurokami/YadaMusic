@@ -1,24 +1,40 @@
 # YadaMusic Plugin Store
 
-Use [Plugin Studio](STUDIO.md) to create, edit and install a project locally on Windows. [Yada Remote](native/native-remote) is a working example of a C++ plugin with a phone browser interface.
+[Hướng dẫn tiếng Việt](VI.md) · [Offline kits and source](https://github.com/IKurokami/YadaMusic/tree/plugin-store) · [Developer guide](DEVELOPMENT.md) · [Plugin Studio](STUDIO.md)
 
-Windows 2.8.0 adds [live audio, room artwork, playback and deck controls](sdk/LIVE.md). [Yada Visualizer](native/native-visualizer) uses these APIs on both editions, with a separate Karaoke setting on Full. [Yada Scrobbler](native/native-scrobbler) keeps a local journal on both editions, with optional Last.fm and ListenBrainz sync.
+## Get a plugin
 
-[Native panels and sidebar symbols](PANEL-UI.md) in Windows 2.7.1 add tabs, conversation rows, theme colors and custom drawing. Check `event.panelUI()` before using panel UI 2. ABI 1 remains compatible with 2.7.0.
+In Windows 2.8.1 open **Plugins → Discover** or **Settings → Plugins**. You can browse the included descriptions offline. **Refresh catalog** checks a signed list on GitHub. Select **Get** to see the permissions, version, size and source link. Confirm **Download and enable** to fetch that plugin. Native code runs with your Windows permissions.
 
-[Design guide](DESIGN.md) · [Lua tutorial](PACKAGES.md) · [C++ SDK](MARKET.md) · [Offline kits](https://github.com/IKurokami/YadaMusic/tree/plugin-store)
+| Plugin | Version | Edition | What it does |
+|---|---|---|---|
+| [Discord Rich Presence](native/native-discord) | 1.0.1 | Full + Lite | Share listening status with Discord. |
+| [Spotify](native/native-spotify) | 0.5.0 | Full + Lite | Browse Spotify and play local or YouTube Music matches. |
+| [Titlebar Volume](native/native-titlebar) | 1.1.0 | Full + Lite | Check volume and toggle mute in the titlebar. |
+| [Yada Fonts](native/native-fonts) | 1.1.0 | Full + Lite | Preview fonts for the interface, headings, songs and lyrics. |
+| [Yada Remote](native/native-remote) | 1.3.0 | Full + Lite | Pair a browser on your local network to control playback. |
+| [Yada Scrobbler](native/native-scrobbler) | 1.2.0 | Full + Lite | Keep a journal and optionally sync with Last.fm or ListenBrainz. |
+| [Yada Smart Mix](native/native-smart-mix) | 1.1.0 | Full + Lite | Build live playlists with rules and listening history. |
+| [Yada Visualizer](native/native-visualizer) | 1.1.0 | Full + Lite | Choose room effects. Karaoke requires Full. |
+| [YouTube Comments](native/native-youtube-comments) | 1.1.0 | Full + Lite | Read comments on supported YouTube tracks. |
+| [B-2 Spirit](entries/b2-spirit) | 1.1.0 | Full | Add an animated companion and refresh motion. |
+| [osu](native/native-osu) | 1.3.0 | Full | Browse local beatmaps and use Pulse. |
 
-Open **Plugins** on the left of the player or use **Settings → Plugins**. Discover and Categories work offline. Refresh checks the local PluginStore when present. Otherwise it checks both GitHub catalogs. Remote, Scrobbler and Visualizer ship with both editions and can be enabled with **Get**. External native modules are signed and downloaded individually when you confirm installation. Review the source and permissions before installing or updating.
+**Spotify 0.5.0** keeps the playback behavior of 0.2.0. You can sign in, browse your library and choose a track. Audio comes from a matching local file or YouTube Music. The recording may differ. Choose **Open in Spotify** for Spotify's own player.
 
-In **Installed**, open the plugin's Settings to change values, restore defaults, disable, uninstall or return to the previous version. Rollback clears option overrides and keeps private plugin data. Uninstall removes the previous version, settings and data. Conflicting accents use the last active entry in catalog order. High contrast takes priority.
+## Manage installations
 
-For recovery, close the player and run `YadaMusic.exe --safe-mode --plugins`. This skips activation for one run. Disable the offending plugin or use **Disable all plugins** at the bottom of Installed. Back up the profile before repairing a malformed `plugins.json`. Local installation state is trusted profile data. Avoid importing someone else's profile.
+- **Installed → Settings** changes preferences, restores defaults, disables a plugin or uninstalls it. Disable preserves the download and data. Enable checks the existing files. If a file is missing or damaged, remove the plugin and reinstall it.
+- **Updates** requires confirmation before a new version downloads. You can roll back one version without a network request. Rollback clears option overrides and keeps private data.
+- **Uninstall** removes both installed versions, settings, plugin-specific local data and session files from this profile. If another process holds a file, the player queues cleanup and retries when the file is released or on a later startup. Your Studio source projects, separate kits, library files and external service accounts stay intact.
+- An old built-in registration stays disabled until you choose to download the separate plugin or remove it. Older supported signed packages continue to use local files.
+- For recovery, close the player and run `YadaMusic.exe --safe-mode --plugins`. Use **Disable all plugins** or uninstall a problem plugin. Back up your profile before repairing malformed data.
 
-## Development build
+## Develop locally
 
-[API 3](API.md) packages add a dedicated Overview, Settings, Docs and Code view. Start the player with `--plugin b2-spirit` or append `:settings`, `:docs` or `:code` to the ID. Source and documentation can be read before installation.
+Start in [Plugin Studio](STUDIO.md) or review the [design guide](DESIGN.md), [Lua tutorial](PACKAGES.md), [API reference](API.md), [C++ SDK](MARKET.md), [native views](NATIVE-VIEWS.md), [panel UI](PANEL-UI.md) and [live operations](sdk/LIVE.md).
 
-[B-2 Spirit](entries/b2-spirit) is the current example. It uses the 3D mesh in Full and requires no external images at runtime. In Full, open Plugins → B-2 Spirit, select Get and confirm. The aircraft banks during pursuit, boosts on a held click and rolls on scroll. It takes over the standard refresh flight and returns while the page settles. Lite can browse the package but does not ship the aircraft renderer.
+Use `--plugin b2-spirit` or append `:settings`, `:docs` or `:code` to the ID. Before installing, inspect the project on GitHub. After installation, the Code tab and editable copy use the downloaded project. B-2 Spirit loads its Lua and PNG assets on demand and uses Full's shared aircraft renderer.
 
 ## Submit a plugin
 
@@ -40,15 +56,12 @@ C++ proposals require manual native code review. The [local Store](MARKET.md) lo
 
 ## Maintainer guide
 
-- Before opening submissions, protect `main`, require [code owner review](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners), dismiss stale approvals and restrict direct pushes. [CODEOWNERS](../.github/CODEOWNERS) requests review by @IKurokami. Repository settings control enforcement.
-- [Community plugins](../.github/workflows/plugins.yml) uses the base validator with a read-only token for PRs. It reads Git blobs without executing contributor Lua. Checks cover changed files, author, version, metadata, size, paths, permissions and ownership. Review the final diff and license, reject obfuscated code and unnecessary access, and test supported editions with disposable profiles.
-- After an owner merge the publisher checks the merged PR identity and compares the submitted package with main. It writes only `plugins/catalog.json`, increments its revision and pushes a separate commit. No publication occurs on a direct source push. Use **Actions → Community plugins → Run workflow** on main with the merged PR number to retry a failed or concurrent publication.
-- If branch rules prohibit the bot push, leave them in place. On an up-to-date main checkout with authenticated GitHub CLI, run `py tools/plugin_review.py publish 123` with the actual merged PR number. Inspect the diff and submit that single file through the protected branch process. Use `py tools/plugin_review.py check` to verify the catalog and `py tests/plugin_review.py` to test policy.
-- To withdraw a plugin run `py tools/plugin_review.py block b2-spirit`, inspect and publish the catalog diff. Use `unblock` after remediation. Blocked IDs cannot be installed or enabled. Withdrawal reaches clients on their next successful manual refresh or in a build containing it. Offline copies cannot receive an immediate withdrawal.
-- The [official catalog](https://raw.githubusercontent.com/IKurokami/YadaMusic/main/plugins/catalog.json) includes the source and PR number. The player uses bundled data and newer cached revisions in `plugin-catalog.json`. It rejects downgrades and changed packages reusing the same version. Publication trusts main and HTTPS. Lua packages have no separate signature. Native modules use the separate signed market. A profile holds up to 32 installs. The feed supports 256 entries and 2 MiB.
+- The [Community plugins workflow](../.github/workflows/plugins.yml) reviews PRs with the trusted base validator and read-only credentials. A maintainer merge can produce a catalog artifact for review. Signing remains a separate release step.
+- Validate the merged submission with `py tools/plugin_review.py publish 123`, using the actual PR number. Run `py tools/plugin_review.py check` and `py tests/plugin_review.py`. Review the final diff, author, dependencies, license and permissions. Test each supported edition in a disposable profile.
+- Follow [Publish a Store revision](DEVELOPMENT.md#publish-a-store-revision). The player reads the signed [directory](https://raw.githubusercontent.com/IKurokami/YadaMusic/plugin-store/index.json). The source catalog and legacy market files in this repository are publishing inputs.
+- To withdraw a community entry, use `py tools/plugin_review.py block ID` with its ID and publish a new signed directory. Review remediation before using `unblock`. The change takes effect after a successful refresh or a player update.
 
-The contributor flow takes inspiration from [Windhawk Mods](https://github.com/ramensoftware/windhawk-mods). YadaMusic plugins use their own API. Windhawk shell mods remain separate.
-
+The submission process takes inspiration from [Windhawk Mods](https://github.com/ramensoftware/windhawk-mods). YadaMusic uses its own plugin API. Shell mods remain separate.
 
 ## Testing motion locally
 

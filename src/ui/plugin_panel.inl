@@ -6,6 +6,10 @@ if(tab==ex::Panel&&e.active()&&e.module&&!storeView.safe){
         #include "plugin_pairing.inl"
         return;
     }
+    if(!content.empty()&&content[0].kind=="spotify.auth"){
+        #include "plugin_spotify.inl"
+        return;
+    }
     const float width=std::min(800.f,w),start=x+(w-width)/2;
     float cursor=start;
     auto flush=[&]{if(cursor>start){cursor=start;y+=50;}};

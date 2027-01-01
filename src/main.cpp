@@ -214,6 +214,11 @@ void App::shutdown(){
     // Retired rooms own the last readers of audio->broadcast. Drain their
     // cleanup on the scanner thread before the player can be destroyed.
     roomScanner.finish();pictures.finish(true);files.finish();network.finish(true);
+#if YADA_FULL
+    tickTake(true);
+    decks.session.cancel.request_stop();
+    decks.session.worker.finish(true);
+#endif
     decks.worker.finish(true);
     decks.clips.finish(true);
 #if YADA_FULL
@@ -877,7 +882,6 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
         if(canvas.starting()&&(msg!=WM_MOUSEMOVE||pressed||lastInteraction-metrics.start<2.))
             graphicsIdleAt=lastInteraction+graphicsQuietPeriod;
     }
-    if(nativeEnabled&&!closing)nativeMessage(msg,w,l);
     static const UINT bridgeReady=RegisterWindowMessageW(L"YadaMusic.NowPlaying.Ready.v1");
     if(bridgeReady&&msg==bridgeReady){taskbarPlayer.reconnect();return 0;}
     if(taskbarCreated&&msg==taskbarCreated){
@@ -1383,6 +1387,7 @@ LRESULT App::handle(UINT msg,WPARAM w,LPARAM l){
                 else endDeckContact(true);
             }
             break;
+        case 1828:tickTake();break;
         case deckTimer:
             if(decks.timed&&playing&&!together.guest()&&audio->current==current&&
                (reduce||displayActivity.asleep()||IsIconic(hwnd)||canvas.occluded||!IsWindowVisible(hwnd))){

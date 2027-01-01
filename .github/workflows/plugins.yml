@@ -37,21 +37,22 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: python3 -I tools/plugin_review.py review "$PR"
 
-  publish:
+  prepare:
     if: github.repository == 'IKurokami/YadaMusic' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.actor == 'IKurokami'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write
+      contents: read
       pull-requests: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
+          persist-credentials: false
           sparse-checkout: |
             tools
             plugins
-      - name: Publish only after a manual maintainer merge
+      - name: Prepare a review candidate after a manual maintainer merge
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ inputs.pr }}
@@ -66,8 +67,11 @@ jobs:
           fi
           [[ "$PR" =~ ^[1-9][0-9]*$ ]]
           python3 -I tools/plugin_review.py publish "$PR"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- plugins/catalog.json
-          git commit -m "Publish reviewed plugin from #$PR" -- plugins/catalog.json
-          git push origin HEAD:main
+          python3 -I tools/plugin_review.py check
+      - name: Save the reviewed catalog for offline signing
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-catalog
+          path: plugins/catalog.json
+          retention-days: 7

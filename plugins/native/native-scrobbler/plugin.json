@@ -1,7 +1,7 @@
 {
   "id": "native-scrobbler",
   "name": "Yada Scrobbler",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "IKurokami",
   "api": 2,
   "edition": "both",
@@ -9,7 +9,7 @@
   "license": "GPL-3.0-only",
   "review": 0,
   "description": "Keep a private listening journal and sync new plays to Last.fm, ListenBrainz or both.",
-  "changes": "Last.fm browser sign-in, independent upload queues and a new listening ring icon.",
+  "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
   "permissions": ["native"],
   "settings": [
     {"key":"private","type":"toggle","label":"Private mode","choices":["Off","On"],"default":"Off","hint":"Pause this journal and all uploads, including queued listens.","group":"Privacy"},
@@ -17,5 +17,6 @@
     {"key":"now","type":"toggle","label":"Share now playing","choices":["Off","On"],"default":"Off","hint":"Announce eligible tracks after playback starts, even if you skip them later."}
   ],
   "effects": {},
-  "source": "built-in"
+  "services": ["data-v1"],
+  "source": "plugin.cpp"
 }

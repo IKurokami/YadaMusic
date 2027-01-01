@@ -44,7 +44,7 @@ Str compiler(const Str& out,Str& command){
     auto clang=fs::path(L"C:\\Program Files\\LLVM\\bin\\clang++.exe");
     if(fs::is_regular_file(clang)){
         command=L"\""+clang.wstring()+L"\" -std=c++23 -shared -fuse-ld=lld -fms-extensions -DUNICODE -D_UNICODE -DNOMINMAX -DWIN32_LEAN_AND_MEAN -D_WIN32_WINNT=0x0A00 -Isdk plugin.cpp -o "+out+
-            L" -luser32 -lshell32 -lwinhttp -lbcrypt -lole32 -lws2_32 -liphlpapi -lcrypt32";
+            L" -luser32 -lshell32 -lwinhttp -lbcrypt -lole32 -lws2_32 -liphlpapi -lcrypt32 -lnormaliz";
         return clang.wstring();
     }
     for(auto base:{L"C:\\Program Files\\Microsoft Visual Studio",L"C:\\Program Files (x86)\\Microsoft Visual Studio"})
@@ -56,7 +56,7 @@ Str compiler(const Str& out,Str& command){
         // All arguments are fixed or generated numbers. The project path is
         // the working directory, never interpolated into the command line.
         command=L"\""+cmd+L"\" /d /s /c \"call \""+env.wstring()+L"\" >nul && cl.exe /nologo /EHsc /std:c++latest /utf-8 /LD /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0A00 /Isdk plugin.cpp /Fe:"+out+
-            L" /link user32.lib shell32.lib winhttp.lib bcrypt.lib ole32.lib ws2_32.lib iphlpapi.lib crypt32.lib\"";
+            L" /link user32.lib shell32.lib winhttp.lib bcrypt.lib ole32.lib ws2_32.lib iphlpapi.lib crypt32.lib normaliz.lib\"";
         return cmd;
     }
     throw std::runtime_error("Install Visual Studio 2022 Build Tools with Desktop development with C++ and the Windows SDK.");
@@ -67,8 +67,10 @@ bool compileCpp(const fs::path& folder,Build& result){
     auto sdk=nativeSources("developer-sdk");
     for(auto& [name,data]:sdk->files)save(folder/"sdk"/name,data);
     constexpr const char* support[]={"nlohmann/json.hpp","platform.h","http.h","http.cpp","vault.h","vault.cpp",
-        "lan/adapter.h","lan/network.cpp","qrcodegen.hpp","qrcodegen.cpp"};
+        "lan/adapter.h","lan/network.cpp","qrcodegen.hpp","qrcodegen.cpp",
+        nullptr,"models/track.h","models/track.cpp"};
     for(unsigned i=0;i<std::size(support);++i){
+        if(!support[i])continue; // 541 is the Studio icon atlas
         auto res=FindResourceW(nullptr,MAKEINTRESOURCEW(531+i),RT_RCDATA);
         if(!res)continue;
         auto bytes=LockResource(LoadResource(nullptr,res));
@@ -110,6 +112,7 @@ bool editable(std::string_view name){
     return false;
 }
 fs::path create(const fs::path& root,bool cpp,const Package* source){
+    if(source&&!source->object.empty())throw std::runtime_error("Download the plugin before editing a local copy.");
     fs::create_directories(root);
     if(source)cpp=source->allows("native");
     auto base=cpp?"dev-cpp-":"dev-lua-";
@@ -129,12 +132,21 @@ fs::path create(const fs::path& root,bool cpp,const Package* source){
         auto original=Json::parse(source->manifest);
         for(auto key:{"permissions","settings","events","effects","edition","license","sources","panels"})
             if(original.contains(key))manifest[key]=original[key];
+        // Local copies cannot replace the player's registered font provider.
+        if(source->id=="native-fonts")for(auto& setting:manifest["settings"])setting["type"]="text";
         if(original.contains("files"))for(auto& [k,v]:original["files"].items())
             if(k.ends_with(".png"))manifest["files"][k]=v;
         if(source->bundle)for(auto& [name,bytes]:source->bundle->files){
             if(!editable(name)||name=="plugin.json")continue;
             auto content=bytes;
             if(cpp){
+                if(name=="plugin.cpp"){
+                    if(source->id=="native-remote")content+="\n#include \"lan/network.cpp\"\n#include \"qrcodegen.cpp\"\n";
+                    if(source->id=="native-scrobbler"||source->id=="native-spotify")
+                        content+="\n#include \"http.cpp\"\n#include \"vault.cpp\"\n";
+                    if(source->id=="native-spotify")content+="#include \"qrcodegen.cpp\"\n";
+                    if(source->id=="native-smart-mix")content+="\n#include \"models/track.cpp\"\n";
+                }
                 constexpr std::string_view prefix="#include \"../../sdk/";
                 for(size_t pos=content.find(prefix);pos!=content.npos;pos=content.find(prefix))
                     content.replace(pos,prefix.size(),"#include \"");
@@ -145,17 +157,9 @@ fs::path create(const fs::path& root,bool cpp,const Package* source){
         }
         if(!cpp&&!fs::exists(dir/"main.lua"))save(dir/"main.lua",source->source);
         if(cpp&&!fs::exists(dir/"plugin.cpp")){
-            if(source->id=="native-remote")save(dir/"plugin.cpp",
-                "#include \"plugin.inl\"\n#include \"lan/network.cpp\"\n#include \"qrcodegen.cpp\"\n"
-                "void YadaPluginV1(const YadaEventV1* e){yada::remote::handle(e);}\n");
-            else if(source->id=="native-scrobbler")save(dir/"plugin.cpp",
-                "#include \"plugin.inl\"\n#include \"http.cpp\"\n#include \"vault.cpp\"\n"
-                "void YadaPluginV1(const YadaEventV1* e){yada::scrobbler::handle(e);}\n");
-            else if(source->id=="native-visualizer")save(dir/"plugin.cpp",
-                "#include \"plugin.inl\"\nvoid YadaPluginV1(const YadaEventV1* e){yada::visualizer::handle(e);}\n");
-            else if(editable(source->source)&&source->source.ends_with(".cpp"))
+            if(editable(source->source)&&source->source.ends_with(".cpp"))
                 save(dir/"plugin.cpp","#include \""+source->source+"\"\n");
-            else save(dir/"plugin.cpp","// Host-specific module. Port its code in plugin.inl to SDK calls here.\n"+std::string(cppExample));
+            else save(dir/"plugin.cpp","// Define your SDK event handler here.\n"+std::string(cppExample));
         }
     }
     save(dir/"plugin.json",manifest.dump(2));
@@ -203,6 +207,7 @@ void load(Build& build){
     if(!module->image)throw std::runtime_error("Could not load the compiled DLL.");
     module->handle=reinterpret_cast<YadaHandlerV1>(GetProcAddress(module->image,"YadaPluginV1"));
     if(!module->handle)throw std::runtime_error("Missing export YadaPluginV1. Include yada.hpp before defining it.");
+    module->trackStorage(build.entry.installed.id,true);
     build.entry.module=std::move(module);
 }
 namespace {

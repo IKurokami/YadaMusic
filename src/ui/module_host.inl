@@ -286,6 +286,10 @@ template<> struct Native<DynamicTag> {
         }
         if(key=="duration")return std::to_string(app.length);
         if(key=="directory")return utf8(entry.module->directory.wstring());
+        if(key=="data.directory"){
+            auto& mod=*entry.module;
+            return utf8((mod.storage.empty()?mod.directory:mod.storage).wstring());
+        }
         if(key.starts_with("setting.")){
             for(auto& o:entry.installed.options)if(o.key==key.substr(8))return entry.option(o);
         }
@@ -387,7 +391,8 @@ template<> struct Native<DynamicTag> {
            (op=="header"||op=="button"||op=="item"||op=="status"||op=="note"||
             op=="track.header"||op=="tool"||op=="tab"||op=="byline"||op=="post"||op=="post.expanded"||
             op=="foot"||op=="section"||op=="paint.region"||op=="empty"||
-            op=="pairing"||op=="pairing.network"||op=="pairing.code")){
+            op=="pairing"||op=="pairing.network"||op=="pairing.code"||
+            op=="spotify.auth"||op=="spotify.profile"||op=="spotify.meta"||op=="spotify.diag"||op=="spotify.avatar")){
             panel->push_back({std::string(op),wide(key),wide(value),int(n)});
             return true;
         }
@@ -424,7 +429,7 @@ template<> struct Native<DynamicTag> {
                     {"list",ic::queue_music},{"people",ic::people},{"clock",ic::access_time},
                     {"search",ic::search},{"grid",ic::grid_view},{"settings",ic::settings},
                     {"globe",ic::language},{"mic",ic::mic},{"cloud",ic::cloud},{"star",ic::star},
-                    {"scrobble",views::scrobbleSymbol},{"wave",views::waveSymbol},{"devices",ic::devices}
+                    {"scrobble",views::scrobbleSymbol},{"wave",views::waveSymbol},{"spotify",views::spotifySymbol},{"devices",ic::devices}
                 };
                 for(auto [name,icon]:symbols)if(op.substr(15)==name)
                     return doc->sidebar().add({key,wide(value),icon,n!=0});
@@ -547,6 +552,8 @@ template<> struct Native<DynamicTag> {
         struct Reset {bool& value;~Reset(){value=false;}} reset{app.nativeBusy};
         for(auto& e:app.extensions.entries){
             if(!e.module||(name!="shutdown"&&!e.active())||(!owner.empty()&&owner!=e.installed.id))continue;
+            // Preserve an unchanged account across another plugin's settings.
+            if(name=="shutdown"&&e.installed.id=="native-spotify"&&app.spotify.client)continue;
             if(name=="controller"&&!app.pluginLive.controllers.contains(e.installed.id))continue;
             if(name=="heartbeat"&&!app.pluginLive.heartbeats.contains(e.installed.id))continue;
             try{

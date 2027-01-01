@@ -83,6 +83,7 @@ void App::render(){
     auto commandCount=metrics.commands.size();
     recordArea={};
     advanceQueueSwipe();
+    if(smart&&loaded)smartTick();
     if(libraryDirty&&loaded)rebuild();
     if(peek.key)previewMotion();
     if(upNext.open||dest.page==Page::Queue)offerRadio();
@@ -171,7 +172,8 @@ void App::render(){
         if(closingLayer.animating()&&((closingLayer.fromPreview&&peek.shown())||(!shade.active&&!searchFocus)))break;
         dialogs.pop_back();
     }
-    moving|=storeRail.advance(dest.page==Page::Plugins&&extensions.section!=plugins::Panel,dt,reduce);
+    const bool altRail=spotifyRailOpen()||(dest.page==Page::Plugins&&extensions.section!=plugins::Panel);
+    moving|=storeRail.advance(altRail,dt,reduce);
     if(dest.page!=Page::Plugins&&storeMotionState.scene.seen)storeMotionState={};
     const bool pageAnimating=storeMotionState.scene.active()||storeRail.position.active()||nav.active()||pageEntry<1||panel.active()||expand.active()||
         upNext.lift.active()||tabArrival.active()||stage.reveal.active();
@@ -208,7 +210,7 @@ void App::render(){
         if(styleReveal.pending)applyInterfaceStyle(styleReveal.toMusic);
         styleReveal={};
     }
-    bool stable=!styleReveal.active()&&!guide.active&&!roomOverlay&&(peek.key?lifting:(playing||overlays))&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
+    bool stable=!styleReveal.active()&&!guide.active&&!roomOverlay&&(peek.key?lifting:(playing||overlays||providerNotice.pending))&&!reduce&&!moving&&!sidebar.active&&!shade.visible()&&!pages.visible()&&!modal&&!importing&&loaded&&!pressed&&scrub<0
         &&!flying&&!island.presenting()&&!island.title.flying&&!island.lyric.flying&&pending.empty()&&canvas.w()*canvas.h()*scale*scale<4800000;
     if(islandPull.shown()||(dest.page==Page::Remix&&scroll.get()<decks.sections[1]&&!expanded))stable=false;
     if(auto n=byKey(hot);n&&(n->action.type==A::Seek||n->action.type==A::GlassDim||n->action.type==A::Drawer||
@@ -480,6 +482,14 @@ void App::render(){
         canvas.clearScene();
     }
     }
+    // The notice has no controls and is never baked into page previews or
+    // the cached scene. A spinning indicator can reuse a resting page.
+    if(!providerNotice.label.empty()&&!previewScope&&!expanded&&!mini&&!immersive&&!coverLyrics&&
+       !guide.active&&!peek.key&&!sidebar.active&&!pages.visible()&&!pullRefresh.active()&&
+       !shade.visible()&&!modal&&dialogs.empty()&&!styleReveal.active()&&!backPreview&&
+       !nav.active()&&!expand.active()&&!island.presenting()&&!upNext.open&&!importing){
+        moving|=providerNotice.draw(canvas,theme,pageContent(),clock,reduce,highContrast);
+    }
     if(overlays)paintPlugins();
     moving|=peek.open.active();
     // Distinguish the media clock from a live gesture or layout animation.
@@ -517,7 +527,14 @@ void App::render(){
             auto n=std::ranges::find(accessible,cfg.previewItems.front(),&Control::label);
             if(n!=accessible.end()&&!(*n)->disabled){
                 auto a=(*n)->action;
-                if(!peek.key)stepped=openPreview(**n,true);
+                if(a.type==A::Plugin&&a.arg==plugins::Smart&&!peek.key&&a.slot>=20&&a.slot<25){
+                    // Snapshot navigation may open a template, never save or play it.
+                    activate(*n);stepped=true;
+                }else if(a.type==A::Plugin&&a.arg==plugins::OpenFont&&!peek.key){
+                    // A read-only snapshot can expand a font select, never save a choice.
+                    activate(*n);
+                    stepped=dialog()==Dialog::FontPicker;
+                }else if(!peek.key)stepped=openPreview(**n,true);
                 else if(peek.owns(a)&&(peek.depth()<8||a.slot==int(A::Back))){
                     // Snapshots may navigate into an artist page. Never
                     // invoke playback, an external link or a queue edit.
@@ -683,7 +700,6 @@ void App::composePage(){
         if(!canvas.bigSur||artistDetailPage())motionTop=surface.y;
         translate(0,-scroll.get());
     }
-    if(nativeEnabled&&!previewScope)nativeLayout(mainRect);
     picks.bounds={};
     if(dest.music)for(auto& row:dest.music->shelves)row.bounds={};
     auto refreshPhase=pullRefresh.phase(clock);
@@ -726,6 +742,7 @@ Rect App::pageBounds(float split)const{
     return {rail,top,w-rail-gap-(pw+paneGap)*split,h-top-bottomSpace};
 }
 void App::layout(){
+    providerNotice={};
     upNext.rows=upNext.handle=upNext.chips={};
     const bool hadPanelLyrics=panelLyrics.bounds.h>0;
     panelLyrics.bounds={};
@@ -1084,7 +1101,10 @@ void App::musicBar(){
     }
     case Tools::Library:
         if(page==Page::Library&&!filter.empty())command(A::ClearFilter,ic::check,L"Done");
-        else if(page==Page::Playlists)command(A::CreateList,ic::add,L"New");
+        else if(page==Page::Playlists){
+            command(A::CreateList,ic::add,L"New");
+            if(smart)command({A::Plugin,plugins::Smart,1},ic::tune,L"Smart Mix");
+        }else if(dest.smartId&&smart)command({A::Plugin,plugins::Smart,2},ic::tune,L"Edit Smart Mix");
         else if(page==Page::Queue){
             command(A::ClearQueue,ic::playlist_remove,L"Clear upcoming songs");
             command(A::SaveQueue,ic::playlist_add,L"Save as playlist");

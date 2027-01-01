@@ -1,5 +1,10 @@
 #include "ui/home_motion.h"
 #include "models/station.h"
+#include "plugins/views.h"
+
+namespace pm::spotifyui {
+bool sourceFlag(int idx);
+}
 
 namespace pm {
 namespace {
@@ -70,14 +75,80 @@ void App::buildStation(bool preview){
 }
 void App::tuner(){
     heading(canvas.bigSur?L"Radio":L"Music tuner",ic::arrow_back);
+    float x=mainRect.x+24,w=mainRect.w-48,y=pageContent().y+(canvas.bigSur?10.f:80.f);
+    const bool hasSpotify=spotifyActive();
+    const bool spRadio=hasSpotify&&spotifyui::sourceFlag(3);
+    if(hasSpotify){
+        connected({x,y,std::min(w,312.f),canvas.bigSur?36.f:40.f},{
+            {{A::Spotify,Id(103),0},ic::radio,L"This device",!spRadio,Tone::Surface,true},
+            {{A::Spotify,Id(103),1},plugins::views::spotifySymbol,L"Spotify Radio",spRadio,Tone::Surface,true}
+        },false,w<360?12.5f:13.5f);
+        y+=canvas.bigSur?48.f:52.f;
+    }
+    if(spRadio){
+        bool compact=w<560||pageContent().h<540;
+        Rect feature{x,y,w,compact?102.f:120.f};
+        canvas.box(feature,canvas.bigSur?10:28,canvas.bigSur?theme.low:theme.tint);
+        Color ink=canvas.bigSur?theme.ink:theme.onTint;
+        Color sub=canvas.bigSur?theme.sub:theme.onTint.alpha(.82f);
+        View titleText=spotify.radioLoaded&&!spotify.radio.name.empty()?wide(spotify.radio.name):View(L"Spotify Radio");
+        View descText=!spotifySignedIn()?L"Sign in to Spotify to build radio mixes from what's playing":
+            !spotify.radioSeedTitle.empty()?wide("Based on "+spotify.radioSeedTitle):
+            L"Seed a Spotify mix from the song currently playing";
+        float d=compact?46.f:64.f;
+        Rect badge{feature.r()-d-22,feature.cy()-d*.5f,d,d};
+        if(canvas.bigSur)canvas.icon(ic::radio,badge,compact?28.f:38.f,theme.accent,true);
+        else{
+            canvas.form(badge,theme.accent,shape::Form::Sunny,.95f,12.f);
+            canvas.icon(ic::radio,badge,compact?24.f:30.f,theme.onAccent,true);
+        }
+        float tw=std::max(120.f,badge.x-feature.x-36);
+        canvas.text(titleText,{x+21,feature.y+(compact?14.f:18.f),tw,30},compact?20.f:24.f,ink,750);
+        canvas.text(descText,{x+21,feature.y+(compact?42.f:48.f),tw,22},13.5f,sub,520);
+        if(!spotifySignedIn()){
+            pill({A::Spotify,Id(spotifyui::Op::OpenHub),int(spotifyui::HubTab::Account)},
+                 {x+21,feature.b()-44,154,34},ic::login,L"Sign in",theme.accent,theme.onAccent,true,13.f);
+        }else{
+            float bx=x+21;
+            float seedW=std::min(tw,214.f);
+            pill({A::Spotify,Id(spotifyui::Op::RadioFromCurrent)},
+                 {bx,feature.b()-44,seedW,34},ic::radio,L"Seed from current song",
+                 theme.accent,theme.onAccent,true,13.f);
+            bx+=seedW+8;
+            if(spotify.radioLoaded&&!spotify.radio.items.empty()&&bx+96<=feature.r()-16){
+                pill({A::Spotify,Id(spotifyui::Op::PlayAll),0},{bx,feature.b()-44,92,34},
+                     ic::play_arrow,L"Play",theme.surface.alpha(.9f),theme.ink,false,13.f);
+                bx+=100;
+                if(!spotify.radio.uri.empty()&&bx+108<=feature.r()-16){
+                    button({A::Spotify,Id(spotifyui::Op::OpenExternal),-13},{bx,feature.b()-44,36,34},
+                           ic::open_in_new,L"Open in Spotify",theme.surface.alpha(.75f),theme.ink,17);
+                }
+            }
+        }
+        y=feature.b()+14;
+        beginScroll(y);
+        if(spotify.radioBusy)providerNotice.wait(catalog::Source::Spotify,L"Building Spotify radio…");
+        if(!spotify.radioError.empty()){
+            canvas.text(wide(spotify.radioError),{x+2,y,w-4,44},13.5f,theme.red,560,Left,0,true);
+            y+=48;
+        }else if((spotify.radioLoaded||spotify.radioBusy)&&!spotify.radio.items.empty()){
+            const bool mat=!canvas.bigSur;
+            for(size_t i=0;i<spotify.radio.items.size();++i)
+                spotifyRenderItemRow(x,y,w,spotify.radio.items[i],int(i),int(spotify.radio.items.size()),mat,theme.accent);
+        }else if(!spotify.radioBusy){
+            canvas.text(L"Play any track, then click \"Seed from current song\" to generate a Spotify Radio mix.",
+                        {x+2,y,w-4,44},14,theme.sub,510,Left,0,true);
+            y+=48;
+        }
+        endScroll(y+10);
+        return;
+    }
     if(grouping){empty(ic::radio,L"Gathering artists…",{});return;}
-    float x=mainRect.x+24,w=mainRect.w-48,y=pageContent().y+80;
     if(groups.empty()){
         empty(ic::radio,L"Find an artist",L"Pick a song on Home or add music from your PC.",A::GoHome,L"Go to Home");
         return;
     }
     barTools=Tools::Radio;
-    if(canvas.bigSur)y=pageContent().y+10;
     bool compact=w<560||pageContent().h<540;
     auto feature=Rect{x,y,w,compact?80.f:112.f};
     canvas.box(feature,canvas.bigSur?10:28,canvas.bigSur?theme.low:theme.tint);

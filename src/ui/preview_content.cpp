@@ -99,7 +99,7 @@ bool App::previewContent(Preview& p){
         if(a.arg>=groups.size())return false;
         auto& group=groups[a.arg];
         page.title=group.title;
-        page.localPlaylist=dest.page==Page::Playlists;
+        page.localPlaylist=dest.page==Page::Playlists&&!group.smartId;
         if(page.localPlaylist){
             auto it=lists.find(page.title);
             if(it==lists.end())return false;

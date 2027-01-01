@@ -293,6 +293,21 @@ bool App::deckKeyEvent(UINT vk,bool down,bool repeat){
         saveDeckKeys();request();return true;
     }
     if(fx.automatic.mode||!k.enabled||!current||together.guest()||drag.active||mixDrag.held)return false;
+    if(ctrl&&shift&&decks.session.open){
+        int i=decks.session.selected;
+        if(vk>='1'&&vk<='8'){
+            if(!repeat)performanceAction({A::Deck,D::Slice+vk-'1',i});
+            return true;
+        }
+        if(vk>='A'&&vk<='B'){
+            if(!repeat)performanceAction({A::Deck,D::DeckSelect,int(vk-'A')});
+            return true;
+        }
+        if(vk=='R'){
+            if(!repeat)performanceAction({A::Deck,D::Record});
+            return true;
+        }
+    }
     if(!bindable(code))return false;
     auto it=std::ranges::find(k.bindings,code);
     if(it==k.bindings.end())return false;

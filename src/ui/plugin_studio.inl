@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Each plugin gets a dedicated scroll surface. Reading code and documentation
-// never requires installing or enabling a plugin.
+// Source is available on GitHub before install, locally afterwards.
 void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
     namespace ex=plugins;
     auto& storeView=extensions;
@@ -42,7 +41,7 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
     const auto hair=theme.ink.alpha(.10f);
     #include "plugin_panel.inl"
     const ex::Operation tabs[]={ex::Overview,ex::Preferences,ex::Docs,ex::Code};
-    const View captions[]={L"Overview",L"Settings",L"Docs",L"Code"};
+    const View captions[]={L"Overview",p.id=="native-smart-mix"?L"Mixes":L"Settings",L"Docs",L"Code"};
     float segment=std::min(material?122.f:95.f,w/4);
     auto& transition=storeMotionState.scene;
     int activeTab=int(std::find(std::begin(tabs),std::end(tabs),tab)-std::begin(tabs));
@@ -68,6 +67,7 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
         storeMotionState.blendClip=mainRect.intersect({mainRect.x,edge,mainRect.w,mainRect.h});
     }
     auto contentMotion=storeEnter({x,y,w,scroller.h});
+    const bool fontPreferences=tab==ex::Preferences&&e.installed.id=="native-fonts"&&!e.blocked&&!storeView.safe;
     if(tab==ex::Overview){
         float icon=material?(w>530?106.f:80.f):(w>530?95.f:72.f);
         Rect emblem{x,y,icon,icon};
@@ -116,22 +116,22 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
             if(material)y+=60;
         }
         y+=icon+22;
-        if(e.update()){
+        if(e.update()&&!e.legacy){
             canvas.text(wide("Installed v"+e.installed.version+"    →    Available v"+p.version),{x,y,w,23},14,blue,640);
             y+=32;
         }
         if(!material)canvas.line(x,y,x+w,y,1,hair);
-        size_t bytes=p.manifest.size();
+        size_t bytes=p.bytes?p.bytes:p.manifest.size();
         if(p.bundle){
             bytes=0;
             for(auto& [_,v]:p.bundle->files)bytes+=v.size();
             for(auto& [_,v]:p.bundle->images)bytes+=v.size();
         }
-        const View titles[]={L"VERSION",L"DEVELOPER",L"CATEGORY",L"EDITION",L"FILES",L"SOURCE"};
+        const View titles[]={L"VERSION",L"DEVELOPER",L"CATEGORY",L"EDITION",L"FILES",p.bytes?L"DOWNLOAD":L"SOURCE"};
         Str values[]={wide(p.version),wide(p.author),wide(p.category),p.edition=="both"?L"Full + Lite":wide(p.edition),
-            std::to_wstring(p.bundle?p.bundle->files.size()+p.bundle->images.size():1),std::to_wstring((bytes+1023)/1024)+L" KB"};
+            std::to_wstring(p.bundle?p.bundle->files.size()+p.bundle->images.size():std::max(1u,p.fileCount)),std::to_wstring((bytes+1023)/1024)+L" KB"};
         if(material){
-            const View fields[]={L"Version",L"Edition",L"Files",L"Source size"};
+            const View fields[]={L"Version",L"Edition",L"Files",p.bytes?L"Download":L"Source size"};
             const int columns[]={0,3,4,5};
             float spacing=w/4;
             for(int i=0;i<4;++i){
@@ -157,7 +157,7 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
         canvas.text(wide("Version "+p.version),{x+w-120,y,120,29},12,theme.sub,510,Right);
         y+=35;prose(wide(p.changes));y+=9;
         canvas.line(x,y,x+w,y,1,hair);
-    }else{
+    }else if(!fontPreferences){
         storeEmblem(p,{x,y,32,32},7,true);
         canvas.text(wide(p.name),{x+42,y,w-128,32},21,theme.ink,740);
         if(e.installed&&!e.blocked&&!storeView.safe)
@@ -172,10 +172,11 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
     if(e.installed.review<0)prose(e.localBuild.empty()?L"Local development preview":L"Installed locally from Plugin Studio");
     if(tab==ex::Preferences){
         if(!e.installed){prose(L"Install this plugin to change its settings.");return;}
-        if(storeView.safe||e.blocked){
+        if(storeView.safe||e.blocked||e.legacy){
             row(ex::Remove,L"Uninstall "+wide(e.installed.name));return;
         }
         if(e.update())prose(L"Editing installed version "+wide(e.installed.version));
+        if(e.installed.id=="native-smart-mix")return smartRender(x,y,w,e);
         if(e.installed.options.empty())prose(L"This plugin has no configurable fields.");
         if(e.active()&&e.installed.allows("overlay")&&!storeView.safe){
             Rect stageBox{x,y,w,155};
@@ -185,6 +186,7 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
             canvas.text(L"Live preview",{x+16,y+10,w-32,20},13,theme.sub,640);
             y+=167;
         }
+        if(fontPreferences)return fontSettings(x,y,w,e);
         std::string group;
         int index=0;
         for(auto& o:e.installed.options){
@@ -320,6 +322,11 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
         row(ex::Remove,L"Uninstall "+wide(e.installed.name));return;
     }
     if(tab==ex::Docs||tab==ex::Code){
+        if(!p.object.empty()){
+            prose(tab==ex::Docs?wide(p.description):L"Source files are downloaded with the plugin. You can review them on GitHub before installation.");
+            row(ex::Source,L"Review on GitHub");
+            return;
+        }
         if(!p.bundle){
             prose(tab==ex::Docs?wide(p.description):wide(p.source.empty()?p.manifest:p.source),tab==ex::Code);return;
         }
@@ -401,7 +408,7 @@ void App::pluginStudio(float x,float& y,float w,plugins::Entry& e){
         }
     }
     headingText(L"Compatibility");
-    if(!p.digest.empty())prose(wide("Signed C++ module   /   ABI 1   /   Windows x64   /   "+p.license));
+    if(p.allows("native")&&p.review>=0)prose(wide("Signed C++ module   /   ABI 1   /   Windows x64   /   "+p.license));
     else prose(wide("YadaMusic API "+std::to_string(p.api)+"   /   "+p.license));
     headingText(L"Permissions");
     for(auto& permission:p.permissions)prose(permission=="native"?L"Full access to the player and your Windows account":wide(permission));

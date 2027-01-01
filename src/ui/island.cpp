@@ -111,6 +111,37 @@ void App::submitSearch(Str value,Rect origin){
     auto& i=island;
     value=trim(value);
     if(value.empty()){dismissSearch();return;}
+    // Support pasting Spotify URLs or URIs straight into the search bar.
+    if(spotifyActive()&&!roomSearch()){
+        std::string spUri;
+        auto v8=utf8(value);
+        if(v8.starts_with("spotify:"))spUri=v8;
+        else if(v8.contains("open.spotify.com/")){
+            for(const char* kind:{"track","album","artist","playlist"}){
+                std::string marker=std::string("open.spotify.com/")+kind+"/";
+                auto p=v8.find(marker);
+                if(p==std::string::npos)continue;
+                auto start=p+marker.size();
+                auto end=v8.find_first_of("?&#/",start);
+                auto id=v8.substr(start,end==std::string::npos?v8.size()-start:end-start);
+                if(!id.empty())spUri=std::string("spotify:")+kind+":"+id;
+                break;
+            }
+        }
+        if(!spUri.empty()){
+            dismissSearch();query.clear();expanded=false;
+            auto k=::yada::spotify::spotifyKindFromUri(spUri);
+            if(k==::yada::spotify::SpotifyKind::Track){
+                showToast(L"Open Spotify links via a playlist or search");
+            }else if(k!=::yada::spotify::SpotifyKind::Unknown){
+                auto dk=k==::yada::spotify::SpotifyKind::Album?spotifyui::DetailKind::Album:
+                        k==::yada::spotify::SpotifyKind::Artist?spotifyui::DetailKind::Artist:
+                        spotifyui::DetailKind::Playlist;
+                spotifyFetchDetail(dk,spUri,"Spotify",{});
+            }
+            return;
+        }
+    }
     if(auto link=yt::parseLink(value)){
         if(roomSearch()){
             if(!link->track()){showToast(L"Paste a link to a single song");return;}
@@ -159,6 +190,8 @@ void App::submitSearch(Str value,Rect origin){
         }else{dest.music.reset();loadMusic();}
         scroll.reset();canScroll=false;libraryDirty=true;
     }
+    if(spotifyActive()&&spotifySignedIn()&&(!dest.music||!dest.music->local))
+        spotifyFetchSearch(utf8(value),true);
     revealSearch();
 }
 void App::revealSearch(){
@@ -582,7 +615,7 @@ void App::drawIsland(float opacity){
                 if(keyboard&&focus==n.key)focusLayer(r,corner,theme.accent,1.6f,2);
                 float x=left+42;
                 float offset=(1-captionProgress)*8;
-                canvas.text(track->title,{x,top.cy()-19+offset,right-x,21},14,mix(theme.ink,theme.accent,n.hover.unit()),700);
+                canvas.text(track->title,{x,top.cy()-19+offset,right-x,21},14,mix(theme.ink,theme.accent,n.hover.unit()),700,Left,canvas.typography.song);
                 Str description=coming?std::format(L"Up next in {}s  ·  {}",std::max(1,int(std::ceil(remainingSeconds()))),track->artist):track->artist;
                 canvas.text(description,{x,top.cy()+1+offset,right-x,18},12,detailInk,550);
                 if(captionOpacity<1)canvas.unmask();

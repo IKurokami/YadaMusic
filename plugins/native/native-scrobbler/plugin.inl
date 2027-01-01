@@ -86,7 +86,7 @@ struct Applet {
     }
     void start(Event e){
         stop();
-        auto file=pm::fs::path(pm::wide(e.get("directory")))/L"journal.dat";
+        auto file=pm::fs::path(pm::wide(e.get("data.directory")))/L"journal.dat";
         bool same=path==file;
         if(!same)*this={};
         privacy=e.get("setting.private")=="On";

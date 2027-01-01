@@ -1,6 +1,12 @@
 #include "art.h"
 #include "ui/app.h"
 #include "ui/updates.h"
+#include "plugins/views.h"
+
+namespace pm::spotifyui {
+bool statsSpotify();
+void setInlineDispatch(int mode);
+}
 namespace pm {
 namespace {
 struct Section {
@@ -538,9 +544,15 @@ void App::preferences(){
             if(screen(card).b()>scroller.y)accountCard(card,compact);
             y=card.b();
         }
-        group(L"Setup",1);
+        group(L"Setup",spotifyActive()?2:1);
         addRow({A::Setup,Guide::Restart},ic::auto_awesome,setupTitle,setupDetail,setupTitle,
                L"onboarding welcome first run tutorial wizard restart intro drawer setup");
+        if(spotifyActive())
+            addRow({A::Spotify,Id(spotifyui::Op::OpenHub),int(spotifyui::HubTab::Settings)},
+                   plugins::views::spotifySymbol,L"Spotify",
+                   L"Explicit content, autoplay, listening and profile visibility",
+                   L"Spotify settings",
+                   L"spotify account explicit autoplay privacy listening activity profile");
         group(L"Startup and closing",3);
         addRow(A::StartInTray,ic::bedtime,L"Start in system tray",L"Open without showing the player",
                L"Start in system tray",L"startup background hidden window",startInTray);
@@ -770,8 +782,23 @@ void App::preferences(){
 }
 void App::stats(){
     heading(L"Listening stats",ic::arrow_back);
+    float x=mainRect.x+25,w=mainRect.w-50,y=pageContent().y+(canvas.bigSur?10.f:76.f);
+    if(spotifyActive()){
+        const bool spStats=spotifyui::statsSpotify();
+        connected({x,y,std::min(w,312.f),canvas.bigSur?36.f:40.f},{
+            {{A::Spotify,Id(108),0},ic::bar_chart,L"On this device",!spStats,Tone::Surface,true},
+            {{A::Spotify,Id(108),1},plugins::views::spotifySymbol,L"Spotify",spStats,Tone::Surface,true}
+        },false,w<340?12.5f:13.5f);
+        y+=canvas.bigSur?48.f:52.f;
+        if(spStats){
+            beginScroll(y);
+            spotifyui::setInlineDispatch(2);
+            spotifyInlineLibrary(x,y,w);
+            endScroll(y+10);
+            return;
+        }
+    }
     if(grouping){empty(ic::bar_chart,L"Counting plays…",{});return;}
-    float x=mainRect.x+25,w=mainRect.w-50,y=pageContent().y+(canvas.bigSur?10.f:90.f);
     constexpr View names[]={L"Plays",L"Songs",L"Liked"};
     constexpr wchar_t icons[]={ic::play_arrow,ic::music_note,ic::favorite};
     constexpr Page links[]={Page::History,Page::Library,Page::Liked};

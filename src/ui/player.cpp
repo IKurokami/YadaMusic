@@ -16,7 +16,6 @@ Source App::playSource(const Track& track){
         }
         source.resolve=locations.at(track.id);
     }
-    if(nativeEnabled)nativeSource(track,source);
     return source;
 }
 Source App::nextSong(){
@@ -187,6 +186,7 @@ void App::markPlayed(){
         island.announceUntil=now()+2;SetTimer(hwnd,13,2010,nullptr);
     }
     ++t->plays;t->last=std::time(nullptr);
+    if(smart)smartActivity({current},true);
     std::erase(recentQueue,current);
     recentQueue.insert(recentQueue.begin(),current);
     if(recentQueue.size()>100)recentQueue.resize(100);
@@ -535,7 +535,6 @@ void App::applyFx(){
     if(pluginHost||nativeEnabled)pluginEvent("audio");
 }
 void App::setVolume(float v){
-    if(nativeEnabled)nativeVolume(v);
     float next=std::clamp(v,0.f,1.f);
     bool muteChanged=muted!=(next==0);
     if(next==volume&&!muteChanged)return;

@@ -180,8 +180,33 @@ void Canvas::line(float x1,float y1,float x2,float y2,float thickness,Color c){
     if(framebuffer())return dib->line(x1,y1,x2,y2,thickness,c);
     dc->DrawLine({x1,y1},{x2,y2},pen(c),thickness,round.Get());
 }
+void Canvas::loadSystemFamilies(){
+    if(!systemFamilies.empty()||!dw)return;
+    ComPtr<IDWriteFontCollection> collection;
+    if(FAILED(dw->GetSystemFontCollection(&collection,TRUE)))return;
+    for(UINT32 i=0;i<collection->GetFontFamilyCount();++i){
+        ComPtr<IDWriteFontFamily> group;
+        ComPtr<IDWriteLocalizedStrings> names;
+        if(FAILED(collection->GetFontFamily(i,&group))||FAILED(group->GetFamilyNames(&names)))continue;
+        UINT32 index{},length{};
+        BOOL found{};
+        if(FAILED(names->FindLocaleName(L"en-us",&index,&found))||!found)index=0;
+        if(FAILED(names->GetStringLength(index,&length))||!length||length>127)continue;
+        Str value(length,L'\0');
+        if(FAILED(names->GetString(index,value.data(),length+1))||value.front()==L'@')continue;
+        systemFamilies.push_back(std::move(value));
+    }
+    std::ranges::sort(systemFamilies,[](const Str& a,const Str& b){return _wcsicmp(a.c_str(),b.c_str())<0;});
+    systemFamilies.erase(std::unique(systemFamilies.begin(),systemFamilies.end()),systemFamilies.end());
+}
+int Canvas::installedFace(View name)const{
+    auto it=std::ranges::find(systemFamilies,name);
+    return it==systemFamilies.end()?0:-2-int(it-systemFamilies.begin());
+}
 int Canvas::lyricFace(View text,View language,int selection,bool japanese){
+    if(!selection&&typography.lyrics)return typography.lyrics;
     int face=selection>=2?FirstLyricFace+selection-2:selection==1||japanese?FuriganaFace:0;
+    if(!face&&(typography.ui||typography.heading))face=DefaultFace;
     if(japanese)return face;
     auto vietnameseLetter=[](wchar_t c){
         return (c>=0x1ea0&&c<=0x1ef9)||View(L"ĂăĐđĨĩŨũƠơƯư\u0306\u0309\u031b\u0323").contains(c);
@@ -215,6 +240,8 @@ Canvas::TextRun& Canvas::textRun(View str,float widthDip,float heightDip,float s
     // A spring can still be positive on its final frame and round to 0.
     // DirectWrite requires a positive em size, even for invisible glyphs.
     size=std::max(.25f,std::round(size*4)*.25f);
+    if(!symbol)symbol=size>=20&&typography.heading?typography.heading:typography.ui;
+    if(symbol==DefaultFace)symbol=0;
     auto fk=keyOf({quant(size),size_t(weight),size_t(symbol),size_t(wrap)});
     size_t key=keyOf({fk,std::hash<View>{}(str),quant(r.w),quant(r.h),size_t(align),quant(spacing)});
     auto p=layouts.find(key);
@@ -228,7 +255,10 @@ Canvas::TextRun& Canvas::textRun(View str,float widthDip,float heightDip,float s
                 symbol==SerifFace?L"Georgia":symbol==MonoFace?L"Consolas":family.c_str();
             auto collection=systemFamily?nullptr:fonts.Get();
             int selection=symbol==FuriganaFace?1:symbol>=FirstLyricFace?symbol-FirstLyricFace+2:0;
-            if(symbol==VietnameseFace)name=googleSansFamily;
+            if(symbol<=-2&&size_t(-2-symbol)<systemFamilies.size()){
+                name=systemFamilies[-2-symbol].c_str();
+                collection=nullptr;
+            }else if(symbol==VietnameseFace)name=googleSansFamily;
             else if(hasLyricFont(selection)){
                 name=lyricFamilies[selection].c_str();
                 collection=lyricCollections[selection].Get();

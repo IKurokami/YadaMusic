@@ -141,13 +141,21 @@ int App::carouselAt(float x,float y){
 void App::albumCard(Control& n,Id id,View url,Rect r,float radius,float drift,bool online,bool clipped){
     followPointer(n,r);
     // The mask and foreground buttons stay under the pointer. Artwork travels
-    // at a different speed inside the crop, without distorting its aspect.
+    // with per-card parallax depth, scroll-velocity lag, and neighbor coupling.
     n.artwork=screen(r).intersect(hitClip);
+    uint64_t h=uint64_t(uint32_t(n.key))^0x9e3779b97f4a7c15ull;
+    h=(h^(h>>16))*0x7feb352dull;
+    h=(h^(h>>15))*0x846ca68bull;
+    h^=(h>>16);
+    const float depthMul=0.76f+0.56f*(float(h&0xffffu)/65535.f);
+    const float invMass=0.78f+0.52f*(float((h>>16)&0xffffu)/65535.f);
+    const float vScroll=reduce?0.f:std::clamp(float(scroll.velocity()/2400.0),-1.f,1.f);
+    const float lagY=vScroll*(invMass-1.02f)*0.55f;
     float press=n.press.unit(),hover=n.hover.unit();
-    float dx=std::clamp(drift+pose.artX*.7f-n.tiltX.get()*.54f,-1.f,1.f);
-    float dy=std::clamp(pose.artY-.68f*n.tiltY.get(),-1.f,1.f);
+    float dx=std::clamp((drift+pose.artX*.72f)*depthMul-n.tiltX.get()*(.56f*depthMul),-1.f,1.f);
+    float dy=std::clamp(pose.artY*depthMul+lagY-n.tiltY.get()*(.70f*depthMul),-1.f,1.f);
     float depth=reduce?0:clamp01(std::max(std::abs(dx),std::abs(dy))+.68f*hover+press);
-    float margin=std::min(28.f,std::min(r.w,r.h)*.105f);
+    float margin=std::min(30.f,std::min(r.w,r.h)*.125f);
     // Allow the filter to sample beyond the fixed outline, even at rest or
     // at fractional DPI. The shelf owns the mask for overlaid captions.
     const float bleed=canvas.bigSur&&(radius>0||clipped)?1.5f/std::max(.5f,scale*pose.scale):0;
@@ -190,7 +198,7 @@ float App::shelf(float x,float y,float w,View titleText,int section){
         strip.offset.bounds(strip.maxStep*step,w,reduce);
         float bottom=y+height+65;
         if(screen({x,y,w,bottom-y}).intersect(scroller).h<=0)return bottom;
-        bool more=!remote||remote->more.valid();
+        bool more=!remote||remote->more.valid()||strip.maxStep>0;
         float len=canvas.text(titleText,{x,y,w-120,32},19,theme.ink,710);
         if(more)button(remote?Action{A::MusicShelf,Id(section)}:Action{A::AllPicks},
             {x+std::min(len,w-120),y,30,32},ic::chevron_right,L"View all "+Str(titleText),{},theme.sub,19);
@@ -236,14 +244,14 @@ float App::shelf(float x,float y,float w,View titleText,int section){
                 canvas.gradient({photo.x-2,photo.y+photo.h*.38f,photo.w+4,photo.h*.62f+2},0,black.alpha(0),black.alpha(.91f),true);
                 float pad=width<185?10.f:14.f;
                 Rect line{photo.x+pad,photo.b()-60,photo.w-pad*2,28};
-                titleLine(n,songName,line,width<185?15.f:18.f,Color::rgb(0xffffff),670);
+                titleLine(n,songName,line,width<185?15.f:18.f,Color::rgb(0xffffff),670,canvas.typography.song);
                 canvas.text(by,line.move(0,22),13,Color::rgb(0xffffff).alpha(.88f),450);
                 canvas.unmask();
             }else{
                 float left=trackRows?photo.r()+11:card.x;
                 float top=trackRows?card.cy()-21:photo.b()+5;
                 Rect line{left,top,card.r()-left-(trackRows?36.f:1.f),21};
-                titleLine(n,songName,line,14,theme.ink,550);
+                titleLine(n,songName,line,14,theme.ink,550,canvas.typography.song);
                 canvas.text(by,line.move(0,20),13,theme.sub);
                 if(trackRows)button({A::MusicMore,id,slot},{card.r()-33,card.cy()-16,32,32},ic::more_horiz,L"More options",{},theme.sub,18);
             }
@@ -277,11 +285,20 @@ float App::shelf(float x,float y,float w,View titleText,int section){
     {
         auto titleMotion=motion({x,y,w,39});
         float right=x+w;
-        if(remote&&remote->more.valid()){
+        if(scrolling){
+            int jump=std::max(strip.columns-1,1);
+            right-=76;
+            connected({right,y+2,76,32},{
+                {remote?Action{A::MusicScroll,Id(section),-jump}:Action{A::Rotate,0},ic::chevron_left,L"Previous in "+Str(titleText),false,Tone::Surface,false,1,strip.offset.goal()<=.01},
+                {remote?Action{A::MusicScroll,Id(section),jump}:Action{A::Rotate,1},ic::chevron_right,L"Next in "+Str(titleText),false,Tone::Surface,false,1,strip.offset.goal()>=strip.offset.maximum()-.01}
+            });
+            right-=8;
+        }
+        if(remote&&(remote->more.valid()||scrolling)){
             right-=84;
             pill({A::MusicShelf,Id(section)},{right,y,84,36},0,L"View all",theme.high,theme.ink,false,13);
         }
-        canvas.text(titleText,{x+1,y,right-x-13,39},w<620?19.f:21.f,theme.ink,710,Left,0,false,-.36f);
+        canvas.text(titleText,{x+1,y,std::max(0.f,right-x-13),39},w<620?19.f:21.f,theme.ink,710,Left,0,false,-.36f);
     }
     y+=44;
     Rect local{x,y,w,cardH+2};
@@ -488,7 +505,7 @@ float App::localHome(float x,float y,float w){
                 Rect photo{box.x,y,d,d};
                 albumCard(n,id,{},photo,9,0);
                 state(n,photo,9,theme.ink);
-                titleLine(n,t->title,{box.x,photo.b()+5,d,21},14,theme.ink,560);
+                titleLine(n,t->title,{box.x,photo.b()+5,d,21},14,theme.ink,560,canvas.typography.song);
                 canvas.text(t->artist,{box.x,photo.b()+25,d,20},13,theme.sub);
             }
             y+=d+64;

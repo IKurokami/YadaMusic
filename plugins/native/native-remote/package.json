@@ -1,0 +1,16 @@
+{
+  "project": [
+    "plugin.cpp",
+    "plugin.json",
+    "plugin.inl",
+    "server.h",
+    "remote.html",
+    "README.md",
+    "package.json"
+  ],
+  "payload": [
+    "plugin.dll",
+    "nlohmann-json-MIT.txt",
+    "qrcodegen.txt"
+  ]
+}

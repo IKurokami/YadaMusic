@@ -102,6 +102,7 @@ void Store::open(const fs::path& dir,const fs::path& previousLibrary){
             id INTEGER PRIMARY KEY,image TEXT,artist TEXT,album TEXT);
         CREATE TABLE IF NOT EXISTS music_artists(
             id INTEGER,slot INTEGER,name TEXT,channel TEXT,PRIMARY KEY(id,slot));
+        CREATE TABLE IF NOT EXISTS mix_activity(id INTEGER,year INTEGER,added INTEGER,nights INTEGER,plays INTEGER,PRIMARY KEY(id,year));
         CREATE TABLE IF NOT EXISTS lists(name TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS entries(name TEXT,slot INTEGER,id INTEGER,PRIMARY KEY(name,slot));
         CREATE INDEX IF NOT EXISTS by_song ON entries(id);
@@ -472,7 +473,7 @@ void Store::writeTracks(const std::vector<Track>& tracks){
 void Store::remove(Id id){
     BatchWrite tx(sql);
     for(auto statement:{"DELETE FROM songs WHERE id=?","DELETE FROM entries WHERE id=?","DELETE FROM music_meta WHERE id=?",
-                        "DELETE FROM music_artists WHERE id=?"}){
+                        "DELETE FROM music_artists WHERE id=?","DELETE FROM mix_activity WHERE id=?"}){
         Query q(sql,statement);q.bind(1,id);q.run();
     }tx.commit();
 }
@@ -485,11 +486,68 @@ void Store::removeLocal(const Ids& ids){
     for(auto id:ids){add.bind(1,id);add.run();}
     exec("DELETE FROM entries WHERE id IN removed_local;"
          "DELETE FROM songs WHERE id IN removed_local;"
+         "DELETE FROM mix_activity WHERE id IN removed_local;"
          "DELETE FROM removed_local");
     tx.commit();
 }
 void Store::clearHistory(){
-    exec("UPDATE songs SET last=0,plays=0 WHERE plays<>0 OR last<>0");
+    BatchWrite tx(sql);
+    exec("UPDATE songs SET last=0,plays=0 WHERE plays<>0 OR last<>0; DELETE FROM mix_activity WHERE year<>0");
+    tx.commit();
+}
+void Store::recordMix(const Ids& ids,int year,int64_t added,bool night){
+    BatchWrite tx(sql);
+    Query q(sql,"INSERT INTO mix_activity VALUES(?,?,?,?,?) ON CONFLICT(id,year) DO UPDATE SET "
+                "nights=nights+excluded.nights,plays=plays+excluded.plays");
+    for(auto id:ids){
+        q.bind(1,id);q.bind(2,year);q.bind(3,added);q.bind(4,night);q.bind(5,year!=0);q.run();
+    }
+    tx.commit();
+}
+MixHistory Store::mixHistory(int year){
+    Query q(sql,"SELECT id,MAX(added),SUM(nights),SUM(CASE WHEN year=? THEN plays ELSE 0 END) FROM mix_activity GROUP BY id");
+    q.bind(1,year-1);
+    MixHistory out;
+    while(q.step())out.emplace(Id(q.num(0)),MixActivity{q.num(1),unsigned(q.num(2)),unsigned(q.num(3))});
+    return out;
+}
+void Store::removeMixHistory(){
+    exec("DELETE FROM mix_activity");
+}
+bool Store::osuPreference(View key){
+    static constexpr View keys[]={L"osuReader",L"osuActive",L"osuLastSong",L"osuSort",L"osuGroup",L"osuMode",
+        L"osuCollection",L"osuPosition",L"osuDuration",L"osuAudio",L"osuTitle",L"osuArtist",L"osuFormat",L"osuCover"};
+    return key.starts_with(L"osuMap:")||std::ranges::find(keys,key)!=std::end(keys);
+}
+// These two plugins have records in the shared library. Mark the operation
+// before committing plugins.json. On restart the committed install state
+// decides whether to discard or complete the pending erasure.
+void Store::beginPluginErase(std::string_view id){
+    if(id=="native-osu"||id=="native-smart-mix")save({{L"erasePlugin."+wide(id),L"1"}});
+}
+void Store::finishPluginErase(std::string_view id,bool installed){
+    if(id!="native-osu"&&id!="native-smart-mix")return;
+    auto marker=L"erasePlugin."+wide(id);
+    {
+        Query pending(sql,"SELECT 1 FROM prefs WHERE k=?");pending.bind(1,marker);
+        if(!pending.step())return;
+    }
+    BatchWrite tx(sql);
+    if(!installed){
+        if(id=="native-smart-mix")removeMixHistory();
+        else{
+            // Keep settings for unrelated features, even if their keys share a prefix.
+            std::vector<Str> keys;
+            {
+                Query rows(sql,"SELECT k FROM prefs WHERE k GLOB 'osu*'");
+                while(rows.step())if(auto key=rows.text(0);osuPreference(key))keys.push_back(std::move(key));
+            }
+            Query erase(sql,"DELETE FROM prefs WHERE k=?");
+            for(auto& key:keys){erase.bind(1,key);erase.run();}
+        }
+    }
+    Query clear(sql,"DELETE FROM prefs WHERE k=?");clear.bind(1,marker);clear.run();
+    tx.commit();
 }
 void Store::save(const Settings& values){
     BatchWrite tx(sql);Query q(sql,"INSERT OR REPLACE INTO prefs VALUES(?,?)");

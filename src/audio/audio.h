@@ -1,6 +1,7 @@
 #pragma once
 #include "models/track.h"
 #include "audio/aux_output.h"
+#include "audio/performance.h"
 #include "audio/remix.h"
 #include "audio/mic.h"
 #include "audio/visualizer.h"
@@ -98,6 +99,7 @@ struct Audio {
     std::atomic<double> deckTime{};
     std::atomic<unsigned> deckStamp{},deckEnded{},deckError{},drums{};
     std::atomic<float> meterA{},meterB{};
+    performance::Capture capture;
     std::atomic<std::shared_ptr<DeckTrace>> deckTrace[2];
     void perform(std::shared_ptr<const DjMix> mix){
         std::scoped_lock lock(mutex);console=std::move(mix);++fxVersion;SetEvent(space);

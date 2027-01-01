@@ -209,7 +209,7 @@ void App::stageTransport(Rect dock){
     }
     float titleWidth=playbackBar.x-start-10;
     if(titleWidth>55){
-        canvas.text(track->title,{start,controlStrip.cy()-23,titleWidth,25},16,ink,700);
+        canvas.text(track->title,{start,controlStrip.cy()-23,titleWidth,25},16,ink,700,Left,canvas.typography.song);
         canvas.text(roomCredit(playback.cursor,track->artist,false),{start,controlStrip.cy()+1,titleWidth,21},13,secondary,520);
     }
     transport(playbackBar);

@@ -67,13 +67,16 @@ struct TestCatalog {
 };
 #define CHECK(x) do{if(!(x)){std::printf("Failed at line %d\n",__LINE__);return 1;}}while(false)
 int main(int argc,char** argv){
-    Store s;s.merge(bundled());
+    Store s;
+    const auto source=pm::fs::path(YADA_TEST_PLUGINS)/"native";
+    const auto remotePage=read(source/"native-remote"/"remote.html",262144);
+    CHECK(!remotePage.empty());
     if(argc>1&&std::string_view(argv[1])=="--lan"){
         unsigned checked=0;
         for(const auto& adapter:pm::lan::networks()){
             if(adapter.link!=pm::lan::Link::Lan)continue;
             yada::remote::Server lan;
-            lan.start(adapter,s.find("native-remote")->offered.bundle->files.at("remote.html"));
+            lan.start(adapter,remotePage);
             sockaddr_in addr{};int len=sizeof(addr);
             CHECK(!getsockname(lan.listener.fd,reinterpret_cast<sockaddr*>(&addr),&len));
             CHECK(pm::lan::ipText(addr.sin_addr)==adapter.address&&addr.sin_addr.s_addr!=INADDR_ANY);
@@ -98,7 +101,7 @@ int main(int argc,char** argv){
         return checked?0:1;
     }
     yada::remote::Server server;
-    server.start(pm::lan::networks(true).front(),s.find("native-remote")->offered.bundle->files.at("remote.html"));
+    server.start(pm::lan::networks(true).front(),remotePage);
     std::string result;
     auto request=[&](std::string route,std::string headers="",std::string origin=""){
         result.clear();
@@ -325,11 +328,25 @@ int main(int argc,char** argv){
         save(preview.dll,"changed");
         Store changed;changed.load(profile,false);
         CHECK(!changed.module(project)&&!changed.active(project)&&changed.active(good.entry.installed.id));
-        for(auto id:{"native-visualizer","native-scrobbler","native-remote"}){
-            auto copy=studio::create(root,true,&s.find(id)->offered);
+        for(auto id:{"native-visualizer","native-scrobbler","native-remote","native-titlebar","native-spotify","native-smart-mix","native-fonts"}){
+            Package p;
+            auto files=std::make_shared<Bundle>();
+            p.id=id;p.name=id;p.source="plugin.cpp";p.permissions={"native"};
+            p.manifest=read(source/id/"plugin.json",262144);
+            for(auto& file:pm::fs::directory_iterator(source/id))
+                if(file.is_regular_file()&&studio::editable(file.path().filename().string()))
+                    files->files[file.path().filename().string()]=read(file.path(),262144);
+            p.bundle=files;
+            auto copy=studio::create(root,true,&p);
             auto fork=studio::compile(copy);std::puts(pm::utf8(fork.log).c_str());
             CHECK(fork.entry.active());studio::load(fork);CHECK(fork.entry.module->handle);
         }
     }
+    auto localId=good.entry.installed.id;
+    auto selected=s.find(localId);
+    CHECK(selected&&s.mutate(Remove,size_t(selected-s.entries.data())));
+    s.commit(profile);
+    CHECK(!pm::fs::exists(lua/"build"/(good.entry.localBuild+".dat")));
+    CHECK(pm::fs::exists(lua/"main.lua")&&pm::fs::exists(lua/"plugin.json"));
     pm::fs::remove_all(profile);
 }

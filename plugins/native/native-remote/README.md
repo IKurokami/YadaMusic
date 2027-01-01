@@ -1,5 +1,7 @@
 # Yada Remote
 
+Choose Plugins → Yada Remote → Get and confirm the download. The DLL and phone page are downloaded together. The plugin starts a server only when you choose Start remote. Disabling stops the session. Removing also deletes the local package and preferences.
+
 Select a private Wi-Fi or Ethernet adapter and Start remote. Scan the QR code from a phone on the same network, or enter the displayed HTTP address and PIN in its browser. This device is for testing on the PC. If prompted, allow the player on private networks only.
 
 Anyone with the QR code or PIN can see song details and cover art and operate playback. HTTP is unencrypted. Use a trusted local network and keep the code private. No audio, library paths, microphone or system volume are shared. Turn off lyrics in the plugin settings before starting a session to keep them on the PC.

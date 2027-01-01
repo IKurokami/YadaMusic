@@ -49,6 +49,10 @@ unsigned PlaybackReader::decoded(float* dest,unsigned frames){
     n+=Reader::pull(dest+2*n,frames-n);
 #ifndef YADA_AUDIO_ONLY
     if(monitor&&n)monitor(start,dest,n);
+    if(controls&&n){
+        if(!parts)parts=std::make_unique<performance::Parts>();
+        parts->apply(dest,n,cursor-n,*controls);
+    }else parts.reset();
     if(separated&&n)separated->apply(dest,n,cursor-n,vocalDepth);
 #endif
     if(trace)trace->push(cursor-n,dest,n);

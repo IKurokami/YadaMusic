@@ -141,12 +141,19 @@ void App::load(){
         std::error_code pluginError;
         if(cfg.pluginPage||fs::exists(cfg.root/L"plugins.json",pluginError))
             initial.load(cfg.root,cfg.safePlugins);
+        if(initial.ready&&!initial.safe)for(auto id:{"native-osu","native-smart-mix"}){
+            auto row=initial.find(id);
+            try{store.finishPluginErase(id,row&&row->installed);}
+            catch(...){initial.status=L"Plugin data cleanup pending · check library permissions";}
+        }
         auto state=store.resume(startTrack,fullEdition);
         // A profile can have a preference per song. Parse that unbounded
         // range on the file worker, keeping the small UI preference map.
         decltype(lyricOverrides) overrides;
         constexpr View prefix=L"lyricSource.";
         auto& prefs=state.settings;
+        prefs.erase(L"erasePlugin.native-osu");
+        prefs.erase(L"erasePlugin.native-smart-mix");
 #if YADA_FULL
         // Validate one local file on the file worker. The first frame never
         // waits for Realm or a walk of the stable Songs directory.
@@ -464,6 +471,16 @@ void App::hydrate(Hydration lib){
        (!dest.music||(!dest.music->busy&&!dest.music->received)))loadMusic();
     if(cfg.focusSearch&&!searchFocus)action(A::Search);
     if(cfg.hidden&&cfg.hoverX>=0){mx=float(cfg.hoverX);my=float(cfg.hoverY);islandPointer(mx,my);}
+#if YADA_FULL
+    if(cfg.preview&&cfg.page==Page::Remix&&!cfg.previewItems.empty()){
+        constexpr View studioViews[]{L"Stems",L"Pads",L"Export"};
+        for(int i=0;i<3;++i)if(cfg.previewItems.front()==studioViews[i]){
+            decks.session.open=true;decks.session.target=i;
+            fx.automatic.mode=AutoRemix::Off;
+            cfg.previewItems.erase(cfg.previewItems.begin());break;
+        }
+    }
+#endif
     if(cfg.preview&&current){
         expanded=cfg.fullPlayer||(cfg.showQueue&&!panel.goal);
         expand.jump(expanded);
@@ -534,15 +551,17 @@ void App::scan(Paths paths,bool launch){
             for(auto& t:batch.tracks)t.prepare();
             post([this,b=std::move(batch),launch,ids]()mutable{
                 if(!b.tracks.empty())invalidateOrder();
+                Ids newSongs;
                 for(auto& t:b.tracks){
                     auto id=t.id;
                     if(auto old=song(id)){
                         t.plays=old->plays;t.liked=old->liked;t.last=old->last;t.offset=old->offset;
                         t.historyRevision=historyRevision;
                     }
-                    else{libraryOrder.append(t);++added;marks.available(id,true);}
+                    else{libraryOrder.append(t);++added;marks.available(id,true);if(smart)newSongs.push_back(id);}
                     tracks[id]=std::move(t);
                 }
+                if(!newSongs.empty())smartActivity(std::move(newSongs),false);
                 for(auto& [name,order]:b.lists)lists[name]=std::move(order);
                 // Unmodified songs also occur in ids, but not in tracks.
                 if(!guide.folders.empty())indexGuideFolders(b.ids);
@@ -690,21 +709,26 @@ void App::persist(Id changedBookmark){
     auto resumeMs=int((local?local->position:position)*1000);
     bool saveOrderState=true;
 #if YADA_FULL
-    set(L"osuSort",pulse.sort);set(L"osuGroup",pulse.group);set(L"osuMode",pulse.mode);
-    settings[L"osuCollection"]=pulse.collectionName;
-    settings[L"osuLastSong"]=std::to_wstring(pulse.lastSong);
-    bool localOsu=resumeId&&resumeId==pulse.lastSong&&pulse.maps.contains(resumeId);
-    set(L"osuActive",localOsu||pulse.resumeSong);
-    if(localOsu){
-        set(L"osuPosition",resumeMs);
-        if(auto t=song(resumeId)){
-            settings[L"osuAudio"]=t->path;settings[L"osuTitle"]=t->title;
-            settings[L"osuArtist"]=t->artist;settings[L"osuFormat"]=t->format;
-            const auto& maps=pulse.maps.at(resumeId);
-            auto bg=std::ranges::find_if(maps,[](auto& map){return !map.background.empty();});
-            settings[L"osuCover"]=bg==maps.end()?Str{}:bg->background;
+    auto osuPlugin=extensions.find("native-osu");
+    if(osuPlugin&&osuPlugin->installed){
+        set(L"osuSort",pulse.sort);set(L"osuGroup",pulse.group);set(L"osuMode",pulse.mode);
+        settings[L"osuCollection"]=pulse.collectionName;
+        settings[L"osuLastSong"]=std::to_wstring(pulse.lastSong);
+        bool localOsu=resumeId&&resumeId==pulse.lastSong&&pulse.maps.contains(resumeId);
+        set(L"osuActive",localOsu||pulse.resumeSong);
+        if(localOsu){
+            set(L"osuPosition",resumeMs);
+            if(auto t=song(resumeId)){
+                settings[L"osuAudio"]=t->path;settings[L"osuTitle"]=t->title;
+                settings[L"osuArtist"]=t->artist;settings[L"osuFormat"]=t->format;
+                const auto& maps=pulse.maps.at(resumeId);
+                auto bg=std::ranges::find_if(maps,[](auto& map){return !map.background.empty();});
+                settings[L"osuCover"]=bg==maps.end()?Str{}:bg->background;
+            }
+            if(!local)set(L"osuDuration",int(length*1000));
         }
-        if(!local)set(L"osuDuration",int(length*1000));
+    }else if(!extensions.safe){
+        std::erase_if(settings,[](const auto& pair){return pm::Store::osuPreference(pair.first);});
     }
     saveOrderState=!pulse.session.contains(resumeId)&&!pulse.resumeSong;
 #else
@@ -803,7 +827,6 @@ void App::updateTheme(bool immediate){
     desired=Theme::make(seed,dark);
     if(canvas.bigSur)desired=sur::palette(dark,desired,dynamic&&seeds.contains(current));
     if(!highContrast)extensions.style(desired);
-    if(!highContrast&&nativeEnabled)nativeTheme(desired);
     // Cover decoding and theme changes can finish after the last media event.
     publishTaskbar();
     palette.jump(immediate||reduce?1:0);palette.to(1);if(immediate||reduce)theme=desired;request();
@@ -849,9 +872,11 @@ void App::rebuild(){
         // A tile needs the name and at most four covers. Look up visible
         // playlists in lists instead of copying every song on navigation.
         groups.reserve(lists.size());
+        if(smart)smartGroups();
         for(auto& entry:lists)groups.push_back({entry.first,{}});
     }else if(dest.page==Page::Collection){
-        if(groupMembers)selectLibrary(Page::Collection,*groupMembers);
+        if(dest.smartId)smartCollection();
+        else if(groupMembers)selectLibrary(Page::Collection,*groupMembers);
         else{
             auto tab=dest.playlist?Tab::Songs:dest.tab;
             const auto& members=dest.playlist?lists[dest.title]:

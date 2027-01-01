@@ -1,5 +1,7 @@
 #include "plugins/store.h"
 #include "plugins/runtime.h"
+#include "library.h"
+#include "../plugins/native/native-smart-mix/mix.h"
 #include <cstdio>
 #include <fstream>
 #include <chrono>
@@ -7,46 +9,47 @@
 using namespace pm::plugins;
 #define CHECK(x) do{if(!(x)){std::printf("Failed at line %d\n",__LINE__);return 1;}}while(false)
 int main(int argc,char** argv){
-    Store bare;bare.merge(bundled());CHECK(!bare.find("native-osu"));
-    Store s;s.merge(bundled());
-    auto compiled=s.find("native-titlebar");
-    CHECK(s.entries.size()==4u+unsigned(compiled!=nullptr));
-    CHECK(s.find("native-remote")&&!s.find("native-remote")->active()&&
-          s.find("native-remote")->offered.bundle->files.contains("remote.html"));
-    {
-        auto demo=s;
-        auto sc=demo.find("native-scrobbler");
-        CHECK(sc&&!sc->active()&&sc->offered.compatible());
-        auto i=size_t(sc-demo.entries.data());
-        CHECK(demo.mutate(Install,i)&&sc->active()&&sc->installed.bundle->files.contains("journal.h"));
-        CHECK(sc->option(sc->installed.options[0])=="Off");
-        CHECK(demo.mutate(Remove,i)&&!sc->active());
+    Store directory;
+    if(!bundled().empty()){
+        directory.mergeIndex(bundled());
+        CHECK(directory.find("native-osu")&&directory.find("native-spotify"));
+        for(auto& row:directory.entries){
+            const auto& p=row.offered;
+            CHECK(p.object.size()==64&&p.bytes&&!p.bundle&&p.source.empty()&&p.digest.empty());
+            CHECK(!row.installed&&!row.module&&!row.active());
+        }
+        auto changed=std::string(bundled());
+        changed.at(changed.find("Spotify"))='X';
+        try{directory.mergeIndex(changed);CHECK(false);}catch(...){}
+        CHECK(directory.find("native-spotify")->offered.name=="Spotify");
     }
+    // Real signed module install, configuration and restart assertions live in
+    // store_lifecycle. Unit tests below use the source checkout as a Lua fixture.
+    auto luaFixture=read(pm::fs::path(YADA_TEST_PLUGINS)/"catalog.json",catalogLimit);
+    Store s;s.merge(luaFixture);
     {
-        auto demo=s;
-        auto v=demo.find("native-visualizer");
-        CHECK(v&&!v->active()&&v->offered.compatible());
-        auto i=size_t(v-demo.entries.data());
-        CHECK(demo.mutate(Install,i)&&v->active()&&v->installed.bundle->files.contains("README.md"));
-        CHECK(demo.mutate(Choose,i,2)&&demo.mutate(Choose,i,64+4));
-        Store restored;restored.merge(bundled());restored.restore(demo.snapshot());
-        auto p=restored.find("native-visualizer");
-        CHECK(p&&p->active()&&p->option(p->installed.options[0])=="Spectrum");
-        CHECK(p->option(p->installed.options[1])=="Particles");
-        CHECK(restored.mutate(Choose,i,0)&&p->option(p->installed.options[0])=="System");
-        CHECK(p->option(p->installed.options[1])=="Particles");
-        CHECK(demo.mutate(Toggle,i)&&!v->active()&&demo.mutate(Remove,i));
-    }
-    if(compiled){
-        auto demo=s;
-        CHECK(!compiled->active()&&demo.mutate(Install,1)&&demo.entries[1].active());
-        auto saved=demo.snapshot();
-        Store restored;restored.merge(bundled());restored.restore(saved);
-        CHECK(restored.entries[1].active()&&!restored.hasOverlay());
-        auto title=saved.find("Titlebar Volume");CHECK(title!=saved.npos);
-        saved.replace(title,15,"Changed title");
-        Store mismatch;mismatch.merge(bundled());mismatch.restore(saved);
-        CHECK(!mismatch.entries[1].active());
+        namespace sm=pm::smartMix;
+        std::vector<sm::Spec> specs;
+        for(int i=0;i<5;++i){
+            auto spec=sm::preset(i);spec.id=i+1;CHECK(spec.valid());specs.push_back(spec);
+        }
+        CHECK(sm::decode(sm::encode(specs)).size()==5);
+        constexpr int64_t stamp=1800000000,day=86400;
+        pm::Track t{1};t.artist=L"Trịnh Công Sơn";t.liked=true;t.plays=6;t.last=stamp-30*day;
+        pm::MixActivity facts{stamp-6*day,3,5};
+        auto matches=[&](const sm::Spec& spec){
+            sm::Selection q(spec);q.consider(t,facts,stamp,0);return !q.finish().empty();
+        };
+        CHECK(matches(specs[0])&&matches(specs[1])&&matches(specs[2])&&!matches(specs[3])&&matches(specs[4]));
+        t.liked=false;t.last=stamp;CHECK(!matches(specs[0])&&matches(specs[3]));
+        facts={stamp-7*day,2,4};CHECK(!matches(specs[1])&&!matches(specs[2])&&!matches(specs[4]));
+        auto spec=specs.front();spec.rules={{sm::Artist,L"công"},{sm::Liked}};
+        CHECK(!matches(spec));spec.any=true;CHECK(matches(spec));
+        spec.rules={{sm::Recent,L"0"}};CHECK(!spec.valid());
+        spec.rules={{sm::Plays,L"1"}};spec.order=sm::Most;spec.limit=0;
+        sm::Selection top(spec);
+        for(unsigned i=1;i<=50;++i){t.id=t.plays=i;top.consider(t,facts,stamp,i);}
+        auto ids=top.finish();CHECK(ids.size()==10&&ids.front()==50&&ids.back()==41);
     }
     CHECK(s.entries[0].display().id=="b2-spirit"&&!s.hasOverlay());
     CHECK(s.blocked.contains("pocket-paws"));
@@ -66,7 +69,7 @@ int main(int argc,char** argv){
     }
     CHECK(s.mutate(Install,0)&&s.hasOverlay());
     CHECK(s.mutate(Choose,0,1));
-    Store t;t.merge(bundled());t.restore(s.snapshot());
+    Store t;t.merge(luaFixture);t.restore(s.snapshot());
     CHECK(t.hasOverlay()==full&&t.entries[0].options.at("size")=="40");
     CHECK(!t.mutate(Choose,0,63));
     CHECK(t.mutate(AllOff,0)&&!t.hasOverlay());
@@ -231,7 +234,7 @@ int main(int argc,char** argv){
         ",\"blocked\":[],\"plugins\":["+body+"]}";};
     auto bad=updated;bad.replace(bad.find("\"flight.lua\"")+1,10,"../xyz.lua");
     auto forged=updated;forged.replace(forged.find("\"overlay\""),9,"\"native\"");
-    for(auto input:{catalog(updated+","+updated),catalog(bad),catalog(forged),std::string("{}"),std::string(bundled())}){
+    for(auto input:{catalog(updated+","+updated),catalog(bad),catalog(forged),std::string("{}"),luaFixture}){
         try{s.merge(input);CHECK(false);}catch(...){}
         CHECK(s.hasOverlay());
     }

@@ -5,6 +5,12 @@
 #include "ui/portato.h"
 #include "background_work.h"
 
+namespace pm::spotifyui {
+bool fetchCatalog(std::shared_ptr<Client> cli, const yt::Query& q, std::stop_token token, yt::Result& out, Str& failure);
+int searchSource();
+void beginFeedRace(int domain, bool keepCachedYtm, bool keepCachedSp);
+void markFeedArrived(int domain, int source, bool ok);
+}
 
 namespace pm {
 void App::openMusic(yt::Query q,Id addSong){
@@ -34,7 +40,8 @@ void App::loadMusic(bool append,bool refresh){
     auto page=dest.music;
     if(page->local)return;
     if(accountBusy&&!page->received){page->busy=true;return;}
-    if(append&&(page->busy||page->result->more.empty()))return;
+    const bool spotifyPage=page->query.source.id.starts_with(L"sp:");
+    if(append&&(spotifyPage||page->busy||page->result->more.empty()))return;
     if(!append)loading={};
     if(refresh)noArt.clear();
 #if YADA_NEW_YEAR
@@ -55,16 +62,54 @@ void App::loadMusic(bool append,bool refresh){
     // A manual reload or a drill-down can already have useful rows. Swap
     // the whole result only after the replacement request has succeeded.
     page->replacing=!append&&!page->result->rows.empty()&&(refresh||!page->received);
-    if(!append){
-        if(!page->replacing){
-            page->completed.clear();page->shelves.clear();page->received=false;
-            retireMusic(std::exchange(page->result,std::make_shared<yt::Result>()));
-            page->index();
-        }
+    if(!append&&!page->replacing){
+        page->completed.clear();page->shelves.clear();page->received=false;
+        retireMusic(std::exchange(page->result,std::make_shared<yt::Result>()));
+        page->index();
         scroll.reset();
+    }
+    if(spotifyPage){
+        if(!spotifyActive()){
+            page->busy=false;page->replacing=false;page->error=L"Enable the Spotify plugin to open this item.";return;
+        }
+        auto token=pageRequest.get_token();
+        catalogWorker.enqueueInteractive([this,page,cli=spotify.client,q=std::move(q),token]{
+            if(token.stop_requested())return;
+            yt::Result result;Str failure;
+            bool ok=spotifyui::fetchCatalog(cli,q,token,result,failure);
+            if(token.stop_requested())return;
+            post([this,page,token,ok,result=std::move(result),failure=std::move(failure)]()mutable{
+                if(token.stop_requested()||dest.music!=page)return;
+                page->busy=false;page->received=true;
+                if(!ok){page->error=std::move(failure);return;}
+                page->error.clear();page->replacing=false;
+                page->completed.clear();page->shelves.clear();
+                retireMusic(std::exchange(page->result,std::make_shared<yt::Result>(std::move(result))));
+                page->index();
+                request();
+            });
+        },true);
+        request();return;
     }
     auto token=pageRequest.get_token();
     auto sent=now();
+    // Launch Spotify simultaneously on its own thread alongside YouTube Music!
+    const bool raceHome=!append&&q.page==yt::Page::Discover&&!page->local&&spotifyActive()&&spotifySignedIn();
+    const bool raceSearch=!append&&q.page==yt::Page::Search&&!page->local&&spotifyActive()&&spotifySignedIn()&&
+                          spotifyui::searchSource()==0&&!q.text.empty();
+    if(raceHome){
+        const bool keepSp=!refresh&&spotify.homeLoaded&&!spotify.home.shelves.empty();
+        spotifyui::beginFeedRace(0,false,keepSp);
+        if(!keepSp||refresh)spotifyFetchHome(refresh);
+    }else if(raceSearch){
+        const std::string qUtf=utf8(q.text);
+        const bool keepSp=!refresh&&spotify.searchLoaded&&spotify.lastSearchQuery==qUtf&&
+                          spotify.search.tab==::yada::spotify::SearchTab::All&&
+                          (!spotify.search.topResults.empty()||!spotify.search.tracks.empty()||
+                           !spotify.search.albums.empty()||!spotify.search.artists.empty()||!spotify.search.playlists.empty());
+        spotifyui::beginFeedRace(1,false,keepSp);
+        if(!keepSp||refresh)spotifyFetchSearch(qUtf,refresh);
+    }
     bool preview=!append&&!refresh&&!page->replacing&&cacheMb>0&&account.active<0&&
                  (q.page==yt::Page::Discover||q.page==yt::Page::Explore);
     catalogWorker.enqueueInteractive([this,page,q=std::move(q),token,sent,append,preview]{
@@ -99,7 +144,11 @@ void App::loadMusic(bool append,bool refresh){
             page->busy=false;page->received=true;page->error=std::move(failure);
             if(interacting&&page->error.empty()){page->replacing=page->received=false;return;}
             if(page->query.page==yt::Page::Search&&!append)searchMs=1000*(now()-sent);
-            if(!page->error.empty())return;
+            if(!page->error.empty()){
+                if(page->query.page==yt::Page::Discover&&!append)spotifyui::markFeedArrived(0,1,false);
+                else if(page->query.page==yt::Page::Search&&!append)spotifyui::markFeedArrived(1,1,false);
+                return;
+            }
             if(!append){
                 if(page->replacing&&result.rows.empty()&&
                    (page->query.page==yt::Page::Releases||page->query.source.kind==yt::Kind::Category)){
@@ -109,6 +158,10 @@ void App::loadMusic(bool append,bool refresh){
                 page->completed.clear();page->shelves.clear();page->replacing=false;
                 retireMusic(std::exchange(page->result,std::make_shared<yt::Result>(std::move(result))));
                 page->index();
+                if(page->query.page==yt::Page::Discover)
+                    spotifyui::markFeedArrived(0,1,!page->result->shelves.empty());
+                else if(page->query.page==yt::Page::Search)
+                    spotifyui::markFeedArrived(1,1,!page->result->rows.empty());
                 if(dest.page==Page::Home)libraryDirty=true;
                 if(!roomSearch()&&cfg.autoplay&&cfg.page==Page::Search&&dest.page==Page::Search){
                     cfg.autoplay=false;

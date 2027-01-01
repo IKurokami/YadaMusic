@@ -43,12 +43,13 @@ Str Entry::link(bool radio)const{
 }
 Str searchUrl(View query){return L"https://music.youtube.com/search?q="+urlEncode(query.substr(0,256));}
 bool artworkUrl(View url){
-    if(!url.starts_with(L"https://")||url.size()>2048||url.find_first_of(L" \t#")!=View::npos)return false;
+    if(!url.starts_with(L"https://")||url.size()>2048||url.find_first_of(L" \t#\\")!=View::npos)return false;
     auto slash=url.find(L'/',8);
     if(slash==View::npos||url.substr(8,slash-8).find_first_of(L":@")!=View::npos)return false;
     auto host=Http::host(url);
     return host==L"i.ytimg.com"||host==L"i1.ytimg.com"||host==L"i2.ytimg.com"||host==L"i3.ytimg.com"||
-        host==L"i4.ytimg.com"||host==L"yt3.ggpht.com"||host==L"yt3.googleusercontent.com"||host==L"lh3.googleusercontent.com";
+        host==L"i4.ytimg.com"||host==L"yt3.ggpht.com"||host==L"yt3.googleusercontent.com"||host==L"lh3.googleusercontent.com"||
+        host==L"i.scdn.co"||host==L"mosaic.scdn.co"||host.ends_with(L".scdn.co")||host.ends_with(L".spotifycdn.com");
 }
 std::optional<Entry> parseLink(View url){
     if(url.size()>2048||!url.starts_with(L"https://")||url.find_first_of(L" \t\r\n\\")!=View::npos)return {};

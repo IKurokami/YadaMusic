@@ -33,28 +33,28 @@ inline Pose item(Rect r,Rect view,Axis axis,float opening=1,float order=0){
     float start=horizontal?view.x:view.y;
     float extent=horizontal?view.w:view.h;
     if(n<1||cross<1||extent<1)return {};
-    // Vertical scroll uses a snappier Material 3 Expressive edge compression
-    // curve that tucks items smoothly into the top and bottom viewport borders
-    // with stronger parallax while keeping unclipped items crisp at 1.0x.
+    // Vertical scroll uses a gentle Material 3 Expressive edge compression
+    // curve (~1/2 of the original shrink) so cards breathe softly at the
+    // viewport borders without feeling heavy or overly shrunk.
     float band=n*(horizontal?.86f:.72f);
     float leading=smooth((start-origin)/band);
     float trailing=smooth((origin+n-start-extent)/band);
     float edge=axis==Axis::None?0.f:(trailing-leading)*std::min(1.f,extent/(n*1.3f));
     float cut=std::abs(edge);
     float closed=1-reveal(opening,order);
-    float shrink=std::clamp((horizontal?.39f:.42f)/(1.f+(horizontal?.092f:.065f)*cross/n),
-                            horizontal?.14f:.22f,horizontal?.36f:.368f);
+    float shrink=std::clamp((horizontal?.195f:.21f)/(1.f+(horizontal?.092f:.065f)*cross/n),
+                            horizontal?.07f:.11f,horizontal?.18f:.184f);
     float k=1-shrink*cut;
     float pivot=edge<0?start:start+extent;
     float x=horizontal?pivot:r.cx();
     float y=horizontal?r.cy():pivot;
-    float shift=closed*std::min(24.f,n*.28f);
+    float shift=closed*std::min(12.f,n*.14f);
     float travel=std::clamp((origin+n*.5f-start)*2/extent-1.f,-1.f,1.f);
     float depth=axis==Axis::None?0.f:std::clamp((horizontal?.32f:.28f)*travel+(horizontal?.68f:.72f)*edge,-1.f,1.f);
-    depth=std::clamp(depth+.36f*closed,-1.f,1.f);
+    depth=std::clamp(depth+.20f*closed,-1.f,1.f);
     // Apply the opening transform about the item's own centre so that
     // crossing the centre of the viewport never swaps its pivot mid-reveal.
-    float inset=.22f*closed;
+    float inset=.10f*closed;
     return {x*(1-k)+k*(r.cx()*inset+(horizontal?shift:0)),
         y*(1-k)+k*(r.cy()*inset+(horizontal?0:shift)),
         k*(1-inset),horizontal?depth:0,horizontal?0:depth};

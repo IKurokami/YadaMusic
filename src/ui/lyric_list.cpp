@@ -211,7 +211,7 @@ void App::lyricQueue(Rect column){
         if(a<.999f)canvas.unmask();
         const float line=font*1.19f;
         const float y=row.cy()-(track->artist.empty()?.5f:.9f)*line;
-        titleLine(n,track->title,{x,y,row.r()-x-4,line},font,white.alpha(a),700);
+        titleLine(n,track->title,{x,y,row.r()-x-4,line},font,white.alpha(a),700,canvas.typography.song);
         canvas.text(track->artist,{x,y+line,row.r()-x-4,line*.82f},font*.72f,white.alpha(.72f*a),500);
         if(above||below)canvas.unmask();
     }
@@ -287,7 +287,7 @@ void App::appleLyricView(float reveal){
     }
     auto credit=titleBox.move(0,titleBox.h);
     node({A::Text,current,1},titleBox,t->title);
-    canvas.text(t->title,titleBox,meta,white.alpha(.94f),730,Mid,0,false,-.32f);
+    canvas.text(t->title,titleBox,meta,white.alpha(.94f),730,Mid,canvas.typography.song,false,-.32f);
     if(!byline.empty()){
         node({A::Text,current,2},credit,byline);
         canvas.text(byline,credit,meta*.97f,white.alpha(.65f),510,Mid,0,false,-.24f);

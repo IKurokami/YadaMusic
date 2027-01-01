@@ -151,6 +151,7 @@ void App::accounts(){
     if(!websiteError.empty()){
         canvas.text(websiteError,{x+8,y,w-16,48},14,theme.red,580,Left,0,true);y+=56;
     }
+    spotifyAccountCard(x,y,w);
     if(accountBusy)row(A::AccountCancel,ic::cancel,L"Cancel account request",L"Waiting for Google…");
     else if(!account.channels.empty()){
         section(L"Saved accounts");

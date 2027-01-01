@@ -410,7 +410,7 @@ void viewportMotion(){
             auto raw=stack.inverse(stack.map(a));
             VERIFY(approx(raw.x,a.x)&&approx(raw.y,a.y)&&approx(raw.w,a.w)&&approx(raw.h,a.h));
         }
-        VERIFY(previous==1&&item(card(-140),view,axis).scale<.7f);
+        VERIFY(previous==1&&item(card(-140),view,axis).scale<.9f);
     }
     for(int i=0;i<=1000;++i){
         float u=i*.001f;

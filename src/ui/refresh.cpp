@@ -29,7 +29,7 @@ bool App::canRefresh()const{
     if(accountSection(dest.page)&&!account.signedIn())return false;
     auto& q=dest.music->query;
     if(q.page==yt::Page::Search)return !q.text.empty();
-    if(q.page==yt::Page::Details)return q.source.valid();
+    if(q.page==yt::Page::Details)return q.source.valid()||q.source.id.starts_with(L"sp:");
     return true;
 }
 

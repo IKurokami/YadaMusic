@@ -183,9 +183,9 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
         state(artwork,artRect,8,theme.ink);
         bool remote=together.temporary.contains(current);
         auto& heading=node({remote?A::FindRecording:(artistFirst?A::OpenArtist:A::OpenAlbum),current},layout.title,primaryText);
-        titleLine(heading,primaryText,layout.title,layout.font,theme.ink,600);
+        titleLine(heading,primaryText,layout.title,layout.font,theme.ink,600,artistFirst?0:canvas.typography.song);
         auto& by=node({remote?A::FindRecording:(artistFirst?A::OpenAlbum:A::OpenArtist),current},layout.byline,secondaryText);
-        titleLine(by,secondaryText,layout.byline,12.5f,theme.sub,450);
+        titleLine(by,secondaryText,layout.byline,12.5f,theme.sub,450,artistFirst?canvas.typography.song:0);
         if(desktopLaunch||cfg.preview){
             launchParts[0]=artRect;launchParts[1]=layout.title;launchParts[2]=layout.byline;
             auto b=layout.buttons;
@@ -648,12 +648,12 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
             if(previousCover&&previousCover!=current&&outgoing>.05f){
                 if(auto last=song(previousCover)){
                     auto prevShift=-trackDirection*15*(1-outgoing);
-                    canvas.text((artistFirst?last->artist:last->title),titleBox.move(prevShift,0),font,ink.alpha(outgoing),760);
-                    canvas.text((artistFirst?last->title:last->artist),byBox.move(prevShift*.62f,0),14+1.5f*open,sub.alpha(outgoing),520);
+                    canvas.text((artistFirst?last->artist:last->title),titleBox.move(prevShift,0),font,ink.alpha(outgoing),760,Left,artistFirst?0:canvas.typography.song);
+                    canvas.text((artistFirst?last->title:last->artist),byBox.move(prevShift*.62f,0),14+1.5f*open,sub.alpha(outgoing),520,Left,artistFirst?canvas.typography.song:0);
                 }
             }
             auto& songTitle=node({together.temporary.contains(current)?A::FindRecording:(artistFirst?A::OpenArtist:A::OpenAlbum),current},titleBox,primaryText);
-            titleLine(songTitle,primaryText,titleBox.move(shift,0),font,mix(ink,theme.accent,songTitle.hover.unit()*.72f).alpha(opacity),700+int(60*open));
+            titleLine(songTitle,primaryText,titleBox.move(shift,0),font,mix(ink,theme.accent,songTitle.hover.unit()*.72f).alpha(opacity),700+int(60*open),artistFirst?0:canvas.typography.song);
             if(keyboard&&focus==songTitle.key)focusLayer(titleBox,9,theme.accent,2);
             auto subtitle=mixState.choice.enabled||mixState.compare||fx.studio.custom||fx.studio.preset?
                 std::format(L"{:.2f}× · {} · {}",resolveSpeed(fx,mixState).ratio(),mixTitle(),secondaryText):secondaryText;
@@ -669,7 +669,7 @@ void App::player(Rect bottom,Rect side,Rect full,taskbar::Flight* transfer){
                 canvas.icon(ic::playlist_add,{compact.x,compact.y,16,compact.h},15,byInk,true);
                 compact.x+=19;compact.w=std::max(0.f,compact.w-19);
                 titleLine(by,activeSong->addedBy,compact,13.5f+open,byInk,620);
-            }else titleLine(by,subtitle,byBox.move(shift*.55f,0),14+1.5f*open,byInk,520);
+            }else titleLine(by,subtitle,byBox.move(shift*.55f,0),14+1.5f*open,byInk,520,artistFirst?canvas.typography.song:0);
             if(keyboard&&focus==by.key)focusLayer(byBox,9,theme.accent,2);
         });
         layer(secondary*detail*enter(simple,.55f,1)*enter(w,97,198),[&]{

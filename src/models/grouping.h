@@ -6,7 +6,7 @@
 
 namespace pm {
 enum class Tab {Songs,Albums,Artists,Folders,Genres};
-struct Group {Str title;Ids ids;};
+struct Group {Str title;Ids ids;unsigned smartId{};};
 
 // Local library entries normally use absolute Windows drive paths. Return
 // a borrowed parent for that case and let filesystem handle roots, UNC,

@@ -34,7 +34,10 @@ struct Decks {
         Smart,Color,Split,Neutral,Quantize,Auto,Range,Division,Mic,Route,SelectFx,FxPower,LoadA,LoadB,Browse,MasterCue,
         Mode=30,MicEq=34,MicEcho,Talkover,Pad=40,
         Trim=60,High,Mid,Low,Filter,Level,Echo,Cross,Tempo,Seek,Phones,Blend,Master,Jog,MicLevel,Depth,
-        ManualMix=90,AutoMash,AutoVina,AutoDrop,AutoDrums,AutoBass,AutoTempo,AutoDepth
+        ManualMix=90,AutoMash,AutoVina,AutoDrop,AutoDrums,AutoBass,AutoTempo,AutoDepth,
+        ShowLive=110,Record,Prepare,Render,Format,Quality,Rate,Folder,Mastering,Codec,Shape,
+        InTrim,OutTrim,MonitorTake,DeckSelect,SwapAll,ResetParts,Duck,Chop,Model,CancelJob,
+        Stem=140,StemSolo=144,StemGain=148,SwapStem=152,Slice=160,Trick=170
     };
     static bool modeTab(Action a){return a.type==A::Deck&&a.arg>=ManualMix&&a.arg<=AutoVina;}
     struct TabFeedback {
@@ -67,6 +70,9 @@ struct Decks {
         double envelopeStart{};
         std::shared_ptr<DeckTrace> trace;
         BeatGrid grid;
+        Str musicalKey;
+        std::vector<double> beats,downbeats,sections;
+        fs::path prepared;
         double cue{},tap{},in{},scrub=-1,previous=-1;
         int taps{};
         double tapped{},tapPhase{};
@@ -75,6 +81,10 @@ struct Decks {
         double phase()const{return tapped?tapPhase:grid.phase;}
         double snap(double time)const{
             if(!quantize||!bpm())return time;
+            if(!tapped&&!beats.empty()&&time>=beats.front()&&time<=beats.back()){
+                auto it=std::lower_bound(beats.begin(),beats.end(),time);
+                return it==beats.begin()||*it-time<time-it[-1]?*it:it[-1];
+            }
             return std::max(0.,phase()+std::round((time-phase())*bpm()/60.)*60/bpm());
         }
     } deck[2];
@@ -100,5 +110,22 @@ struct Decks {
     float peaks[2]{};
     Worker worker;
     Worker clips;
+    struct Session {
+        std::unique_ptr<performance::Tape> tape;
+        fs::path folder,output;
+        std::ofstream events;
+        std::array<Id,2> recorded{};
+        std::vector<fs::path> takes;
+        int take=-1;
+        Str status;
+        long long samples{},in{},out{};
+        int format{},quality{},fps=30,codec{},target{},selected{};
+        bool slip[2]{},loaded{};
+        double scratchSpeed{};
+        long long cutFirst{},cutEnd{};
+        bool open{},busy{},portrait{},master=true,fine{};
+        std::stop_source cancel;
+        Worker worker;
+    } session;
 };
 }

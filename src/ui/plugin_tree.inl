@@ -27,7 +27,8 @@
             auto& group=node(act(ex::Tree,g),groupRect,labels[g],!folded);
             canvas.box(groupRect,5,theme.ink.alpha(.05f*group.hover.unit()));
             canvas.rotatingIcon(ic::chevron_right,{tree.x+6,yy,17,29},14,theme.sub,90*storeMotionState.groups[g].unit());
-            canvas.icon(folded?ic::folder:ic::folder_open,{tree.x+23,yy,19,29},16,theme.sub,true);
+            if(!studioIcons::draw(canvas,{tree.x+23,yy,19,29},studioIcons::group(g,!folded),20))
+                canvas.icon(folded?ic::folder:ic::folder_open,{tree.x+23,yy,19,29},16,theme.sub,true);
             canvas.text(labels[g],{tree.x+48,yy,tree.w-54,29},13,theme.ink,590);
         }
         yy+=29;
@@ -45,9 +46,8 @@
             auto& n=node(act(ex::File,i),r,name,i==currentFile);
             canvas.box(r,5,theme.accent.alpha(.15f*n.color.unit()+.055f*n.hover.unit()+.12f*n.press.unit()));
             if(!reduce)r=r.move(3*n.select.unit()+2*n.press.unit(),0);
-            if(g==0)canvas.text(L"‹›",{tree.x+31,r.y,21,28},17,blue,700,Mid,MonoFace);
-            else canvas.icon(g==1?ic::grid_view:g==3?ic::tune:ic::lyrics,{tree.x+31,r.y,21,28},15,
-                             g==3?Color::rgb(dark?0xfac47f:0xaf6b16):blue,true);
+            if(!studioIcons::draw(canvas,{tree.x+31,r.y,21,28},studioIcons::file(name)))
+                canvas.icon(ic::lyrics,{tree.x+31,r.y,21,28},15,theme.sub);
             canvas.text(name,{tree.x+56,r.y,tree.w-66,28},12.6f,i==currentFile?theme.accent:theme.ink,i==currentFile?650:480);
         }
         canvas.unclip();

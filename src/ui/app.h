@@ -13,6 +13,7 @@
 #include "ui/display_activity.h"
 #include "ui/island_motion.h"
 #include "ui/refresh.h"
+#include "ui/provider_notice.h"
 #include "ui/rail.h"
 #include "ui/room_motion.h"
 #include "ui/row_motion.h"
@@ -46,6 +47,7 @@
 #include "models/playback_recovery.h"
 #include "innertube/youtube.h"
 #include "video/video_player.h"
+#include "ui/spotify_bridge.h"
 #include <random>
 
 namespace pm {
@@ -58,7 +60,7 @@ constexpr std::optional<yt::Page> accountSection(Page page){
     if(page==Page::Playlists)return yt::Page::MyPlaylists;
     return {};
 }
-enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,VoiceLevels,LyricSettings,DeckLibrary,LyricSources,LyricApi,ResetProfile,RemoveFolder,VocalSettings,UpdateReady};
+enum class Dialog {None,VersionName,VersionUpdate,VersionsMenu,Add,More,AddTo,Artists,NewList,Remove,DeleteList,Details,Timer,Sort,Theme,Edit,ConfirmClear,Source,OnlineList,OnlineRemove,SignOut,Shortcuts,Together,AudioDevices,Endpoint,VoiceLevels,LyricSettings,DeckLibrary,LyricSources,LyricApi,ResetProfile,RemoveFolder,VocalSettings,UpdateReady,FontPicker,MixChoice};
 enum class SettingsTab {General,Playback,Library,Lyrics,Themes,Privacy,About};
 enum class LyricTheme {Classic,AppleMusic};
 struct Carousel {
@@ -119,6 +121,7 @@ struct Destination {
     // vertical coordinate relative to the top of this page.
     float previewWidth{},previewHeight{},previewBottom{};
     bool redrawPreview{};
+    unsigned smartId{};
 };
 struct Config {
     bool pluginPage{},safePlugins{};
@@ -257,6 +260,7 @@ struct PageContent {
         float progress=1,originScroll=0,originWidth=0;
         bool waiting=false,home=false,layer=false;
     } loading;
+    catalog::Notice providerNotice;
 };
 class App final:public UI,private PageContent {
     static constexpr UINT dispatchMessage=WM_APP+1;
@@ -278,15 +282,35 @@ class App final:public UI,private PageContent {
     void pluginStore();
     void pluginPage(float x,float& y,float w,View search);
     void pluginsChanged();
+    struct SmartMix;
+    std::shared_ptr<SmartMix> smart;
+    void smartChanged();
+    void smartInvalidate();
+    void smartTick();
+    void smartRender(float,float&,float,plugins::Entry&);
+    void smartAction(int);
+    void smartGroups();
+    void smartCollection();
+    void smartActivity(Ids,bool played);
+    Str& smartField(int);
+    void applyFonts();
+    void fontSettings(float x,float& y,float w,plugins::Entry&);
+    void fontChoices();
+    bool fontKey(int vk);
+    struct FontPicker {
+        int option{},current{},cursor{};
+        Str filter;
+        std::vector<int> matches;
+        float height{};
+        bool reveal{};
+    } fontPicker;
     template<class Tag> friend struct plugins::Native;
+    friend struct CatalogLayoutTest;
     struct PluginHost;
     std::shared_ptr<PluginHost> pluginHost;
     void pluginEvent(std::string_view event,std::string_view target={},unsigned command=0);
-    void nativeSource(const Track&,Source&);
-    void nativeTheme(Theme&);
-    void nativeLayout(Rect&);
-    void nativeMessage(UINT,WPARAM,LPARAM);
-    void pluginStop();
+    void pluginStop(plugins::Store* next=nullptr);
+    void retireCatalog(plugins::Store* next);
     void pluginTick();
     void overlayFrame();
     void paintPlugins();
@@ -314,7 +338,6 @@ class App final:public UI,private PageContent {
 #endif
     void pluginCommand(size_t);
     void pluginPanel(float x,float& y,float w);
-    bool nativeAction(Action&);
     void nativeEvent(std::string_view);
     void nativeRegion(const std::string& owner,View name,Rect bounds);
     std::vector<plugins::PanelItem> nativePanel(const std::string& owner,int slot=-1);
@@ -326,8 +349,40 @@ class App final:public UI,private PageContent {
     int nativeSidebarCount()const;
     void nativeSidebar(int index,Rect r,bool compact);
     bool nativeIslandLabel(std::string_view id,Str& text,Rect r,float opacity,int weight);
-    void nativeVolume(float&);
     bool nativeEnabled{},nativeBusy{};
+    spotifyui::HubState spotify;
+    bool spotifyActive()const;
+    bool spotifyRailOpen()const;
+    bool spotifySignedIn()const;
+    void openSpotifyHub(spotifyui::HubTab tab=spotifyui::HubTab::Home);
+    void spotifyAction(Action);
+    void spotifyFetchHome(bool force=false);
+    void spotifyFetchSearch(const std::string& query,bool force=false);
+    void spotifyFetchLiked(bool force=false);
+    void spotifyFetchLibrary(bool force=false);
+    void spotifyFetchTop(bool force=false);
+    void spotifyFetchNews(bool force=false);
+    void spotifyFetchGenres(bool force=false);
+    void spotifyFetchRadio(const std::string& seedUri,const std::string& seedTitle);
+    void spotifyFetchDetail(spotifyui::DetailKind kind,const std::string& uri,const std::string& title,const std::string& imageUrl,bool push=true);
+    void spotifyToggleSetting(::yada::spotify::AccountSetting setting,bool value);
+    void spotifyToggleSaved(const std::string& uri,bool save);
+    void spotifyPlayItem(const ::yada::spotify::SpotifyItem& item);
+    void spotifyOpenExternal(const std::string& uri);
+    void spotifyCover(View url,Rect r,float radius,bool round=false);
+    void spotifyRail(float w);
+    void spotifyAccountCard(float x,float& y,float w);
+    void spotifyInlineHome(float x,float& y,float w);
+    void spotifyInlineSearch(float x,float& y,float w);
+    void spotifyInlineLibrary(float x,float& y,float w);
+    void spotifyInlineLiked(float x,float& y,float w);
+    void spotifyInlinePlaylists(float x,float& y,float w);
+    void spotifyHubView(float x,float& y,float w,bool material,Color brand,Color onBrand);
+    void spotifyRenderAuthPrompt(float x,float& y,float w,View reason,bool material,Color brand,Color onBrand);
+    void spotifyRenderItemRow(float x,float& y,float w,const ::yada::spotify::SpotifyItem& item,int idx,int total,bool material,Color brand,int rank=-1);
+    void spotifyRenderItemGrid(float x,float& y,float w,const std::vector<::yada::spotify::SpotifyItem>& items,bool material,Color brand,bool compact=false);
+    void spotifyRenderShelf(float x,float& y,float w,const ::yada::spotify::SpotifyShelf& shelf,bool material,Color brand);
+    void spotifyRenderDetail(float x,float& y,float w,bool material,Color brand,Color onBrand);
     plugins::LiveState pluginLive;
     void bindNativePlugins();
     YadaLiveV1 pluginSnapshot(unsigned fields);
@@ -651,6 +706,10 @@ class App final:public UI,private PageContent {
     Str deckKeyHint(Id command,int side)const;
     static constexpr UINT_PTR deckTimer=19;
     void deckSurface(float x,float& y,float w);
+    float performancePanel(float,float,float,bool);
+    void performanceAction(Action);
+    void tickTake(bool finish=false);
+    void runPerformance(int command,int side);
     int renderDeckSet();
     void beatStrip(Rect r);
     void drawDeck(Rect,int);
@@ -800,6 +859,8 @@ class App final:public UI,private PageContent {
     bool launchingFrom(RoomEntry entry)const{
         return roomInFlight()&&dialogs.front().subject.slot==int(entry);
     }
+    void smartMenu(DialogLayer&,bool active);
+    void fontMenu(DialogLayer&,bool active);
     ScrollMotion& menuScroll(){return dialogs[dialogDepth-1].scroll;}
     ScrollMotion& thumbScroll(){return dialog()==Dialog::Shortcuts?menuScroll():scroll;}
     struct Together {

@@ -71,8 +71,16 @@ int App::renderDeckSet(){
     Json project=Json::parse(first,std::istreambuf_iterator<char>());
     int fps=project.at("fps").get<int>();
     double bpm=project.at("bpm").get<double>();
-    auto& timeline=project.at("frames");
-    if(fps<24||fps>60||Audio::rate%fps||bpm<45||bpm>240||!timeline.is_array()||timeline.empty())
+    const bool tape=project.value("captured",false);
+    if(tape&&cfg.deckAudio)throw std::runtime_error("Use the recorded master");
+    // Live takes stream one line at a time. Keep the legacy set format for scripted sessions.
+    const bool streaming=tape&&project.contains("frameCount");
+    auto& timeline=project["frames"];
+    const size_t frameCount=streaming?project.at("frameCount").get<size_t>():timeline.size();
+    std::ifstream moves;
+    if(streaming)moves.open(cfg.deckProject.parent_path()/L"frames.jsonl",std::ios::binary);
+    if(fps<24||fps>60||Audio::rate%fps||bpm<45||bpm>240||!frameCount||
+       (streaming?!moves:!timeline.is_array()))
         throw std::runtime_error("Invalid deck render clock");
     auto output=GetStdHandle(STD_OUTPUT_HANDLE);
     if(!output||output==INVALID_HANDLE_VALUE)throw std::runtime_error("Redirect the output to a file or an encoder");
@@ -103,9 +111,11 @@ int App::renderDeckSet(){
         else{length=t.duration;fx.studio.speed=speed;fx.studio.keep=true;}
         m.side[i].bpm=sourceBpm*(i?m.speed.ratio():resolveSpeed(fx,mixState).ratio());
         m.side[i].bend=bpm/m.side[0].bpm;
+        if(!tape){
         auto file=folder/caption(spec.at("stems"));
         if(!fs::is_regular_file(file))throw std::runtime_error("Missing deck stems");
         channels[i].file.open(file,std::ios::binary);
+        }
         if(!cfg.deckAudio){
             channels[i].scope.active=true;
             auto image=artworkFile(folder/caption(spec.at("cover")),640);
@@ -130,11 +140,23 @@ int App::renderDeckSet(){
     unsigned frames=Audio::rate/fps;
     std::vector<float> master(2*frames);
     ComPtr<ID3D11Texture2D> staging;
+    std::ifstream recorded;
+    if(tape){
+        recorded.open(folder/caption(project.at("masterFile")),std::ios::binary);
+        if(!recorded)throw std::runtime_error("Missing master");
+        recorded.seekg(project.at("masterStart").get<long long>()*8);
+    }
     auto name=caption(project.at("title"));
-    auto total=double(timeline.size())/fps;
-    for(size_t index=0;index<timeline.size();++index){
-        auto& line=timeline[index];
-        auto& next=timeline[std::min(index+1,timeline.size()-1)];
+    auto total=double(frameCount)/fps;
+    std::string raw;
+    Json frame;
+    for(size_t index=0;index<frameCount;++index){
+        if(streaming){
+            if(!std::getline(moves,raw))throw std::runtime_error("Incomplete performance");
+            frame=Json::parse(raw);
+        }
+        auto& line=streaming?frame:timeline[index];
+        auto& next=streaming?line:timeline[std::min(index+1,frameCount-1)];
         double seconds=double(index)/fps;
         m.cross=std::clamp(line.at(0).get<int>(),0,100);
         auto params=line.at(1).get<std::array<int,4>>();
@@ -142,6 +164,28 @@ int App::renderDeckSet(){
         unit.effect=std::clamp(params[0],0,8);m.fxOn=unit.effect>0;
         m.route=std::clamp(params[1],0,2);unit.division=std::clamp(params[2],0,5);
         unit.depth=std::clamp(params[3],0,100);
+        if(tape&&line.size()>=10){
+            m.linked=line.at(7).get<bool>();
+            auto second=line.at(6).get<std::array<int,4>>();
+            m.units[1].effect=std::clamp(second[0],0,8);
+            m.units[1].division=std::clamp(second[2],0,5);
+            m.units[1].depth=std::clamp(second[3],0,100);
+            m.sync=-1;
+            for(int i=0;i<2;++i){
+                double tempo=line.at(8+i).get<double>();
+                if(tempo>0){
+                    auto speed=int(std::round(100*tempo/decks.deck[i].grid.bpm));
+                    if(i)m.speed.percent=speed;
+                    else fx.studio.speed=speed;
+                    // The speed knob is integer-valued. Restore the fractional
+                    // bend too, so both the waveform and the BPM match the take.
+                    double base=i?m.speed.ratio():resolveSpeed(fx,mixState).ratio();
+                    auto& side=m.side[i];
+                    side.bpm=decks.deck[i].grid.bpm*base;
+                    side.bend=side.bpm>0?tempo/side.bpm:1.;
+                }
+            }
+        }
         DeckFrame state[2];
         for(int i=0;i<2;++i){
             auto& d=decks.deck[i];
@@ -151,9 +195,18 @@ int App::renderDeckSet(){
             side.strip=row.strip;
             if(i)m.runB=row.running;
             else{position=row.position;m.holdA=!row.running;}
-            channels[i].render(row,next.at(i+2).at(1).get<Stems>(),m,i,frames,bpm);
+            if(tape){
+                auto& ch=channels[i];ch.activity=row.gain;
+                if(line.size()>4){
+                    ch.peak=line.at(4+i).get<float>();
+                    decks.peaks[i]=ch.peak;
+                }
+            }else channels[i].render(row,next.at(i+2).at(1).get<Stems>(),m,i,frames,bpm);
         }
-        for(size_t n=0;n<master.size();++n)master[n]=channels[0].stereo[n]+channels[1].stereo[n];
+        if(tape){
+            std::ranges::fill(master,0.f);
+            recorded.read(reinterpret_cast<char*>(master.data()),frames*8LL);
+        }else for(size_t n=0;n<master.size();++n)master[n]=channels[0].stereo[n]+channels[1].stereo[n];
         if(cfg.deckAudio){
             DWORD written{},bytes=DWORD(master.size()*sizeof(float));
             if(!WriteFile(output,master.data(),bytes,&written,nullptr)||written!=bytes)
@@ -184,12 +237,12 @@ int App::renderDeckSet(){
             if(hit->action.type!=A::DeckValue||hit->action.arg!=Decks::Jog)continue;
             auto side=hit->action.slot;
             auto& ch=channels[side];
-            ch.scope.push(ch.stereo.data(),frames);
+            ch.scope.push(tape?master.data():ch.stereo.data(),frames);
             auto r=hit->unclipped;
             auto color=side?theme.alt:theme.accent;
             for(int j=0;j<int(ch.bands.size());++j){
                 auto& amount=ch.bands[j];
-                amount=std::max(amount*float(std::exp(-12.*dt)),ch.scope.bands[j].load());
+                amount=std::max(amount*float(std::exp(-12.*dt)),ch.scope.bands[j].load()*(tape?std::min(1.f,ch.peak*4):1.f));
                 auto inner=r.w*.318f;
                 auto outer=inner+2+r.w*.096f*std::clamp(amount*2.3f,0.f,1.f);
                 for(int direction:{-1,1}){
@@ -213,7 +266,9 @@ int App::renderDeckSet(){
                 if(v>0)canvas.box({r.x+13,r.b()-17,(r.w-26)*std::min(v,1.f),5},2.5f,color);
             }
         }
-        canvas.text(caption(scenes.at(scene).at(1)),{531,770,474,31},21,theme.ink,710,Mid);
+        Str label=caption(scenes.at(scene).at(1));
+        if(tape&&line.size()>10&&line[10]!="")label=caption(line[10]);
+        canvas.text(label,{531,770,474,31},21,theme.ink,710,Mid);
         canvas.text(std::format(L"BAR {:03}    /    BEAT {}",1+int(beats)/4,1+int(beats)%4),
                     {531,801,474,26},13,theme.sub,660,Mid);
         canvas.box({20,844,1496,5},2.5f,theme.muted);
