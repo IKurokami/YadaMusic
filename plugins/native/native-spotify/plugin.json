@@ -1,0 +1,21 @@
+{
+  "id": "native-spotify",
+  "name": "Spotify",
+  "version": "0.2.0",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "both",
+  "category": "Music",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "Connect an account for Spotify metadata, library, search and discovery. Session data is protected by Windows DPAPI.",
+  "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+  "permissions": ["native"],
+  "settings": [
+    {"key":"client-token","type":"toggle","label":"Use client token","choices":["Off","On"],"default":"On","hint":"Fetch Spotify's protobuf client-token header for Pathfinder and spclient requests.","group":"Backend"},
+    {"key":"language","type":"choice","label":"API language","choices":["en","vi"],"default":"en","hint":"Accept-Language header sent with Spotify metadata requests.","group":"Backend"}
+  ],
+  "effects": {},
+  "services": ["catalog-v1", "data-v1"],
+  "source": "plugin.cpp"
+}

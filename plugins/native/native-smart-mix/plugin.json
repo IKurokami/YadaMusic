@@ -1,0 +1,18 @@
+{
+  "id": "native-smart-mix",
+  "name": "Yada Smart Mix",
+  "version": "1.1.0",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "both",
+  "category": "Music",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "Build live playlists from likes, play counts, artists, genres and listening dates. Stores local import dates and annual and nighttime play counts while enabled.",
+  "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+  "permissions": ["native","library.read","storage"],
+  "settings": [],
+  "effects": {},
+  "services": ["mix-v1"],
+  "source": "plugin.cpp"
+}

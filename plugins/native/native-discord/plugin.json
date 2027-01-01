@@ -1,0 +1,95 @@
+{
+  "id": "native-discord",
+  "name": "Discord Rich Presence",
+  "version": "1.0.1",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "both",
+  "category": "Social",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "Share your current song, cover and track timer on Discord Desktop.",
+  "changes": "Use the song cover from YouTube Music and refresh it when artwork arrives. Open status from Installed without a sidebar shortcut.",
+  "permissions": [
+    "native"
+  ],
+  "settings": [
+    {
+      "key": "share",
+      "label": "Share activity",
+      "type": "toggle",
+      "choices": [
+        "Off",
+        "On"
+      ],
+      "default": "Off",
+      "hint": "Show what you listen to on your Discord profile.",
+      "group": "Privacy"
+    },
+    {
+      "key": "local",
+      "label": "Include local music",
+      "type": "toggle",
+      "choices": [
+        "Off",
+        "On"
+      ],
+      "default": "Off",
+      "hint": "Share titles and artists for files and other non-YouTube sources."
+    },
+    {
+      "key": "pause",
+      "label": "When paused",
+      "choices": [
+        "Hide",
+        "Show paused"
+      ],
+      "group": "Appearance"
+    },
+    {
+      "key": "timer",
+      "label": "Track timer",
+      "type": "toggle",
+      "choices": [
+        "Off",
+        "On"
+      ],
+      "default": "On",
+      "hint": "Show elapsed time and duration."
+    },
+    {
+      "key": "art",
+      "label": "Cover art",
+      "type": "toggle",
+      "choices": [
+        "Off",
+        "On"
+      ],
+      "default": "On",
+      "hint": "Show the YouTube Music cover or video thumbnail. Local artwork stays private."
+    },
+    {
+      "key": "link",
+      "label": "Listen button",
+      "type": "toggle",
+      "choices": [
+        "Off",
+        "On"
+      ],
+      "default": "On",
+      "hint": "Let people open the track on YouTube Music."
+    },
+    {
+      "key": "application",
+      "label": "Application ID",
+      "type": "text",
+      "choices": [
+        "1587494927678447802"
+      ],
+      "group": "Discord",
+      "hint": "Public Application ID only. Never paste a token or Client Secret."
+    }
+  ],
+  "effects": {},
+  "source": "plugin.cpp"
+}

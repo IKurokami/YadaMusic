@@ -1,0 +1,13 @@
+{
+  "project": [
+    "plugin.cpp",
+    "plugin.json",
+    "mix.h",
+    "README.md",
+    "package.json"
+  ],
+  "payload": [
+    "plugin.dll",
+    "nlohmann-json-MIT.txt"
+  ]
+}

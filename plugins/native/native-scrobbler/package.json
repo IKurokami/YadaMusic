@@ -1,0 +1,16 @@
+{
+  "project": [
+    "plugin.cpp",
+    "plugin.json",
+    "plugin.inl",
+    "journal.h",
+    "lastfm.h",
+    "listening.h",
+    "README.md",
+    "package.json"
+  ],
+  "payload": [
+    "plugin.dll",
+    "nlohmann-json-MIT.txt"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "id": "native-osu",
+  "name": "osu",
+  "version": "1.3.0",
+  "author": "IKurokami",
+  "api": 2,
+  "edition": "full",
+  "category": "Music",
+  "license": "GPL-3.0-only",
+  "review": 0,
+  "description": "Browse local osu!stable and osu!lazer songs with a C++ reader. Drag the Island to open Pulse.",
+  "changes": "Run Pulse in a separate worker so closing the renderer releases its files for removal.",
+  "permissions": [
+    "native"
+  ],
+  "settings": [],
+  "effects": {},
+  "source": "plugin.cpp",
+  "services": [
+    "surface-v1"
+  ]
+}

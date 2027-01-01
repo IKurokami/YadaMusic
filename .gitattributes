@@ -1,2 +1,5 @@
+* text=auto eol=lf
 objects/* binary
-offline/* binary
+source/*.zip binary
+offline/*.zip binary
+*.png binary

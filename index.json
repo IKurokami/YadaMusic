@@ -1,0 +1,244 @@
+{
+  "schema": 2,
+  "revision": 9,
+  "blocked": [
+    "quick-rewind",
+    "sleeve-notes",
+    "artist-first",
+    "berry-pop",
+    "ocean-ink",
+    "native-volume-limit",
+    "pocket-paws"
+  ],
+  "plugins": [
+    {
+      "id": "b2-spirit",
+      "name": "B-2 Spirit",
+      "author": "IKurokami",
+      "version": "1.1.0",
+      "description": "Pilot a flying wing across YadaMusic. Scroll to roll, drag to boost and click to fire a pulse of light.",
+      "changes": "A lit underside, smoother idle flight and a fast orbit that brakes for a single charged pulse at the pointer.",
+      "category": "Companions",
+      "edition": "full",
+      "license": "GPL-3.0-only",
+      "api": 3,
+      "permissions": [
+        "ui",
+        "overlay"
+      ],
+      "review": 0,
+      "object": "d55f0bbd358144314c3fa9ee089acd668273d487651116c4f6477128caea67cb",
+      "bytes": 147757,
+      "count": 7
+    },
+    {
+      "id": "native-spotify",
+      "name": "Spotify",
+      "author": "IKurokami",
+      "version": "0.2.0",
+      "description": "Connect an account for Spotify metadata, library, search and discovery. Session data is protected by Windows DPAPI.",
+      "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+      "category": "Music",
+      "edition": "both",
+      "license": "GPL-3.0-only",
+      "api": 2,
+      "permissions": [
+        "native"
+      ],
+      "review": 0,
+      "services": [
+        "catalog-v1",
+        "data-v1"
+      ],
+      "object": "67b7e1368c39abf89995e0e995e6a7e13c56f324bf95af535d21327ded209354",
+      "bytes": 1327464,
+      "count": 14
+    },
+    {
+      "id": "native-remote",
+      "name": "Yada Remote",
+      "author": "IKurokami",
+      "version": "1.3.0",
+      "description": "Control YadaMusic from your phone on a trusted local network. Start a session and scan the QR code.",
+      "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+      "category": "Social",
+      "edition": "both",
+      "license": "GPL-3.0-only",
+      "api": 2,
+      "permissions": [
+        "native"
+      ],
+      "review": 0,
+      "object": "70a0308946cf1278e9c91f0be0b08b306fe373b65685fdb13a01200ce299c419",
+      "bytes": 734309,
+      "count": 10
+    },
+    {
+      "id": "native-scrobbler",
+      "name": "Yada Scrobbler",
+      "author": "IKurokami",
+      "version": "1.2.0",
+      "description": "Keep a private listening journal and sync new plays to Last.fm, ListenBrainz or both.",
+      "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+      "category": "Social",
+      "edition": "both",
+      "license": "GPL-3.0-only",
+      "api": 2,
+      "permissions": [
+        "native"
+      ],
+      "review": 0,
+      "services": [
+        "data-v1"
+      ],
+      "object": "1ab4e2f71ce76e610cf3fb6b53e2f6ae6c8a78b07c5347d054ad94c2ef03f4d4",
+      "bytes": 811901,
+      "count": 10
+    },
+    {
+      "id": "native-visualizer",
+      "name": "Yada Visualizer",
+      "author": "IKurokami",
+      "version": "1.1.0",
+      "description": "Choose a visualizer for Listen Together and Karaoke, or open a dedicated panel. Works offline with the player’s own audio.",
+      "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+      "category": "Visuals",
+      "edition": "both",
+      "license": "GPL-3.0-only",
+      "api": 2,
+      "permissions": [
+        "native"
+      ],
+      "review": 0,
+      "object": "7e7c146ed29e69f8b9e5ca526d86b9f3b6ed72f1ab4efb58af72a10bd1b17a50",
+      "bytes": 182128,
+      "count": 6
+    },
+    {
+      "id": "native-fonts",
+      "name": "Yada Fonts",
+      "author": "IKurokami",
+      "version": "1.1.0",
+      "description": "Choose fonts installed on this PC for the interface, headings, song titles and lyrics. Search and preview each family in Settings.",
+      "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+      "category": "Appearance",
+      "edition": "both",
+      "license": "GPL-3.0-only",
+      "api": 2,
+      "permissions": [
+        "native"
+      ],
+      "review": 0,
+      "services": [
+        "fonts-v1"
+      ],
+      "object": "a35de7923abb381b19aa5950a9f00e2bde153f1ca642fd0532bccf90a87ef97c",
+      "bytes": 107833,
+      "count": 5
+    },
+    {
+      "id": "native-smart-mix",
+      "name": "Yada Smart Mix",
+      "author": "IKurokami",
+      "version": "1.1.0",
+      "description": "Build live playlists from likes, play counts, artists, genres and listening dates. Stores local import dates and annual and nighttime play counts while enabled.",
+      "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+      "category": "Music",
+      "edition": "both",
+      "license": "GPL-3.0-only",
+      "api": 2,
+      "permissions": [
+        "native",
+        "library.read",
+        "storage"
+      ],
+      "review": 0,
+      "services": [
+        "mix-v1"
+      ],
+      "object": "217f33be28317592260ea1037d1fdcd2111706d123c30639f596370a5f483418",
+      "bytes": 279976,
+      "count": 7
+    },
+    {
+      "id": "native-titlebar",
+      "name": "Titlebar Volume",
+      "author": "IKurokami",
+      "version": "1.1.0",
+      "description": "Show the current volume next to Search. Click the speaker to mute or restore sound.",
+      "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+      "category": "Utilities",
+      "edition": "both",
+      "license": "GPL-3.0-only",
+      "api": 2,
+      "permissions": [
+        "native"
+      ],
+      "review": 0,
+      "object": "9a9896e4cd878f7ca9f4b059b8c5eb558bc5e5bee3f4da68b60ab9b38fe4533d",
+      "bytes": 144217,
+      "count": 5
+    },
+    {
+      "id": "native-osu",
+      "name": "osu",
+      "author": "IKurokami",
+      "version": "1.3.0",
+      "description": "Browse local osu!stable and osu!lazer songs with a C++ reader. Drag the Island to open Pulse.",
+      "changes": "Run Pulse in a separate worker so closing the renderer releases its files for removal.",
+      "category": "Music",
+      "edition": "full",
+      "license": "GPL-3.0-only",
+      "api": 2,
+      "permissions": [
+        "native"
+      ],
+      "review": 0,
+      "services": [
+        "surface-v1"
+      ],
+      "object": "f02c6fbff3dd8bba6a7a2f2dd24b798789b84092b802e9d4ade96265cb4797cb",
+      "bytes": 11670081,
+      "count": 13
+    },
+    {
+      "id": "native-discord",
+      "name": "Discord Rich Presence",
+      "author": "IKurokami",
+      "version": "1.0.1",
+      "description": "Share your current song, cover and track timer on Discord Desktop.",
+      "changes": "Use the song cover from YouTube Music and refresh it when artwork arrives. Open status from Installed without a sidebar shortcut.",
+      "category": "Social",
+      "edition": "both",
+      "license": "GPL-3.0-only",
+      "api": 2,
+      "permissions": [
+        "native"
+      ],
+      "review": 0,
+      "object": "30e0b41dd7165c41543eb67e88f67090dfdb1b05734b713158fb1faea648d7a7",
+      "bytes": 387504,
+      "count": 7
+    },
+    {
+      "id": "native-youtube-comments",
+      "name": "YouTube Comments",
+      "author": "IKurokami",
+      "version": "1.1.0",
+      "description": "Read public comments and replies for the YouTube Music song playing now.",
+      "changes": "A compact conversation view with author photos, inline replies, track artwork and quick sorting. Older players retain the original layout.",
+      "category": "Community",
+      "edition": "both",
+      "license": "GPL-3.0-only",
+      "api": 2,
+      "permissions": [
+        "native"
+      ],
+      "review": 0,
+      "object": "36613130796fca7ea798ec8b42ddb51097d1be821ad00a0016f9cd02bd8d783b",
+      "bytes": 408775,
+      "count": 7
+    }
+  ],
+  "signature": "7fa2ea4b0122d5c52791e46d8465c01d0087add5b6320f25a6ed575dcca3443565dc7114091151c9b7c0f4a07a9af94af76615fecefc618239e0466c9e159ffd"
+}

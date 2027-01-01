@@ -1,24 +1,35 @@
 # YadaMusic Plugin Store
 
-## Included in Windows 2.8.0 · Full and Lite
+[Windows 2.8.1](https://github.com/IKurokami/YadaMusic/releases/tag/v2.8.1) · [Hướng dẫn tiếng Việt](docs/VI.md) · [Developer guide](docs/DEVELOPMENT.md) · [Signed index](index.json)
 
-[Install Windows 2.8.0](https://github.com/IKurokami/YadaMusic/releases/tag/v2.8.0), open **Plugins → Discover** and select **Get**. The player already contains these optional plugins. It updates them with the app. Use the links below for setup guides and source files.
+## Install only what you choose
 
-- [Yada Remote 1.2.0](https://github.com/IKurokami/YadaMusic/tree/v2.8.0/plugins/native/native-remote) · [Source ZIP](source/native-remote.zip)
-- [Yada Scrobbler 1.1.0](https://github.com/IKurokami/YadaMusic/tree/v2.8.0/plugins/native/native-scrobbler) · [Source ZIP](source/native-scrobbler.zip)
-- [Yada Visualizer 1.0.0](https://github.com/IKurokami/YadaMusic/tree/v2.8.0/plugins/native/native-visualizer) · [Source ZIP](source/native-visualizer.zip)
+1. Open **Plugins → Discover** in Windows Full or Lite. The list works offline. **Refresh catalog** asks GitHub for the signed directory alone.
+2. Pick a plugin. Check its version, permissions and linked source. **Get** opens a confirmation. **Download and enable** fetches that project's verified files. Native modules run with the player's Windows privileges.
+3. In **Installed**, disable to keep settings, or uninstall to delete the package, previous version, settings, session and plugin-owned data. Windows may keep a file locked until a worker exits. The player retries cleanup at startup.
 
-[Source checksums](source/SHA256SUMS.txt) · [Plugin Studio](https://github.com/IKurokami/YadaMusic/blob/v2.8.0/plugins/STUDIO.md)
+A former built-in registration can keep old settings while disabled. Confirm a fresh download to use it or uninstall to clear it. Spotify provides catalog integration. Audio comes from local files or YouTube Music matches.
 
-The source ZIPs contain the corresponding plugin folder and license. Building these native integrations requires the [YadaMusic source tree](https://github.com/IKurokami/YadaMusic/tree/v2.8.0). For offline installation of these three plugins, use Full or Lite directly.
+| Plugin | Version | Edition | What it does | Files |
+|---|---|---|---|---|
+| [Discord Rich Presence](plugins/native/native-discord) | 1.0.1 | Full + Lite | Share listening status with Discord. | [Offline](offline/native-discord.zip) · [Source](source/native-discord.zip) |
+| [Spotify](plugins/native/native-spotify) | 0.2.0 | Full + Lite | Browse Spotify and play local or YouTube Music matches. | [Offline](offline/native-spotify.zip) · [Source](source/native-spotify.zip) |
+| [Titlebar Volume](plugins/native/native-titlebar) | 1.1.0 | Full + Lite | Check volume and toggle mute in the titlebar. | [Offline](offline/native-titlebar.zip) · [Source](source/native-titlebar.zip) |
+| [Yada Fonts](plugins/native/native-fonts) | 1.1.0 | Full + Lite | Preview fonts for the interface, headings, songs and lyrics. | [Offline](offline/native-fonts.zip) · [Source](source/native-fonts.zip) |
+| [Yada Remote](plugins/native/native-remote) | 1.3.0 | Full + Lite | Pair a browser on your local network to control playback. | [Offline](offline/native-remote.zip) · [Source](source/native-remote.zip) |
+| [Yada Scrobbler](plugins/native/native-scrobbler) | 1.2.0 | Full + Lite | Keep a journal and optionally sync with Last.fm or ListenBrainz. | [Offline](offline/native-scrobbler.zip) · [Source](source/native-scrobbler.zip) |
+| [Yada Smart Mix](plugins/native/native-smart-mix) | 1.1.0 | Full + Lite | Build live playlists with rules and listening history. | [Offline](offline/native-smart-mix.zip) · [Source](source/native-smart-mix.zip) |
+| [Yada Visualizer](plugins/native/native-visualizer) | 1.1.0 | Full + Lite | Choose room effects. Karaoke requires Full. | [Offline](offline/native-visualizer.zip) · [Source](source/native-visualizer.zip) |
+| [YouTube Comments](plugins/native/native-youtube-comments) | 1.1.0 | Full + Lite | Read comments on supported YouTube tracks. | [Offline](offline/native-youtube-comments.zip) · [Source](source/native-youtube-comments.zip) |
+| [B-2 Spirit](plugins/entries/b2-spirit) | 1.1.0 | Full | Add an animated companion and refresh motion. | [Offline](offline/b2-spirit.zip) · [Source](source/b2-spirit.zip) |
+| [osu](plugins/native/native-osu) | 1.3.0 | Full | Browse local beatmaps and use Pulse. | [Offline](offline/native-osu.zip) · [Source](source/native-osu.zip) |
 
-## Individual offline kits
+## Offline use
 
-Open Plugins in YadaMusic 2.7.0 or newer to install one item. The app checks the signature and hashes before loading native code. You can also download a single offline kit for a fresh portable folder. Extract it beside YadaMusic.exe, reopen Plugins and select Get. An adjacent PluginStore folder overrides online discovery. Close the player and move that folder away to return to GitHub updates. B-2 Spirit already ships as a selectable Lua package with the player.
+Choose one **Offline** ZIP, check its [SHA-256](offline/SHA256SUMS.txt) and extract it next to a fresh portable `YadaMusic.exe`. Start the player, open Plugins and confirm the local installation. A sibling `PluginStore` folder selects that kit instead of GitHub. Close the player and move the kit away to restore online discovery. Back up other kits before replacing the folder. Uninstall leaves your own archives, extracted kits, music files and separate Studio projects alone.
 
-[Source, permissions and developer guide](https://github.com/IKurokami/YadaMusic/tree/main/plugins)
+The [source ZIPs](source/SHA256SUMS.txt) contain the published project and license, plus public SDK headers for native plugins. Use the [matching player tree](https://github.com/IKurokami/YadaMusic/tree/v2.8.1) for shared build dependencies. [Earlier offline kits](https://github.com/IKurokami/YadaMusic/tree/ab85d4c98eafdcda990588e5706d0e764347c69f/offline) remain available for the previous player.
 
-- [osu 1.2.0](offline/native-osu.zip) · full
-- [Discord Rich Presence 1.0.1](offline/native-discord.zip) · both
-- [YouTube Comments 1.1.0](offline/native-youtube-comments.zip) · both
-- [B-2 Spirit](offline/b2-spirit.zip) · full
+## Distribution
+
+The public [index](index.json) carries revision 9 and 11 listings. Each entry points to a manifest in `objects/` by SHA-256. Native manifests are also signed and point to individual binaries and notices. Objects are immutable. The player checks against its pinned public key. Source archives and offline archives are separate downloads. [Release process](docs/DEVELOPMENT.md#publish-a-store-revision) · [License](LICENSE)

@@ -1,0 +1,20 @@
+{
+  "project": [
+    "plugin.cpp",
+    "plugin.json",
+    "plugin.inl",
+    "client.h",
+    "error.h",
+    "models.h",
+    "parsers.h",
+    "session.h",
+    "wire.h",
+    "README.md",
+    "package.json"
+  ],
+  "payload": [
+    "plugin.dll",
+    "nlohmann-json-MIT.txt",
+    "qrcodegen.txt"
+  ]
+}
