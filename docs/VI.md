@@ -14,7 +14,7 @@ Plugin C++ có cùng quyền Windows với ứng dụng. Hãy kiểm tra mã ngu
 | Plugin | Phiên bản | Hỗ trợ | Chức năng |
 |---|---|---|---|
 | [Discord Rich Presence](../plugins/native/native-discord) | 1.0.1 | Full + Lite | Hiện trạng thái nghe nhạc trên Discord. |
-| [Spotify](../plugins/native/native-spotify) | 0.2.0 | Full + Lite | Duyệt Spotify và phát bản khớp từ máy hoặc YouTube Music. |
+| [Spotify](../plugins/native/native-spotify) | 0.5.0 | Full + Lite | Duyệt Spotify và phát bản khớp từ máy hoặc YouTube Music. |
 | [Titlebar Volume](../plugins/native/native-titlebar) | 1.1.0 | Full + Lite | Xem âm lượng và tắt tiếng trên thanh tiêu đề. |
 | [Yada Fonts](../plugins/native/native-fonts) | 1.1.0 | Full + Lite | Chọn phông cho giao diện, tiêu đề, tên bài và lời nhạc. |
 | [Yada Remote](../plugins/native/native-remote) | 1.3.0 | Full + Lite | Dùng trình duyệt trong mạng nội bộ để điều khiển phát nhạc. |

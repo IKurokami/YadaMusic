@@ -1,4 +1,6 @@
-# Spotify for YadaMusic
+# Spotify 0.5.0 for YadaMusic
+
+This update preserves the playback behavior and session format of 0.2.0. The signed package version and description have changed. The runtime DLL is unchanged.
 
 Spotify is an optional signed Windows x64 module for Full and Lite. Its backend is based on [Gravify](https://github.com/LoreanXavier/gravify). The player supplies the shared catalog views, worker queues and the versioned provider ABI. Sign-in, session refresh, requests, parsing and artwork retrieval run inside the downloaded module.
 

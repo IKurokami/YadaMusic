@@ -1,15 +1,15 @@
 {
   "id": "native-spotify",
   "name": "Spotify",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "author": "IKurokami",
   "api": 2,
   "edition": "both",
   "category": "Music",
   "license": "GPL-3.0-only",
   "review": 0,
-  "description": "Connect an account for Spotify metadata, library, search and discovery. Session data is protected by Windows DPAPI.",
-  "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+  "description": "Browse Spotify playlists, search and your library. Playback uses local files or YouTube Music matches. This plugin does not stream Spotify audio.",
+  "changes": "Version 0.5.0 keeps the existing catalog, session and playback behavior. Install, disable or remove the plugin independently.",
   "permissions": ["native"],
   "settings": [
     {"key":"client-token","type":"toggle","label":"Use client token","choices":["Off","On"],"default":"On","hint":"Fetch Spotify's protobuf client-token header for Pathfinder and spclient requests.","group":"Backend"},

@@ -13,7 +13,7 @@ A former built-in registration can keep old settings while disabled. Confirm a f
 | Plugin | Version | Edition | What it does | Files |
 |---|---|---|---|---|
 | [Discord Rich Presence](plugins/native/native-discord) | 1.0.1 | Full + Lite | Share listening status with Discord. | [Offline](offline/native-discord.zip) · [Source](source/native-discord.zip) |
-| [Spotify](plugins/native/native-spotify) | 0.2.0 | Full + Lite | Browse Spotify and play local or YouTube Music matches. | [Offline](offline/native-spotify.zip) · [Source](source/native-spotify.zip) |
+| [Spotify](plugins/native/native-spotify) | 0.5.0 | Full + Lite | Browse Spotify and play local or YouTube Music matches. | [Offline](offline/native-spotify.zip) · [Source](source/native-spotify.zip) |
 | [Titlebar Volume](plugins/native/native-titlebar) | 1.1.0 | Full + Lite | Check volume and toggle mute in the titlebar. | [Offline](offline/native-titlebar.zip) · [Source](source/native-titlebar.zip) |
 | [Yada Fonts](plugins/native/native-fonts) | 1.1.0 | Full + Lite | Preview fonts for the interface, headings, songs and lyrics. | [Offline](offline/native-fonts.zip) · [Source](source/native-fonts.zip) |
 | [Yada Remote](plugins/native/native-remote) | 1.3.0 | Full + Lite | Pair a browser on your local network to control playback. | [Offline](offline/native-remote.zip) · [Source](source/native-remote.zip) |
@@ -32,4 +32,4 @@ The [source ZIPs](source/SHA256SUMS.txt) contain the published project and licen
 
 ## Distribution
 
-The public [index](index.json) carries revision 9 and 11 listings. Each entry points to a manifest in `objects/` by SHA-256. Native manifests are also signed and point to individual binaries and notices. Objects are immutable. The player checks against its pinned public key. Source archives and offline archives are separate downloads. [Release process](docs/DEVELOPMENT.md#publish-a-store-revision) · [License](LICENSE)
+The public [index](index.json) carries revision 10 and 11 listings. Each entry points to a manifest in `objects/` by SHA-256. Native manifests are also signed and point to individual binaries and notices. Objects are immutable. The player checks against its pinned public key. Source archives and offline archives are separate downloads. [Release process](docs/DEVELOPMENT.md#publish-a-store-revision) · [License](LICENSE)

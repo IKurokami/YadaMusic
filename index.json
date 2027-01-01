@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "revision": 9,
+  "revision": 10,
   "blocked": [
     "quick-rewind",
     "sleeve-notes",
@@ -35,9 +35,9 @@
       "id": "native-spotify",
       "name": "Spotify",
       "author": "IKurokami",
-      "version": "0.2.0",
-      "description": "Connect an account for Spotify metadata, library, search and discovery. Session data is protected by Windows DPAPI.",
-      "changes": "Signed, separately downloadable plugin. Install, disable or remove it from the Plugin Store.",
+      "version": "0.5.0",
+      "description": "Browse Spotify playlists, search and your library. Playback uses local files or YouTube Music matches. This plugin does not stream Spotify audio.",
+      "changes": "Version 0.5.0 keeps the existing catalog, session and playback behavior. Install, disable or remove the plugin independently.",
       "category": "Music",
       "edition": "both",
       "license": "GPL-3.0-only",
@@ -50,8 +50,8 @@
         "catalog-v1",
         "data-v1"
       ],
-      "object": "67b7e1368c39abf89995e0e995e6a7e13c56f324bf95af535d21327ded209354",
-      "bytes": 1327464,
+      "object": "4bbd89c4a10cb0c5a1a1fbb56bfb3fb98efc23a5fe7310c59ef9d56c489c831f",
+      "bytes": 1327759,
       "count": 14
     },
     {
@@ -240,5 +240,5 @@
       "count": 7
     }
   ],
-  "signature": "7fa2ea4b0122d5c52791e46d8465c01d0087add5b6320f25a6ed575dcca3443565dc7114091151c9b7c0f4a07a9af94af76615fecefc618239e0466c9e159ffd"
+  "signature": "779b1d045c11f64ed0dfa13d5cd57220b8dfcadd64063bf35eeb22b76ec05c9e7f1f6b93e7f08233c5434b2909b670adfe00bb02387eace2ed947ed4f39f11dd"
 }
