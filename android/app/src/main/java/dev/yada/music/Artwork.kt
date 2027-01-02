@@ -4,7 +4,6 @@ package dev.yada.music
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.semantics.contentDescription
@@ -30,7 +30,12 @@ import kotlin.random.Random
 internal fun Horizon(song: Song, modifier: Modifier, frame: PlaybackMotion? = null) {
     val seed = song.title.hashCode()
     val hue = song.hue()
-    Spacer(modifier.drawWithCache {
+    // Rasterize a static thumbnail once. Retain the high resolution drawing
+    // commands for an animated deck or a large portrait.
+    val picture = if (frame == null) modifier.graphicsLayer {
+        if (size.maxDimension <= 192.dp.toPx()) compositingStrategy = CompositingStrategy.Offscreen
+    } else modifier
+    Spacer(picture.drawWithCache {
         val random = Random(seed)
         val w = size.width
         val h = size.height
@@ -60,23 +65,33 @@ internal fun Horizon(song: Song, modifier: Modifier, frame: PlaybackMotion? = nu
                 color(38f - 12f * i, .45f, .94f - .16f * i)), y - .05f*h, y + .16f*h)
         }
         val stars = List(66) { Offset(random.nextFloat()*w, random.nextFloat()*.37f*h) }
+        // Three point batches replace 66 individual draw calls per cover.
+        val constellations = List(3) { group -> stars.filterIndexed { i, _ -> i % 3 == group } }
         val lake = Brush.verticalGradient(listOf(color(22f, .50f, .81f), color(-40f, .68f, .25f)),
             .75f * h, h)
         val glints = List(38) { i ->
             Offset((random.nextFloat() - .5f) * w * (.03f + i * .004f), (.753f + .006f*i) * h)
         }
+        val glintLines = glints.flatMapIndexed { i, vector ->
+            val start = vector + Offset(sun.x - .04f*w, 0f)
+            listOf(start, start + Offset(w*(.06f + (i%5)*.011f), 0f))
+        }
+        val glintBrush = Brush.verticalGradient(
+            listOf(Color(0xFFFFEDB7).copy(.84f), Color(0xFFFFEDB7).copy(.10f)),
+            startY = .753f * h, endY = .975f * h)
         onDrawBehind {
             val drift = sin((frame?.angle ?: 0f) * .0174533f) * w * .06f
             drawRect(sky)
             drawRect(haze)
-            stars.forEachIndexed { i, point -> drawCircle(Color.White.copy(.6f), w*(.0008f + .0006f*(i%3)), point) }
+            constellations.forEachIndexed { i, points ->
+                drawPoints(points, PointMode.Points, Color.White.copy(.6f),
+                    w * (.0016f + .0012f * i), StrokeCap.Round)
+            }
             drawCircle(orb, .19f*w, sun + Offset(drift, 0f))
             ridges.forEach { (path, brush) -> drawPath(path, brush) }
             drawRect(lake, topLeft = Offset(0f, .75f*h))
-            glints.forEachIndexed { i, vector ->
-                val start = vector + Offset(sun.x + drift - .04f*w, 0f)
-                drawLine(Color(0xFFFFEDB7), start, start + Offset(w*(.06f + (i%5)*.011f), 0f),
-                    h * .0025f, StrokeCap.Round, alpha = .84f - .02f*i)
+            translate(left = drift) {
+                drawPoints(glintLines, PointMode.Lines, glintBrush, h * .0025f, StrokeCap.Round)
             }
         }
     })
@@ -95,18 +110,15 @@ private fun Modifier.dissolve(strength: () -> Float, offset: () -> Float) =
             drawRect(vertical, alpha = strength().coerceIn(0f, 1f), blendMode = BlendMode.DstOut)
             val slide = offset()
             if (slide != 0f) drawRect(if (slide > 0) right else left,
-                alpha = (abs(slide) * 2f).coerceAtMost(1f), blendMode = BlendMode.DstOut)
+                alpha = (abs(slide) * 6f).coerceAtMost(1f), blendMode = BlendMode.DstOut)
         }
     }
 
 @Composable
-internal fun AlbumDeck(model: PlayerModel, link: Modifier, frame: PlaybackMotion, split: Boolean) {
+internal fun AlbumDeck(model: PlayerModel, modifier: Modifier, frame: PlaybackMotion, split: Boolean, pager: PagerState) {
     val queue = model.queue
     if (queue.isEmpty()) return
     val index = model.index.coerceIn(queue.indices)
-    val pager = rememberPagerState(initialPage = index) { queue.size }
-    val dragging by pager.interactionSource.collectIsDraggedAsState()
-    var userPaging by remember { mutableStateOf(false) }
     LaunchedEffect(pager, frame, index) {
         try {
             snapshotFlow { pager.currentPage - index + pager.currentPageOffsetFraction }
@@ -114,22 +126,6 @@ internal fun AlbumDeck(model: PlayerModel, link: Modifier, frame: PlaybackMotion
         } finally { frame.drift = 0f }
     }
     val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    // Only a settled user swipe changes the queue. Button, service and queue
-    // updates move the pager in the other direction without starting playback.
-    LaunchedEffect(index, queue) {
-        userPaging = false
-        if (index != pager.currentPage || pager.currentPageOffsetFraction != 0f) {
-            if (abs(index - pager.currentPage) == 1) pager.animateScrollToPage(index, animationSpec = spatial)
-            else pager.scrollToPage(index)
-        }
-    }
-    LaunchedEffect(dragging, pager.isScrollInProgress) {
-        if (dragging) userPaging = true
-        if (!pager.isScrollInProgress && userPaging) {
-            userPaging = false
-            model.swipeTo(pager.settledPage)
-        }
-    }
     var framed by rememberSaveable { mutableStateOf(false) }
     val expansion = LocalExpansion.current
     val bleed by animateFloatAsState(if (framed || split) 0f else 1f, tween(460), label = "Bleed")
@@ -138,7 +134,10 @@ internal fun AlbumDeck(model: PlayerModel, link: Modifier, frame: PlaybackMotion
         val side = minOf(maxWidth, maxHeight, 540.dp)
         val deckWidth = if (split) side else minOf(maxWidth, 540.dp)
         val ratio = if (deckWidth.value > 0) side / deckWidth else 1f
-        HorizontalPager(pager, link.size(deckWidth, side), beyondViewportPageCount = 1,
+        // Put pressure around the pager, outside both its clip and the
+        // recorded endpoint. A vertical drag takes over from the soft press.
+        HorizontalPager(pager, Modifier.grip(.028f).then(modifier).size(deckWidth, side), beyondViewportPageCount = LocalMotionBudget.current.neighbours,
+            flingBehavior = momentumPager(pager, 5),
             pageSpacing = 0.dp, verticalAlignment = Alignment.CenterVertically) { page ->
             val item = queue.getOrNull(page) ?: return@HorizontalPager
             val sleeve = rememberSleeve(item)
@@ -146,9 +145,10 @@ internal fun AlbumDeck(model: PlayerModel, link: Modifier, frame: PlaybackMotion
             val active = if (page == index) frame else null
             val image = sleeve?.bitmap
             val visible by animateFloatAsState(if (image != null) 1f else 0f, tween(540), label = "Picture")
-            Box(Modifier.fillMaxSize().graphicsLayer {
+            val fallback by remember(image) { derivedStateOf { image == null || visible < 1f } }
+            Box(Modifier.fillMaxSize().pageCurl(offset).graphicsLayer {
                 val slide = abs(offset())
-                val f = expansion.fraction
+                val f = if (android.os.Build.VERSION.SDK_INT >= 33) 1f else expansion.fraction
                 val edge = bleed * f
                 val zoom = 1f - (.13f - .085f * play) * (1f - edge) - slide * .095f
                 scaleX = zoom * (1f - f * (1f - ratio) * (1f - edge))
@@ -157,11 +157,11 @@ internal fun AlbumDeck(model: PlayerModel, link: Modifier, frame: PlaybackMotion
                 shape = RoundedCornerShape((.22f * (1f - f) + .063f * f * (1f - edge)).coerceAtLeast(0f) * size.width)
                 clip = true
                 shadowElevation = if (image?.hasAlpha() == true) 0f else 12.dp.toPx() * (1f - edge) * f
-            }.dissolve({ bleed * expansion.fraction }, offset)
+            }.dissolve({ if (android.os.Build.VERSION.SDK_INT >= 33) bleed else bleed * expansion.fraction }, offset)
                 .clickable(enabled = !split, onClickLabel = if (framed) "Hòa ảnh vào nền" else "Xem trọn bìa") {
                     framed = !framed
                 }) {
-                if (image == null || visible < 1f) Horizon(item, Modifier.fillMaxSize(), active)
+                if (fallback) Horizon(item, Modifier.fillMaxSize(), active)
                 if (image != null) {
                     val bitmap = remember(image) { image.asImageBitmap() }
                     Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Bìa ${item.title}" }.graphicsLayer {

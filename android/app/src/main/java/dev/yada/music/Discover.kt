@@ -2,281 +2,319 @@
 
 package dev.yada.music
 
-import android.content.Intent
 import android.content.ClipData
 import android.content.ClipboardManager
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
+import android.content.Intent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
+import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
-private fun Thumbnail(item: Entry, modifier: Modifier) {
-    val colors = MaterialTheme.colorScheme
-    Box(modifier.clip(if (item.isArtist) CircleShape else RoundedCornerShape(18.dp))
-        .background(colors.surfaceContainerHigh), Alignment.Center) {
-        key(item.art) {
-            val image by produceState(Online.cached(item.art)) {
-                if (value == null && item.art.isNotEmpty()) value = Online.image(item.art)
-            }
-            Crossfade(image, animationSpec = tween(430), label = "Thumbnail") { art ->
-                if (art == null) Icon(if (item.isArtist) Icons.Rounded.Person else Icons.Rounded.MusicNote,
-                    null, Modifier.size(28.dp), tint = colors.primary)
-                else Image(remember(art) { art.asImageBitmap() }, null, Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun Discover(model: PlayerModel) {
+internal fun Discover(model: PlayerModel, backEnabled: Boolean) {
     val state = model.discover
-    val page = state.page
-    val keyboard = remember { FocusRequester() }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        AnimatedContent(state.editing, label = "Online search") { editing ->
-            if (editing) {
-                val submit = { state.search(state.input) }
-                TextField(state.input, { state.input = it.take(140) },
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
-                        .focusRequester(keyboard), shape = CircleShape, singleLine = true,
-                    placeholder = { Text("Tìm trên YouTube Music", maxLines = 1) },
-                    leadingIcon = { Action(Icons.AutoMirrored.Rounded.ArrowBack, "Quay lại") { state.editing = false } },
-                    trailingIcon = { Action(Icons.Rounded.Search, "Tìm", state.input.isNotBlank(), click = submit) },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { submit() }),
-                    colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent))
-                LaunchedEffect(Unit) { keyboard.requestFocus() }
-            } else Row(Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(start = 8.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (state.canGoBack) Action(Icons.AutoMirrored.Rounded.ArrowBack, "Quay lại", click = state::back)
-                else Icon(Icons.Rounded.Explore, null, Modifier.padding(horizontal = 10.dp).size(32.dp),
-                    tint = MaterialTheme.colorScheme.primary)
-                Column(Modifier.weight(1f)) {
-                    Text(if (state.canGoBack) page.title else "Khám phá", maxLines = 1,
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold,
-                        overflow = TextOverflow.Ellipsis)
-                    Text("YouTube Music", style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                val item = page.detail
-                if (item != null && !item.isTopic) Action(Icons.Rounded.MoreVert, "Tùy chọn") { state.selected = item }
-                else FilledTonalIconToggleButton(page.topic == Topic.Saved,
-                    { state.home(if (it) Topic.Saved else Topic.Discover) }) {
-                    Icon(if (page.topic == Topic.Saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                        "Đã lưu trên máy")
-                }
-                FilledIconButton({ state.input = page.search; state.editing = true }) {
-                    Icon(Icons.Rounded.Search, "Tìm trên YouTube Music")
-                }
-            }
-        }
-        if (state.editing) Suggestions(state)
-        else {
-            if (page.detail == null && page.topic != Topic.Saved) {
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (page.search.isBlank()) Topic.entries.filterNot { it == Topic.Saved }.forEach { choice ->
-                        FilterChip(page.topic == choice, { state.home(choice) }, { Text(choice.title) })
-                    } else Kind.entries.forEach { choice ->
-                        FilterChip(page.kind == choice, { state.search(page.search, choice) }, { Text(choice.title) })
-                    }
-                }
-            }
-            AnimatedContent(page, Modifier.weight(1f), label = "Browse catalog", transitionSpec = {
-                ((fadeIn(tween(230, 80)) + slideInHorizontally { it / 8 }) togetherWith
-                    (fadeOut(tween(150)) + scaleOut(tween(175), .96f))).using(null)
-            }) { request -> CatalogResults(request, state) }
-        }
-    }
-    state.selected?.let { item -> EntryActions(item, model) }
-}
+    val topics = listOf(Topic.Discover, Topic.New, Topic.Charts, Topic.Moods)
+    val pager = rememberPagerState(topics.indexOf(state.page.topic).coerceAtLeast(0)) { topics.size }
+    val spring = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val scope = rememberCoroutineScope()
 
-@Composable
-private fun Suggestions(state: Discovery) {
-    val query = state.input.trim()
-    val prompts by produceState<List<String>>(emptyList(), query) {
-        value = emptyList()
-        if (query.length >= 2) {
-            delay(350)
-            try { value = Online.suggestions(query) }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* The explicit submit action stays available. */ }
+    LaunchedEffect(state.page) {
+        val target = topics.indexOf(state.page.topic)
+        if (target >= 0 && target != pager.settledPage) pager.animateScrollToPage(target, animationSpec = spring)
+    }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.collect { state.home(topics[it]) }
+    }
+    PredictiveBackHandler(backEnabled && pager.settledPage > 0) { events ->
+        val from = pager.settledPage
+        var committed = false
+        try {
+            pager.scroll {
+                events.collect { event ->
+                    val position = from - event.progress.coerceIn(0f, 1f)
+                    val remaining = position - pager.currentPage - pager.currentPageOffsetFraction
+                    scrollBy(remaining * (pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing))
+                }
+                committed = true
+            }
+        } finally {
+            val target = if (committed) (from - 1).coerceAtLeast(0) else from
+            scope.launch { pager.animateScrollToPage(target, animationSpec = spring) }
         }
     }
-    LazyColumn {
-        if (query.isBlank()) item { Hint("Nhập tên bài hát, album, danh sách phát hoặc nghệ sĩ.") }
-        else items((listOf(query) + prompts).distinct()) { term ->
-            ListItem(content = { Text(term, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingContent = { Icon(Icons.Rounded.Search, null) },
-                modifier = Modifier.clickable { state.search(term) })
+    Column(Modifier.fillMaxSize()) {
+        BrowseHeader {
+            Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                PageTabs(pager, topics, { it.title }, Modifier.weight(1f))
+                Action(Icons.Rounded.BookmarkBorder, "Đã lưu") { model.navigation.push(SavedPage) }
+            }
         }
+        SwipePages(pager, topics, Modifier.weight(1f)) { CatalogResults(Request(it), model) }
     }
 }
 
 @Composable
-private fun CatalogResults(request: Request, state: Discovery) {
+internal fun SavedScreen(model: PlayerModel) {
+    Column(Modifier.fillMaxSize()) {
+        DetailBar(model, "Đã lưu")
+        CatalogResults(Request(Topic.Saved), model)
+    }
+}
+
+@Composable
+internal fun CatalogDetailPage(model: PlayerModel, detail: CatalogDetail) {
+    val request = Request(detail = detail.entry)
+    if (detail.hasProfile) {
+        CatalogResults(request, model, detail.source)
+        return
+    }
+    val category = when {
+        detail.entry.isTopic -> detail.entry.name
+        else -> "Radio"
+    }
+    Column(Modifier.fillMaxSize()) {
+        DetailBar(model, category)
+        CatalogResults(request, model, detail.source)
+    }
+}
+
+@Composable
+private fun CatalogResults(request: Request, model: PlayerModel, source: String? = null) {
+    val state = model.discover
+    val columns = coverColumns()
     val bookmarks = request.topic == Topic.Saved
     var content by remember(request) { mutableStateOf(state.cached(request)) }
     var loading by remember(request) { mutableStateOf(!bookmarks && content == null) }
-    var error by remember(request) { mutableStateOf(false) }
+    var errorMsg by remember(request) { mutableStateOf<String?>(null) }
     var version by remember(request) { mutableIntStateOf(0) }
-    var append by remember(request) { mutableStateOf(false) }
-    fun refresh(next: Boolean = false) {
-        append = next
-        version++
-    }
+    fun refresh() { version++ }
     LaunchedEffect(request, version) {
         if (bookmarks || (version == 0 && content != null)) return@LaunchedEffect
         loading = true
-        error = false
-        try { content = state.load(request, if (append) content else null) }
+        errorMsg = null
+        try { content = state.load(request, refresh = version > 0) }
         catch (e: CancellationException) { throw e }
-        catch (_: Exception) { error = true }
+        catch (e: Exception) { errorMsg = e.message ?: "Không tải được YouTube Music." }
         finally { loading = false }
     }
-    val data = if (bookmarks) listOf(Shelf("Đã lưu trên máy", state.saved), Shelf("Đã xem gần đây", state.recent))
-        .filter { it.items.isNotEmpty() } else content?.shelves.orEmpty()
+
+    val data = if (bookmarks) {
+        listOf(Shelf("Đã lưu trên máy", state.saved), Shelf("Đã xem gần đây", state.recent))
+            .filter { it.items.isNotEmpty() }
+    } else content?.shelves.orEmpty()
+
     val scroll = rememberLazyListState()
-    val feed = request.detail == null && request.search.isBlank() && !bookmarks
-    LazyColumn(Modifier.fillMaxSize().fadingEdges(scroll), state = scroll,
-        contentPadding = PaddingValues(bottom = 24.dp)) {
-        val detail = request.detail
-        if (detail != null && !detail.isTopic) item {
-            val colors = MaterialTheme.colorScheme
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp))
-                .background(Brush.horizontalGradient(listOf(colors.secondaryContainer, colors.surfaceContainer)))
-                .clickable { state.selected = detail }.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Thumbnail(detail, Modifier.size(94.dp))
-                Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                    Label(detail.name)
-                    if (detail.sub.isNotBlank()) Text(detail.sub, maxLines = 2,
-                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+    val detail = request.detail
+    val next = rememberNextPage(state, request, content, scroll,
+        !bookmarks && !loading && errorMsg == null) { content = it }
+    val feed = detail == null && request.search.isBlank() && !bookmarks
+
+    if (detail != null && detail.hasProfile) {
+        OnlineProfile(model, request, detail, source, content, scroll) {
+            pageIndicator(next)
+            if (loading || errorMsg != null || data.isEmpty()) item(key = "profile_status") {
+                Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (loading) ContainedLoadingIndicator(Modifier.size(44.dp))
+                    else {
+                        Hint(errorMsg ?: "Chưa có bài hát để hiển thị.")
+                        TextButton({ refresh() }, Modifier.pressMotion()) { Text("Thử lại") }
+                    }
                 }
             }
         }
-        val sections = when {
-            request == Request() -> data.sortedBy { it.items.firstOrNull()?.isTopic == true }
-            detail?.video == true -> data.map { shelf ->
-                Shelf("Gợi ý cùng bài", shelf.items.filterNot { it.id == detail.id })
+        return
+    }
+
+    MusicList(
+        Modifier.fillMaxSize(),
+        state = scroll,
+        contentPadding = feedPadding(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (detail?.video == true) {
+            item(key = "radio_header") {
+                val tracks = remember(data) { data.flatMap { it.items }.filter { it.video } }
+                RadioHeader(detail, source, tracks, model)
             }
+        }
+
+        val sections = when {
+            request.topic == Topic.Discover && detail == null && request.search.isBlank() ->
+                data.sortedBy { it.items.firstOrNull()?.isTopic == true }
+            detail?.video == true -> listOf(Shelf("", data.flatMap { it.items }.filterNot { it.id == detail.id }))
             else -> data
         }
-        sections.forEachIndexed { index, shelf ->
+
+        sections.forEachIndexed { idx, shelf ->
             val entries = shelf.items
             if (entries.isEmpty()) return@forEachIndexed
-            if (shelf.title.isNotBlank() || (bookmarks && index == 0)) item {
-                Row(Modifier.padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Label(shelf.title, Modifier.weight(1f))
-                    if (bookmarks && shelf.title == "Đã xem gần đây")
-                        TextButton(state::clearRecent) { Text("Xóa lịch sử") }
+
+            if (entries.first().isTopic) {
+                item(key = "moods:$idx") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (shelf.title.isNotBlank()) SectionHeading(shelf.title)
+                        MoodShelf(entries, model)
+                    }
                 }
-            }
-            when {
-                entries.first().isTopic -> items(entries.chunked(2)) { pair ->
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        pair.forEach { topic ->
-                            val accent = Color.hsv((topic.name.hashCode().ushr(2) % 360).toFloat(), .62f, .96f)
-                            Surface(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).clickable { state.open(topic) },
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                Row(Modifier.background(Brush.horizontalGradient(listOf(accent.copy(.4f),
-                                    Color.Transparent))).padding(horizontal = 14.dp, vertical = 18.dp)) {
-                                    Text(topic.name, maxLines = 2, fontWeight = FontWeight.Bold)
+            } else if (feed && idx == 0) {
+                item(key = "explore_hero:$idx") {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (shelf.title.isNotBlank()) SectionHeading(shelf.title)
+                        val carouselState = rememberCarouselState { entries.size }
+                        val group = rememberMotionGroup(gap = 6f)
+                        HorizontalMultiBrowseCarousel(
+                            state = carouselState,
+                            flingBehavior = androidx.compose.material3.carousel.CarouselDefaults.multiBrowseFlingBehavior(
+                                state = carouselState,
+                                decayAnimationSpec = remember { androidx.compose.animation.core.exponentialDecay(frictionMultiplier = 0.58f) },
+                                snapAnimationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.90f, stiffness = 260f)
+                            ),
+                            preferredItemWidth = 206.dp,
+                            itemSpacing = 10.dp,
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier.fillMaxWidth().nestedScroll(group).height(178.dp)
+                        ) { i ->
+                            val entry = entries[i]
+                            Box(
+                                Modifier.fillMaxSize()
+                                    .motionBody(group, i, .065f).maskClip(RoundedCornerShape(28.dp))
+                                    .combinedClickable(
+                                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = { if (entry.video) model.playOnline(entries, i) else model.openEntry(entry, "explore:${request.topic}:$idx:$i") },
+                                        onLongClick = { state.selected = entry }
+                                    )
+                            ) {
+                                EntryArtwork(entry, Modifier.fillMaxSize().sharedArt("explore:${request.topic}:$idx:$i"))
+                                // The carousel changes its mask on every drag frame. Only
+                                // invalidate the gradient and two label layers.
+                                val mask = carouselItemDrawInfo
+                                val labelAlpha = {
+                                    val span = (mask.maxSize - mask.minSize).coerceAtLeast(1f)
+                                    ((mask.size - mask.minSize - .52f * span) / (.48f * span)).coerceIn(0f, 1f)
+                                }
+                                Spacer(Modifier.fillMaxSize().drawWithCache {
+                                    val gradient = Brush.verticalGradient(.5f to Color.Transparent,
+                                        1f to Color(0xE00E0C08))
+                                    onDrawBehind { drawRect(gradient, alpha = labelAlpha()) }
+                                })
+                                if (request.topic == Topic.Charts) {
+                                    Surface(
+                                        Modifier.padding(12.dp).align(Alignment.TopStart)
+                                            .graphicsLayer { alpha = labelAlpha() },
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary
+                                    ) {
+                                        Text(
+                                            if (i < 9) "0${i + 1}" else (i + 1).toString(),
+                                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+                                Column(
+                                    Modifier.align(Alignment.BottomStart).padding(14.dp)
+                                        .graphicsLayer { alpha = labelAlpha() }
+                                ) {
+                                    Text(
+                                        entry.name,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (entry.sub.isNotBlank()) Text(
+                                        entry.sub,
+                                        color = Color.White.copy(0.8f),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
-                feed && (request.topic == Topic.Discover || sections.size > 1 && index == 0) -> item {
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        itemsIndexed(entries, key = { _, it -> it.key }) { i, entry ->
-                            val width = if (index == 0) 248.dp else 164.dp
-                            Column(Modifier.width(width).clip(RoundedCornerShape(18.dp))
-                                .combinedClickable(onClick = { if (entry.video) state.selected = entry else state.open(entry) },
-                                    onLongClick = { state.selected = entry })) {
-                                Box {
-                                    Thumbnail(entry, Modifier.width(width).height(if (index == 0) 155.dp else 140.dp))
-                                    if (index == 0 && request.topic == Topic.Discover)
-                                        Surface(Modifier.padding(10.dp), CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-                                            Text((i + 1).toString().padStart(2, '0'),
-                                                Modifier.padding(horizontal = 12.dp, vertical = 5.dp), fontWeight = FontWeight.Bold)
-                                        }
-                                }
-                                Text(entry.name, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                    fontWeight = FontWeight.Bold, lineHeight = 20.sp)
-                                Text(entry.sub, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                val rowSource = "catalog:${request.hashCode()}:$idx"
+                if (shelf.title.isNotBlank()) {
+                    item(key = "heading:$idx") {
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp, end = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            SectionHeading(shelf.title, Modifier.weight(1f))
+                            if (bookmarks && shelf.title == "Đã xem gần đây") {
+                                TextButton(state::clearRecent, Modifier.pressMotion()) { Text("Xóa lịch sử") }
                             }
                         }
                     }
                 }
-                else -> itemsIndexed(entries, key = { _, it -> "$index/${it.key}" }) { i, item ->
-                    Row(Modifier.animateItem().fillMaxWidth().combinedClickable(
-                        onClick = { if (item.video) state.selected = item else state.open(item) },
-                        onLongClick = { state.selected = item }).padding(start = 16.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        if (request.topic == Topic.Charts && item.art.isNotBlank())
-                            Text("${i+1}", Modifier.width(32.dp), fontWeight = FontWeight.Bold)
-                        if (item.art.isNotBlank()) Thumbnail(item, Modifier.size(56.dp))
-                        else Text("${i+1}", Modifier.width(32.dp), color = MaterialTheme.colorScheme.primary)
-                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.Bold, lineHeight = 20.sp)
-                            if (item.sub.isNotEmpty()) Text(item.sub, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Action(Icons.Rounded.MoreVert, "Tùy chọn ${item.name}") { state.selected = item }
-                    }
+                if (feed && entries.count { it.video } >= 4 && request.topic != Topic.Charts) {
+                    item(key = "tracks:$rowSource", contentType = "three-tracks") { HorizontalTrackRows(entries, model, rowSource) }
+                } else if (entries.size > 1 && request.topic != Topic.Charts && entries.none { it.video }) {
+                    coverRows(entries, model, rowSource, columns)
+                } else {
+                    entryRows(entries, model, rowSource, showRank = request.topic == Topic.Charts)
                 }
             }
         }
-        item {
-            Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+
+        pageIndicator(next)
+        if (content?.more.isNullOrBlank() || errorMsg != null) item {
+            Column(Modifier.fillMaxWidth().padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 when {
-                    loading -> LoadingIndicator(Modifier.size(54.dp))
-                    error -> {
-                        Hint("Không tải được YouTube Music. Hãy kiểm tra kết nối hoặc thử lại sau.")
-                        FilledTonalButton({ refresh(append) }) { Text("Thử lại") }
+                    loading -> ContainedLoadingIndicator(Modifier.size(56.dp))
+                    errorMsg != null -> {
+                        Hint(errorMsg.orEmpty())
+                        FilledTonalButton({ refresh() }, Modifier.pressMotion()) { Text("Thử lại") }
                     }
-                    bookmarks && data.isEmpty() -> Hint("Bạn có thể lưu bài hát, nghệ sĩ, album và danh sách từ menu của từng mục.")
+                    bookmarks && data.isEmpty() -> {
+                        ExpressiveBadge(
+                            polygon = MaterialShapes.Cookie12Sided,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.primary,
+                            size = 78.dp
+                        ) { Icon(Icons.Rounded.BookmarkBorder, null, Modifier.size(34.dp)) }
+                        Hint("Lưu bài hát, nghệ sĩ, album hoặc danh sách phát từ menu của từng mục.")
+                    }
                     data.isEmpty() -> {
                         Hint("Chưa có kết quả cho mục này.")
-                        TextButton({ refresh() }) { Text("Tải lại") }
+                        TextButton({ refresh() }, Modifier.pressMotion()) { Text("Tải lại") }
                     }
-                    content?.more?.isNotBlank() == true -> FilledTonalButton({ refresh(true) }) { Text("Xem thêm") }
-                    !bookmarks -> TextButton({ refresh() }) { Text("Làm mới") }
+                    !bookmarks && !next.loading && !next.failed -> TextButton({ refresh() }, Modifier.pressMotion()) {
+                        Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Làm mới")
+                    }
                 }
             }
         }
@@ -284,57 +322,126 @@ private fun CatalogResults(request: Request, state: Discovery) {
 }
 
 @Composable
-private fun EntryActions(item: Entry, model: PlayerModel) {
+private fun RadioHeader(seed: Entry, source: String?, tracks: List<Entry>, model: PlayerModel) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)
+        .clip(RoundedCornerShape(20.dp)).background(colors.secondaryContainer)
+        .padding(start = 8.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        EntryArtwork(seed, Modifier.size(60.dp).sharedArt(source).clip(RoundedCornerShape(14.dp)))
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(seed.name, color = colors.onSecondaryContainer, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold)
+            if (seed.sub.isNotBlank()) Text(seed.sub, color = colors.onSecondaryContainer.copy(.76f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        }
+        FilledIconButton({ model.playOnline(listOf(seed) + tracks.filterNot { it.id == seed.id }) }, Modifier.pressMotion(.12f)) {
+            Icon(Icons.Rounded.PlayArrow, "Phát radio")
+        }
+        Action(Icons.Rounded.MoreVert, "Tùy chọn radio", tint = colors.onSecondaryContainer) {
+            model.discover.selected = seed
+        }
+    }
+}
+
+@Composable
+internal fun EntryActionsSheet(item: Entry, model: PlayerModel) {
     val context = LocalContext.current
     val state = model.discover
+    val scope = rememberCoroutineScope()
     val saved = state.saved.any { it.key == item.key }
+    val signedIn = YtBackend.session.isSignedIn()
     fun dismiss() { state.selected = null }
     fun shareLink() {
-        val intent = Intent.createChooser(Intent(Intent.ACTION_SEND)
-            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, item.url), "Chia sẻ")
-        try {
-            context.startActivity(intent)
-        } catch (_: android.content.ActivityNotFoundException) {
-            model.notifyUser("Không có ứng dụng phù hợp để mở liên kết.")
-        }
+        val intent = Intent.createChooser(
+            Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, item.url),
+            "Chia sẻ"
+        )
+        runCatching { context.startActivity(intent) }
+            .onFailure { model.notifyUser("Không có ứng dụng phù hợp để mở liên kết.") }
         dismiss()
     }
-    ModalBottomSheet(onDismissRequest = ::dismiss, sheetState = rememberBottomSheetState(
-        SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))) {
+    ModalBottomSheet(
+        onDismissRequest = ::dismiss,
+        sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 18.dp)) {
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Thumbnail(item, Modifier.size(76.dp))
+                EntryArtwork(
+                    item,
+                    Modifier.size(72.dp).clip(if (item.isArtist) CircleShape else RoundedCornerShape(18.dp))
+                )
                 Column(Modifier.padding(start = 14.dp).weight(1f)) {
-                    Text(item.name, maxLines = 3, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
-                    Text(item.sub, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                    Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.ExtraBold)
+                    if (item.sub.isNotBlank()) Text(
+                        item.sub,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
-            Button({
+            if (item.video) {
+                Button(
+                    onClick = { model.playOnline(listOf(item)); dismiss() },
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp)
+                        .fillMaxWidth().heightIn(min = 52.dp).pressMotion(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    )
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Phát ngay", fontWeight = FontWeight.Bold)
+                }
+                Option(Icons.AutoMirrored.Rounded.PlaylistPlay, "Phát tiếp theo") {
+                    model.enqueueOnline(item, true); dismiss()
+                }
+                Option(Icons.AutoMirrored.Rounded.QueueMusic, "Thêm vào hàng đợi") {
+                    model.enqueueOnline(item, false); dismiss()
+                }
+                if (signedIn) Option(Icons.Rounded.Favorite, "Thích trên YouTube Music") {
+                    dismiss()
+                    scope.launch {
+                        runCatching { YtBackend.client.rateLike(item.id, true) }
+                            .onSuccess { model.notifyUser("Đã thích trên YouTube Music") }
+                            .onFailure { model.notifyUser(it.message ?: "Không thích được bài này.") }
+                    }
+                }
+            }
+            if (item != (model.navigation.page as? CatalogDetail)?.entry) {
+                Option(
+                    if (item.video) Icons.Rounded.Radio else Icons.Rounded.Explore,
+                    if (item.video) "Radio theo bài hát" else "Xem chi tiết"
+                ) {
+                    model.openEntry(item)
+                }
+            }
+            Option(
+                if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                if (saved) "Bỏ lưu trên máy" else "Lưu trên máy"
+            ) {
+                state.toggle(item)
+                dismiss()
+                model.notifyUser(if (saved) "Đã bỏ lưu" else "Đã lưu trong Khám phá")
+            }
+            if (item.artist.isNotEmpty()) Option(Icons.Rounded.Person, "Xem nghệ sĩ", item.artistName) {
+                model.openEntry(Entry(item.artist, item.artistName))
+            }
+            if (item.album.isNotEmpty()) Option(Icons.Rounded.Album, "Xem album", item.albumName) {
+                model.openEntry(Entry(item.album, item.albumName, art = item.art))
+            }
+            Option(Icons.Rounded.ContentCopy, "Sao chép liên kết") {
                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                 if (clipboard != null) {
                     clipboard.setPrimaryClip(ClipData.newPlainText(item.name, item.url))
                     if (android.os.Build.VERSION.SDK_INT < 33) model.notifyUser("Đã sao chép liên kết")
                     dismiss()
                 } else model.notifyUser("Không thể sao chép liên kết")
-            }, Modifier.padding(16.dp).fillMaxWidth().heightIn(min = 52.dp)) {
-                Icon(Icons.Rounded.ContentCopy, null)
-                Spacer(Modifier.width(10.dp))
-                Text("Sao chép liên kết")
-            }
-            if (item != state.page.detail)
-                Option(if (item.video) Icons.Rounded.Radio else Icons.Rounded.Explore,
-                    if (item.video) "Radio theo bài hát" else "Xem chi tiết") { state.open(item) }
-            Option(if (saved) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                if (saved) "Bỏ lưu trên máy" else "Lưu trên máy") {
-                state.toggle(item)
-                dismiss()
-                model.notifyUser(if (saved) "Đã bỏ lưu" else "Đã lưu trong Khám phá")
-            }
-            if (item.artist.isNotEmpty()) Option(Icons.Rounded.Person, "Xem nghệ sĩ", item.artistName) {
-                state.open(Entry(item.artist, item.artistName))
-            }
-            if (item.album.isNotEmpty()) Option(Icons.Rounded.Album, "Xem album", item.albumName) {
-                state.open(Entry(item.album, item.albumName, art = item.art))
             }
             Option(Icons.Rounded.Share, "Chia sẻ liên kết") { shareLink() }
         }

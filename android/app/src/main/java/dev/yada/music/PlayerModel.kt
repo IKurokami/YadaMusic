@@ -23,9 +23,8 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
     fun findOnline(text: String) {
         navigation.panel = null
         navigation.full = false
-        navigation.tab = 3
-        discover.home(Topic.Discover)
-        discover.search(text)
+        navigation.searchIntent = text
+        navigation.openSearch()
     }
     private val library = Library(app)
     private val session = app.getSharedPreferences("session", Context.MODE_PRIVATE)
@@ -33,10 +32,10 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
     val notices = messages.receiveAsFlow()
     fun notifyUser(text: String) { messages.trySend(text) }
 
-    var songs by mutableStateOf<List<Song>>(emptyList())
+    var catalog by mutableStateOf(SongIndex(emptyList()))
         private set
-    var byId by mutableStateOf<Map<String, Song>>(emptyMap())
-        private set
+    val songs get() = catalog.songs
+    val byId get() = catalog.byId
     var favorites by mutableStateOf(library.ids("favorites").toSet())
         private set
     var history by mutableStateOf(library.ids("recent"))
@@ -59,6 +58,8 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
         private set
     var rendering by mutableStateOf(false)
         private set
+    var seekRevision by mutableIntStateOf(0)
+        private set
     var position by mutableLongStateOf(0)
         private set
     var duration by mutableLongStateOf(0)
@@ -67,7 +68,15 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
         private set
     var captions by mutableStateOf<List<Caption>>(emptyList())
         private set
-    var dynamic by mutableStateOf(session.getBoolean("dynamic", true))
+    var dynamic by mutableStateOf(session.getBoolean("dynamic", false))
+        private set
+    var lightMotion by mutableStateOf(
+        session.getBoolean("lightMotion", MotionBudget.forDevice(app).light)
+    )
+        private set
+    var themeMode by mutableStateOf(
+        ThemeMode.entries.getOrNull(session.getInt("themeMode", 0)) ?: ThemeMode.SYSTEM
+    )
         private set
 
     private var future: ListenableFuture<MediaController>? = null
@@ -81,20 +90,30 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            notifyUser("Không phát được bài này. Hãy kiểm tra tệp hoặc quyền đọc nhạc.")
+            val detail = error.cause?.message?.takeIf { it.isNotBlank() }?.take(120)
+            notifyUser(
+                if (current?.isOnline == true && detail != null) "Không phát được: $detail"
+                else "Không phát được bài này. Hãy kiểm tra tệp hoặc kết nối mạng."
+            )
         }
     }
 
     init {
+        YtBackend.init(app)
+        viewModelScope.launch {
+            YtBackend.session.state.collect {
+                discover.syncEpoch()
+            }
+        }
         viewModelScope.launch {
             val initial = withContext(Dispatchers.IO) {
                 Studio.load(app)
-                library.load()
+                SongIndex(library.load())
             }
-            replace(initial)
+            catalog = initial
             busy = false
             // A new library does not need a session until the first play request.
-            if (initial.isNotEmpty() && library.ids("queue").isNotEmpty()) connect()
+            if (initial.songs.isNotEmpty() && library.ids("queue").isNotEmpty()) connect()
         }
     }
 
@@ -116,11 +135,6 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
                 pendingPlay = null
             }
         }, ContextCompat.getMainExecutor(app))
-    }
-
-    private fun replace(all: List<Song>) {
-        byId = all.associateBy { it.id }
-        songs = all
     }
 
     private fun attach() {
@@ -145,10 +159,19 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
         if (timeline) {
             queue = List(player.mediaItemCount) { i ->
                 val item = player.getMediaItemAt(i)
-                byId[item.mediaId] ?: Song(item.mediaId, item.mediaMetadata.title?.toString().orEmpty(),
-                    item.mediaMetadata.artist?.toString().orEmpty(), "", 0L)
+                val onlineId = item.mediaId.removePrefix("ytm:").takeIf { item.mediaId.startsWith("ytm:") }.orEmpty()
+                byId[item.mediaId] ?: Song(
+                    id = item.mediaId,
+                    title = item.mediaMetadata.title?.toString().orEmpty(),
+                    artist = item.mediaMetadata.artist?.toString().orEmpty(),
+                    album = item.mediaMetadata.albumTitle?.toString().orEmpty(),
+                    length = 0L,
+                    artUrl = item.mediaMetadata.artworkUri?.toString().orEmpty(),
+                    isOnline = onlineId.isNotEmpty(),
+                    videoId = onlineId
+                )
             }
-            library.saveIds("queue", queue.map { it.id })
+            library.saveIds("queue", queue.filterNot { it.isOnline }.map { it.id })
         }
         index = player.currentMediaItemIndex
         playing = player.showsPause()
@@ -160,9 +183,9 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
             direction = requestedDirection ?: if (index < oldIndex && !timeline &&
                 player.repeatMode != Player.REPEAT_MODE_ALL) -1 else 1
             requestedDirection = null
-            loadLyrics(id)
+            loadLyrics(current)
         }
-        if (rendering && id != null && history.firstOrNull() != id) {
+        if (rendering && id != null && current?.isOnline != true && history.firstOrNull() != id) {
             history = (listOf(id) + history.filterNot { it == id }).take(40)
             library.saveIds("recent", history)
         }
@@ -189,10 +212,13 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
                     uris?.mapNotNull { runCatching { library.readDocument(it) }.getOrNull() }
                         ?: library.scan()
                 }
-                val added = imported.count { it.id !in byId }
-                val all = (imported + songs).distinctBy { it.id }
-                withContext(Dispatchers.IO) { library.save(all) }
-                replace(all)
+                val previous = catalog
+                val (updated, added) = withContext(Dispatchers.IO) {
+                    val all = (imported + previous.songs).distinctBy(Song::id)
+                    library.save(all)
+                    SongIndex(all) to (all.size - previous.byId.size)
+                }
+                catalog = updated
                 val failed = (uris?.size ?: imported.size) - imported.size
                 notifyUser(when {
                     failed > 0 -> "Đã thêm $added bài. Không đọc được $failed tệp."
@@ -208,18 +234,54 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
         }
     }
 
-    private fun loadLyrics(id: String?) {
+    private fun loadLyrics(song: Song?) {
         lyricJob?.cancel()
         captions = emptyList()
-        if (id != null) lyricJob = viewModelScope.launch {
-            captions = withContext(Dispatchers.IO) { library.lyrics(id) }
+        if (song != null) lyricJob = viewModelScope.launch {
+            captions = withContext(Dispatchers.IO) {
+                val local = library.lyrics(song.id)
+                if (local.isNotEmpty() || !song.isOnline || song.videoId.isEmpty()) return@withContext local
+                val remote = runCatching { YtBackend.client.lyrics(song.videoId) }.getOrDefault("")
+                if (remote.isBlank()) return@withContext emptyList()
+                val rows = Native.lyrics(remote)
+                if (rows.isNotEmpty()) {
+                    val wordTime = Regex("<[0-9]+:[0-9]+[.:]?[0-9]*>")
+                    List(rows.size / 3) { i ->
+                        val p = 3 * i
+                        val text = remote.substring(rows[p + 1], rows[p + 1] + rows[p + 2])
+                        Caption(rows[p].toLong(), wordTime.replace(text, ""))
+                    }
+                } else {
+                    remote.lineSequence().filter { it.isNotBlank() }.take(300)
+                        .map { Caption(0L, it.trim()) }.toList()
+                }
+            }
         }
+    }
+
+    fun openEntry(entry: Entry, source: String? = null) {
+        discover.selected = null
+        discover.rememberItem(entry)
+        navigation.push(CatalogDetail(entry, source))
+    }
+
+    fun playOnline(entries: List<Entry>, start: Int = 0) {
+        val tracks = entries.filter { it.video }
+        if (tracks.isEmpty()) return
+        val target = entries.getOrNull(start)?.takeIf { it.video }
+        val targetIdx = if (target != null) tracks.indexOfFirst { it.id == target.id }.coerceAtLeast(0) else 0
+        play(tracks.map(Entry::toSong), targetIdx)
+    }
+
+    fun enqueueOnline(entry: Entry, next: Boolean) {
+        if (!entry.video) return
+        enqueue(entry.toSong(), next)
     }
 
     fun importLyrics(uri: Uri, id: String) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) { library.importLyrics(uri, id) }
-            if (current?.id == id) loadLyrics(id)
+            if (current?.id == id) loadLyrics(current)
             notifyUser("Đã lưu lời bài hát")
         } catch (_: Exception) {
             notifyUser("Cần tệp LRC có mốc thời gian, mã hóa UTF-8.")
@@ -248,6 +310,16 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
     fun toggleDynamic() {
         dynamic = !dynamic
         session.edit().putBoolean("dynamic", dynamic).apply()
+    }
+
+    fun toggleLightMotion() {
+        lightMotion = !lightMotion
+        session.edit().putBoolean("lightMotion", lightMotion).apply()
+    }
+
+    fun changeTheme(mode: ThemeMode) {
+        themeMode = mode
+        session.edit().putInt("themeMode", mode.ordinal).apply()
     }
 
     fun shuffle(songs: List<Song>) {
@@ -298,7 +370,8 @@ internal class PlayerModel(private val app: Application) : AndroidViewModel(app)
     }
 
     fun seek(ms: Long) {
-        position = ms.coerceIn(0, duration)
+        position = ms.coerceIn(0, duration.coerceAtLeast(0L))
+        seekRevision++
         controller?.seekTo(position)
     }
 

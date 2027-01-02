@@ -10,6 +10,8 @@ import android.net.Uri
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.LruCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import java.text.Normalizer
@@ -21,15 +23,24 @@ internal fun searchKey(value: String) = Normalizer.normalize(value.lowercase(), 
     .replace('đ', 'd')
 
 internal data class Song(
-    val id: String, val title: String, val artist: String, val album: String, val length: Long
+    val id: String, val title: String, val artist: String, val album: String, val length: Long,
+    val artUrl: String = "", val isOnline: Boolean = false, val videoId: String = ""
 ) {
     val key by lazy { searchKey("$title $artist $album") }
 
-    fun mediaItem(): MediaItem = MediaItem.Builder().setMediaId(id).setUri(id)
-        .setMediaMetadata(MediaMetadata.Builder().setTitle(title).setArtist(artist)
-            .setAlbumTitle(album).build()).build()
+    fun mediaItem(): MediaItem {
+        val uri = if (isOnline && videoId.isNotEmpty()) "ytm://$videoId" else id
+        val meta = MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album)
+            .apply { if (artUrl.isNotEmpty()) setArtworkUri(Uri.parse(artUrl)) }
+            .build()
+        return MediaItem.Builder().setMediaId(id).setUri(uri).setMediaMetadata(meta).build()
+    }
 
-    fun json() = JSONArray(listOf(id, title, artist, album, length))
+    fun json() = if (isOnline) JSONArray(listOf(id, title, artist, album, length, artUrl, true, videoId))
+        else JSONArray(listOf(id, title, artist, album, length))
 }
 
 private const val UNKNOWN = "Chưa rõ nghệ sĩ"
@@ -42,7 +53,10 @@ internal class Library(private val context: Context) {
         val list = JSONArray(prefs.getString("songs", "[]"))
         return List(list.length()) {
             val s = list.getJSONArray(it)
-            Song(s.getString(0), s.getString(1), s.getString(2), s.getString(3), s.getLong(4))
+            Song(
+                s.getString(0), s.getString(1), s.getString(2), s.getString(3), s.getLong(4),
+                s.optString(5), s.optBoolean(6, false), s.optString(7)
+            )
         }
     }
 
@@ -156,11 +170,20 @@ internal object Covers {
     }
     private val missing = LruCache<String, Boolean>(512)
 
+    private val reads = ArtworkLoads()
+    private val workers = Dispatchers.IO.limitedParallelism(2)
     fun cached(id: String) = cache.get(id)
+    fun absent(id: String) = missing.get(id) == true
+    @Volatile private var maxEdge = 960
+    fun configure(budget: MotionBudget) {
+        maxEdge = budget.localCoverEdge
+        cache.resize(budget.coverBytes)
+    }
+    fun trim() = cache.trimToSize(cache.maxSize() / 4)
 
     // Use the most prevalent chromatic hue. Ignore borders, shadows and
     // white lettering. Only the IO worker touches bitmap pixels.
-    private fun accent(bitmap: Bitmap): Int? {
+    internal fun accent(bitmap: Bitmap): Int? {
         val weight = FloatArray(24)
         val hsv = FloatArray(3)
         for (y in 0 until 16) for (x in 0 until 16) {
@@ -175,9 +198,16 @@ internal object Covers {
         return android.graphics.Color.HSVToColor(floatArrayOf(bin * 15f + 7.5f, .68f, .93f))
     }
 
-    fun load(context: Context, id: String): Sleeve? {
-        cache.get(id)?.let { return it }
-        if (missing.get(id) == true) return null
+    suspend fun loadSong(context: Context, song: Song): Sleeve? =
+        reads.load(song.id, { cached(song.id) }) {
+            if (song.isOnline && song.artUrl.isNotEmpty()) {
+                val bitmap = Online.image(song.artUrl) ?: return@load null
+                withContext(workers) { Sleeve(bitmap, accent(bitmap)).also { cache.put(song.id, it) } }
+            } else if (absent(song.id)) null
+            else withContext(workers) { localArt(context, song.id) }
+        }
+
+    private fun localArt(context: Context, id: String): Sleeve? {
         val bitmap = runCatching {
             val reader = MediaMetadataRetriever()
             val data = try {
@@ -191,7 +221,7 @@ internal object Covers {
             if (options.outWidth <= 0 || options.outHeight <= 0) return@runCatching null
             options.inJustDecodeBounds = false
             options.inSampleSize = 1
-            while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 960)
+            while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > maxEdge)
                 options.inSampleSize *= 2
             BitmapFactory.decodeByteArray(data, 0, data.size, options)
         }.getOrNull()
@@ -199,6 +229,7 @@ internal object Covers {
             missing.put(id, true)
             return null
         }
+        bitmap.prepareToDraw()
         return Sleeve(bitmap, accent(bitmap)).also { cache.put(id, it) }
     }
 }

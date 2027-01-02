@@ -42,7 +42,10 @@ android {
 // Preview APKs have a separate display version from the distribution build.
 androidComponents {
     onVariants(selector().withBuildType("preview")) { variant ->
-        variant.outputs.forEach { it.versionName.set("0.2.0") }
+        variant.outputs.forEach { output ->
+            output.versionName.set("0.2.1")
+            output.versionCode.set(3)
+        }
     }
 }
 
@@ -55,6 +58,7 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.5.0")
     implementation("androidx.compose.material:material-icons-extended:1.7.8")
     implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.media3:media3-exoplayer-hls:1.8.0")
     implementation("androidx.media3:media3-session:1.8.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }
